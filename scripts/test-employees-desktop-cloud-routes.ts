@@ -6,13 +6,63 @@ import { GET as getCustomers, OPTIONS as customersPreflight } from "../src/app/a
 import { OPTIONS as employeesPreflight } from "../src/app/api/identity/employees/route";
 import { OPTIONS as employeePreflight } from "../src/app/api/identity/employees/[id]/route";
 import { OPTIONS as assignmentPreflight } from "../src/app/api/identity/employees/[id]/assignment/route";
+import { GET as getSummaries } from "../src/app/api/identity/employees/summaries/route";
+import { GET as getAssignmentOptions } from "../src/app/api/customers/assignment-options/route";
 
 const read = (path: string) => readFileSync(path, "utf8");
 const request = (origin: string, method = "OPTIONS") => new NextRequest("https://app.example.test/api/customers", {
   method, headers: { Origin: origin },
 });
 
+async function checkMissingServiceKey() {
+  const originalFetch = globalThis.fetch;
+  const token = "fixture-owner-token";
+  // This test script runs in its own process, so keep the key absent until exit.
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  // Authenticate a fixture owner without a live Supabase request. The handlers
+  // still construct their real service clients with the service key absent.
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    assert.equal(url.origin, process.env.NEXT_PUBLIC_SUPABASE_URL);
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), `Bearer ${token}`);
+    if (url.pathname === "/auth/v1/user") {
+      return Response.json({ id: "fixture-owner", email: "owner@example.test" });
+    }
+    if (url.pathname === "/rest/v1/profiles") {
+      return Response.json({ id: "fixture-owner", organization_id: "fixture-org", role: "owner", is_active: true });
+    }
+    throw new Error(`Unexpected fixture request to ${url.pathname}`);
+  };
+
+  try {
+    const routes = [
+      ["/api/identity/employees/summaries", getSummaries],
+      ["/api/customers/assignment-options", getAssignmentOptions],
+      ["/api/customers", getCustomers],
+    ] as const;
+    const results = await Promise.allSettled(routes.map(async ([path, handler]) => {
+      const response = await handler(new NextRequest(`https://app.example.test${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Origin: "http://localhost:49543" },
+      }));
+      assert.equal(response.status, 500, path);
+      assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/i, path);
+      const body = await response.json();
+      assert.ok(typeof body?.error === "string" && body.error.trim(), `${path} returned an error message`);
+    }));
+    const failures = results.flatMap((result, index) => result.status === "rejected"
+      ? [`${routes[index][0]}: ${String(result.reason)}`]
+      : []);
+    assert.deepEqual(failures, [], "T1: every GET returns a non-empty JSON 500 with the service key missing");
+    console.log("T1: 3/3 GET handlers returned a non-empty JSON 500 with the service key missing");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 async function main() {
+  await checkMissingServiceKey();
   for (const [preflight, methods] of [
     [customersPreflight, "GET, OPTIONS"],
     [employeesPreflight, "GET, POST, OPTIONS"],
