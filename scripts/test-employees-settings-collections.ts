@@ -1,6 +1,6 @@
 import "./validation-environment";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { GET as getCollections, POST as recordCollection } from "../src/app/api/employee-collections/route";
 
