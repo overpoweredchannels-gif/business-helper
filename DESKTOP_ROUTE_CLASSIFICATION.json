@@ -5,7 +5,7 @@
   "counts": {
     "CLOUD": 48,
     "LOCAL": 16,
-    "USER-JWT": 61
+    "USER-JWT": 62
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 7,
@@ -1050,6 +1050,15 @@
       "purpose": "Update one collection",
       "desktop_today": "500s",
       "notes": "Deferred: org-scoped write."
+    },
+    "/api/employee-collections": {
+      "methods": "GET, POST",
+      "classification": "USER-JWT",
+      "called_from_desktop": "yes (4 files)",
+      "access_today": "createSupabaseService (direct)",
+      "purpose": "Employee cash collections: per-employee per-day cash sales with collection state (GET), record a cash receipt incl. short-payment remainder choice (POST)",
+      "desktop_today": "500s until the employee_cash_collections table exists in production (migration employees_phase_cash_collections.sql); hub/profile call it through cloudFetch",
+      "notes": "Slice 3 (1 Dec 2026): new employee_cash_collections table — NOT public.collections, whose approve RPC would treat the handover as a customer payment against credit invoices. Owner-only (requireOwner). Short-payment remainder to customer credit bumps customers.outstanding_balance with the plain update the credit-sale approval uses (recorded on the row; reconcile will list it as drift until a proper receivable exists)."
     },
     "/api/feedback": {
       "methods": "GET, POST",

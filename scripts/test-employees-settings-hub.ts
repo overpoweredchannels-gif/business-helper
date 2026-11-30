@@ -38,7 +38,8 @@ assert.match(hub, /<EmployeeProfileView/, "2. Hub renders the profile view");
 assert.match(hub, /<DraftApprovalsView/, "3. Hub renders the draft approvals view (slice 2)");
 assert.match(hub, /<LeaveApprovalsView/, "3b. Hub renders the leave approvals view (slice 2)");
 assert.doesNotMatch(hub, /employees\.hub\.approvalsSoon/, "3c. Approvals tab is no longer a placeholder");
-assert.match(hub, /employees\.hub\.collectionsSoon/, "4. Collections tab is an honest coming-next placeholder");
+assert.doesNotMatch(hub, /employees\.hub\.collectionsSoon/, "4. Collections tab is no longer a placeholder");
+assert.match(hub, /<CollectionsOverview/, "4b. Hub renders the collections overview (slice 3)");
 for (const key of ["employeesTab", "profileTab", "approvalsTab", "collectionsTab"]) {
   assert.match(hub, new RegExp(`employees\\.hub\\.${key}`), `5. Hub uses employees.hub.${key}`);
 }
@@ -66,7 +67,7 @@ assert.equal(count(management, "onViewProfile(employee.id)"), 1, "14. Profiles t
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "16. Employees section renders the hub with the owner flag (slice 2)");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} onCollectionsChanged=\{refreshEmployeeCollectionStates\} \/>/, "16. Employees section renders the hub with the owner flag (slice 2) + onCollectionsChanged (slice 3)");
 assert.match(page, /t\('sections\.employeeSettings'\)/, "17. Employees section heading is Employee Settings");
 assert.doesNotMatch(page, /<EmployeeManagement key=/, "18. page.tsx no longer renders bare EmployeeManagement");
 
@@ -126,7 +127,7 @@ assert.match(
 assert.match(ledgerRoute, /Failed to connect to the database/, "32. Ledger route returns a JSON 500, never an empty body");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].classification, "CLOUD", "33. Ledger is classified CLOUD");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, true, "34. Ledger is marked migrated");
-assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 61 }, "35. Manifest counts moved 47/62 to 48/61");
+assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 62 }, "35. Manifest counts moved to 48/62 (slice 3 adds /api/employee-collections)");
 
 // 9. Live check: with the service key missing the ledger GET returns a
 //    non-empty JSON 500 (same fixture shape as test-employees-desktop-cloud-routes).

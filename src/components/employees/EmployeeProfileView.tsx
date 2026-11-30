@@ -7,6 +7,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { formatBooksMoney, formatDate as formatSharedDate } from "@/lib/tradeos/formatters";
 import { Loader2, AlertCircle, ArrowLeft, TrendingUp, Banknote, Calendar, Clock, Users, KeyRound, Route as RouteIcon, Store, Package } from "lucide-react";
 import { cn } from "@/lib/utils";
+import EmployeeCashCollections from "@/components/employees/EmployeeCashCollections";
 
 // Employee profile view for the Employee Settings hub in the main app.
 // Moved from src/app/manager/team/[id]/page.tsx (slice 1 of the
@@ -59,7 +60,7 @@ interface LedgerData {
   };
 }
 
-export default function EmployeeProfileView({ employeeId, onBack }: { employeeId: string; onBack: () => void }) {
+export default function EmployeeProfileView({ employeeId, onBack, onCollectionsChanged }: { employeeId: string; onBack: () => void; onCollectionsChanged?: () => void }) {
   const { t } = useRegional();
 
   const [data, setData] = useState<LedgerData | null>(null);
@@ -212,6 +213,8 @@ export default function EmployeeProfileView({ employeeId, onBack }: { employeeId
           ))}
         </RecentPanel>
       </div>
+
+      <EmployeeCashCollections employeeId={employeeId} employeeName={employee.full_name} onCollected={onCollectionsChanged} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <AnalyticsPanel title={t('team.salesRanking')} icon={<Package className="size-4 text-primary" />} rows={analytics.byProduct.slice(0, 10).map((row) => ({ id: row.product_id, name: row.name, detail: t('team.unitsDetail').replace('{count}', String(row.quantity)), value: formatCurrency(row.total) }))} />

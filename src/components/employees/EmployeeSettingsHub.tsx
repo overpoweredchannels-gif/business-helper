@@ -5,6 +5,7 @@ import EmployeeManagement from "@/components/fsm/EmployeeManagement";
 import EmployeeProfileView from "@/components/employees/EmployeeProfileView";
 import DraftApprovalsView from "@/components/employees/DraftApprovalsView";
 import LeaveApprovalsView from "@/components/employees/LeaveApprovalsView";
+import CollectionsOverview from "@/components/employees/CollectionsOverview";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 // Employee Settings hub — the single home for everything about employees
@@ -13,13 +14,13 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 // Profile (the employee detail view, moved from /manager/team) / Approvals
 // (draft + leave approvals, moved from /manager/drafts + /manager/leaves in
 // slice 2 — owner-only, enforced server-side with requireOwner) /
-// Collections (employee cash collections — slice 3). Collections is an
-// honest placeholder until its slice lands; it says so rather than
-// rendering an empty list. The standalone /manager section is deprecated,
+// Collections (employee cash collections, slice 3 — pending collections
+// across the org, grouped by employee; collecting itself happens in the
+// employee profile). The standalone /manager section is deprecated,
 // not deleted yet — deletion is slice 7.
 type HubTab = "employees" | "profile" | "approvals" | "collections";
 
-export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boolean }) {
+export default function EmployeeSettingsHub({ isOwner = false, onCollectionsChanged }: { isOwner?: boolean; onCollectionsChanged?: () => void }) {
   const { t } = useRegional();
   const [tab, setTab] = useState<HubTab>("employees");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -64,6 +65,7 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
         <EmployeeProfileView
           employeeId={selectedEmployeeId}
           onBack={() => setTab("employees")}
+          onCollectionsChanged={onCollectionsChanged}
         />
       )}
 
@@ -74,11 +76,7 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
         </div>
       )}
 
-      {tab === "collections" && (
-        <div className="rounded-2xl border border-border bg-card p-6 text-sm text-body">
-          {t('employees.hub.collectionsSoon')}
-        </div>
-      )}
+      {tab === "collections" && <CollectionsOverview onOpenProfile={openProfile} />}
     </div>
   );
 }

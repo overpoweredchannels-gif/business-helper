@@ -7358,6 +7358,31 @@ export default function Home() {
   const [salesTransactions, setSalesTransactions] = useState<SalesTransaction[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
 
+  // Employee cash collections (slice 3): saleId -> collection state for the
+  // red/green marks in Sales History. Loaded from the owner-only
+  // /api/employee-collections?mode=states route; a 403 (staff) or a failed
+  // fetch simply leaves the marks off — the history must never break on them.
+  const [employeeCollectionStates, setEmployeeCollectionStates] = useState<
+    Record<string, { collected: number; credited: number; remaining: number; status: string }>
+  >({});
+  const refreshEmployeeCollectionStates = useCallback(async () => {
+    try {
+      const res = await cloudFetch("/api/employee-collections?mode=states");
+      const data = await readJsonBody(res);
+      if (data?.ok) {
+        setEmployeeCollectionStates(
+          (data.states ?? {}) as Record<string, { collected: number; credited: number; remaining: number; status: string }>,
+        );
+      }
+    } catch {
+      // Marks are a live-state nicety: never break the history on their failure.
+    }
+  }, []);
+  useEffect(() => {
+    if (salesTransactions.length === 0) return;
+    void refreshEmployeeCollectionStates();
+  }, [salesTransactions, refreshEmployeeCollectionStates]);
+
   // Payments
   const [customerPayments, setCustomerPayments] = useState<any[]>([]);
   const [customerPaymentAllocations, setCustomerPaymentAllocations] = useState<any[]>([]);
@@ -24352,6 +24377,12 @@ export default function Home() {
                         : paymentBadgeKind === "returned"
                           ? t('buy.returnedLabel')
                           : t('buy.statusUnpaid');
+                // Employee cash collections (slice 3): the red "pending
+                // collection" / green "collected" mark for cash sales made
+                // by an employee. The server decides eligibility (only
+                // employee-authored cash sales are in the map); the row
+                // only renders the badge when its id is present.
+                const collectionState = employeeCollectionStates[tx.id];
                 const productsSummary = formatProductsSummary(
                   txItems.map((item) => ({
                     name: products.find((p) => String(p.id) === String(item.product_id))?.name ?? t('sell.unknownProduct'),
@@ -24359,7 +24390,7 @@ export default function Home() {
                   }))
                 );
                 return (
-                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}</div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
+                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}{collectionState && (<span className={`rounded px-2 py-1 text-xs font-semibold ${collectionState.status === "pending" ? "bg-destructive-bg text-destructive" : "bg-success-light text-success"}`}>{collectionState.status === "pending" ? t('employees.collections.pendingMark') : t('employees.collections.collectedMark')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}</div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="font-medium text-foreground">{t('sell.invoiceLabel')}: {tx.invoice_number}</div>
                       {!isPendingHistory && (
@@ -24379,6 +24410,9 @@ export default function Home() {
                       <div>{t('sell.notesLabel')}: {tx.notes}</div>
                     )}
                     <div className="flex flex-wrap items-center gap-2">{t('sell.statusLabel')}: <span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span></div>
+                    {collectionState && (
+                      <div>{t('employees.collections.collectedLabel')}: {formatBooksMoney(collectionState.collected)}{collectionState.credited > 0 ? ` · ${t('employees.collections.creditedLabel')}: ${formatBooksMoney(collectionState.credited)}` : ""}{collectionState.remaining > 0 ? ` · ${t('employees.collections.remainingLabel')}: ${formatBooksMoney(collectionState.remaining)}` : ""}</div>
+                    )}
                     {tx.total_amount != null && <div>{t('sell.totalAmount')}: {formatBooksMoney(Number(tx.total_amount || 0))}</div>}
                     {(tx.discount_amount != null && Number(tx.discount_amount) > 0) && (
                       <div>{t('sell.invoiceDiscountRow')}: {formatBooksMoney(Number(tx.discount_amount || 0))}</div>
@@ -31495,7 +31529,7 @@ export default function Home() {
               />
             )}
           </div>
-          <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} />
+          <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} onCollectionsChanged={refreshEmployeeCollectionStates} />
         </section>
         )}
 

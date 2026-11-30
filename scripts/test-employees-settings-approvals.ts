@@ -80,7 +80,7 @@ assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status 
 
 // 7. Manifest: classifications + counts UNCHANGED (hardened, not flipped);
 //    only the notes record slice 2.
-assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 61 }, "27. Manifest counts unchanged at 48/61");
+assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 62 }, "27. Manifest counts unchanged at 48/62 (slice 3 moved 61 to 62)");
 assert.equal(manifest.ratchet.pending_direct_cloud_fetches, 7, "28. Ratchet stays at 7");
 for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]", "/api/leave"]) {
   assert.equal(manifest.routes[route].classification, "USER-JWT", `29. ${route} stays USER-JWT`);
@@ -102,7 +102,7 @@ assert.doesNotMatch(managerOverview, /\/manager\/drafts/, "38. Manager overview 
 //    and the hub gets the owner flag.
 assert.equal(count(page, "cloudFetch(`/api/sales/drafts/${"), 2, "39. page.tsx approves drafts through cloudFetch (both review flows)");
 assert.doesNotMatch(page, /authorizedFetch\(`\/api\/sales\/drafts\/\$\{/, "40. page.tsx has no direct draft-approval fetch left");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "41. page.tsx passes isOwner into the hub");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} onCollectionsChanged=\{refreshEmployeeCollectionStates\} \/>/, "41. page.tsx passes isOwner into the hub + onCollectionsChanged (slice 3)");
 
 // 10. Live checks: with the service key missing every touched route answers
 //     a non-empty JSON 500 for the owner, and a JSON 403 for a salesman
