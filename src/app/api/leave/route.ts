@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireOwner, requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -15,7 +15,16 @@ export async function GET(request: NextRequest) {
   const status = searchParams.get("status") ?? undefined;
   const limit = Math.min(Number(searchParams.get("limit") ?? 50), 200);
 
-  const supabase = createSupabaseService();
+  // Service client is created inside a try/catch (slice 2 hardening, the
+  // 99b19a3 pattern): when the desktop app runs without a service key the
+  // route answers an honest JSON 500 instead of a 0-byte body, so the
+  // caller never throws "Unexpected end of JSON input".
+  let supabase: ReturnType<typeof createSupabaseService>;
+  try {
+    supabase = createSupabaseService();
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Supabase is not configured." }, { status: 500 });
+  }
 
   const { data: emp } = await supabase
     .from("employees")
@@ -66,7 +75,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "end_date cannot be before start_date" }, { status: 400 });
   }
 
-  const supabase = createSupabaseService();
+  // Service client is created inside a try/catch (slice 2 hardening, the
+  // 99b19a3 pattern): when the desktop app runs without a service key the
+  // route answers an honest JSON 500 instead of a 0-byte body, so the
+  // caller never throws "Unexpected end of JSON input".
+  let supabase: ReturnType<typeof createSupabaseService>;
+  try {
+    supabase = createSupabaseService();
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Supabase is not configured." }, { status: 500 });
+  }
   const { data: emp } = await supabase
     .from("employees")
     .select("id")
@@ -97,15 +115,14 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const permission = await requirePermission(request, "draft_approval");
+  // Leave approvals are owner-only (Employee Settings slice 2, 30 Nov
+  // 2026): the previous owner/admin/supervisor check let any of the three
+  // approve, and whether a granted employee may approve is still an open
+  // question for UMAIR — so only the owner approves or rejects here until
+  // he answers it.
+  const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
-  }
-
-  const canManage =
-    permission.actor.role === "owner" || permission.actor.role === "admin" || permission.actor.role === "supervisor";
-  if (!canManage) {
-    return NextResponse.json({ ok: false, error: "Only owners, admins, and supervisors can review leave requests" }, { status: 403 });
   }
 
   const { searchParams } = new URL(request.url);
@@ -118,7 +135,16 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "status must be approved or rejected" }, { status: 400 });
   }
 
-  const supabase = createSupabaseService();
+  // Service client is created inside a try/catch (slice 2 hardening, the
+  // 99b19a3 pattern): when the desktop app runs without a service key the
+  // route answers an honest JSON 500 instead of a 0-byte body, so the
+  // caller never throws "Unexpected end of JSON input".
+  let supabase: ReturnType<typeof createSupabaseService>;
+  try {
+    supabase = createSupabaseService();
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Supabase is not configured." }, { status: 500 });
+  }
 
   const { data: submittedBy } = await supabase
     .from("employees")

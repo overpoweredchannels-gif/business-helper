@@ -454,7 +454,7 @@ async function main() {
       ["src/app/page.tsx", "formatBooksMoney"],
       ["src/app/manager/page.tsx", "formatBooksMoney"],
       ["src/app/manager/collections/page.tsx", "formatBooksMoney"],
-      ["src/app/manager/drafts/page.tsx", "formatBooksMoney"],
+      ["src/components/employees/DraftApprovalsView.tsx", "formatBooksMoney"],
       ["src/app/manager/targets/page.tsx", "formatBooksMoney"],
       ["src/app/manager/performance/page.tsx", "formatBooksMoney"],
       ["src/app/manager/team/[id]/page.tsx", "formatBooksMoney"],

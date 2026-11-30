@@ -31,10 +31,13 @@ const manifest = JSON.parse(read("DESKTOP_ROUTE_CLASSIFICATION.json")) as {
   routes: Record<string, Record<string, unknown>>;
 };
 
-// 1. Hub shell: four tabs, list + profile wired, approvals/collections honest placeholders.
+// 1. Hub shell: four tabs, list + profile wired, approvals live (slice 2),
+//    collections an honest placeholder.
 assert.match(hub, /EmployeeManagement onViewProfile=/, "1. Hub passes onViewProfile into the employee list");
 assert.match(hub, /<EmployeeProfileView/, "2. Hub renders the profile view");
-assert.match(hub, /employees\.hub\.approvalsSoon/, "3. Approvals tab is an honest coming-next placeholder");
+assert.match(hub, /<DraftApprovalsView/, "3. Hub renders the draft approvals view (slice 2)");
+assert.match(hub, /<LeaveApprovalsView/, "3b. Hub renders the leave approvals view (slice 2)");
+assert.doesNotMatch(hub, /employees\.hub\.approvalsSoon/, "3c. Approvals tab is no longer a placeholder");
 assert.match(hub, /employees\.hub\.collectionsSoon/, "4. Collections tab is an honest coming-next placeholder");
 for (const key of ["employeesTab", "profileTab", "approvalsTab", "collectionsTab"]) {
   assert.match(hub, new RegExp(`employees\\.hub\\.${key}`), `5. Hub uses employees.hub.${key}`);
@@ -63,7 +66,7 @@ assert.equal(count(management, "onViewProfile(employee.id)"), 1, "14. Profiles t
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} \/>/, "16. Employees section renders the hub");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "16. Employees section renders the hub with the owner flag (slice 2)");
 assert.match(page, /t\('sections\.employeeSettings'\)/, "17. Employees section heading is Employee Settings");
 assert.doesNotMatch(page, /<EmployeeManagement key=/, "18. page.tsx no longer renders bare EmployeeManagement");
 

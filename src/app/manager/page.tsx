@@ -91,14 +91,14 @@ export default function ManagerOverview() {
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stat(t('manager.overview.pendingDrafts'), pendingDrafts, "/manager/drafts", ClipboardList)}
+        {stat(t('manager.overview.pendingDrafts'), pendingDrafts, "/#employees", ClipboardList)}
         {stat(t('manager.overview.pendingCollections'), pendingCollections, "/manager/collections", Banknote)}
         {stat(t('manager.overview.activeVisits'), activeVisits, "/manager/visits", MapPin)}
         {stat(t('manager.overview.openFeedback'), openFeedback, "/manager/feedback", MessageSquareText)}
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6">
-        <Section title={t('manager.overview.pendingDrafts')} href="/manager/drafts">
+        <Section title={t('manager.overview.pendingDrafts')} href="/#employees">
           {pendingDrafts === 0 ? <Empty text={t('manager.overview.nothingAwaiting')} /> : (
             <ul className="divide-y divide-border">
               {drafts.map((d) => (
@@ -109,7 +109,7 @@ export default function ManagerOverview() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-semibold text-foreground">{fmt(d.total_amount)}</span>
-                    <Link href="/manager/drafts" className="text-xs text-primary hover:underline">{t('sell.review')}</Link>
+                    <Link href="/#employees" className="text-xs text-primary hover:underline">{t('sell.review')}</Link>
                   </div>
                 </li>
               ))}

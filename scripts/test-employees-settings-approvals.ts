@@ -1,0 +1,248 @@
+import "./validation-environment";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { NextRequest } from "next/server";
+import { GET as getDrafts, POST as createDraft } from "../src/app/api/sales/drafts/route";
+import { POST as actDraft } from "../src/app/api/sales/drafts/[id]/route";
+import { GET as getLeave, PATCH as patchLeave } from "../src/app/api/leave/route";
+import { POST as resetPassword } from "../src/app/api/identity/employees/[id]/reset-password/route";
+
+// Employee Settings hub, slice 2 (30 Nov 2026): draft + leave approvals
+// move from /manager/drafts + /manager/leaves into the hub Approvals tab.
+// Approvals are owner-only (server enforces it with requireOwner) until
+// UMAIR answers whether a granted employee may approve. The two /manager
+// pages are deleted and their nav entries removed. The routes stay
+// USER-JWT — hardened with the try/catch -> JSON 500 pattern instead of a
+// CLOUD flip, because flipping would force migrating six direct call sites
+// (manager overview drafts list, page.tsx draft create x2, salesman draft
+// create, salesman leave list + create); that migration is a later slice.
+// Reset-password gains its audit event + inactive rejection (audit F5).
+
+const read = (path: string) => readFileSync(path, "utf8");
+const count = (source: string, needle: string) => source.split(needle).length - 1;
+
+const hub = read("src/components/employees/EmployeeSettingsHub.tsx");
+const draftsView = read("src/components/employees/DraftApprovalsView.tsx");
+const leavesView = read("src/components/employees/LeaveApprovalsView.tsx");
+const page = read("src/app/page.tsx");
+const draftsIdRoute = read("src/app/api/sales/drafts/[id]/route.ts");
+const draftsRoute = read("src/app/api/sales/drafts/route.ts");
+const leaveRoute = read("src/app/api/leave/route.ts");
+const resetRoute = read("src/app/api/identity/employees/[id]/reset-password/route.ts");
+const ownerLayout = read("src/components/salesman/OwnerFsmLayout.tsx");
+const managerOverview = read("src/app/manager/page.tsx");
+const manifest = JSON.parse(read("DESKTOP_ROUTE_CLASSIFICATION.json")) as {
+  counts: Record<string, number>;
+  ratchet: { pending_direct_cloud_fetches: number };
+  routes: Record<string, Record<string, unknown>>;
+};
+
+// 1. Hub: the Approvals tab renders both moved views, gated to the owner.
+assert.match(hub, /<DraftApprovalsView \/>/, "1. Hub renders the draft approvals view");
+assert.match(hub, /<LeaveApprovalsView \/>/, "2. Hub renders the leave approvals view");
+assert.doesNotMatch(hub, /employees\.hub\.approvalsSoon/, "3. Approvals tab is no longer a placeholder");
+assert.match(hub, /isOwner \? \[\{ id: "approvals"/, "4. Approvals tab exists only when isOwner");
+assert.match(hub, /tab === "approvals" && isOwner/, "5. Approvals content renders only for the owner");
+assert.match(hub, /isOwner\?: boolean/, "6. Hub takes an isOwner prop");
+
+// 2. Moved views: cloudFetch + readJsonBody, never a raw fetch that can
+//    throw the empty-body JSON error on desktop.
+for (const [name, view] of [["DraftApprovalsView", draftsView], ["LeaveApprovalsView", leavesView]] as const) {
+  assert.match(view, /cloudFetch\(/, `7. ${name} fetches through cloudFetch`);
+  assert.match(view, /readJsonBody\(res\)/, `8. ${name} parses with readJsonBody`);
+  assert.doesNotMatch(view, /authorizedFetch/, `9. ${name} has no authorizedFetch left`);
+  assert.doesNotMatch(view, /\.json\(\)/, `10. ${name} has no raw .json() call left`);
+}
+assert.match(draftsView, /cloudFetch\("\/api\/sales\/drafts\?status=pending_approval/, "11. Draft view lists pending drafts");
+assert.match(draftsView, /cloudFetch\(`\/api\/sales\/drafts\/\$\{id\}`/, "12. Draft view acts through the drafts [id] route");
+assert.match(leavesView, /cloudFetch\(`\/api\/leave\?scope=all/, "13. Leave view lists all requests for the owner");
+assert.match(leavesView, /cloudFetch\(`\/api\/leave\?id=\$\{id\}`/, "14. Leave view reviews through the leave route");
+
+// 3. Drafts [id] route: owner-only + JSON-500 hardening.
+assert.match(draftsIdRoute, /requireOwner\(request\)/, "15. Draft approve/reject requires the owner");
+assert.doesNotMatch(draftsIdRoute, /requirePermission\(request, "draft_approval"\)/, "16. Draft approve/reject no longer takes the supervisor's draft_approval");
+assert.equal(count(draftsIdRoute, "catch (err) {\n      return NextResponse.json({ ok: false, error:"), 2, "17. Draft approve + reject both answer a JSON 500 on service failure");
+
+// 4. Drafts list route: JSON-500 hardening on list + create.
+assert.equal(count(draftsRoute, "catch (err) {\n    return NextResponse.json({ ok: false, error:"), 2, "18. Draft list + create both answer a JSON 500 on service failure");
+
+// 5. Leave route: owner-only PATCH + JSON-500 hardening on all three verbs.
+assert.match(leaveRoute, /requireOwner\(request\)/, "19. Leave review requires the owner");
+assert.doesNotMatch(leaveRoute, /canManage/, "20. Leave review no longer has the owner/admin/supervisor check");
+assert.equal(count(leaveRoute, "try {\n    supabase = createSupabaseService();"), 3, "21. Leave GET + POST + PATCH all wrap createSupabaseService in try/catch");
+assert.doesNotMatch(leaveRoute, /requirePermission\(request, "draft_approval"\)/, "22. Leave review no longer takes draft_approval");
+
+// 6. Reset-password route: audit event + inactive/archived rejection (F5).
+assert.match(resetRoute, /logAuditEvent\(/, "23. Reset-password logs an audit event");
+assert.match(resetRoute, /action: "staff_password_reset"/, "24. Reset-password audit action is staff_password_reset");
+assert.match(resetRoute, /is_active/, "25. Reset-password reads is_active");
+assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status === "archived"/, "26. Reset-password rejects inactive/archived employees");
+
+// 7. Manifest: classifications + counts UNCHANGED (hardened, not flipped);
+//    only the notes record slice 2.
+assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 61 }, "27. Manifest counts unchanged at 48/61");
+assert.equal(manifest.ratchet.pending_direct_cloud_fetches, 7, "28. Ratchet stays at 7");
+for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]", "/api/leave"]) {
+  assert.equal(manifest.routes[route].classification, "USER-JWT", `29. ${route} stays USER-JWT`);
+  assert.match(String(manifest.routes[route].notes), /Slice 2/, `30. ${route} note records slice 2`);
+}
+assert.equal(manifest.routes["/api/identity/employees/[id]/reset-password"].classification, "CLOUD", "31. Reset-password stays CLOUD");
+assert.match(String(manifest.routes["/api/identity/employees/[id]/reset-password"].notes), /Slice 2/, "32. Reset-password note records slice 2");
+
+// 8. The /manager pages are gone; their nav entries are gone; the manager
+//    overview repoints its drafts links at the hub.
+assert.equal(existsSync("src/app/manager/drafts/page.tsx"), false, "33. /manager/drafts page is deleted");
+assert.equal(existsSync("src/app/manager/leaves/page.tsx"), false, "34. /manager/leaves page is deleted");
+assert.doesNotMatch(ownerLayout, /\/manager\/drafts/, "35. Owner nav drops Draft Approvals");
+assert.doesNotMatch(ownerLayout, /\/manager\/leaves/, "36. Owner nav drops Leaves");
+assert.equal(count(managerOverview, '"/#employees"'), 3, "37. Manager overview repoints all three drafts links to the hub");
+assert.doesNotMatch(managerOverview, /\/manager\/drafts/, "38. Manager overview has no /manager/drafts link left");
+
+// 9. Main app: the sales-orders review flow approves through cloudFetch,
+//    and the hub gets the owner flag.
+assert.equal(count(page, "cloudFetch(`/api/sales/drafts/${"), 2, "39. page.tsx approves drafts through cloudFetch (both review flows)");
+assert.doesNotMatch(page, /authorizedFetch\(`\/api\/sales\/drafts\/\$\{/, "40. page.tsx has no direct draft-approval fetch left");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "41. page.tsx passes isOwner into the hub");
+
+// 10. Live checks: with the service key missing every touched route answers
+//     a non-empty JSON 500 for the owner, and a JSON 403 for a salesman
+//     (same fixture shape as test-employees-settings-hub).
+const OWNER_TOKEN = "fixture-owner-token";
+const SALESMAN_TOKEN = "fixture-salesman-token";
+
+function installFixtureFetch() {
+  const originalFetch = globalThis.fetch;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    assert.equal(url.origin, process.env.NEXT_PUBLIC_SUPABASE_URL);
+    const token = (request.headers.get("authorization") ?? "").replace("Bearer ", "");
+    const profiles: Record<string, Record<string, unknown>> = {
+      [OWNER_TOKEN]: { id: "fixture-owner", organization_id: "fixture-org", role: "owner", is_active: true },
+      [SALESMAN_TOKEN]: { id: "fixture-salesman", organization_id: "fixture-org", role: "salesman", is_active: true },
+    };
+    if (url.pathname === "/auth/v1/user") {
+      const id = token === SALESMAN_TOKEN ? "fixture-salesman" : "fixture-owner";
+      return Response.json({ id, email: `${id}@example.test` });
+    }
+    if (url.pathname === "/rest/v1/profiles") {
+      return Response.json(profiles[token]);
+    }
+    throw new Error(`Unexpected fixture request to ${url.pathname}`);
+  };
+  return originalFetch;
+}
+
+function authed(url: string, token: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
+  return new NextRequest(url, {
+    method: init.method,
+    headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
+    body: init.body,
+  });
+}
+
+async function assertJson500(response: Response, label: string) {
+  assert.equal(response.status, 500, `${label}: returns 500 with the service key missing`);
+  assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/i, `${label}: 500 is JSON, not an empty body`);
+  const body = await response.json();
+  assert.ok(typeof body?.error === "string" && body.error.trim(), `${label}: 500 carries a non-empty error message`);
+}
+
+async function assertOwner403(response: Response, label: string) {
+  assert.equal(response.status, 403, `${label}: salesman gets 403`);
+  const body = await response.json();
+  assert.match(String(body?.error ?? ""), /Owner access required/, `${label}: 403 names the owner-only rule`);
+}
+
+async function liveChecks() {
+  const originalFetch = installFixtureFetch();
+  try {
+    await assertJson500(
+      await getDrafts(authed("https://app.example.test/api/sales/drafts?status=pending_approval&limit=50", OWNER_TOKEN)),
+      "42. Drafts GET (owner)",
+    );
+    await assertJson500(
+      await getLeave(authed("https://app.example.test/api/leave?scope=all&status=pending", OWNER_TOKEN)),
+      "43. Leave GET (owner)",
+    );
+    await assertJson500(
+      await actDraft(
+        authed("https://app.example.test/api/sales/drafts/fixture-draft", OWNER_TOKEN, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "approve" }),
+        }),
+        { params: Promise.resolve({ id: "fixture-draft" }) },
+      ),
+      "44. Draft approve (owner)",
+    );
+    await assertOwner403(
+      await actDraft(
+        authed("https://app.example.test/api/sales/drafts/fixture-draft", SALESMAN_TOKEN, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "approve" }),
+        }),
+        { params: Promise.resolve({ id: "fixture-draft" }) },
+      ),
+      "45. Draft approve (salesman)",
+    );
+    await assertOwner403(
+      await patchLeave(
+        authed("https://app.example.test/api/leave?id=fixture-leave", SALESMAN_TOKEN, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "approved" }),
+        }),
+      ),
+      "46. Leave review (salesman)",
+    );
+    await assertJson500(
+      await patchLeave(
+        authed("https://app.example.test/api/leave?id=fixture-leave", OWNER_TOKEN, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "approved" }),
+        }),
+      ),
+      "47. Leave review (owner)",
+    );
+    await assertJson500(
+      await resetPassword(
+        authed("https://app.example.test/api/identity/employees/fixture-employee/reset-password", OWNER_TOKEN, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ employeeId: "fixture-employee", newPassword: "TestPass123" }),
+        }),
+      ),
+      "48. Reset-password (owner)",
+    );
+    await assertJson500(
+      await createDraft(
+        authed("https://app.example.test/api/sales/drafts", OWNER_TOKEN, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customerId: "fixture-customer",
+            items: [{ productId: 1, quantity: 1, unitPrice: 10 }],
+            paymentType: "cash",
+          }),
+        }),
+      ),
+      "49. Draft create (owner)",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function main() {
+  await liveChecks();
+  console.log("Employee Settings hub slice 2 checks passed");
+}
+
+void main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

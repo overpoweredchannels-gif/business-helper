@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireOwner } from "@/lib/identity/authorization";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
 
 export const runtime = "nodejs";
@@ -12,7 +12,11 @@ async function getDraftId(context: DraftContext): Promise<string> {
 }
 
 export async function POST(request: NextRequest, context: DraftContext) {
-  const permission = await requirePermission(request, "draft_approval");
+  // Approvals are owner-only (Employee Settings slice 2, 30 Nov 2026): the
+  // supervisor role's built-in draft_approval is not a grant, and whether a
+  // granted employee may approve is still an open question for UMAIR — so
+  // only the owner approves or rejects here until he answers it.
+  const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -38,7 +42,12 @@ export async function POST(request: NextRequest, context: DraftContext) {
     }
     // The cash/card tender is recorded with direct inserts (phase 13/16
     // pattern) — no user client is needed for approval.
-    const result = await service.approveDraft(permission.actor, draftId, { cashReceived });
+    let result: Awaited<ReturnType<typeof service.approveDraft>>;
+    try {
+      result = await service.approveDraft(permission.actor, draftId, { cashReceived });
+    } catch (err) {
+      return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to approve the draft" }, { status: 500 });
+    }
     if (!result.ok) {
       return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
     }
@@ -54,7 +63,12 @@ export async function POST(request: NextRequest, context: DraftContext) {
     if (!reason || !reason.trim()) {
       return NextResponse.json({ ok: false, error: "Rejection reason is required" }, { status: 400 });
     }
-    const result = await service.rejectDraft(permission.actor, draftId, reason);
+    let result: Awaited<ReturnType<typeof service.rejectDraft>>;
+    try {
+      result = await service.rejectDraft(permission.actor, draftId, reason);
+    } catch (err) {
+      return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to reject the draft" }, { status: 500 });
+    }
     if (!result.ok) {
       return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
     }

@@ -12375,15 +12375,15 @@ export default function Home() {
     const body: Record<string, string> = { action };
 
     try {
-      const res = await authorizedFetch(`/api/sales/drafts/${soId}`, {
+      const res = await cloudFetch(`/api/sales/drafts/${soId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('page.actionFailed'));
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error((data?.error as string | undefined) || t('page.actionFailed'));
 
-      setSoMessage(t('page.soApprovedInvoice').replace('{number}', order.so_number).replace('{invoice}', data.invoiceNumber ?? ""));
+      setSoMessage(t('page.soApprovedInvoice').replace('{number}', order.so_number).replace('{invoice}', (data.invoiceNumber as string | undefined) ?? ""));
       fetchSalesOrders();
       fetchSalesTransactions();
       fetchCustomerPayments();
@@ -12420,16 +12420,16 @@ export default function Home() {
     }
 
     try {
-      const res = await authorizedFetch(`/api/sales/drafts/${order.id}`, {
+      const res = await cloudFetch(`/api/sales/drafts/${order.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('page.actionFailed'));
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error((data?.error as string | undefined) || t('page.actionFailed'));
 
       if (draftReviewAction === "approve") {
-        setSoMessage(t('page.soApprovedInvoice').replace('{number}', order.so_number).replace('{invoice}', data.invoiceNumber ?? ""));
+        setSoMessage(t('page.soApprovedInvoice').replace('{number}', order.so_number).replace('{invoice}', (data.invoiceNumber as string | undefined) ?? ""));
         // AI Insight cache sync: the approved invoice is a confirmed sale
         // for this customer — its overdue figures changed.
         refreshAiAlertsAfterSave({ kind: "sale", customerId: order.customer_id });
@@ -31495,7 +31495,7 @@ export default function Home() {
               />
             )}
           </div>
-          <EmployeeSettingsHub key={fsmReloadKey} />
+          <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} />
         </section>
         )}
 

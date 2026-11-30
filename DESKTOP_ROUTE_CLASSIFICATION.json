@@ -273,7 +273,7 @@
       "access_today": "createSupabaseService (direct)",
       "purpose": "Employee ledger (salary / advance entries)",
       "desktop_today": "Employee Settings hub profile view uses cloudFetch with the authenticated organization and loopback CORS.",
-      "notes": "Employee Settings hub slice 1 (2026-11-30): migrated — Bearer <redacted> verified by the route itself (requirePermission); loopback-only CORS; desktop calls go through the cloud-endpoint helper (cloudFetch), never direct; JSON 500 on missing service key (99b19a3 pattern).",
+      "notes": "Employee Settings hub slice 1 (2026-11-30): migrated \u2014 Bearer <redacted> verified by the route itself (requirePermission); loopback-only CORS; desktop calls go through the cloud-endpoint helper (cloudFetch), never direct; JSON 500 on missing service key (99b19a3 pattern).",
       "migrated": true
     },
     "/api/identity/employees/[id]/reset-password": {
@@ -283,7 +283,7 @@
       "access_today": "createSupabaseService (direct; auth.admin)",
       "purpose": "Reset an employee's password (admin)",
       "desktop_today": "500s",
-      "notes": "Admin power (auth.admin password reset); Vercel only."
+      "notes": "Admin power (auth.admin password reset); Vercel only. Slice 2 (30 Nov 2026): logs a staff_password_reset audit event on success; rejects inactive/archived employees (audit F5)."
     },
     "/api/identity/employees/summaries": {
       "methods": "GET",
@@ -620,11 +620,11 @@
     "/api/sales/drafts": {
       "methods": "GET, POST",
       "classification": "USER-JWT",
-      "called_from_desktop": "yes (5 files)",
+      "called_from_desktop": "yes (3 files)",
       "access_today": "resolveActor + draft-sale-service (service)",
       "purpose": "Sale drafts (list / create)",
       "desktop_today": "500s",
-      "notes": "Deferred: org-scoped draft CRUD; RLS on the drafts table unverified."
+      "notes": "Slice 2 (30 Nov 2026): GET + POST hardened with try/catch -> JSON 500 (missing service key answers an honest 500, not a 0-byte body). Hub approvals view calls via cloudFetch. Direct callers remain: manager overview list, page.tsx draft create x2, salesman draft create. Full CLOUD flip blocked until those direct sites migrate (see slice map slice 2). Deferred: org-scoped draft CRUD; RLS on the drafts table unverified."
     },
     "/api/sales/drafts/mine": {
       "methods": "GET",
@@ -638,11 +638,11 @@
     "/api/sales/drafts/[id]": {
       "methods": "POST",
       "classification": "USER-JWT",
-      "called_from_desktop": "yes (3 files)",
+      "called_from_desktop": "yes (via cloudFetch)",
       "access_today": "draft-sale-service (service)",
       "purpose": "Update / submit one draft",
       "desktop_today": "500s",
-      "notes": "Deferred: same as /api/sales/drafts."
+      "notes": "Slice 2 (30 Nov 2026): POST is now owner-only (requireOwner; the supervisor role's built-in draft_approval no longer approves) + try/catch -> JSON 500. All renderer call sites now use cloudFetch (page.tsx sales-orders review x2); the /manager/drafts page was deleted."
     },
     "/api/sales/invoices/options": {
       "methods": "GET",
@@ -1018,11 +1018,11 @@
     "/api/leave": {
       "methods": "GET, PATCH, POST",
       "classification": "USER-JWT",
-      "called_from_desktop": "yes",
+      "called_from_desktop": "yes (salesman/leave)",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Leave requests",
       "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read/write."
+      "notes": "Slice 2 (30 Nov 2026): GET/POST/PATCH hardened with try/catch -> JSON 500; PATCH is now owner-only (requireOwner; was owner/admin/supervisor). Hub approvals view calls via cloudFetch. Direct callers remain: salesman/leave list + create. Full CLOUD flip blocked until those direct sites migrate (see slice map slice 2). Deferred: org-scoped read/write."
     },
     "/api/targets": {
       "methods": "GET, POST",

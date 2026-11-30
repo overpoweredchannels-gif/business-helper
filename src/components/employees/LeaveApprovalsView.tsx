@@ -1,11 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { formatDate } from "@/lib/tradeos/formatters";
 import { Loader2, AlertCircle, CalendarClock, Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useRegional } from "@/components/regional/RegionalProvider";
+
+// Leave approvals, moved from /manager/leaves (Employee Settings slice 2,
+// 30 Nov 2026). Same UI and logic as the manager page; the fetches go
+// through cloudFetch + readJsonBody so the desktop app never throws the
+// empty-body JSON error on this view. Approvals are owner-only (server
+// enforces it with requireOwner on PATCH /api/leave).
 
 interface LeaveRequest {
   id: string;
@@ -34,22 +41,22 @@ const STATUS_TONE: Record<string, string> = {
   cancelled: "text-muted-foreground bg-muted",
 };
 
-export default function ManagerLeavesPage() {
+export default function LeaveApprovalsView() {
   const { t } = useRegional();
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>("pending");
-  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [actingId, setActingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await authorizedFetch(`/api/leave?scope=all&status=${filter}`);
-      const data = await res.json();
-      if (data.ok) setRequests(data.requests ?? []);
-      else setError(data.error || t('salesman.leave.loadFailed'));
+      const res = await cloudFetch(`/api/leave?scope=all&status=${filter}`);
+      const data = await readJsonBody(res);
+      if (data?.ok) setRequests(data.requests ?? []);
+      else setError((data?.error as string | undefined) || t('salesman.leave.loadFailed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('tracking.networkError'));
     } finally {
@@ -64,13 +71,13 @@ export default function ManagerLeavesPage() {
   const review = async (id: string, status: "approved" | "rejected") => {
     setActingId(id);
     try {
-      const res = await authorizedFetch(`/api/leave?id=${id}`, {
+      const res = await cloudFetch(`/api/leave?id=${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('manager.leaves.updateFailed'));
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error((data?.error as string | undefined) || t('manager.leaves.updateFailed'));
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('manager.leaves.updateRequestFailed'));
@@ -79,7 +86,6 @@ export default function ManagerLeavesPage() {
     }
   };
 
-  const [actingId, setActingId] = useState<string | null>(null);
   const statusLabels: Record<string, string> = { pending: t('salesman.collections.status.pending'), approved: t('salesman.collections.status.approved'), rejected: t('salesman.collections.status.rejected'), cancelled: t('manager.leaves.statusCancelled') };
   const filterOptions: Array<[string, string]> = [["pending", statusLabels.pending], ["approved", statusLabels.approved], ["rejected", statusLabels.rejected], ["all", t('fsm.notifications.filterAll')]];
 
@@ -87,7 +93,7 @@ export default function ManagerLeavesPage() {
     <div className="grid gap-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="font-heading font-bold text-2xl text-foreground">{t('salesman.leave.title')}</h1>
+          <h2 className="font-heading font-bold text-2xl text-foreground">{t('salesman.leave.title')}</h2>
           <p className="text-sm text-body mt-1">{t('manager.leaves.subtitle')}</p>
         </div>
         <div className="flex gap-2">

@@ -3,20 +3,23 @@
 import { useState } from "react";
 import EmployeeManagement from "@/components/fsm/EmployeeManagement";
 import EmployeeProfileView from "@/components/employees/EmployeeProfileView";
+import DraftApprovalsView from "@/components/employees/DraftApprovalsView";
+import LeaveApprovalsView from "@/components/employees/LeaveApprovalsView";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 // Employee Settings hub — the single home for everything about employees
-// in the main app (slice 1 of the Employee Settings consolidation, 30 Nov
-// 2026). Tabs: Employees (the existing Team list, with a Profile button per
-// employee) / Profile (the employee detail view, moved from /manager/team)
-// / Approvals (draft + leave approvals — slice 2) / Collections (employee
-// cash collections — slice 3). Approvals and Collections are honest
-// placeholders until their slices land; they say so rather than rendering
-// an empty list. The standalone /manager section is deprecated, not
-// deleted yet — deletion is slice 7.
+// in the main app (Employee Settings consolidation, 30 Nov 2026). Tabs:
+// Employees (the existing Team list, with a Profile button per employee) /
+// Profile (the employee detail view, moved from /manager/team) / Approvals
+// (draft + leave approvals, moved from /manager/drafts + /manager/leaves in
+// slice 2 — owner-only, enforced server-side with requireOwner) /
+// Collections (employee cash collections — slice 3). Collections is an
+// honest placeholder until its slice lands; it says so rather than
+// rendering an empty list. The standalone /manager section is deprecated,
+// not deleted yet — deletion is slice 7.
 type HubTab = "employees" | "profile" | "approvals" | "collections";
 
-export default function EmployeeSettingsHub() {
+export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boolean }) {
   const { t } = useRegional();
   const [tab, setTab] = useState<HubTab>("employees");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -29,7 +32,7 @@ export default function EmployeeSettingsHub() {
   const tabs: Array<{ id: HubTab; label: string; disabled?: boolean }> = [
     { id: "employees", label: t('employees.hub.employeesTab') },
     { id: "profile", label: t('employees.hub.profileTab'), disabled: !selectedEmployeeId },
-    { id: "approvals", label: t('employees.hub.approvalsTab') },
+    ...(isOwner ? [{ id: "approvals" as HubTab, label: t('employees.hub.approvalsTab') }] : []),
     { id: "collections", label: t('employees.hub.collectionsTab') },
   ];
 
@@ -64,9 +67,10 @@ export default function EmployeeSettingsHub() {
         />
       )}
 
-      {tab === "approvals" && (
-        <div className="rounded-2xl border border-border bg-card p-6 text-sm text-body">
-          {t('employees.hub.approvalsSoon')}
+      {tab === "approvals" && isOwner && (
+        <div className="grid gap-8">
+          <DraftApprovalsView />
+          <LeaveApprovalsView />
         </div>
       )}
 

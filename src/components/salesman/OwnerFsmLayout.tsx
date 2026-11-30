@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
-  ClipboardList, Banknote, MapPin, Target, MessageSquareText, Users, Home,
-  LogOut, Menu, X, LayoutDashboard, Store, Route as RouteIcon, Radar, Trophy, CalendarClock,
+  Banknote, MapPin, Target, MessageSquareText, Users, Home,
+  LogOut, Menu, X, LayoutDashboard, Store, Route as RouteIcon, Radar, Trophy,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useCallback, useState } from "react";
@@ -16,14 +16,12 @@ import { DesktopUpdates } from "@/components/branding/DesktopUpdates";
 
 const NAV_ITEMS: { href: string; labelKey: RegionalUiKey; icon: React.ComponentType<{ className?: string }> }[] = [
   { href: "/manager", labelKey: "owner.nav.overview", icon: LayoutDashboard },
-  { href: "/manager/drafts", labelKey: "owner.nav.drafts", icon: ClipboardList },
   { href: "/manager/collections", labelKey: "owner.nav.collections", icon: Banknote },
   { href: "/manager/visits", labelKey: "owner.nav.visits", icon: MapPin },
   { href: "/manager/customers", labelKey: "owner.nav.customers", icon: Store },
   { href: "/manager/routes", labelKey: "owner.nav.routes", icon: RouteIcon },
   { href: "/manager/live", labelKey: "owner.nav.live", icon: Radar },
   { href: "/manager/performance", labelKey: "owner.nav.performance", icon: Trophy },
-  { href: "/manager/leaves", labelKey: "owner.nav.leaves", icon: CalendarClock },
   { href: "/manager/feedback", labelKey: "owner.nav.feedback", icon: MessageSquareText },
   { href: "/manager/targets", labelKey: "owner.nav.targets", icon: Target },
   { href: "/manager/team", labelKey: "owner.nav.team", icon: Users },

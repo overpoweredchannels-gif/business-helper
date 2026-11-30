@@ -2,12 +2,19 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import {
   ClipboardList, Loader2, AlertCircle, CheckCircle2, XCircle, ChevronDown, FileText, ThumbsUp, ThumbsDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+// Draft approvals, moved from /manager/drafts (Employee Settings slice 2,
+// 30 Nov 2026). Same UI and logic as the manager page; the fetches go
+// through cloudFetch + readJsonBody so the desktop app never throws the
+// empty-body JSON error on this view. Approvals are owner-only (server
+// enforces it with requireOwner on POST /api/sales/drafts/[id]).
 
 interface DraftItem {
   product_id: number;
@@ -29,7 +36,7 @@ interface Draft {
   sales_order_items?: DraftItem[];
 }
 
-export default function DraftApprovalsPage() {
+export default function DraftApprovalsView() {
   const { t } = useRegional();
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,10 +51,10 @@ export default function DraftApprovalsPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authorizedFetch("/api/sales/drafts?status=pending_approval&limit=50");
-      const data = await res.json();
-      if (data.ok) setDrafts(data.drafts ?? []);
-      else setError(data.error || t('manager.drafts.loadFailed'));
+      const res = await cloudFetch("/api/sales/drafts?status=pending_approval&limit=50");
+      const data = await readJsonBody(res);
+      if (data?.ok) setDrafts(data.drafts ?? []);
+      else setError((data?.error as string | undefined) || t('manager.drafts.loadFailed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('tracking.networkError'));
     } finally {
@@ -63,7 +70,7 @@ export default function DraftApprovalsPage() {
     setActing(id);
     setMessage(null);
     try {
-      const body: any = { action };
+      const body: { action: "approve" | "reject"; reason?: string } = { action };
       if (action === "reject") {
         if (!rejectReason.trim()) {
           setMessage({ type: "error", text: t('manager.drafts.reasonRequired') });
@@ -72,14 +79,14 @@ export default function DraftApprovalsPage() {
         }
         body.reason = rejectReason.trim();
       }
-      const res = await authorizedFetch(`/api/sales/drafts/${id}`, {
+      const res = await cloudFetch(`/api/sales/drafts/${id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('manager.drafts.actionFailed'));
-      setMessage({ type: "ok", text: action === "approve" ? t('manager.drafts.approvedInvoice').replace('{number}', data.invoiceNumber ?? "") : t('manager.drafts.rejected') });
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error((data?.error as string | undefined) || t('manager.drafts.actionFailed'));
+      setMessage({ type: "ok", text: action === "approve" ? t('manager.drafts.approvedInvoice').replace('{number}', (data.invoiceNumber as string | undefined) ?? "") : t('manager.drafts.rejected') });
       setRejectReason("");
       setRejecting(null);
       setExpanded(null);
@@ -96,7 +103,7 @@ export default function DraftApprovalsPage() {
   return (
     <div className="grid gap-6">
       <div>
-        <h1 className="font-heading font-bold text-2xl text-foreground">{t('manager.drafts.title')}</h1>
+        <h2 className="font-heading font-bold text-2xl text-foreground">{t('manager.drafts.title')}</h2>
         <p className="text-sm text-body mt-1">{t('manager.drafts.subtitle')}</p>
       </div>
 

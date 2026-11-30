@@ -14,14 +14,19 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const service = getDraftSaleService();
-  const result = await service.listDrafts(permission.actor, {
-    status: searchParams.get("status") ?? undefined,
-    customerId: searchParams.get("customerId") ?? undefined,
-    createdBy: canViewAllSales(permission.actor.role) ? searchParams.get("createdBy") ?? undefined : permission.actor.profileId,
-    dateFrom: searchParams.get("dateFrom") ?? undefined,
-    dateTo: searchParams.get("dateTo") ?? undefined,
-    limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : undefined,
-  });
+  let result: Awaited<ReturnType<typeof service.listDrafts>>;
+  try {
+    result = await service.listDrafts(permission.actor, {
+      status: searchParams.get("status") ?? undefined,
+      customerId: searchParams.get("customerId") ?? undefined,
+      createdBy: canViewAllSales(permission.actor.role) ? searchParams.get("createdBy") ?? undefined : permission.actor.profileId,
+      dateFrom: searchParams.get("dateFrom") ?? undefined,
+      dateTo: searchParams.get("dateTo") ?? undefined,
+      limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : undefined,
+    });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to list drafts" }, { status: 500 });
+  }
 
   if (!result.ok) {
     return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
@@ -76,21 +81,26 @@ export async function POST(request: NextRequest) {
   }
 
   const service = getDraftSaleService();
-  const result = await service.createDraft(context.actor, {
-    customerId,
-    visitId,
-    routeId,
-    items,
-    notes,
-    expectedDate,
-    saleDate,
-    paymentType,
-    creditDays,
-    invoiceDiscount,
-    invoiceDiscountType,
-    taxRate,
-    cashReceived,
-  });
+  let result: Awaited<ReturnType<typeof service.createDraft>>;
+  try {
+    result = await service.createDraft(context.actor, {
+      customerId,
+      visitId,
+      routeId,
+      items,
+      notes,
+      expectedDate,
+      saleDate,
+      paymentType,
+      creditDays,
+      invoiceDiscount,
+      invoiceDiscountType,
+      taxRate,
+      cashReceived,
+    });
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to create the draft" }, { status: 500 });
+  }
 
   if (!result.ok) {
     return NextResponse.json({ ok: false, error: result.error }, { status: 400 });

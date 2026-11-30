@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
+import { logAuditEvent } from "@/lib/identity/audit";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { validateStaffPassword } from "@/lib/identity/staff-invitation";
 
@@ -32,7 +33,7 @@ export async function POST(request: NextRequest) {
 
   const { data: employee } = await supabase
     .from("employees")
-    .select("id, full_name, profile_id, hidden_email, status")
+    .select("id, full_name, profile_id, hidden_email, status, is_active")
     .eq("id", employeeId)
     .eq("organization_id", permission.actor.organizationId)
     .maybeSingle();
@@ -44,11 +45,33 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "This employee has no linked auth account yet" }, { status: 400 });
   }
 
+  // Inactive/archived employees cannot have their password reset (slice 2
+  // audit F5) — a reset for a deactivated account would silently revive
+  // access the owner already removed.
+  if (employee.is_active === false || employee.status === "inactive" || employee.status === "archived") {
+    return NextResponse.json(
+      { ok: false, error: "This employee is inactive and their password cannot be reset." },
+      { status: 400 },
+    );
+  }
+
   const { error } = await supabase.auth.admin.updateUserById(employee.profile_id, { password: newPassword });
 
   if (error) {
     return NextResponse.json({ ok: false, error: `Failed to reset password: ${error.message}` }, { status: 400 });
   }
+
+  // Audit the reset (slice 2 audit F5): password resets previously left no
+  // audit trail at all.
+  await logAuditEvent({
+    organizationId: permission.actor.organizationId,
+    actorProfileId: permission.actor.profileId,
+    actorEmail: permission.actor.email,
+    action: "staff_password_reset",
+    entityType: "employee",
+    entityId: employee.id,
+    description: `Password reset for ${employee.full_name} by ${permission.actor.email ?? "owner"}.`,
+  });
 
   return NextResponse.json({
     ok: true,
