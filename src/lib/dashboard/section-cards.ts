@@ -24,8 +24,6 @@ export const DASHBOARD_SECTION_CARDS: DashboardSectionCardDefinition[] = [
   { section: "brands", label: "Brands", description: "How your catalogue splits by brand." },
   { section: "categories", label: "Categories", description: "How your catalogue splits by category." },
   { section: "inventory", label: "Inventory", description: "Stock value, low stock and out of stock." },
-  { section: "task-manager", label: "Task Manager", description: "Open work and anything overdue." },
-  { section: "activity-logs", label: "Activity Logs", description: "The most recent recorded actions." },
 ];
 
 const SECTION_IDS = new Set<string>(DASHBOARD_SECTION_CARDS.map((card) => card.section));

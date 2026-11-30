@@ -131,7 +131,15 @@ export default function OwnerFsmLayout({ organizationName, userName, children }:
       <MobileNavigation open={mobileOpen} onClose={closeMenu}>{content}</MobileNavigation>
 
       <main className="responsive-content flex-1 lg:pt-0 pt-14 min-w-0 pb-20">
-        <div className="p-4 md:p-6 max-w-6xl mx-auto">{children}</div>
+        <div className="p-4 md:p-6 max-w-6xl mx-auto">
+          <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-warning/40 bg-warning-light p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-foreground">{ui('owner.deprecatedNotice')}</p>
+            <Link href="/#employees" className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {ui('owner.openEmployeeSettings')}
+            </Link>
+          </div>
+          {children}
+        </div>
       </main>
     </div>
   );

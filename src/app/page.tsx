@@ -183,7 +183,7 @@ import ImportExportSection from "@/components/import-export/ImportExportSection"
 import SetupImportHub from "@/components/import-export/SetupImportHub";
 import LoadFormGenerator from "@/components/sales/LoadFormGenerator";
 import SalesInvoiceGenerator from "@/components/sales/SalesInvoiceGenerator";
-import EmployeeManagement from "@/components/fsm/EmployeeManagement";
+import EmployeeSettingsHub from "@/components/employees/EmployeeSettingsHub";
 import NotificationCenter from "@/components/fsm/NotificationCenter";
 import { BELL_NOTIFICATION_LIMIT, getVisibleNotifications, type VisibleNotification } from "@/lib/notifications/visible-notifications";
 import TerritoriesManager from "@/components/fsm/TerritoriesManager";
@@ -31482,7 +31482,7 @@ export default function Home() {
         {activeSectionAllowed && activeSection === "employees" && (
         <section className="workspace-section operations-screen">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-2xl font-semibold text-foreground">{t('sections.employees')}</h2>
+            <h2 className="text-2xl font-semibold text-foreground">{t('sections.employeeSettings')}</h2>
             {canImportExport && (
               <ImportExportSection
                 entityKey="employees"
@@ -31495,7 +31495,7 @@ export default function Home() {
               />
             )}
           </div>
-          <EmployeeManagement key={fsmReloadKey} />
+          <EmployeeSettingsHub key={fsmReloadKey} />
         </section>
         )}
 

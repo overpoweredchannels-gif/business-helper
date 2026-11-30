@@ -5,7 +5,7 @@ import { groupNavigationItems } from "../src/lib/dashboard/navigation-groups";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
 const groups = groupNavigationItems(navigationItems);
-assert.equal(navigationItems.length, 36);
+assert.equal(navigationItems.length, 31); // 36 minus task-manager, activity-logs, security-check, deployment, mobile-app (Employee Settings hub slice 1)
 assert.deepEqual(groups.map(group => group.label), ["Home", "Sell", "Stock", "Buy", "Customers", "Money", "Insights", "AI", "Team & Field", "Settings"]);
 assert.deepEqual(groups.flatMap(group => group.items.map(item => item.id)).sort(), navigationItems.map(item => item.id).sort(), "every permitted destination occurs exactly once");
 const restricted = navigationItems.filter(item => ["dashboard", "sales", "customer-payments"].includes(item.id));

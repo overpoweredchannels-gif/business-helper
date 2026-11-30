@@ -15,7 +15,12 @@ export async function GET(
   }
 
   const { id } = await params;
-  const supabase = createSupabaseService();
+  let supabase: ReturnType<typeof createSupabaseService>;
+  try {
+    supabase = createSupabaseService();
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to connect to the database" }, { status: 500 });
+  }
   const orgId = permission.actor.organizationId;
 
   // Get employee profile

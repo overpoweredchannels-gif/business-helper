@@ -90,12 +90,14 @@ store.delete(`tradeos_dashboard_banners_${profileId}`);
 // ── Cards dropped in from the sidebar ──────────────────────────────────────
 const sections = DASHBOARD_SECTION_CARDS.map((card) => card.section);
 assert.equal(new Set(sections).size, sections.length, "Every droppable section appears once");
-assert.ok(sections.includes("brands") && sections.includes("categories") && sections.includes("customers") && sections.includes("suppliers") && sections.includes("task-manager") && sections.includes("activity-logs"), "The sections the user wants to drag in are available");
+assert.ok(sections.includes("brands") && sections.includes("categories") && sections.includes("customers") && sections.includes("suppliers"), "The sections the user wants to drag in are available");
+assert.ok(!sections.includes("task-manager") && !sections.includes("activity-logs"), "Task Manager and Activity Logs are developer-only and no longer droppable");
 assert.equal(dashboardSectionWidgetId("sales"), "section:sales", "A dropped card gets a stable id");
 assert.equal(dashboardSectionFromWidgetId("section:sales"), "sales", "A dropped card id maps back to its section");
 assert.equal(dashboardSectionFromWidgetId("section:not-a-section"), null, "An unknown dropped id is ignored");
 assert.deepEqual(normalizeSectionCards(["sales", "sales", "nope", 4, null]), ["sales"], "Invalid or repeated dropped sections are ignored");
-assert.equal(dashboardSectionCardDefinition("task-manager")?.label, "Task Manager", "Dropped cards keep a readable name");
+assert.equal(dashboardSectionCardDefinition("sales")?.label, "Sales", "Dropped cards keep a readable name");
+assert.equal(dashboardSectionCardDefinition("task-manager"), undefined, "A removed section no longer has a card definition");
 assert.equal(availableSectionCards(["sales"]).some((card) => card.section === "sales"), false, "An added section is no longer offered again");
 
 assert.deepEqual(addDashboardSectionCard(profileId, "customers").added, ["customers"], "A section dropped on the dashboard is remembered");

@@ -76,7 +76,7 @@ type EmployeeSummary = Employee & {
   customers: Array<{ id: string; customer_name: string; shop_name?: string | null; invoice_count: number; total_sales: number; remaining_balance: number; unpaid_invoices: number }>;
 };
 
-export default function EmployeeManagement() {
+export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: (employeeId: string) => void }) {
   const { t, language } = useRegional();
   const designationDisplay = (d: string) => {
     const labels: Record<string, string> = {
@@ -536,6 +536,15 @@ export default function EmployeeManagement() {
               </div>
               {isOwner && (
                 <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                  {onViewProfile && (
+                    <button
+                      type="button"
+                      onClick={() => onViewProfile(emp.id)}
+                      className="min-h-11 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {t('employees.hub.profileTab')}
+                    </button>
+                  )}
                   {emp.invite_status !== "accepted" && (
                     <>
                       <button
@@ -597,7 +606,7 @@ export default function EmployeeManagement() {
                   <td>{employee.assigned_territory_name ?? "No territory"}<div style={{ color: "#6b7280" }}>{employee.assigned_route_name ?? "No route"}</div></td>
                   <td>{employee.assigned_customer_count}</td><td>{employee.invoice_count}<div style={{ color: "#6b7280" }}>{employee.authored_invoice_count} created by employee</div></td>
                   <td>{formatMoney(employee.total_sales)}</td><td style={{ color: employee.remaining_balance > 0 ? "#b45309" : "#166534", fontWeight: 600 }}>{formatMoney(employee.remaining_balance)}</td><td>{employee.unpaid_invoices}</td>
-                  <td><div style={{ display: "flex", gap: "0.35rem" }}><button style={smallProfileButton} onClick={() => setExpandedProfileId((current) => current === employee.id ? null : employee.id)}>{expandedProfileId === employee.id ? t('fsm.employees.close') : t('fsm.employees.colCustomers')}</button><button style={smallProfileButton} onClick={() => { startEdit(employee); setTab("management"); }}>{t('fsm.employees.assign')}</button></div></td>
+                  <td><div style={{ display: "flex", gap: "0.35rem" }}>{onViewProfile && (<button type="button" onClick={() => onViewProfile(employee.id)} className="min-h-11 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('employees.hub.profileTab')}</button>)}<button style={smallProfileButton} onClick={() => setExpandedProfileId((current) => current === employee.id ? null : employee.id)}>{expandedProfileId === employee.id ? t('fsm.employees.close') : t('fsm.employees.colCustomers')}</button><button style={smallProfileButton} onClick={() => { startEdit(employee); setTab("management"); }}>{t('fsm.employees.assign')}</button></div></td>
                 </tr>
                 {expandedProfileId === employee.id && <tr key={`${employee.id}-customers`}><td colSpan={8} style={{ padding: "0.8rem", background: "#fafafa" }}>
                   <div style={{ fontWeight: 600, marginBottom: "0.5rem" }}>{t('fsm.employees.assignedPortfolio')}</div>

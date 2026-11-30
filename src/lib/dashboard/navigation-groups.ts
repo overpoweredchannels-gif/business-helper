@@ -10,8 +10,8 @@ const taskSections: Array<{ label: string; ids: SectionId[] }> = [
   { label: "Money", ids: ["customer-payments", "supplier-payments", "expenses", "profit-loss"] },
   { label: "Insights", ids: ["business-intelligence", "business-records", "ai-analytics", "market-intelligence"] },
   { label: "AI", ids: ["ai-assistant", "ai-business-query", "ai-voice-operator"] },
-  { label: "Team & Field", ids: ["employees", "staff-permissions", "staff-duty", "live-tracking", "territories", "routes", "task-manager", "notifications", "mobile-app"] },
-  { label: "Settings", ids: ["business-settings", "activity-logs", "security-check", "deployment"] },
+  { label: "Team & Field", ids: ["employees", "staff-permissions", "staff-duty", "live-tracking", "territories", "routes", "notifications"] },
+  { label: "Settings", ids: ["business-settings"] },
 ];
 
 /** Presentation only: callers provide the already permission-filtered items. */

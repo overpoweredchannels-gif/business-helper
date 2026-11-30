@@ -100,7 +100,7 @@ async function main() {
     assert.equal(manifest.routes[route].migrated, true);
   }
   assert.deepEqual(manifest.routes["/api/customers"].local_methods, ["POST"]);
-  assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, undefined);
+  assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, true);
   assert.equal(manifest.routes["/api/identity/employees/[id]/reset-password"].migrated, undefined);
   console.log("Employees desktop CLOUD routing, authorization, preflight and local POST checks passed");
 }
