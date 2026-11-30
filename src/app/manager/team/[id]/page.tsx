@@ -3,6 +3,8 @@
 import { Children, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { formatBooksMoney, formatDate as formatSharedDate } from "@/lib/tradeos/formatters";
 import { Loader2, AlertCircle, ArrowLeft, TrendingUp, Target, MapPin, Banknote, Calendar, Clock, MessageSquareText, Users, Award, KeyRound, Route as RouteIcon, Store, Package, Radar } from "lucide-react";
@@ -313,13 +315,13 @@ function ResetPasswordCard({ employeeId, employeeName }: { employeeId: string; e
     setSaving(true);
     setMessage(null);
     try {
-      const res = await authorizedFetch(`/api/identity/employees/${employeeId}/reset-password`, {
+      const res = await cloudFetch(`/api/identity/employees/${employeeId}/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ employeeId, newPassword: password }),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('team.resetFailed'));
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error(data?.error || t('team.resetFailed'));
       setMessage({ type: "ok", text: t('team.resetSuccess').replace('{name}', employeeName) });
       setPassword("");
     } catch (err) {

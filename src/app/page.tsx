@@ -119,6 +119,7 @@ import { withSessionRetry } from "@/lib/supabase/session-retry";
 import { Bell, X, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
@@ -2077,9 +2078,9 @@ export default function Home() {
     if (!currentOrganizationId) return;
     if (!confirm(t('page.confirmDeleteInactiveStaff'))) return;
     try {
-      const res = await authorizedFetch("/api/staff/delete-inactive", { method: "POST" });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error);
+      const res = await cloudFetch("/api/staff/delete-inactive", { method: "POST" });
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error(data?.error ?? t('page.failedDeleteInactiveStaff'));
       alert(((data.deletedCount ?? 0) === 1 ? t('page.deletedInactiveProfilesOne') : t('page.deletedInactiveProfilesMany')).replace('{count}', String(data.deletedCount ?? 0)));
       fetchStaffProfilesAndPermissions(currentOrganizationId);
     } catch (err) {

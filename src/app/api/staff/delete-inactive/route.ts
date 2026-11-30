@@ -11,9 +11,9 @@ export async function POST(request: NextRequest) {
   }
 
   const orgId = permission.actor.organizationId;
-  const supabase = createSupabaseService();
 
   try {
+    const supabase = createSupabaseService();
     // First, get the IDs of inactive profiles
     const { data: inactiveProfiles, error: fetchError } = await supabase
       .from("profiles")

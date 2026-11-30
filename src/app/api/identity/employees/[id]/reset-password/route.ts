@@ -23,7 +23,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: passwordError }, { status: 400 });
   }
 
-  const supabase = createSupabaseService();
+  let supabase: ReturnType<typeof createSupabaseService>;
+  try {
+    supabase = createSupabaseService();
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to connect to the database" }, { status: 500 });
+  }
 
   const { data: employee } = await supabase
     .from("employees")
