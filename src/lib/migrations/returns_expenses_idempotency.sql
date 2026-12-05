@@ -31,12 +31,15 @@
 --   and `get_expense_request_status` — each returns
 --   `{status: "unknown"}` or `{status: "confirmed", result: {...}}`.
 --
--- SECURITY: the status functions are granted to `authenticated` like
--- the sales / payment / purchase ones, but each can only ever return
--- a row the caller created (created_by_profile_id must equal
--- auth.uid()), in the caller's own active organization. They return
--- no rows for other actors. The returns routes keep using the user's
--- token (no service-role key anywhere in the desktop sync).
+-- SECURITY: the status functions are granted to `authenticated`. The
+-- sales and purchase return functions raise 42501 when the key
+-- belongs to another actor (or to a return with no recorded creator).
+-- The expense function is organization-scoped only: no expenses writer
+-- records a creator, so any active member of the same organization
+-- holding the key can read that expense. All three resolve the
+-- organization from the caller's own active profile, never from a
+-- parameter. The returns routes keep using the user's token (no
+-- service-role key anywhere in the desktop sync).
 --
 -- TRANSITION: until this SQL is run, the returns routes retry the
 -- insert WITHOUT the key (so returns never break between deploy and
@@ -92,7 +95,7 @@ begin
   select * into v_ret from public.sales_returns
   where organization_id = v_org and request_key = p_request_key::uuid;
   if not found then return jsonb_build_object('status', 'unknown'); end if;
-  if v_ret.created_by_profile_id <> v_actor then
+  if v_ret.created_by_profile_id is distinct from v_actor then
     raise exception 'Request key belongs to another actor' using errcode = '42501';
   end if;
   select coalesce(jsonb_agg(to_jsonb(i)), '[]'::jsonb) into v_items
@@ -128,7 +131,7 @@ begin
   select * into v_ret from public.purchase_returns
   where organization_id = v_org and request_key = p_request_key::uuid;
   if not found then return jsonb_build_object('status', 'unknown'); end if;
-  if v_ret.created_by_profile_id <> v_actor then
+  if v_ret.created_by_profile_id is distinct from v_actor then
     raise exception 'Request key belongs to another actor' using errcode = '42501';
   end if;
   select coalesce(jsonb_agg(to_jsonb(i)), '[]'::jsonb) into v_items
