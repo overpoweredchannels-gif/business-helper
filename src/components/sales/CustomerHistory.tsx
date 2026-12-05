@@ -65,9 +65,9 @@ export default function CustomerHistory({ organizationId, customerId }: Props) {
     let active = true;
     authorizedFetch("/api/customers/history")
       .then(async (response) => {
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.error ?? t('history.loadError'));
-        if (active) setData(result);
+        const result = await readJsonBody(response);
+        if (!response.ok || !result?.ok) throw new Error(result?.error ?? t('history.loadError'));
+        if (active) setData(result as Data);
       })
       .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : t('history.loadError')); })
       .finally(() => { if (active) setLoading(false); });
@@ -230,8 +230,8 @@ export default function CustomerHistory({ organizationId, customerId }: Props) {
     setAssignmentSaving(true); setAssignmentMessage(null);
     try {
       const response = await authorizedFetch(`/api/customers/${customer.id}/assignment`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ territory_id: assignmentTerritoryId || null, route_id: assignmentRouteId || null, salesman_id: assignmentEmployeeId || null }) });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error ?? t('history.assignmentSaveError'));
+      const result = await readJsonBody(response);
+      if (!response.ok || !result?.ok) throw new Error(result?.error ?? t('history.assignmentSaveError'));
       setData((current) => ({ ...current, customers: current.customers.map((row) => row.id === customer.id ? { ...row, assigned_territory_id: result.territory_id, assigned_salesman_id: result.salesman_id } : row) }));
       setAssignmentMessage(t('history.assignmentSaved'));
     } catch (reason) { setAssignmentMessage(reason instanceof Error ? reason.message : t('history.assignmentSaveError')); }
