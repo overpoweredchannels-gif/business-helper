@@ -78,9 +78,10 @@ assert.match(resetRoute, /action: "staff_password_reset"/, "24. Reset-password a
 assert.match(resetRoute, /is_active/, "25. Reset-password reads is_active");
 assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status === "archived"/, "26. Reset-password rejects inactive/archived employees");
 
-// 7. Manifest: classifications + counts UNCHANGED (hardened, not flipped);
-//    only the notes record slice 2.
-assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 61 }, "27. Manifest counts unchanged at 48/61");
+// 7. Manifest: classifications UNCHANGED (hardened, not flipped); counts
+//    moved 48/61 to 51/61 with Slice A commit 1 (3 new /api/sales/orders
+//    routes, CLOUD); only the notes record slice 2.
+assert.deepEqual(manifest.counts, { CLOUD: 51, LOCAL: 16, "USER-JWT": 61 }, "27. Manifest counts moved 48/61 to 51/61 (Slice A commit 1: 3 new /api/sales/orders routes, CLOUD)");
 assert.equal(manifest.ratchet.pending_direct_cloud_fetches, 7, "28. Ratchet stays at 7");
 for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]", "/api/leave"]) {
   assert.equal(manifest.routes[route].classification, "USER-JWT", `29. ${route} stays USER-JWT`);

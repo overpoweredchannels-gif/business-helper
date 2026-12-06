@@ -3,7 +3,7 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 48,
+    "CLOUD": 51,
     "LOCAL": 16,
     "USER-JWT": 61
   },
@@ -679,6 +679,33 @@
       "purpose": "Filter options for the load form",
       "desktop_today": "500s",
       "notes": "Deferred: org-scoped read."
+    },
+    "/api/sales/orders": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes (owner Sales Orders screen, after Slice A commit 2)",
+      "access_today": "createSupabaseService + requireOwner",
+      "purpose": "Owner sales order create (server route; replaces direct browser writes)",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts: cloudFetch() with Bearer; server verifies the token itself (requireOwner)",
+      "notes": "Slice A commit 1 (6 Dec 2026): new server route for owner order writes — the owner screen's direct supabase.from('sales_orders') inserts are dead after the G2 revoke (42501, T4). Commit 1 is dormant until commit 2 moves the UI onto the routes; flip migrated: true with commit 2. Audit actions sales_order_created / _updated / _status_changed mirror the drafts service vocabulary (draft_sale_created, draft_sale_approved)."
+    },
+    "/api/sales/orders/[id]": {
+      "methods": "PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes (owner Sales Orders screen, after Slice A commit 2)",
+      "access_today": "createSupabaseService + requireOwner",
+      "purpose": "Owner sales order edit (draft only; server route)",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts: cloudFetch() with Bearer; server verifies the token itself (requireOwner)",
+      "notes": "Slice A commit 1 (6 Dec 2026): same as /api/sales/orders. Edit snapshots old items and restores them if the re-insert fails. Flip migrated: true with commit 2."
+    },
+    "/api/sales/orders/[id]/status": {
+      "methods": "PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes (owner Sales Orders screen, after Slice A commit 2)",
+      "access_today": "createSupabaseService + requireOwner",
+      "purpose": "Owner sales order status change (confirmed/delivered/cancelled only; server route)",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts: cloudFetch() with Bearer; server verifies the token itself (requireOwner)",
+      "notes": "Slice A commit 1 (6 Dec 2026): same as /api/sales/orders. Owner may only set confirmed/delivered/cancelled and may never touch locked (pending_approval/approved/rejected/converted) or terminal (delivered/cancelled) orders. Flip migrated: true with commit 2."
     },
     "/api/sales/returns": {
       "methods": "POST",
