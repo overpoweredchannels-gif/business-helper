@@ -497,13 +497,13 @@
       "migrated": true
     },
     "/api/purchases/[id]": {
-      "methods": "DELETE, GET",
+      "methods": "DELETE, GET, PATCH",
       "classification": "CLOUD",
-      "called_from_desktop": "no",
-      "access_today": "PurchaseService default -> PurchaseRepository (service default ctor, purchase-repository.ts:50)",
-      "purpose": "Read / delete one purchase",
-      "desktop_today": "500s",
-      "notes": "Same service_role-only RPC constraint as /api/purchases."
+      "called_from_desktop": "yes",
+      "access_today": "GET/DELETE: PurchaseService default -> PurchaseRepository (service default ctor, purchase-repository.ts:50). PATCH: createSupabaseService (service-role) with field allowlist {expense_review_status, expense_reviewed_at}; gate is owner/admin or expenses_manage or purchases_create (resolveActor).",
+      "purpose": "Read / delete one purchase; PATCH flips a purchase transaction expense-review status only",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts (G3 Slice A): cloudFetch() with Bearer <redacted> page.tsx updatePurchaseExpenseReview + src/lib/offline/expense-sync.ts markPurchaseExpenseReviewed; server verifies the token itself (resolveActor); loopback-only CORS; offline -> route error surfaces as a warning (AI draft, expense save) or an error message (review buttons), never a silent loss.",
+      "notes": "Same service_role-only RPC constraint as /api/purchases. G3 Slice A: PATCH added in the same commit; the desktop never calls it directly - cloudFetch only."
     },
     "/api/purchases/returns": {
       "methods": "POST",

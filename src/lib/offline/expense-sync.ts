@@ -42,6 +42,9 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { isDesktopApp } from "@/lib/offline/identity-cache";
 import {
   getLocalExpensesBackend,
   isPendingLocalExpense,
@@ -161,11 +164,23 @@ export function createExpenseServer(supabase: SupabaseClient): ExpenseServer {
       throw new Error(message || "Expense could not be saved. Please retry.");
     },
     async markPurchaseExpenseReviewed(purchaseId: string) {
+      // G3 Slice A: the status flip goes through PATCH
+      // /api/purchases/[id] (service-role, CLOUD) instead of a direct
+      // client write — the direct write breaks under the G3 revoke.
+      // Same fetch switch as the purchase sync engine: cloudFetch on
+      // desktop (10s timeout, Vercel origin), authorizedFetch on web.
+      // Best-effort: the expense is already synced, and the flip
+      // carries the same reviewed_at the online flow sets.
       try {
-        await supabase
-          .from("purchase_transactions")
-          .update({ expense_review_status: "expenses_added" })
-          .eq("id", purchaseId);
+        const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
+        await fetchImpl(`/api/purchases/${purchaseId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            expense_review_status: "expenses_added",
+            expense_reviewed_at: new Date().toISOString(),
+          }),
+        });
       } catch {
         /* Best-effort only: the expense is already synced. */
       }
