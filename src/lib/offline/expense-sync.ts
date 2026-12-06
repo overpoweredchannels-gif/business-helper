@@ -169,17 +169,14 @@ export function createExpenseServer(supabase: SupabaseClient): ExpenseServer {
       // client write — the direct write breaks under the G3 revoke.
       // Same fetch switch as the purchase sync engine: cloudFetch on
       // desktop (10s timeout, Vercel origin), authorizedFetch on web.
-      // Best-effort: the expense is already synced, and the flip
-      // carries the same reviewed_at the online flow sets.
+      // Best-effort: the expense is already synced. The client sends
+      // the status only — the server sets expense_reviewed_at (now()).
       try {
         const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
         await fetchImpl(`/api/purchases/${purchaseId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            expense_review_status: "expenses_added",
-            expense_reviewed_at: new Date().toISOString(),
-          }),
+          body: JSON.stringify({ expense_review_status: "expenses_added" }),
         });
       } catch {
         /* Best-effort only: the expense is already synced. */

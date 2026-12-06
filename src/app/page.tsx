@@ -3258,14 +3258,16 @@ export default function Home() {
   // G3 Slice A — expense-review status flips go through PATCH
   // /api/purchases/[id] (service-role, CLOUD) instead of a direct
   // client write on purchase_transactions. Web uses authorizedFetch;
-  // desktop uses cloudFetch (10s timeout, Vercel origin). Returns
-  // { ok: true } on success, { ok: false, error } otherwise — callers
-  // decide whether the failure is fatal (review buttons) or a warning
-  // (AI draft, expense save). A network error throws nothing: it comes
-  // back as { ok: false } so the caller can treat it the same way.
+  // desktop uses cloudFetch (10s timeout, Vercel origin). The client
+  // sends the status only — the server sets expense_reviewed_at (now())
+  // and rejects any other key with 400. Returns { ok: true } on
+  // success, { ok: false, error } otherwise — callers decide whether
+  // the failure is fatal (review buttons) or a warning (AI draft,
+  // expense save). A network error throws nothing: it comes back as
+  // { ok: false } so the caller can treat it the same way.
   const updatePurchaseExpenseReview = async (
     purchaseId: string,
-    body: { expense_review_status: string; expense_reviewed_at: string | null },
+    body: { expense_review_status: string },
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
       const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
@@ -4307,7 +4309,6 @@ export default function Home() {
         // Non-fatal — a route error only warns, the draft still succeeds.
         const statusResult = await updatePurchaseExpenseReview(linkedPurchaseId, {
           expense_review_status: "expenses_added",
-          expense_reviewed_at: now,
         });
 
         if (!statusResult.ok) {
@@ -6416,7 +6417,6 @@ export default function Home() {
       // (The desktop offline path returns before this point, untouched.)
       const statusResult = await updatePurchaseExpenseReview(selectedExpensePurchaseId, {
         expense_review_status: "expenses_added",
-        expense_reviewed_at: new Date().toISOString(),
       });
 
       if (!statusResult.ok) {
@@ -6502,16 +6502,7 @@ export default function Home() {
       return;
     }
 
-    const updateData =
-      status === "no_additional_expense"
-        ? {
-            expense_review_status: "no_additional_expense",
-            expense_reviewed_at: new Date().toISOString(),
-          }
-        : {
-            expense_review_status: "review_later",
-            expense_reviewed_at: null,
-          };
+    const updateData = { expense_review_status: status };
 
     // G3 Slice A: status flip via PATCH /api/purchases/[id]. Fatal —
     // a route error surfaces to the user and nothing changes. The
