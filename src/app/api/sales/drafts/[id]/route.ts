@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
+import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
 
 export const runtime = "nodejs";
@@ -11,7 +12,11 @@ async function getDraftId(context: DraftContext): Promise<string> {
   return params.id;
 }
 
-export async function POST(request: NextRequest, context: DraftContext) {
+export async function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "POST");
+}
+
+async function runPost(request: NextRequest, context: DraftContext): Promise<NextResponse> {
   // Approvals are owner-only (Employee Settings slice 2, 30 Nov 2026): the
   // supervisor role's built-in draft_approval is not a grant, and whether a
   // granted employee may approve is still an open question for UMAIR — so
@@ -76,4 +81,19 @@ export async function POST(request: NextRequest, context: DraftContext) {
   }
 
   return NextResponse.json({ ok: false, error: "Unknown action. Use 'approve' or 'reject'." }, { status: 400 });
+}
+
+export async function POST(request: NextRequest, context: DraftContext) {
+  const cors = corsHeadersFor(request);
+  try {
+    return applyCors(await runPost(request, context), cors);
+  } catch (err) {
+    return applyCors(
+      NextResponse.json(
+        { ok: false, error: err instanceof Error ? err.message : "Draft review failed" },
+        { status: 500 },
+      ),
+      cors,
+    );
+  }
 }

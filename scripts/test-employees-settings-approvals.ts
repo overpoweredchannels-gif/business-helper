@@ -100,7 +100,10 @@ assert.doesNotMatch(managerOverview, /\/manager\/drafts/, "38. Manager overview 
 
 // 9. Main app: the sales-orders review flow approves through cloudFetch,
 //    and the hub gets the owner flag.
-assert.equal(count(page, "cloudFetch(`/api/sales/drafts/${"), 2, "39. page.tsx approves drafts through cloudFetch (both review flows)");
+// (C2, 7 Dec 2026: submitDraftReview's call is multi-line now that it
+// passes an explicit timeout, so match across the line break.)
+const draftCloudCalls = page.match(/cloudFetch\(\s*`\/api\/sales\/drafts\/\$\{/g) ?? [];
+assert.equal(draftCloudCalls.length, 2, "39. page.tsx approves drafts through cloudFetch (both review flows)");
 assert.doesNotMatch(page, /authorizedFetch\(`\/api\/sales\/drafts\/\$\{/, "40. page.tsx has no direct draft-approval fetch left");
 assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "41. page.tsx passes isOwner into the hub");
 

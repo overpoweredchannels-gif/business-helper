@@ -18,12 +18,12 @@ import { fileURLToPath } from "node:url";
 //  4. Every migrated route has at least one cloudFetch/cloudFetchAi call
 //     site in renderer code (business-brain goes through the
 //     BUSINESS_BRAIN_ENDPOINT constant in server-chat.ts).
-//  5. Timeouts: generic cloud calls 10s, AI answer routes 60s —
+//  5. Timeouts: generic cloud calls 20s, AI answer routes 60s —
 //     callCloudEndpoint really aborts a never-resolving fetch and throws
 //     "timed out", and isNetworkError recognises that as a network error.
 //  6. The offline message key exists in all four locales.
 //  7. AI call sites use the 60s helper; every other migrated call site
-//     uses the 10s helper.
+//     uses the 20s helper.
 //  8. No service key in the cloud helper (the desktop never ships one).
 
 // The cloud-endpoint import chain creates the Supabase browser client at
@@ -210,11 +210,12 @@ async function main(): Promise<void> {
 
   // Rule 5 — timeouts behave: a never-resolving fetch aborts and throws
   // "timed out", and isNetworkError recognises it as a network error.
+  // Desktop cloud timeouts (C1, 7 Dec 2026): the default rose 10s -> 20s.
   const cloudEndpoint = await import("../src/lib/desktop/cloud-endpoint");
   assert.equal(
     cloudEndpoint.CLOUD_REQUEST_TIMEOUT_MS,
-    10_000,
-    "5. CLOUD_REQUEST_TIMEOUT_MS must be 10_000",
+    20_000,
+    "5. CLOUD_REQUEST_TIMEOUT_MS must be 20_000",
   );
   assert.equal(
     cloudEndpoint.AI_CLOUD_TIMEOUT_MS,
@@ -264,7 +265,7 @@ async function main(): Promise<void> {
     false,
     "5. isNetworkError must not flag an unrelated error",
   );
-  console.log("5. timeouts: 10s generic / 60s AI; never-resolving fetch throws 'timed out'; isNetworkError recognises it");
+  console.log("5. timeouts: 20s generic / 60s AI; never-resolving fetch throws 'timed out'; isNetworkError recognises it");
 
   // Rule 6 — the offline message exists in all four locales.
   const { messages } = await import("../src/lib/regional/messages");
@@ -275,7 +276,7 @@ async function main(): Promise<void> {
   }
   console.log("6. offline.internetRequired exists in en/es/it/ur");
 
-  // Rule 7 — AI call sites use the 60s helper; everything else the 10s one.
+  // Rule 7 — AI call sites use the 60s helper; everything else the 20s one.
   const page = read("src/app/page.tsx");
   assert.equal(
     (page.match(/cloudFetchAi\("\/api\/ai-business-query"/g) ?? []).length,
@@ -285,7 +286,7 @@ async function main(): Promise<void> {
   assert.equal(
     (page.match(/cloudFetch\("\/api\/ai-business-query"/g) ?? []).length,
     0,
-    "7. page.tsx must not call /api/ai-business-query via the 10s cloudFetch",
+    "7. page.tsx must not call /api/ai-business-query via the 20s cloudFetch",
   );
   for (const file of [
     "src/components/regional/CurrencySwitcher.tsx",
@@ -302,10 +303,10 @@ async function main(): Promise<void> {
     assert.ok(!src.includes("cloudFetchAi"), `7. ${file} must not use the 60s AI helper`);
     assert.ok(src.includes("cloudFetch("), `7. ${file} must use cloudFetch`);
   }
-  // page.tsx location sites use the 10s helper too.
+  // page.tsx location sites use the 20s helper too.
   assert.ok(page.includes('cloudFetch("/api/location/upload"'), "7. page.tsx location upload must use cloudFetch");
   assert.ok(page.includes('cloudFetch("/api/location/device-session"'), "7. page.tsx device-session must use cloudFetch");
-  console.log("7. AI sites use cloudFetchAi (60s); currency/executor/location sites use cloudFetch (10s)");
+  console.log("7. AI sites use cloudFetchAi (60s); currency/executor/location sites use cloudFetch (20s)");
 
   // Rule 8 — no service key in the cloud helper. (The header comment
   // names the key in prose — that is not a use; the check is for code

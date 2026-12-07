@@ -15,10 +15,10 @@
  * production Vercel origin. NEXT_PUBLIC_CLOUD_ORIGIN overrides the origin
  * for tests; otherwise the production deployment is used.
  *
- * Timeout (hardening rule 6 spirit): every cloud call has a ~10s timeout
- * so a spinner can never hang. A timeout throws a "timed out" error so the
- * desktop offline handling (isNetworkError) treats it as a network
- * failure, not a sign-out.
+ * Timeout (hardening rule 6 spirit): every cloud call has a bounded timeout
+ * (20s default; longer for login, writes and approvals) so a spinner can
+ * never hang. A timeout throws a "timed out" error so the desktop offline
+ * handling (isNetworkError) treats it as a network failure, not a sign-out.
  */
 import { isDesktopApp } from "@/lib/offline/identity-cache";
 import { getAccessToken } from "@/lib/tradeos/authorized-fetch";
@@ -26,7 +26,9 @@ import { getAccessToken } from "@/lib/tradeos/authorized-fetch";
 const CLOUD_ORIGIN =
   process.env.NEXT_PUBLIC_CLOUD_ORIGIN ?? "https://business-helper-ten.vercel.app";
 
-export const CLOUD_REQUEST_TIMEOUT_MS = 10_000;
+export const CLOUD_REQUEST_TIMEOUT_MS = 20_000;
+export const CLOUD_LOGIN_TIMEOUT_MS = 30_000;
+export const CLOUD_WRITE_TIMEOUT_MS = 45_000;
 
 /**
  * Timeout for AI answer routes (HYBRID Slice 6). The provider router
@@ -37,6 +39,17 @@ export const CLOUD_REQUEST_TIMEOUT_MS = 10_000;
  * forever, and a network failure still throws immediately.
  */
 export const AI_CLOUD_TIMEOUT_MS = 60_000;
+
+export const CLOUD_APPROVE_TIMEOUT_MS = 60_000;
+
+const CLOUD_LOGIN_PATH = "/api/identity/staff/login";
+
+export class CloudTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Cloud request timed out after ${timeoutMs}ms`);
+    this.name = "CloudTimeoutError";
+  }
+}
 
 export interface CloudProvisionResult {
   ok: boolean;
@@ -74,11 +87,33 @@ export async function callCloudEndpoint(
     return await fetch(cloudUrl(path), { ...init, signal: controller.signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error(`Cloud request timed out after ${timeoutMs}ms`);
+      throw new CloudTimeoutError(timeoutMs);
     }
     throw err;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * One retry, only when the first attempt TIMED OUT (aborted client-side).
+ * Allowed for GET/HEAD and for staff sign-in only. Any other write is refused
+ * so a money/stock call can never be auto-retried by accident.
+ */
+export async function callCloudEndpointRetryingOnTimeout(
+  path: string,
+  init: RequestInit,
+  timeoutMs: number = CLOUD_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && path !== CLOUD_LOGIN_PATH) {
+    throw new Error(`Refusing to auto-retry non-idempotent cloud call: ${method} ${path}`);
+  }
+  try {
+    return await callCloudEndpoint(path, init, timeoutMs);
+  } catch (err) {
+    if (!(err instanceof CloudTimeoutError)) throw err;
+    return callCloudEndpoint(path, init, timeoutMs);
   }
 }
 
@@ -134,11 +169,15 @@ export async function staffLoginViaCloud(input: {
   loginId: string;
   password: string;
 }): Promise<CloudStaffLoginResult> {
-  const res = await callCloudEndpoint("/api/identity/staff/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ loginId: input.loginId, password: input.password }),
-  });
+  const res = await callCloudEndpointRetryingOnTimeout(
+    CLOUD_LOGIN_PATH,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ loginId: input.loginId, password: input.password }),
+    },
+    CLOUD_LOGIN_TIMEOUT_MS,
+  );
 
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return {
@@ -188,7 +227,7 @@ export async function fetchStaffMe(): Promise<Response> {
  * `isNetworkError`); HTTP errors come back as a Response for the
  * caller to read, exactly like fetch.
  *
- * `timeoutMs` defaults to the 10s cloud timeout; AI answer routes
+ * `timeoutMs` defaults to the 20s cloud timeout; AI answer routes
  * pass AI_CLOUD_TIMEOUT_MS (60s) instead — see that constant.
  */
 export async function cloudFetch(
@@ -199,7 +238,10 @@ export async function cloudFetch(
   const token = await getAccessToken();
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  return callCloudEndpoint(input, { ...init, headers }, timeoutMs);
+  const method = (init.method ?? "GET").toUpperCase();
+  const call =
+    method === "GET" || method === "HEAD" ? callCloudEndpointRetryingOnTimeout : callCloudEndpoint;
+  return call(input, { ...init, headers }, timeoutMs);
 }
 
 /**

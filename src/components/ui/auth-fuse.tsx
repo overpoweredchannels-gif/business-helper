@@ -21,6 +21,7 @@ import {
 } from "@/lib/offline/desktop-auth-callback";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { LanguageSwitcher } from "@/components/regional/LanguageSwitcher";
+import { routeAuthError } from "@/lib/auth/auth-error-routing";
 
 type LoginMethod = "email" | "staff";
 
@@ -312,6 +313,8 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     }
   }, [method, email, loginId, password, rememberMe, router, t, online]);
 
+  const routed = routeAuthError(error, method, { email: t('auth.email'), profileId: t('auth.profileId') });
+
   return (
     <form onSubmit={handleSubmit} autoComplete="on" className="animate-slideUp">
       <div className="text-center mb-6">
@@ -352,7 +355,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             value={email}
             onChange={e => setEmail(e.target.value)}
             icon={<Mail className="size-4" />}
-            error={error && (error.includes("email") || error.includes(t('auth.email'))) ? error : null}
+            error={routed.emailFieldError}
           />
         ) : (
           <Field
@@ -364,7 +367,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             value={loginId}
             onChange={e => setLoginId(e.target.value)}
             icon={<User className="size-4" />}
-            error={error && (error.includes("Profile ID") || error.includes(t('auth.profileId'))) ? error : null}
+            error={routed.profileFieldError}
           />
         )}
         <PasswordField
@@ -374,7 +377,6 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           placeholder={t('auth.enterPassword')}
           value={password}
           onChange={e => setPassword(e.target.value)}
-          error={error && !error.includes("email") && !error.includes(t('auth.email')) && !error.includes("Profile ID") && !error.includes(t('auth.profileId')) ? error : null}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-x-3">
@@ -395,7 +397,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           </Alert>
         )}
 
-        {error && <Alert>{error}</Alert>}
+        {routed.banner && <Alert>{routed.banner}</Alert>}
 
         <Button type="submit" disabled={loading} size="lg">
           {loading ? <Loader2 className="size-4 animate-spin" /> : null}
