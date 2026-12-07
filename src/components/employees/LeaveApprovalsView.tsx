@@ -52,6 +52,7 @@ export default function LeaveApprovalsView() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setRequests([]);
     try {
       const res = await cloudFetch(`/api/leave?scope=all&status=${filter}`);
       const data = await readJsonBody(res);
@@ -123,7 +124,7 @@ export default function LeaveApprovalsView() {
           <Loader2 className="size-8 text-primary animate-spin" />
           <p className="text-sm text-body">{t('manager.leaves.loading')}</p>
         </div>
-      ) : requests.length === 0 ? (
+      ) : error && requests.length === 0 ? null : requests.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center text-sm text-light-text">
           <CalendarClock className="size-8 mx-auto mb-2 opacity-50" />
           {filter === "all" ? t('manager.leaves.noRequests') : t('manager.leaves.noFilteredRequests').replace('{filter}', statusLabels[filter] ?? filter)}

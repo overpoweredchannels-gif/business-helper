@@ -11,11 +11,13 @@ import { POST as resetPassword } from "../src/app/api/identity/employees/[id]/re
 // move from /manager/drafts + /manager/leaves into the hub Approvals tab.
 // Approvals are owner-only (server enforces it with requireOwner) until
 // UMAIR answers whether a granted employee may approve. The two /manager
-// pages are deleted and their nav entries removed. The routes stay
+// pages are deleted and their nav entries removed. The drafts routes stay
 // USER-JWT — hardened with the try/catch -> JSON 500 pattern instead of a
-// CLOUD flip, because flipping would force migrating six direct call sites
-// (manager overview drafts list, page.tsx draft create x2, salesman draft
-// create, salesman leave list + create); that migration is a later slice.
+// CLOUD flip, because flipping would force migrating their direct call
+// sites (manager overview drafts list, page.tsx draft create x2, salesman
+// draft create); that migration is a later slice. The leave route flipped
+// to CLOUD on 6 Dec 2026 (leave fix): salesman/leave list + create now
+// use cloudFetch and GET/POST use requireEmployee instead of field_sales.
 // Reset-password gains its audit event + inactive rejection (audit F5).
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -66,10 +68,12 @@ assert.equal(count(draftsIdRoute, "catch (err) {\n      return NextResponse.json
 // 4. Drafts list route: JSON-500 hardening on list + create.
 assert.equal(count(draftsRoute, "catch (err) {\n    return NextResponse.json({ ok: false, error:"), 2, "18. Draft list + create both answer a JSON 500 on service failure");
 
-// 5. Leave route: owner-only PATCH + JSON-500 hardening on all three verbs.
+// 5. Leave route: owner-only PATCH + JSON-500 hardening on PATCH.
+//    GET/POST no longer wrap createSupabaseService themselves (6 Dec 2026
+//    leave fix): the service client comes from requireEmployee.
 assert.match(leaveRoute, /requireOwner\(request\)/, "19. Leave review requires the owner");
 assert.doesNotMatch(leaveRoute, /canManage/, "20. Leave review no longer has the owner/admin/supervisor check");
-assert.equal(count(leaveRoute, "try {\n    supabase = createSupabaseService();"), 3, "21. Leave GET + POST + PATCH all wrap createSupabaseService in try/catch");
+assert.equal(count(leaveRoute, "try {\n    supabase = createSupabaseService();"), 1, "21. Leave PATCH still wraps createSupabaseService in try/catch");
 assert.doesNotMatch(leaveRoute, /requirePermission\(request, "draft_approval"\)/, "22. Leave review no longer takes draft_approval");
 
 // 6. Reset-password route: audit event + inactive/archived rejection (F5).
@@ -78,14 +82,19 @@ assert.match(resetRoute, /action: "staff_password_reset"/, "24. Reset-password a
 assert.match(resetRoute, /is_active/, "25. Reset-password reads is_active");
 assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status === "archived"/, "26. Reset-password rejects inactive/archived employees");
 
-// 7. Manifest: classifications + counts UNCHANGED (hardened, not flipped);
-//    only the notes record slice 2.
-assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 61 }, "27. Manifest counts unchanged at 48/61");
+// 7. Manifest: /api/leave flipped to CLOUD on 6 Dec 2026 (leave fix:
+//    salesman/leave list + create now use cloudFetch; requireEmployee
+//    replaces the field_sales gate). Drafts stay USER-JWT; counts move
+//    48/61 to 49/60.
+assert.deepEqual(manifest.counts, { CLOUD: 49, LOCAL: 16, "USER-JWT": 60 }, "27. Manifest counts moved 48/61 to 49/60");
 assert.equal(manifest.ratchet.pending_direct_cloud_fetches, 7, "28. Ratchet stays at 7");
-for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]", "/api/leave"]) {
+for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]"]) {
   assert.equal(manifest.routes[route].classification, "USER-JWT", `29. ${route} stays USER-JWT`);
   assert.match(String(manifest.routes[route].notes), /Slice 2/, `30. ${route} note records slice 2`);
 }
+assert.equal(manifest.routes["/api/leave"].classification, "CLOUD", "29b. /api/leave flipped to CLOUD");
+assert.equal(manifest.routes["/api/leave"].migrated, true, "29c. /api/leave is marked migrated");
+assert.match(String(manifest.routes["/api/leave"].notes), /6 Dec 2026/, "30b. /api/leave note records the 6 Dec 2026 flip");
 assert.equal(manifest.routes["/api/identity/employees/[id]/reset-password"].classification, "CLOUD", "31. Reset-password stays CLOUD");
 assert.match(String(manifest.routes["/api/identity/employees/[id]/reset-password"].notes), /Slice 2/, "32. Reset-password note records slice 2");
 

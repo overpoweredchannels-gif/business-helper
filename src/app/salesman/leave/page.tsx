@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { formatDate } from "@/lib/tradeos/formatters";
 import { CalendarPlus, Loader2, AlertCircle, CalendarClock } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -49,11 +50,12 @@ export default function LeavePage() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setRequests([]);
     try {
-      const res = await authorizedFetch("/api/leave?scope=mine");
-      const data = await res.json();
-      if (data.ok) setRequests(data.requests ?? []);
-      else setError(data.error || t('salesman.leave.loadFailed'));
+      const res = await cloudFetch("/api/leave?scope=mine");
+      const data = await readJsonBody(res);
+      if (data?.ok) setRequests(data.requests ?? []);
+      else setError((data?.error as string | undefined) || t('salesman.leave.loadFailed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('tracking.networkError'));
     } finally {
@@ -73,13 +75,13 @@ export default function LeavePage() {
     setSubmitting(true);
     setMessage(null);
     try {
-      const res = await authorizedFetch("/api/leave", {
+      const res = await cloudFetch("/api/leave", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leave_type: leaveType, start_date: startDate, end_date: endDate || startDate, reason }),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('salesman.leave.submitFailed'));
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error((data?.error as string | undefined) || t('salesman.leave.submitFailed'));
       setMessage({ type: "ok", text: t('salesman.leave.submitted') });
       setLeaveType("annual");
       setStartDate("");
@@ -159,12 +161,18 @@ export default function LeavePage() {
         </div>
       )}
 
+      {error && (
+        <div className="flex items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
+          <AlertCircle className="size-4 shrink-0" /> {error}
+        </div>
+      )}
+
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 gap-3">
           <Loader2 className="size-8 text-primary animate-spin" />
           <p className="text-sm text-body">{t('salesman.leave.loading')}</p>
         </div>
-      ) : requests.length === 0 ? (
+      ) : error && requests.length === 0 ? null : requests.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center text-sm text-light-text">
           <CalendarClock className="size-8 mx-auto mb-2 opacity-50" />
           {t('salesman.leave.noLeave')}
