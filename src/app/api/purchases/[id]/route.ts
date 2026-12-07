@@ -198,6 +198,9 @@ export async function applyPurchaseExpenseReview(
   // There is no soft-delete on expenses in code or schema — every row
   // counts — and the app has no expense-delete path, so presence is the
   // check. The other two statuses need no check.
+  // Point-in-time: this check only proves an expense exists right now.
+  // If an expense-delete path is ever added, revisit it — a purchase
+  // could otherwise keep expenses_added with no expense behind it.
   if (requested === "expenses_added") {
     const { data: linked, error: linkError } = await service
       .from("expenses")

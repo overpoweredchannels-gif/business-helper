@@ -4304,6 +4304,15 @@ export default function Home() {
 
       // normalizeOptionalUuid is untyped (returns {} | null), so narrow
       // to string here: at runtime the value is a UUID string or null.
+      // G3 Slice A: status flip via PATCH /api/purchases/[id].
+      // Non-fatal — a route error only warns, the draft still succeeds.
+      // The warning must reach the user: the AI conversation is the
+      // visible surface here (setAiAssistantMessage state is never
+      // rendered), so a failed flip adds an assistant message to the
+      // draft conversation below. The purchase stays "needs review"
+      // and the flip can be retried from the purchase history
+      // review buttons.
+      let expenseStatusFlipFailed = false;
       if (typeof linkedPurchaseId === "string") {
         // G3 Slice A: status flip via PATCH /api/purchases/[id].
         // Non-fatal — a route error only warns, the draft still succeeds.
@@ -4312,6 +4321,7 @@ export default function Home() {
         });
 
         if (!statusResult.ok) {
+          expenseStatusFlipFailed = true;
           console.error("Supabase AI linked purchase expense status update error:", statusResult.error);
         }
       }
@@ -4348,6 +4358,20 @@ export default function Home() {
         new_values: { status: "executed", executed_entity_type: "expense", executed_entity_id: insertedExpense?.id ?? null },
       });
       setAiAssistantMessage(t('page.aiExpenseExecuted'));
+      if (expenseStatusFlipFailed) {
+        // Visible warning: the expense was created, but the purchase
+        // stays "needs review" — retry the flip from the purchase
+        // history review buttons. Same string the expense form uses,
+        // so it is already translated in every locale. The callers
+        // re-fetch the draft conversation after execution, so this
+        // message renders there.
+        await addAiActionMessage({
+          draftId: draft.id,
+          role: "assistant",
+          messageType: "text",
+          messageText: t('page.expenseSavedBut'),
+        });
+      }
       await fetchExpenses(currentOrganizationId);
       if (linkedPurchaseId) await fetchPurchaseTransactions(currentOrganizationId);
       await fetchAiActionDrafts(currentOrganizationId);
@@ -6493,7 +6517,7 @@ export default function Home() {
 
   const updatePurchaseExpenseStatus = async (
     purchaseId: string,
-    status: "no_additional_expense" | "review_later"
+    status: "no_additional_expense" | "review_later" | "expenses_added"
   ) => {
     setPurchaseExpenseStatusMessage(null);
 
@@ -6520,7 +6544,9 @@ export default function Home() {
     setPurchaseExpenseStatusMessage(
       status === "no_additional_expense"
         ? t('page.purchaseNoExpense')
-        : t('page.purchaseExpenseLater')
+        : status === "expenses_added"
+          ? t('buy.expensesAdded')
+          : t('page.purchaseExpenseLater')
     );
   };
 
@@ -28895,6 +28921,15 @@ export default function Home() {
                           >
                             {t('buy.noAdditionalExpense')}
                           </button>
+                          {linkedPurchaseExpenses.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updatePurchaseExpenseStatus(transaction.id, "expenses_added")}
+                              className="min-h-11 rounded bg-primary px-3 py-2 text-xs text-white hover:bg-primary/90"
+                            >
+                              {t('buy.expensesAdded')}
+                            </button>
+                          )}
                         </>
                       )}
                       {expenseReviewStatus === "expenses_added" && (
