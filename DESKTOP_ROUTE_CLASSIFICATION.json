@@ -3,9 +3,9 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 48,
+    "CLOUD": 49,
     "LOCAL": 16,
-    "USER-JWT": 61
+    "USER-JWT": 60
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 7,
@@ -1017,12 +1017,13 @@
     },
     "/api/leave": {
       "methods": "GET, PATCH, POST",
-      "classification": "USER-JWT",
-      "called_from_desktop": "yes (salesman/leave)",
-      "access_today": "createSupabaseService (direct)",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes (salesman/leave, employees hub approvals)",
+      "access_today": "createSupabaseService (direct: leave_requests, employees) + resolveActor",
       "purpose": "Leave requests",
-      "desktop_today": "500s",
-      "notes": "Slice 2 (30 Nov 2026): GET/POST/PATCH hardened with try/catch -> JSON 500; PATCH is now owner-only (requireOwner; was owner/admin/supervisor). Hub approvals view calls via cloudFetch. Direct callers remain: salesman/leave list + create. Full CLOUD flip blocked until those direct sites migrate (see slice map slice 2). Deferred: org-scoped read/write."
+      "desktop_today": "works via cloud once production includes requireEmployee and the OPTIONS/CORS handler (this slice) and the desktop build includes the cloudFetch page",
+      "notes": "6 Dec 2026: any active employee may submit and read own leave via requireEmployee (no field_sales); PATCH stays owner-only (requireOwner). salesman/leave list and create now use cloudFetch. see-all-leaves is owner-only until the leave view-all / leave-approve grant tick is wired. Deferred: org-scoped read/write.",
+      "migrated": true
     },
     "/api/targets": {
       "methods": "GET, POST",

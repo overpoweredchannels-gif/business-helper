@@ -126,7 +126,7 @@ assert.match(
 assert.match(ledgerRoute, /Failed to connect to the database/, "32. Ledger route returns a JSON 500, never an empty body");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].classification, "CLOUD", "33. Ledger is classified CLOUD");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, true, "34. Ledger is marked migrated");
-assert.deepEqual(manifest.counts, { CLOUD: 48, LOCAL: 16, "USER-JWT": 61 }, "35. Manifest counts moved 47/62 to 48/61");
+assert.deepEqual(manifest.counts, { CLOUD: 49, LOCAL: 16, "USER-JWT": 60 }, "35. Manifest counts moved 48/61 to 49/60");
 
 // 9. Live check: with the service key missing the ledger GET returns a
 //    non-empty JSON 500 (same fixture shape as test-employees-desktop-cloud-routes).
