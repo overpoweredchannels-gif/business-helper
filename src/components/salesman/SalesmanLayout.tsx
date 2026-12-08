@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   LayoutDashboard, LogOut, Menu, X, Settings2, PlusCircle, Users, Route as RouteIcon,
-  BarChart3, MapPin, UserRound,
+  BarChart3, MapPin, UserRound, CalendarClock,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useCallback, useState } from "react";
@@ -47,6 +47,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
     { href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 },
     { href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users },
     { href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon },
+    { href: "/salesman/leave", label: ui('salesman.nav.leave'), icon: CalendarClock },
     { href: "/salesman#tracking", label: ui('salesman.nav.liveTracking'), icon: MapPin },
     { href: "/salesman/profile", label: ui('salesman.nav.myProfile'), icon: UserRound },
     ...grantedNavItems,

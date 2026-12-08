@@ -3256,6 +3256,39 @@ export default function Home() {
     }
   };
 
+  // G3 Slice A — expense-review status flips go through PATCH
+  // /api/purchases/[id] (service-role, CLOUD) instead of a direct
+  // client write on purchase_transactions. Web uses authorizedFetch;
+  // desktop uses cloudFetch (10s timeout, Vercel origin). The client
+  // sends the status only — the server sets expense_reviewed_at (now())
+  // and rejects any other key with 400. Returns { ok: true } on
+  // success, { ok: false, error } otherwise — callers decide whether
+  // the failure is fatal (review buttons) or a warning (AI draft,
+  // expense save). A network error throws nothing: it comes back as
+  // { ok: false } so the caller can treat it the same way.
+  const updatePurchaseExpenseReview = async (
+    purchaseId: string,
+    body: { expense_review_status: string },
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
+      const res = await fetchImpl(`/api/purchases/${purchaseId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const data = await readJsonBody(res);
+        const message =
+          typeof data?.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
+        return { ok: false, error: message };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err ?? "") };
+    }
+  };
+
   const expenseTypes = [
     "Purchase Transport",
     "Sales Delivery",
@@ -4270,18 +4303,27 @@ export default function Home() {
         return;
       }
 
-      if (linkedPurchaseId) {
-        const { error: statusUpdateError } = await supabase
-          .from("purchase_transactions")
-          .update({
-            expense_review_status: "expenses_added",
-            expense_reviewed_at: now,
-          })
-          .eq("id", linkedPurchaseId)
-          .eq("organization_id", currentOrganizationId);
+      // normalizeOptionalUuid is untyped (returns {} | null), so narrow
+      // to string here: at runtime the value is a UUID string or null.
+      // G3 Slice A: status flip via PATCH /api/purchases/[id].
+      // Non-fatal — a route error only warns, the draft still succeeds.
+      // The warning must reach the user: the AI conversation is the
+      // visible surface here (setAiAssistantMessage state is never
+      // rendered), so a failed flip adds an assistant message to the
+      // draft conversation below. The purchase stays "needs review"
+      // and the flip can be retried from the purchase history
+      // review buttons.
+      let expenseStatusFlipFailed = false;
+      if (typeof linkedPurchaseId === "string") {
+        // G3 Slice A: status flip via PATCH /api/purchases/[id].
+        // Non-fatal — a route error only warns, the draft still succeeds.
+        const statusResult = await updatePurchaseExpenseReview(linkedPurchaseId, {
+          expense_review_status: "expenses_added",
+        });
 
-        if (statusUpdateError) {
-          console.error("Supabase AI linked purchase expense status update error:", JSON.stringify(statusUpdateError, null, 2));
+        if (!statusResult.ok) {
+          expenseStatusFlipFailed = true;
+          console.error("Supabase AI linked purchase expense status update error:", statusResult.error);
         }
       }
 
@@ -4317,6 +4359,20 @@ export default function Home() {
         new_values: { status: "executed", executed_entity_type: "expense", executed_entity_id: insertedExpense?.id ?? null },
       });
       setAiAssistantMessage(t('page.aiExpenseExecuted'));
+      if (expenseStatusFlipFailed) {
+        // Visible warning: the expense was created, but the purchase
+        // stays "needs review" — retry the flip from the purchase
+        // history review buttons. Same string the expense form uses,
+        // so it is already translated in every locale. The callers
+        // re-fetch the draft conversation after execution, so this
+        // message renders there.
+        await addAiActionMessage({
+          draftId: draft.id,
+          role: "assistant",
+          messageType: "text",
+          messageText: t('page.expenseSavedBut'),
+        });
+      }
       await fetchExpenses(currentOrganizationId);
       if (linkedPurchaseId) await fetchPurchaseTransactions(currentOrganizationId);
       await fetchAiActionDrafts(currentOrganizationId);
@@ -6381,21 +6437,16 @@ export default function Home() {
     let statusUpdateWarning: string | null = null;
 
     if (selectedExpensePurchaseId) {
-      const { error: statusUpdateError } = await supabase
-        .from("purchase_transactions")
-        .update({
-          expense_review_status: "expenses_added",
-          expense_reviewed_at: new Date().toISOString(),
-        })
-        .eq("id", selectedExpensePurchaseId)
-        .eq("organization_id", currentOrganizationId);
+      // G3 Slice A: status flip via PATCH /api/purchases/[id].
+      // Non-fatal — a route error only warns, the expense still saves.
+      // (The desktop offline path returns before this point, untouched.)
+      const statusResult = await updatePurchaseExpenseReview(selectedExpensePurchaseId, {
+        expense_review_status: "expenses_added",
+      });
 
-      if (statusUpdateError) {
+      if (!statusResult.ok) {
         statusUpdateWarning = t('page.expenseSavedBut');
-        console.error(
-          "Purchase expense status update error:",
-          JSON.stringify(statusUpdateError, null, 2)
-        );
+        console.error("Purchase expense status update error:", statusResult.error);
       }
     }
 
@@ -6467,7 +6518,7 @@ export default function Home() {
 
   const updatePurchaseExpenseStatus = async (
     purchaseId: string,
-    status: "no_additional_expense" | "review_later"
+    status: "no_additional_expense" | "review_later" | "expenses_added"
   ) => {
     setPurchaseExpenseStatusMessage(null);
 
@@ -6476,49 +6527,27 @@ export default function Home() {
       return;
     }
 
-    const updateData =
-      status === "no_additional_expense"
-        ? {
-            expense_review_status: "no_additional_expense",
-            expense_reviewed_at: new Date().toISOString(),
-          }
-        : {
-            expense_review_status: "review_later",
-            expense_reviewed_at: null,
-          };
+    const updateData = { expense_review_status: status };
 
-    const { error } = await supabase
-      .from("purchase_transactions")
-      .update(updateData)
-      .eq("id", purchaseId)
-      .eq("organization_id", currentOrganizationId);
+    // G3 Slice A: status flip via PATCH /api/purchases/[id]. Fatal —
+    // a route error surfaces to the user and nothing changes. The
+    // route also writes the audit entry now (action "reviewed"), so
+    // the client no longer logs it here — one entry per flip.
+    const statusResult = await updatePurchaseExpenseReview(purchaseId, updateData);
 
-    if (error) {
-      setPurchaseExpenseStatusMessage(t('page.expenseReviewFailedErr').replace('{error}', JSON.stringify(error, null, 2)));
+    if (!statusResult.ok) {
+      setPurchaseExpenseStatusMessage(t('page.expenseReviewFailedErr').replace('{error}', statusResult.error ?? t('page.unknownError')));
       return;
     }
 
-    const reviewedPurchase = purchaseTransactions.find((transaction) => transaction.id === purchaseId);
-    await createAuditLog({
-      action: "reviewed",
-      entity_type: "purchase_invoice",
-      entity_id: purchaseId,
-      entity_label: reviewedPurchase?.invoice_number ?? purchaseId,
-      description:
-        status === "no_additional_expense"
-          ? t('page.markedNoAdditionalExpense').replace('{number}', reviewedPurchase?.invoice_number ?? purchaseId)
-          : t('page.markedForReviewLater').replace('{number}', reviewedPurchase?.invoice_number ?? purchaseId),
-      new_values: {
-        expense_review_status: status,
-        expense_reviewed_at: updateData.expense_reviewed_at,
-      },
-    });
     await fetchPurchaseTransactions(currentOrganizationId);
     setNewPurchaseExpenseReminder(null);
     setPurchaseExpenseStatusMessage(
       status === "no_additional_expense"
         ? t('page.purchaseNoExpense')
-        : t('page.purchaseExpenseLater')
+        : status === "expenses_added"
+          ? t('buy.expensesAdded')
+          : t('page.purchaseExpenseLater')
     );
   };
 
@@ -28934,6 +28963,15 @@ export default function Home() {
                           >
                             {t('buy.noAdditionalExpense')}
                           </button>
+                          {linkedPurchaseExpenses.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => updatePurchaseExpenseStatus(transaction.id, "expenses_added")}
+                              className="min-h-11 rounded bg-primary px-3 py-2 text-xs text-white hover:bg-primary/90"
+                            >
+                              {t('buy.expensesAdded')}
+                            </button>
+                          )}
                         </>
                       )}
                       {expenseReviewStatus === "expenses_added" && (
