@@ -96,6 +96,9 @@
 @media (max-height: 560px) {
   .retail-pos-workspace [data-pos-payment-bar] { position: static; }
 }
+@media (max-width: 639px) {
+  .retail-pos-workspace [data-pos-payment-bar] { position: static; }
+}
 .retail-pos-workspace .retail-pos-total {
   min-width: 0;
   border-radius: .75rem;
