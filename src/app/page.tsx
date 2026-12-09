@@ -118,8 +118,9 @@ import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
 import { Bell, X, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
-import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud } from "@/lib/desktop/cloud-endpoint";
+import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
 import { readJsonBody } from "@/lib/tradeos/safe-json";
+import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-review-outcome";
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
@@ -12424,6 +12425,43 @@ export default function Home() {
     }
   };
 
+  const readDraftOrderStatus = async (order: { id: string; organization_id: string }): Promise<string | null> => {
+    const { data, error } = await supabase
+      .from("sales_orders")
+      .select("status")
+      .eq("id", order.id)
+      .eq("organization_id", order.organization_id)
+      .maybeSingle();
+    if (error) return null;
+    return (data?.status as string | undefined) ?? null;
+  };
+
+  const completeDraftReview = (order: NonNullable<typeof draftReviewOrder>, invoiceNumber: string) => {
+    if (draftReviewAction === "approve") {
+      setSoMessage(t('page.soApprovedInvoice').replace('{number}', order.so_number).replace('{invoice}', invoiceNumber));
+      refreshAiAlertsAfterSave({ kind: "sale", customerId: order.customer_id });
+    } else {
+      setSoMessage(t('page.soRejected').replace('{number}', order.so_number));
+    }
+    setDraftReviewOrder(null);
+    setDraftReviewAction(null);
+    setDraftReviewReason("");
+    setDraftReviewCashReceived("");
+    fetchSalesOrders();
+    fetchSalesTransactions();
+    // The approved invoice's line items live in sales_items. Without this
+    // refresh the in-memory salesItems stays stale, so Print Invoice (and
+    // the ledger detail) for a just-approved draft renders "No line items
+    // found" even though approveDraft inserted the rows.
+    fetchSalesItems();
+    // The cash/card payment is recorded by approveDraft too; refresh the
+    // payments lists so the new payment is visible immediately instead
+    // of only after a reload.
+    fetchCustomerPayments();
+    fetchCustomerPaymentAllocations();
+    fetchRealNotifications();
+  };
+
   const submitDraftReview = async () => {
     if (!draftReviewOrder) return;
     const order = draftReviewOrder;
@@ -12448,41 +12486,45 @@ export default function Home() {
       body.cashReceived = tender;
     }
 
+    const action: "approve" | "reject" = draftReviewAction === "reject" ? "reject" : "approve";
+    let responseStatus: number | null = null;
     try {
-      const res = await cloudFetch(`/api/sales/drafts/${order.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const res = await cloudFetch(
+        `/api/sales/drafts/${order.id}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        action === "approve" ? CLOUD_APPROVE_TIMEOUT_MS : CLOUD_WRITE_TIMEOUT_MS,
+      );
+      responseStatus = res.status;
       const data = await readJsonBody(res);
       if (!data?.ok) throw new Error((data?.error as string | undefined) || t('page.actionFailed'));
-
-      if (draftReviewAction === "approve") {
-        setSoMessage(t('page.soApprovedInvoice').replace('{number}', order.so_number).replace('{invoice}', (data.invoiceNumber as string | undefined) ?? ""));
-        // AI Insight cache sync: the approved invoice is a confirmed sale
-        // for this customer — its overdue figures changed.
-        refreshAiAlertsAfterSave({ kind: "sale", customerId: order.customer_id });
-      } else {
-        setSoMessage(t('page.soRejected').replace('{number}', order.so_number));
-      }
-      setDraftReviewOrder(null);
-      setDraftReviewAction(null);
-      setDraftReviewReason("");
-      setDraftReviewCashReceived("");
-      fetchSalesOrders();
-      fetchSalesTransactions();
-      // The approved invoice's line items live in sales_items. Without this
-      // refresh the in-memory salesItems stays stale, so Print Invoice (and
-      // the ledger detail) for a just-approved draft renders "No line items
-      // found" even though approveDraft inserted the rows.
-      fetchSalesItems();
-      // The cash/card payment is recorded by approveDraft too; refresh the
-      // payments lists so the new payment is visible immediately instead
-      // of only after a reload.
-      fetchCustomerPayments();
-      fetchCustomerPaymentAllocations();
-      fetchRealNotifications();
+      completeDraftReview(order, (data.invoiceNumber as string | undefined) ?? "");
     } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      const ambiguous = isAmbiguousDraftFailure({
+        didTimeOut: err instanceof CloudTimeoutError,
+        isNetworkTypeError: err instanceof TypeError,
+        responseStatus,
+        message,
+      });
+      if (ambiguous) {
+        setSoMessage("Taking longer than usual, checking whether it went through...");
+        const outcome = await waitForDraftOutcome(() => readDraftOrderStatus(order), action);
+        setSoMessage(null);
+        if (outcome === "done") {
+          completeDraftReview(order, "-");
+          return;
+        }
+        setSoError(
+          outcome === "pending"
+            ? `The ${action === "approve" ? "approval" : "rejection"} did not go through. Nothing was changed. Press the button to try again.`
+            : "Could not confirm the result. Do not press again yet: refresh the list to see the current status.",
+        );
+        return;
+      }
       setSoError(err instanceof Error ? err.message : t('page.actionFailed'));
       console.error("Draft review error:", err);
     } finally {
