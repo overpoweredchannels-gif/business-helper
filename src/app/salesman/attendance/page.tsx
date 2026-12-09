@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { Clock, Loader2, AlertCircle, CheckCircle2, LogIn, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { acquireBrowserLocation, getBrowserLocationErrorMessage } from "@/lib/location/browser-geolocation";
@@ -29,20 +30,30 @@ export default function AttendancePage() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Notice | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: Notice } | null>(null);
   const [acting, setActing] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<DeferredMessage | null>(null);
+  // Last clock action (in/out) so the location-denial hint's Retry button
+  // re-runs the same action; showLocationHint is set only for code 1.
+  const [lastClockAction, setLastClockAction] = useState<"clock_in" | "clock_out" | null>(null);
+  const [showLocationHint, setShowLocationHint] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setLoadError(false);
     try {
-      const res = await authorizedFetch("/api/attendance?limit=30");
-      const data = await res.json();
-      if (data.ok) setRecords(data.records ?? []);
-      else setError(data.error || { key: 'salesman.att.loadError' });
+      const res = await cloudFetch("/api/attendance?limit=30");
+      const data = await readJsonBody(res);
+      if (data?.ok) setRecords(data.records ?? []);
+      else {
+        setError(data?.error || { key: 'salesman.att.loadError' });
+        setLoadError(true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : { key: 'salesman.att.networkError' });
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -55,18 +66,20 @@ export default function AttendancePage() {
   const clock = async (action: "clock_in" | "clock_out") => {
     setActing(true);
     setMessage(null);
+    setLastClockAction(action);
+    setShowLocationHint(false);
     setGpsStatus({ key: 'salesman.att.gettingLocation' });
     try {
       const position = await acquireBrowserLocation();
       const pos = { latitude: position.coords.latitude, longitude: position.coords.longitude };
       setGpsStatus({ key: action === "clock_in" ? 'salesman.att.clockingIn' : 'salesman.att.clockingOut' });
-      const res = await authorizedFetch("/api/attendance", {
+      const res = await cloudFetch("/api/attendance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, latitude: pos.latitude, longitude: pos.longitude }),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || "Failed");
+      const data = await readJsonBody(res);
+      if (!data?.ok) throw new Error(data?.error || "Failed");
       setMessage({
         type: "ok",
         text: action === "clock_in"
@@ -75,6 +88,14 @@ export default function AttendancePage() {
       });
       await load();
     } catch (err) {
+      // Location denial (code 1) gets a re-enable hint + retry. Codes 2/3
+      // keep their mapped messages from getBrowserLocationErrorMessage
+      // with no hint. The check runs before the mapping so the hint is
+      // shown only for a real denial, not for a server error (no code).
+      const errCode = typeof err === "object" && err !== null && "code" in err
+        ? (err as { code?: unknown }).code
+        : undefined;
+      if (errCode === 1) setShowLocationHint(true);
       setMessage({ type: "error", text: getBrowserLocationErrorMessage(err) });
     } finally {
       setActing(false);
@@ -103,9 +124,32 @@ export default function AttendancePage() {
         </div>
       )}
 
+      {showLocationHint && (
+        <div className="rounded-2xl border border-border bg-card p-4 text-sm text-body">
+          <p>{renderDeferred(t, { key: 'salesman.att.locationBlockedHint' })}</p>
+          <button
+            type="button"
+            onClick={() => { if (lastClockAction) clock(lastClockAction); }}
+            disabled={acting || !lastClockAction}
+            className="mt-3 inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t('salesman.att.retry')}
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
-          <AlertCircle className="size-4 mt-0.5 shrink-0" /> {typeof error === "string" ? error : renderDeferred(t, error)}
+          <AlertCircle className="size-4 mt-0.5 shrink-0" />
+          <span className="flex-1">{typeof error === "string" ? error : renderDeferred(t, error)}</span>
+          <button
+            type="button"
+            onClick={() => load()}
+            disabled={loading}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-destructive/30 px-4 text-sm font-medium text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            {t('salesman.att.retry')}
+          </button>
         </div>
       )}
       {gpsStatus && <div className="text-sm text-body">{renderDeferred(t, gpsStatus)}</div>}
@@ -153,9 +197,9 @@ export default function AttendancePage() {
           <div className="flex flex-col items-center justify-center py-16 gap-3">
             <Loader2 className="size-8 text-primary animate-spin" />
           </div>
-        ) : records.length === 0 ? (
+        ) : !loadError && records.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-body">{t('salesman.att.noRecords')}</div>
-        ) : (
+        ) : records.length > 0 ? (
           <div className="rounded-2xl border border-border bg-card divide-y divide-border">
             {records.map((r) => (
               <div key={r.id} className="flex items-center justify-between px-5 py-3">
@@ -173,7 +217,7 @@ export default function AttendancePage() {
               </div>
             ))}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );
