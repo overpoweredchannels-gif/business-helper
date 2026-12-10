@@ -45,6 +45,7 @@ interface LedgerData {
     sales: Array<{ id: string; invoice_number?: string; total_amount: number; created_at: string; sale_date?: string | null; status: string; customers?: { customer_name?: string | null; shop_name?: string | null } | null }>;
     visits: Array<{ id: string; visit_status: string; created_at: string }>;
     collections: Array<{ id: string; amount: number; status: string; created_at: string }>;
+    attendance?: Array<{ id: string; date: string; status: string; duty_start: string | null; duty_end: string | null; total_hours: number | null }>;
   };
   assignment: {
     territory: { id?: string; name?: string; description?: string | null } | null;
@@ -115,6 +116,12 @@ export default function EmployeeProfileView({ employeeId, onBack }: { employeeId
   }
 
   const { employee, aggregates, recent, assignment, analytics } = data;
+  // Per-record attendance for the current calendar month (commit 6):
+  // the ledger route returns these rows under recent.attendance.
+  // Optional — an older API response without the field renders the
+  // empty-month line instead of breaking.
+  const attendanceRows = recent.attendance ?? [];
+  const attendanceMonth = new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
   return (
     <div className="grid gap-6">
@@ -168,6 +175,39 @@ export default function EmployeeProfileView({ employeeId, onBack }: { employeeId
         <StatCard icon={<Calendar className="size-5 text-primary" />} label={t('team.attendanceDays')} value={aggregates.attendance.days} sublabel={t('team.presentCount').replace('{count}', String(aggregates.attendance.present))} />
         <StatCard icon={<Clock className="size-5 text-warning" />} label={t('team.lateAbsent')} value={t('team.lateAbsentValue').replace('{late}', String(aggregates.attendance.late)).replace('{absent}', String(aggregates.attendance.absent))} sublabel={t('team.leaveCount').replace('{count}', String(aggregates.attendance.leave))} />
         <StatCard icon={<Clock className="size-5 text-info" />} label={t('team.totalHours')} value={t('team.hoursValue').replace('{count}', String(aggregates.attendance.totalHours))} />
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-5">
+        <h3 className="font-semibold text-foreground mb-1 flex items-center gap-2"><Calendar className="size-5 text-primary" /> {t('team.attendanceTable')}</h3>
+        <p className="text-xs text-body mb-4">{attendanceMonth}</p>
+        {attendanceRows.length === 0 ? (
+          <p className="text-sm text-body py-4 text-center">{t('team.attendanceEmpty')}</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-body border-b border-border">
+                  <th className="py-2 pr-3 font-medium">{t('team.attendanceDate')}</th>
+                  <th className="py-2 pr-3 font-medium">{t('team.status')}</th>
+                  <th className="py-2 pr-3 font-medium">{t('team.attendanceIn')}</th>
+                  <th className="py-2 pr-3 font-medium">{t('team.attendanceOut')}</th>
+                  <th className="py-2 font-medium text-right tabular-nums">{t('team.attendanceHours')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {attendanceRows.map((row) => (
+                  <tr key={row.id} className="border-b border-border/40 last:border-0">
+                    <td className="py-2 pr-3 text-foreground whitespace-nowrap">{formatDate(row.date)}</td>
+                    <td className="py-2 pr-3"><AttendanceStatusBadge status={row.status} /></td>
+                    <td className="py-2 pr-3 text-foreground tabular-nums">{row.duty_start ? formatTime(row.duty_start) : "—"}</td>
+                    <td className="py-2 pr-3 text-foreground tabular-nums">{row.duty_end ? formatTime(row.duty_end) : row.duty_start ? t('team.attendanceOnDuty') : "—"}</td>
+                    <td className="py-2 text-right text-foreground tabular-nums">{row.total_hours != null ? t('team.hoursValue').replace('{count}', String(row.total_hours)) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -251,6 +291,34 @@ function StatCard({ icon, label, value, sublabel }: { icon: React.ReactNode; lab
   );
 }
 
+function AttendanceStatusBadge({ status }: { status: string }) {
+  // Same pattern as the salesman attendance page's StatusBadge: the
+  // shared salesman.att.status.* vocabulary, with the raw status text
+  // as the fallback for any value the map doesn't know.
+  const { t } = useRegional();
+  const colors: Record<string, string> = {
+    present: "bg-success/10 text-success",
+    absent: "bg-destructive/10 text-destructive",
+    late: "bg-warning/10 text-warning-text",
+    half_day: "bg-warning/10 text-warning-text",
+    leave: "bg-muted text-muted-foreground",
+    holiday: "bg-muted text-muted-foreground",
+  };
+  const labels: Record<string, string> = {
+    present: t('salesman.att.status.present'),
+    absent: t('salesman.att.status.absent'),
+    late: t('salesman.att.status.late'),
+    half_day: t('salesman.att.status.half_day'),
+    leave: t('salesman.att.status.leave'),
+    holiday: t('salesman.att.status.holiday'),
+  };
+  return (
+    <span className={cn("px-2 py-0.5 rounded-full text-[11px] font-medium capitalize", colors[status] ?? "bg-muted text-muted-foreground")}>
+      {labels[status] ?? status.replace("_", " ")}
+    </span>
+  );
+}
+
 function RecentPanel({ title, icon, empty, children }: { title: string; icon: React.ReactNode; empty: string; children: React.ReactNode }) {
   const hasContent = Children.count(children) > 0;
   return (
@@ -259,6 +327,13 @@ function RecentPanel({ title, icon, empty, children }: { title: string; icon: Re
       {hasContent ? children : <p className="text-sm text-body">{empty}</p>}
     </div>
   );
+}
+
+function formatTime(d: string) {
+  // Timestamps keep this page's locale/timezone rendering (same as
+  // formatDate's timestamp branch): the browser default locale and
+  // the local timezone.
+  return new Date(d).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function formatDate(d: string) {

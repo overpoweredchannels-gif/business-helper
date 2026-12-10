@@ -1,8 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/identity/authorization";
-import { createSupabaseService } from "@/lib/supabase/server";
+import { requireEmployee } from "@/lib/identity/require-employee";
+import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
+
+// CORS for the desktop app (commit 2): the desktop renderer enforces CORS,
+// so every response — including early 403/409/400s — must carry the loopback
+// CORS headers, and preflight must not require auth. Shape matches the leave
+// route (commit 6): applyCors(response, corsHeadersFor(request)).
+async function withCors(
+  request: NextRequest,
+  handler: (request: NextRequest) => Promise<NextResponse>,
+): Promise<NextResponse> {
+  const cors = corsHeadersFor(request);
+  try {
+    return applyCors(await handler(request), cors);
+  } catch (err) {
+    return applyCors(
+      NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Internal error" }, { status: 500 }),
+      cors,
+    );
+  }
+}
+
+export async function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST, OPTIONS");
+}
 
 interface DutyRpcRow {
   duty_session_id?: string | null;
@@ -14,33 +37,33 @@ function rpcRow<T>(data: T[] | T | null): T | null {
   return Array.isArray(data) ? data[0] ?? null : data;
 }
 
-export async function GET(request: NextRequest) {
-  const permission = await requirePermission(request, "location_view");
-  if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
-    return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
+async function handleGet(request: NextRequest) {
+  const check = await requireEmployee(request, { allowOwnerWithoutRecord: true });
+  if (!check.allowed) {
+    return NextResponse.json({ ok: false, error: check.reason }, { status: check.status });
   }
+  const { actor, employee: emp, supabase } = check;
 
   const { searchParams } = new URL(request.url);
   const date = searchParams.get("date") ?? undefined;
   const limit = Math.min(Number(searchParams.get("limit") ?? 30), 120);
 
-  const supabase = createSupabaseService();
-
-  // Resolve the employee for this profile
-  const { data: emp } = await supabase
-    .from("employees")
-    .select("id")
-    .eq("profile_id", permission.actor.profileId)
-    .eq("organization_id", permission.actor.organizationId)
-    .maybeSingle();
+  // The owner without an employee row still loads the page: no rows of
+  // their own, no error (same shape as the leave GET for a missing row).
+  // The null check stays on GET — only POST loses its (dead) one.
   if (!emp) {
-    return NextResponse.json({ ok: false, error: "No employee record linked to this profile" }, { status: 400 });
+    return NextResponse.json({ ok: true, records: [] });
   }
 
+  // Explicit whitelist, not a star select: the record's free-text column
+  // holds "Duty start lat:…, lng:…" (written by start_employee_duty),
+  // and the page only ever reads id/date/status/duty_start/duty_end/
+  // total_hours. Returning the full row would hand the coordinates to
+  // the caller while no location purge exists (ledger row 98, commit 7).
   let query = supabase
     .from("attendance_records")
-    .select("*")
-    .eq("organization_id", permission.actor.organizationId)
+    .select("id, date, status, duty_start, duty_end, total_hours")
+    .eq("organization_id", actor.organizationId)
     .eq("employee_id", emp.id)
     .order("date", { ascending: false })
     .limit(limit);
@@ -55,11 +78,12 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ ok: true, records: data ?? [] });
 }
 
-export async function POST(request: NextRequest) {
-  const permission = await requirePermission(request, "field_sales");
-  if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
-    return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
+async function handlePost(request: NextRequest) {
+  const check = await requireEmployee(request);
+  if (!check.allowed) {
+    return NextResponse.json({ ok: false, error: check.reason }, { status: check.status });
   }
+  const { actor, supabase } = check;
 
   let body: { action?: string; latitude?: number; longitude?: number };
   try {
@@ -77,23 +101,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Valid latitude and longitude must be provided together" }, { status: 400 });
   }
 
-  const supabase = createSupabaseService();
-
-  const { data: emp } = await supabase
-    .from("employees")
-    .select("id, full_name")
-    .eq("profile_id", permission.actor.profileId)
-    .eq("organization_id", permission.actor.organizationId)
-    .maybeSingle();
-  if (!emp) {
-    return NextResponse.json({ ok: false, error: "No employee record linked to this profile" }, { status: 400 });
-  }
-
+  // requireEmployee without options only allows when the row exists and is
+  // active, so the employee is guaranteed here — the old missing-row 400
+  // was dead code and is removed (Claude reply 4, option A). The leave
+  // route's equivalent dead check is left alone: leave routes are out
+  // of scope. (Ledger row 100.)
   if (body.action === "clock_in") {
     const startedAt = new Date().toISOString();
     const { data, error } = await supabase.rpc("start_employee_duty", {
-      p_organization_id: permission.actor.organizationId,
-      p_profile_id: permission.actor.profileId,
+      p_organization_id: actor.organizationId,
+      p_profile_id: actor.profileId,
       p_started_at: startedAt,
       p_start_latitude: body.latitude ?? null,
       p_start_longitude: body.longitude ?? null,
@@ -112,7 +129,7 @@ export async function POST(request: NextRequest) {
 
     const { data: record, error: recordError } = await supabase
       .from("attendance_records")
-      .select("*")
+      .select("id, date, status, duty_start, duty_end, total_hours")
       .eq("id", duty.attendance_record_id)
       .single();
     if (recordError) {
@@ -123,8 +140,8 @@ export async function POST(request: NextRequest) {
 
   const endedAt = new Date().toISOString();
   const { data, error } = await supabase.rpc("stop_employee_duty", {
-    p_organization_id: permission.actor.organizationId,
-    p_profile_id: permission.actor.profileId,
+    p_organization_id: actor.organizationId,
+    p_profile_id: actor.profileId,
     p_ended_at: endedAt,
     p_reason: "manual_clock_out",
   });
@@ -139,7 +156,7 @@ export async function POST(request: NextRequest) {
 
   const { data: record, error: recordError } = await supabase
     .from("attendance_records")
-    .select("*")
+    .select("id, date, status, duty_start, duty_end, total_hours")
     .eq("id", duty.attendance_record_id)
     .single();
   if (recordError) {
@@ -147,4 +164,12 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json({ ok: true, record, action: "clock_out", dutySessionId: duty.duty_session_id });
+}
+
+export async function GET(request: NextRequest) {
+  return withCors(request, handleGet);
+}
+
+export async function POST(request: NextRequest) {
+  return withCors(request, handlePost);
 }

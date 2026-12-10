@@ -1012,7 +1012,7 @@
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Attendance records",
-      "desktop_today": "500s",
+      "desktop_today": "works via cloud once production includes requireEmployee and the OPTIONS/CORS handler (this slice) and the desktop build includes the cloudFetch page",
       "notes": "Deferred: org-scoped read/write."
     },
     "/api/leave": {

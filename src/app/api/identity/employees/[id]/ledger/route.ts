@@ -172,6 +172,25 @@ export async function GET(
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     .slice(0, 5);
 
+  // Recent attendance (commit 5, Claude reply 7 option A): the rows the
+  // query above already fetched for the aggregates, returned newest
+  // first. Same window as the aggregates (current calendar month,
+  // max 31 rows) — no new limit, no new query. Explicit whitelist:
+  // id, date, status, duty_start, duty_end, total_hours ONLY. Never
+  // spread the row and never widen the select: location data must not
+  // leak through this response while no purge exists (ledger row 98).
+  // A copy is sorted so the aggregates computed above stay untouched.
+  const recentAttendance = [...attendance]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+    .map((a) => ({
+      id: a.id,
+      date: a.date,
+      status: a.status,
+      duty_start: a.duty_start,
+      duty_end: a.duty_end,
+      total_hours: a.total_hours,
+    }));
+
   return NextResponse.json({
     ok: true,
     employee,
@@ -215,6 +234,7 @@ export async function GET(
       sales: workspace?.sales.recent ?? recentSales,
       visits: recentVisits,
       collections: recentCollections,
+      attendance: recentAttendance,
     },
     assignment: {
       territory: workspace?.territory ?? null,
