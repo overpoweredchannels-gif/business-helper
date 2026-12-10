@@ -55,9 +55,14 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ ok: true, records: [] });
   }
 
+  // Explicit whitelist, not a star select: the record's free-text column
+  // holds "Duty start lat:…, lng:…" (written by start_employee_duty),
+  // and the page only ever reads id/date/status/duty_start/duty_end/
+  // total_hours. Returning the full row would hand the coordinates to
+  // the caller while no location purge exists (ledger row 98, commit 7).
   let query = supabase
     .from("attendance_records")
-    .select("*")
+    .select("id, date, status, duty_start, duty_end, total_hours")
     .eq("organization_id", actor.organizationId)
     .eq("employee_id", emp.id)
     .order("date", { ascending: false })
@@ -124,7 +129,7 @@ async function handlePost(request: NextRequest) {
 
     const { data: record, error: recordError } = await supabase
       .from("attendance_records")
-      .select("*")
+      .select("id, date, status, duty_start, duty_end, total_hours")
       .eq("id", duty.attendance_record_id)
       .single();
     if (recordError) {
@@ -151,7 +156,7 @@ async function handlePost(request: NextRequest) {
 
   const { data: record, error: recordError } = await supabase
     .from("attendance_records")
-    .select("*")
+    .select("id, date, status, duty_start, duty_end, total_hours")
     .eq("id", duty.attendance_record_id)
     .single();
   if (recordError) {

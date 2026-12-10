@@ -391,6 +391,57 @@ async function main(): Promise<void> {
     "status badge falls back to the raw status text",
   );
 
+  // --- Commit 7: the attendance route whitelists its selects (Claude reply 10, row 98). ---
+  // The pre-merge grep found three select("*") calls returning the full
+  // row — including the free-text column, which start_employee_duty fills
+  // with "Duty start lat:…, lng:…" — to the calling employee. The page
+  // only ever reads id/date/status/duty_start/duty_end/total_hours
+  // (its AttendanceRecord type), and the POST response is read only for
+  // total_hours, so the whitelist is exactly those six fields, the same
+  // shape as the ledger's recent.attendance (commit 5). The comment above
+  // the GET select is worded to avoid the star-select and free-text
+  // literals, so the whole-file checks below are real tripwires, not
+  // comment matches.
+  assert.ok(!src.includes('.select("*")'), "attendance route never selects '*'");
+  assert.ok(!src.includes("notes"), "attendance route returns no notes field");
+  const whitelistSelects = src.match(/\.select\("id, date, status, duty_start, duty_end, total_hours"\)/g) ?? [];
+  assert.equal(
+    whitelistSelects.length,
+    3,
+    "GET and both POST re-fetches select the six-field whitelist",
+  );
+  assert.ok(
+    src.includes(
+      '  let query = supabase\n' +
+      '    .from("attendance_records")\n' +
+      '    .select("id, date, status, duty_start, duty_end, total_hours")',
+    ),
+    "GET selects the six-field whitelist",
+  );
+  // Both POST re-fetches select the same whitelist (one per action).
+  const postSrcForSelects = src.slice(src.indexOf("async function handlePost"));
+  assert.equal(
+    (postSrcForSelects.match(/\.select\("id, date, status, duty_start, duty_end, total_hours"\)/g) ?? []).length,
+    2,
+    "clock_in and clock_out re-fetches each select the six-field whitelist",
+  );
+  // The page needs nothing outside the whitelist: its record type is
+  // exactly the six fields, and it never reads the free-text column.
+  assert.ok(
+    pageSrc.includes(
+      "interface AttendanceRecord {\n" +
+      "  id: string;\n" +
+      "  date: string;\n" +
+      "  status: string;\n" +
+      "  duty_start?: string | null;\n" +
+      "  duty_end?: string | null;\n" +
+      "  total_hours?: number | null;\n" +
+      "}",
+    ),
+    "page record type is exactly the six whitelist fields",
+  );
+  assert.ok(!pageSrc.includes("notes"), "attendance page never reads the notes field");
+
   console.log("PASS: /api/attendance employee gate (commit 1, option A)");
 }
 
