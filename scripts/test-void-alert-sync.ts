@@ -102,7 +102,7 @@ for (const [kind, count] of Object.entries({
 })) {
   assert.equal(page.split(`refreshAiAlertsAfterSave({ kind: "${kind}"`).length - 1, count);
 }
-assert.match(page, /handleCancelPurchaseOrder[\s\S]*?po\.status === "received"[\s\S]*?\.from\("purchase_orders"\)\s*\.update\(\{ status: "cancelled"/);
+assert.match(page, /handleCancelPurchaseOrder[\s\S]*?po\.status === "received"[\s\S]*?await cancelPurchaseOrder\(poId/);
 assert.match(page, /const applySalesOrderStatus[\s\S]*?\.from\("sales_orders"\)\s*\.update\(\{ status: nextStatus/);
 assert.match(page, /const handleDeleteSalesOrder[\s\S]*?order\.status !== "draft"/);
 const reject = readFileSync("src/lib/sales/services/draft-sale-service.ts", "utf8").split("async rejectDraft(")[1];

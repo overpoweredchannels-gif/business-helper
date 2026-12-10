@@ -486,6 +486,26 @@
       "desktop_today": "500s",
       "notes": "Admin power over lockout state; Vercel only."
     },
+    "/api/purchase-orders": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "createSupabaseService -> create_purchase_order_atomic",
+      "purpose": "Purchase order creation",
+      "desktop_today": "Cloud endpoint via purchaseCloudFetch with Bearer authentication and loopback-only CORS.",
+      "notes": "Online purchase order mutation; service-role RPC.",
+      "migrated": true
+    },
+    "/api/purchase-orders/[id]": {
+      "methods": "PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "createSupabaseService -> cancel_purchase_order_atomic",
+      "purpose": "Purchase order cancellation",
+      "desktop_today": "Cloud endpoint via purchaseCloudFetch with Bearer authentication and loopback-only CORS.",
+      "notes": "Online purchase order mutation; service-role RPC.",
+      "migrated": true
+    },
     "/api/purchases": {
       "methods": "GET, POST",
       "classification": "CLOUD",

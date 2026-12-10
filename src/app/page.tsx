@@ -77,6 +77,7 @@ import { useScannerCapture } from "@/components/invoices/scanner-capture";
 import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
 import { createScanSubmitter, hasExactBarcodeMatch, isBarcodeShaped, type ScanSubmitter } from "@/lib/invoices/scan-submit";
 import { applyRecentLinePrice } from "@/lib/invoices/recent-price";
+import { createPurchaseOrder, cancelPurchaseOrder } from "@/lib/purchases/order-client";
 import { createPurchase, shouldParkPurchaseSaveError } from "@/lib/purchases/client";
 import {
   correctOutstandingBalance,
@@ -331,7 +332,6 @@ import {
 } from "@/lib/sales/validation";
 import {
   generatePurchaseInvoiceWithClient,
-  generatePurchaseOrderWithClient,
   generateSalesOrderWithClient,
   generateSalesReturnInvoiceWithClient,
   generatePurchaseReturnInvoiceWithClient,
@@ -7339,6 +7339,7 @@ export default function Home() {
   const [poLines, setPoLines] = useState<PurchaseLine[]>([]);
   const [poMessage, setPoMessage] = useState<string | null>(null);
   const [poError, setPoError] = useState<string | null>(null);
+  const poAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
   const [poLoading, setPoLoading] = useState(false);
 
   const [receivePoId, setReceivePoId] = useState<string | null>(null);
@@ -11471,13 +11472,21 @@ export default function Home() {
       return;
     }
 
-    const validation = validatePurchaseOrderInput({
-      supplier_id: poSupplierId || null,
-      order_date: poOrderDate,
-      expected_date: poExpectedDate,
-      notes: poNotes,
-      lines: poLines,
-    });
+    const input = {
+      supplier_id: poSupplierId,
+      order_date: poOrderDate || null,
+      expected_date: poExpectedDate || null,
+      notes: poNotes.trim() || null,
+      lines: poLines.map(line => ({
+        product_id: Number(line.product_id),
+        quantity: Number(line.quantity),
+        unit_price: line.purchase_price ? Number(line.purchase_price) : null,
+        unit_mode: line.unit_mode ?? "main",
+        batch_number: line.batch_number || null,
+        expiry_date: line.expiry_date || null,
+      })),
+    };
+    const validation = validatePurchaseOrderInput(input);
     if (!validation.ok) {
       setPoError(validation.errors.join(" "));
       setPoMessage(null);
@@ -11502,55 +11511,12 @@ export default function Home() {
     }
 
     try {
-      const poNumber = await generatePurchaseOrderWithClient(supabase, currentOrganizationId);
-
-      const { data: poData, error: poErrorResult } = await supabase
-        .from("purchase_orders")
-        .insert({
-          organization_id: currentOrganizationId,
-          po_number: poNumber,
-          supplier_id: poSupplierId,
-          order_date: poOrderDate || null,
-          expected_date: poExpectedDate || null,
-          notes: poNotes.trim() || null,
-          status: "ordered",
-          created_by_profile_id: currentProfile?.id ?? null,
-        })
-        .select("id")
-        .single();
-
-      if (poErrorResult) throw poErrorResult;
-      const poId = poData?.id;
-      if (!poId) throw new Error(t('page.createPurchaseOrderFailed'));
-
-      for (const line of poLines) {
-        if (!line.product_id) continue;
-        const { error: itemError } = await supabase.from("purchase_order_items").insert({
-          purchase_order_id: poId,
-          product_id: line.product_id,
-          quantity_ordered: Number(line.quantity),
-          unit_price: line.purchase_price ? Number(line.purchase_price) : null,
-          unit_mode: line.unit_mode ?? "main",
-          batch_number: line.batch_number || null,
-          expiry_date: line.expiry_date || null,
-        });
-        if (itemError) throw itemError;
+      const fingerprint = JSON.stringify([currentOrganizationId, currentProfile?.id, input]);
+      if (poAttempt.current?.fingerprint !== fingerprint) {
+        poAttempt.current = { fingerprint, key: crypto.randomUUID() };
       }
-
-      const poSupplier = suppliers.find((supplier) => supplier.id === poSupplierId);
-      await createAuditLog({
-        action: "created",
-        entity_type: "purchase_order",
-        entity_id: poId,
-        entity_label: poNumber,
-        description: t('page.createdPo').replace('{number}', poNumber).replace('{supplier}', poSupplier?.supplier_name ?? t('page.unknownSupplier')),
-        new_values: {
-          supplier_id: poSupplierId,
-          po_number: poNumber,
-          line_count: poLines.length,
-        },
-      });
-
+      await createPurchaseOrder(input, poAttempt.current.key, t('offline.internetRequired'));
+      poAttempt.current = null;
       setPoMessage(t('page.purchaseOrderCreated'));
       setPoSupplierId("");
       setPoOrderDate(toDateInputValue(new Date()));
@@ -11571,32 +11537,21 @@ export default function Home() {
     const po = purchaseOrders.find((item) => item.id === poId);
     if (!po || po.status === "received" || po.status === "cancelled") return;
 
-    if (!window.confirm(t('page.cancelPoConfirm').replace('{number}', po.po_number))) return;
-
-    const { error } = await supabase
-      .from("purchase_orders")
-      .update({ status: "cancelled", updated_at: new Date().toISOString() })
-      .eq("id", poId)
-      .eq("organization_id", currentOrganizationId);
-
-    if (error) {
-      setPoError(t('page.cancelPurchaseOrderFailed'));
-      console.error("Supabase cancel purchase order error:", error);
-      return;
-    }
-
-    await createAuditLog({
-      action: "updated",
-      entity_type: "purchase_order",
-      entity_id: poId,
-      entity_label: po.po_number,
-      description: t('page.cancelledPo').replace('{number}', po.po_number),
-      old_values: { status: po.status },
-      new_values: { status: "cancelled" },
+    setConfirmDialog({
+      title: t('page.cancelOrder'),
+      body: t('page.cancelPoConfirm').replace('{number}', po.po_number),
+      confirmLabel: t('page.cancelOrder'),
+      onConfirm: async () => {
+        setPoError(null);
+        try {
+          await cancelPurchaseOrder(poId, t('offline.internetRequired'));
+          setPoMessage(t('page.purchaseOrderCancelled'));
+          await fetchPurchaseOrders();
+        } catch (err) {
+          setPoError(err instanceof Error ? err.message : t('page.cancelPurchaseOrderFailed'));
+        }
+      },
     });
-
-    setPoMessage(t('page.purchaseOrderCancelled'));
-    fetchPurchaseOrders();
   };
 
   const handleStartReceive = (poId: string) => {
