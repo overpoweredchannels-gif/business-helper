@@ -1,6 +1,6 @@
 import { requirePermission } from "@/lib/identity/authorization";
 import { NextRequest } from "next/server";
-import { desktopPreflightResponse } from "@/lib/desktop/cors";
+import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { purchaseOrderMutation } from "@/lib/purchases/order-route";
 
 export function OPTIONS(request: NextRequest) {
@@ -9,5 +9,5 @@ export function OPTIONS(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const auth = await requirePermission(request, "purchases_create");
-  return purchaseOrderMutation(request, auth);
+  return applyCors(await purchaseOrderMutation(request, auth), corsHeadersFor(request));
 }
