@@ -6,6 +6,7 @@ import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { Clock, Loader2, AlertCircle, CheckCircle2, LogIn, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { acquireBrowserLocation, getBrowserLocationErrorMessage } from "@/lib/location/browser-geolocation";
+import { deriveDutyState, dutyToday, isStaleOpenRecord } from "@/lib/attendance/duty-state";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { localeFor } from "@/lib/regional/settings";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
@@ -28,6 +29,10 @@ export default function AttendancePage() {
   const { t, language } = useRegional();
   const locale = localeFor(language);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  // Duty-timezone date from GET /api/attendance (additive `today`).
+  // Null until the first load settles; the card derives from it so an
+  // old open row can never pose as today's session.
+  const [todayDate, setTodayDate] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Notice | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -46,8 +51,13 @@ export default function AttendancePage() {
     try {
       const res = await cloudFetch("/api/attendance?limit=30");
       const data = await readJsonBody(res);
-      if (data?.ok) setRecords(data.records ?? []);
-      else {
+      if (data?.ok) {
+        setRecords(data.records ?? []);
+        // Older servers omit `today`; fall back to the device-local
+        // date rather than records[0].date, which is exactly the
+        // stale-row bug this fixes.
+        setTodayDate(typeof data.today === "string" ? data.today : dutyToday(Intl.DateTimeFormat().resolvedOptions().timeZone));
+      } else {
         setError(data?.error || { key: 'salesman.att.loadError' });
         setLoadError(true);
       }
@@ -103,9 +113,11 @@ export default function AttendancePage() {
     }
   };
 
-  const today = records[0];
-  const clockedIn = Boolean(today?.duty_start);
-  const clockedOut = Boolean(today?.duty_end);
+  // Today-only status card (stale-session slice, 11 Dec 2026): only a
+  // record dated today in the duty timezone counts. An old open row
+  // (forgotten clock-out) must never hide the Clock In button.
+  const duty = deriveDutyState(records, todayDate ?? "");
+  const todayRecord = duty.kind === "not-started" ? null : duty.record;
 
   return (
     <div className="grid gap-6">
@@ -157,16 +169,16 @@ export default function AttendancePage() {
       <div className="rounded-2xl border border-border bg-card p-6 grid gap-5">
         <div>
           <h2 className="font-heading font-bold text-xl text-foreground">
-            {clockedIn ? t('salesman.att.onDuty') : t('salesman.att.startDuty')}
+            {duty.kind === "on-duty" ? t('salesman.att.onDuty') : t('salesman.att.startDuty')}
           </h2>
           <p className="text-sm text-body mt-1">
-            {today?.duty_start
-              ? <><bdi>{renderDeferred(t, { key: 'salesman.att.clockedInAt', values: { time: new Date(today.duty_start).toLocaleTimeString(locale) } })}</bdi>{today.duty_end ? <bdi>{` · ${renderDeferred(t, { key: 'salesman.att.outAt', values: { time: new Date(today.duty_end).toLocaleTimeString(locale) } })}`}</bdi> : ""}</>
+            {todayRecord?.duty_start
+              ? <><bdi>{renderDeferred(t, { key: 'salesman.att.clockedInAt', values: { time: new Date(todayRecord.duty_start).toLocaleTimeString(locale) } })}</bdi>{todayRecord.duty_end ? <bdi>{` · ${renderDeferred(t, { key: 'salesman.att.outAt', values: { time: new Date(todayRecord.duty_end).toLocaleTimeString(locale) } })}`}</bdi> : ""}</>
               : t('salesman.att.noClockIn')}
           </p>
         </div>
 
-        {!clockedIn ? (
+        {duty.kind === "not-started" ? (
           <button
             onClick={() => clock("clock_in")}
             disabled={acting}
@@ -175,7 +187,7 @@ export default function AttendancePage() {
             {acting ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
             {acting ? t('salesman.att.clockingIn') : t('salesman.att.clockIn')}
           </button>
-        ) : !clockedOut ? (
+        ) : duty.kind === "on-duty" ? (
           <button
             onClick={() => clock("clock_out")}
             disabled={acting}
@@ -186,7 +198,7 @@ export default function AttendancePage() {
           </button>
         ) : (
           <div className="flex items-center gap-2 rounded-lg bg-success/10 px-4 py-3 text-sm text-success">
-            <CheckCircle2 className="size-4" /> {t('salesman.att.dutyComplete')}{typeof today?.total_hours === "number" ? ` — ${renderDeferred(t, { key: 'salesman.att.hours', values: { count: today.total_hours } })}` : ""}.
+            <CheckCircle2 className="size-4" /> {t('salesman.att.dutyComplete')}{typeof todayRecord?.total_hours === "number" ? ` — ${renderDeferred(t, { key: 'salesman.att.hours', values: { count: todayRecord.total_hours } })}` : ""}.
           </div>
         )}
       </div>
@@ -211,7 +223,11 @@ export default function AttendancePage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="text-sm font-medium text-foreground">{r.total_hours ? `${r.total_hours}h` : "—"}</span>
+                  {todayDate && isStaleOpenRecord(r, todayDate) ? (
+                    <span className="text-[11px] font-medium text-body">{t('salesman.att.noClockOutRecorded')}</span>
+                  ) : (
+                    <span className="text-sm font-medium text-foreground">{r.total_hours ? `${r.total_hours}h` : "—"}</span>
+                  )}
                   <StatusBadge status={r.status} t={t} />
                 </div>
               </div>
