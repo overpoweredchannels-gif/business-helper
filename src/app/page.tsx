@@ -68,6 +68,7 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
+import { visibleCustomersForActor } from "@/lib/sales/visible-customers";
 import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
 import { formatProductsSummary, getPaymentStatusBadgeKind, getSalesPaymentStatusKind, paymentStatusBadgeClass } from "@/lib/history/payment-status";
 import { excludeVoidedPayments, historyAmountsForPayment, isVoidedPayment } from "@/lib/payments/voided-payments";
@@ -13048,22 +13049,71 @@ export default function Home() {
     );
   };
 
+  // Assigned-customer scoping for the Customers section: a non-owner
+  // employee sees only their assigned customers (direct assignments,
+  // else their route's stop customers, territory-filtered), mirroring
+  // the server assignment scope. The owner sees every customer.
+  const [selfRouteCustomerIds, setSelfRouteCustomerIds] = useState<string[]>([]);
+  const selfAssignedRouteId = selfEmployee?.assigned_route_id ?? null;
+  const currentRole = currentProfile?.role ?? null;
+  useEffect(() => {
+    if (!selfAssignedRouteId || currentRole === "owner") {
+      setSelfRouteCustomerIds([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const { data, error } = await supabase
+        .from("sales_route_stops")
+        .select("customer_id")
+        .eq("route_id", selfAssignedRouteId);
+      if (cancelled) return;
+      if (error) {
+        console.error("Supabase fetch route stops error:", error);
+        setSelfRouteCustomerIds([]);
+        return;
+      }
+      setSelfRouteCustomerIds(
+        [...new Set((data ?? []).map((stop) => stop.customer_id).filter(Boolean).map(String))],
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selfAssignedRouteId, currentRole]);
+
+  const visibleCustomers = useMemo(
+    () =>
+      visibleCustomersForActor({
+        isOwner: currentRole === "owner",
+        employeeId: selfEmployee?.id ?? null,
+        assignedTerritoryId: selfEmployee?.assigned_territory_id ?? null,
+        routeCustomerIds: selfRouteCustomerIds,
+        customers,
+      }),
+    [currentRole, selfEmployee, selfRouteCustomerIds, customers],
+  );
+
   // Suggestion-panel data for the Customers section search field and the
   // customer pickers: one pass over the already-authorized customer list.
   // Rank fields keep the section's full searchable surface (name, shop, phone,
   // contact, organization, type, city/area/address) with name matches first.
   const customerSuggestionData = useMemo(() => buildCustomerSuggestionData(customers), [customers]);
+  const customerSectionSuggestionData = useMemo(
+    () => buildCustomerSuggestionData(visibleCustomers),
+    [visibleCustomers],
+  );
 
   const filteredCustomers = useMemo(() => {
     const ranked = !customerSearch.trim()
-      ? customers
+      ? visibleCustomers
       : rankSearchResults(
-          customers,
+          visibleCustomers,
           customerSearch,
-          (customer) => customerSuggestionData.rankFields.get(customer.id) ?? { name: customer.customer_name },
+          (customer) => customerSectionSuggestionData.rankFields.get(customer.id) ?? { name: customer.customer_name },
         );
     return pinSelectedFirst(ranked, selectedCustomerId, (customer) => customer.id);
-  }, [customers, customerSearch, customerSuggestionData, selectedCustomerId]);
+  }, [visibleCustomers, customerSearch, customerSectionSuggestionData, selectedCustomerId]);
   const selectedSalesCustomer = customers.find((customer) => customer.id === selectedCustomerIdForSale);
   const selectedCustomerCreditPolicy = selectedSalesCustomer?.credit_policy ?? "cash_only";
   const selectedCustomerCreditLimit = Number(selectedSalesCustomer?.credit_limit || 0);
@@ -27878,8 +27928,8 @@ export default function Home() {
                 placeholder={t('customers.searchPlaceholder')}
                 value={customerSearch}
                 onChange={setCustomerSearch}
-                items={customerSuggestionData.items}
-                rankedFields={customerSuggestionData.rankFields}
+                items={customerSectionSuggestionData.items}
+                rankedFields={customerSectionSuggestionData.rankFields}
                 selectedId={selectedCustomerId}
                 onSelectItem={(selection) => setSelectedCustomerId(selection?.id ?? null)}
                 onViewAll={() => customersListHeadingRef.current?.focus()}
