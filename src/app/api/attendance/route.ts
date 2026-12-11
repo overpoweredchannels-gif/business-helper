@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireEmployee } from "@/lib/identity/require-employee";
+import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -75,7 +76,21 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
   }
 
-  return NextResponse.json({ ok: true, records: data ?? [] });
+  // Additive `today`: the duty-timezone date start_employee_duty stamps
+  // on a new record (organizations.working_hours->>'timezone', default
+  // Asia/Karachi — tradeos_duty_schedule). The status card counts only
+  // today's record as on-duty; without this the client would have to
+  // guess the timezone, and an old open row blocked Clock In in the UI
+  // (stale-session slice, 11 Dec 2026). A failed org read must not fail
+  // the page: fall back to the RPC default timezone.
+  const { data: organization } = await supabase
+    .from("organizations")
+    .select("working_hours")
+    .eq("id", actor.organizationId)
+    .maybeSingle();
+  const today = dutyToday(timezoneFromWorkingHours(organization?.working_hours));
+
+  return NextResponse.json({ ok: true, records: data ?? [], today });
 }
 
 async function handlePost(request: NextRequest) {
