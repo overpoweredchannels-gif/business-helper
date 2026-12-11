@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { logAuditEvent } from "@/lib/identity/audit";
 
 export const runtime = "nodejs";
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const permission = await requirePermission(request, "draft_approval");
+  const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

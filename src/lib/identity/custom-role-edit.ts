@@ -1,4 +1,5 @@
 import type { ModulePermission } from "./types";
+import { RESERVED_ROLE_NAMES } from "./roles";
 
 // Custom roles edit/delete slice.
 //
@@ -36,7 +37,6 @@ export const CUSTOM_ROLE_PERMISSIONS: ModulePermission[] = [
 
 const BUILT_IN_ROLE_NAMES = [
   "owner",
-  "manager",
   "salesman",
   "purchase_officer",
   "warehouse_staff",
@@ -44,7 +44,8 @@ const BUILT_IN_ROLE_NAMES = [
   "delivery_rider",
   "field_officer",
   "collection_officer",
-  "supervisor",
+  // Keep retired role names reserved for custom roles.
+  ...RESERVED_ROLE_NAMES,
 ];
 
 // Static name rules for a custom role, mirroring validateRoleName in

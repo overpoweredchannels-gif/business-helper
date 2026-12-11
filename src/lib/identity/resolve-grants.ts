@@ -15,7 +15,7 @@ import { FEATURE_REGISTRY, type FeatureDef } from "./feature-registry";
 //   4. salesman sidebar   -> SalesmanLayout (granted_sections.includes(id))
 // It is pure (no Supabase) so it can be tested and called from the UI.
 
-export type GrantSource = "owner" | "admin-role" | "default" | "tick" | "legacy" | "role";
+export type GrantSource = "owner" | "default" | "tick" | "legacy" | "role";
 
 export interface ResolveGrantsInput {
   role?: string | null;
@@ -47,17 +47,11 @@ export interface ResolvedGrants {
   mismatches: GrantMismatch[];
 }
 
-function ownerSource(role: string | null | undefined): GrantSource | null {
-  if (role === "owner") return "owner";
-  if (role === "admin") return "admin-role";
-  return null;
-}
-
 export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
   const role = input.role ?? null;
   const grants = input.grantedSections ?? [];
   const legacy = input.legacy ?? null;
-  const fullAccess = ownerSource(role);
+  const isOwner = role === "owner";
 
   // API permission merge, same order and mapping as resolveActor.
   const permissionSources = new Map<ModulePermission, Set<GrantSource>>();
@@ -89,7 +83,7 @@ export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
       const salesmanNav = grants.includes(id);
       let sources: GrantSource[] = [];
       if (id === "dashboard") sources = ["default"];
-      else if (fullAccess) sources = [fullAccess];
+      else if (isOwner) sources = ["owner"];
       else {
         const required = sectionPermissionMap[id];
         if (required !== "owner_admin") {
@@ -101,7 +95,7 @@ export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
         }
       }
       features.push({ feature, granted: sources.length > 0, sources, salesmanNav });
-      if (!fullAccess && id !== "dashboard") {
+      if (!isOwner && id !== "dashboard") {
         if (salesmanNav && sources.length === 0) {
           mismatches.push({
             featureId: feature.id,
@@ -113,11 +107,11 @@ export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
     } else if (feature.kind === "sales-tool" && feature.salesTool) {
       const granted = hasSalesTool(salesAccess, feature.salesTool);
       let sources: GrantSource[] = [];
-      if (granted) sources = fullAccess ? [fullAccess] : [grants.length ? "tick" : "legacy"];
+      if (granted) sources = isOwner ? ["owner"] : [grants.length ? "tick" : "legacy"];
       features.push({ feature, granted, sources });
     } else if (feature.kind === "action" && feature.action) {
       const required = ACTION_PERMISSION_MAP[feature.action] ?? [];
-      if (fullAccess === "owner") {
+      if (isOwner) {
         features.push({ feature, granted: true, sources: ["owner"] });
       } else {
         const granted = required.length > 0 && required.every((permission) => permissionSources.has(permission));

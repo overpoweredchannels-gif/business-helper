@@ -30,7 +30,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         const res = await fetchStaffMe();
         const data: MeResponse = await res.json();
         const role = data?.me?.profile?.role;
-        if (data.ok && data.me && role === "supervisor") {
+        if (data.ok && data.me && role === "owner") {
           setMe(data.me);
         } else {
           setNotSupervisor(true);

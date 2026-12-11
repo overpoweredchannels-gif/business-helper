@@ -4,7 +4,7 @@ import { StaffOnboardingService } from "../src/lib/identity/services/staff-onboa
 import { staffImportConfig, STAFF_IMPORT_UPDATE_BLOCKED } from "../src/lib/import-export/entities/staff";
 import type { ActorContext } from "../src/lib/identity/types";
 import type { ImportContext, ParsedRow } from "../src/lib/import-export/types";
-import { runImport, buildPreviewResult } from "../src/lib/import-export/processor";
+import { runImport, buildPreviewResult, parseCellValue, validateParsedRow } from "../src/lib/import-export/processor";
 
 const org = "10000000-0000-0000-0000-000000000001";
 const id = "20000000-0000-0000-0000-000000000001";
@@ -68,6 +68,15 @@ async function imports() {
       assert.equal(profileId, id); updates++; Object.assign(stored, values); return stored;
     } } as unknown as ImportContext;
   const row: ParsedRow = { rowIndex: 2, raw: {}, values: { email: " LOCAL01@STAFF.TRADEOS.INTERNAL ", name: "After", role: "salesman", is_active: true }, errors: [], warnings: [], existingId: null, status: "new" };
+  const roleField = staffImportConfig.fields.find(field => field.key === "role")!;
+  for (const raw of ["admin", "manager", "Supervisor"]) {
+    const role = await parseCellValue(raw, roleField, {}, ctx);
+    const values = { ...row.values, role };
+    const validation = await validateParsedRow(values, staffImportConfig.fields, ctx);
+    assert.deepEqual(validation.errors, [`Role "${raw}" is reserved. Use "staff" and set the employee's job title under Employees.`]);
+    await assert.rejects(staffImportConfig.buildUpsertPayload!({ ...row, values }, ctx), /is reserved/);
+  }
+  assert.equal(await parseCellValue("", roleField, {}, ctx), "staff");
   const existing = await staffImportConfig.findExisting!(row, ctx) as { id: string };
   assert.equal(existing.id, id);
   row.existingId = existing.id; row.status = "update";

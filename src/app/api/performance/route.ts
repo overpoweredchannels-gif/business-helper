@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = createSupabaseService();
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("settings_manage"));
+  const canViewTeam = permission.actor.isOwner;
   if (!canViewTeam) {
     const { data: ownEmployee } = await supabase.from("employees").select("id").eq("organization_id", permission.actor.organizationId).eq("profile_id", permission.actor.profileId).maybeSingle();
     if (!ownEmployee) return NextResponse.json({ ok: false, error: "No employee record linked to this profile" }, { status: 400 });

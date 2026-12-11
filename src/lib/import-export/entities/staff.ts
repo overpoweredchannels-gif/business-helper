@@ -4,6 +4,7 @@
 // This config handles importing staff with their section permissions.
 
 import type { EntityImportConfig, ImportFieldDef } from "../types";
+import { RESERVED_ROLE_NAMES } from "../../identity/roles";
 
 export const STAFF_IMPORT_UPDATE_BLOCKED = "Staff import updates are temporarily paused to prevent partially saved profiles and permissions. This row was not changed. Use Staff & Permissions to review and save each change individually. Export and skipping existing rows remain available.";
 
@@ -15,10 +16,18 @@ function parseBool(raw: string): boolean | null {
   return null;
 }
 
-function parseRole(raw: string): "owner" | "manager" | "salesman" | "field_officer" | "collection_officer" | "delivery_rider" | "supervisor" | "staff" | null {
+const STAFF_IMPORT_ROLES = ["owner", "salesman", "field_officer", "collection_officer", "delivery_rider", "staff"];
+
+function parseRole(raw: string): string | null {
   const normalized = raw.trim().toLowerCase();
-  const valid = ["owner", "manager", "salesman", "field_officer", "collection_officer", "delivery_rider", "supervisor", "staff"];
-  return valid.includes(normalized) ? normalized as any : null;
+  return STAFF_IMPORT_ROLES.includes(normalized) ? normalized : null;
+}
+
+function staffImportRoleError(role: string): string {
+  if (RESERVED_ROLE_NAMES.includes(role.trim().toLowerCase())) {
+    return `Role "${role}" is reserved. Use "staff" and set the employee's job title under Employees.`;
+  }
+  return `Unknown staff role "${role}". Choose one of: ${STAFF_IMPORT_ROLES.join(", ")}.`;
 }
 
 const SECTIONS = [
@@ -50,7 +59,20 @@ export const staffImportConfig: EntityImportConfig = {
   fields: [
     { key: "email", label: "Email", type: "text", required: true, unique: true, preview: true, width: 220, help: "Required. Existing profile login email in this organization (from Staff export), not employee contact email or Profile ID. Create new staff through Employees → Invite first." },
     { key: "name", label: "Name", type: "text", required: true, preview: true, width: 180, help: "Display name." },
-    { key: "role", label: "Role", type: "select", required: false, preview: true, width: 160, parse: parseRole, options: ["owner", "manager", "salesman", "field_officer", "collection_officer", "delivery_rider", "supervisor", "staff"], defaultValue: "staff", help: "Base role (permissions inherit from role)." },
+    {
+      key: "role",
+      label: "Role",
+      type: "select",
+      required: false,
+      preview: true,
+      width: 160,
+      options: STAFF_IMPORT_ROLES,
+      defaultValue: "staff",
+      // Keep invalid input for the row error instead of treating it as blank.
+      parse: (raw) => parseRole(raw) ?? raw,
+      validate: (value) => parseRole(String(value)) ? null : staffImportRoleError(String(value)),
+      help: "Base role (permissions inherit from role).",
+    },
     { key: "is_active", label: "Active", type: "boolean", required: false, preview: true, width: 80, defaultValue: true, parse: (s) => s?.trim().toLowerCase() === "yes" || s?.trim() === "1" || s?.trim().toLowerCase() === "true" ? true : s?.trim().toLowerCase() === "no" || s?.trim() === "0" || s?.trim().toLowerCase() === "false" ? false : null },
     // Permission sections as boolean columns
     ...SECTIONS.map(createPermField),
@@ -64,6 +86,10 @@ export const staffImportConfig: EntityImportConfig = {
 
   async buildUpsertPayload(row, ctx) {
     const v = row.values as Record<string, unknown>;
+    const rawRole = String(v.role ?? "staff");
+    const role = parseRole(rawRole);
+    if (!role) throw new Error(staffImportRoleError(rawRole));
+
     const grantedSections: string[] = [];
     
     // Build granted_sections from perm_* columns
@@ -81,7 +107,7 @@ export const staffImportConfig: EntityImportConfig = {
     return {
       email: v.email ? String(v.email).trim().toLowerCase() : null,
       display_name: v.name ? String(v.name).trim() : null,
-      role: v.role as any ?? "staff",
+      role,
       is_active: v.is_active as boolean ?? true,
       organization_id: ctx.orgId,
     };

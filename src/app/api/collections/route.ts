@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
       employees!inner(full_name)
     `)
     .eq("organization_id", permission.actor.organizationId);
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+  const canViewTeam = permission.actor.isOwner;
   if (!canViewTeam) {
     const { data: ownEmployee } = await supabase.from("employees").select("id").eq("organization_id", permission.actor.organizationId).eq("profile_id", permission.actor.profileId).maybeSingle();
     if (!ownEmployee) return NextResponse.json({ ok: true, collections: [] });
@@ -71,10 +71,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "method must be cash, cheque, or bank_transfer" }, { status: 400 });
   }
 
-  // Resolve employee id for the actor if not provided
+  // Only the owner can select an employee other than their own.
   let employeeId = body.employeeId;
   const supabase = createSupabaseService();
-  const canManageTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+  const canManageTeam = permission.actor.isOwner;
   if (!canManageTeam || !employeeId) {
     const { data: emp } = await supabase
       .from("employees")
@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
       .eq("profile_id", permission.actor.profileId)
       .eq("organization_id", permission.actor.organizationId)
       .maybeSingle();
-    if (emp) employeeId = emp.id;
+    employeeId = emp?.id;
   }
 
   if (!employeeId) {

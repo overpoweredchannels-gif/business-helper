@@ -56,7 +56,7 @@ const GPS_VERIFICATION_RADIUS_METERS = 100;
 
 export class CustomerVisitService {
   private canManageTeam(actor: ActorContext): boolean {
-    return actor.isOwner || actor.role === "manager" || actor.role === "supervisor" || Boolean(actor.permissions?.includes("administration"));
+    return actor.isOwner;
   }
 
   /**
@@ -429,7 +429,7 @@ export class CustomerVisitService {
   }
 
   /**
-   * Mark a planned visit as missed (owner/supervisor action)
+   * Mark a planned visit as missed (owner action)
    */
   async markVisitMissed(actor: ActorContext, visitId: string): Promise<VisitResult> {
     if (!actor.organizationId || !this.canManageTeam(actor)) {

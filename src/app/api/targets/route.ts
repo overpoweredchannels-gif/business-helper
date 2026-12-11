@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
   const metric = searchParams.get("metric") ?? undefined;
 
   const supabase = createSupabaseService();
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("settings_manage"));
+  const canViewTeam = permission.actor.isOwner;
   let scopedEmployeeId = employeeId;
   if (!canViewTeam) {
     const { data: ownEmployee } = await supabase.from("employees").select("id").eq("organization_id", permission.actor.organizationId).eq("profile_id", permission.actor.profileId).maybeSingle();

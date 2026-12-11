@@ -67,7 +67,7 @@ assert.equal(parseSellMode(""), "invoice");
 
 // ---------------------------------------------------------------------------
 // Staff-sale gate: role x setting matrix. "approval" is the default for
-// every missing/unknown value; owners and admins are never gated.
+// every missing/unknown value; owners are never gated.
 // ---------------------------------------------------------------------------
 
 assert.equal(parseStaffSalesMode("direct"), "direct");
@@ -79,7 +79,6 @@ assert.equal(parseStaffSalesMode({}), "approval");
 
 for (const mode of ["direct", "approval", undefined, null, "junk"]) {
   assert.equal(staffSaleOutcome({ role: "owner", mode }), "unaffected", `owner is unaffected (mode=${String(mode)})`);
-  assert.equal(staffSaleOutcome({ role: "admin", mode }), "unaffected", `admin is unaffected (mode=${String(mode)})`);
 }
 for (const role of ["staff", "employee", "salesman", null, undefined]) {
   assert.equal(staffSaleOutcome({ role, mode: "direct" }), "direct", `staff role ${String(role)} + direct setting saves directly`);

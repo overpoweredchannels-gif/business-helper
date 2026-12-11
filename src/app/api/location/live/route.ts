@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
 
   const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
   const serverNow = Date.now();
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+  const canViewTeam = permission.actor.isOwner;
   let locationsQuery = supabase
     .from("staff_location_points")
     .select("profile_id, latitude, longitude, accuracy, speed, heading, altitude, captured_at, duty_session_id")

@@ -42,14 +42,12 @@ function main() {
     })),
   );
 
-  // The 11 built-in staff roles, unchanged, label = id.
+  // The eight built-in staff roles, with the id as label.
   const builtIn = roles.filter((role) => role.isBuiltIn);
   assert.deepEqual(
     builtIn.map((role) => role.id),
     [
       "owner",
-      "admin",
-      "manager",
       "staff",
       "accountant",
       "sales",
@@ -57,7 +55,6 @@ function main() {
       "field_officer",
       "collection_officer",
       "delivery_rider",
-      "supervisor",
     ],
   );
   for (const role of builtIn) {
@@ -73,8 +70,8 @@ function main() {
   assert.equal(custom[1].id, "6d428742236b41fb82d2d579688f0d5_stocker");
   assert.equal(custom[1].name, "Stocker");
 
-  // No custom roles: the list is exactly the built-in 11.
-  assert.equal(buildAssignableRoles([]).length, 11);
+  // No custom roles: the list is exactly the eight built-in roles.
+  assert.equal(buildAssignableRoles([]).length, 8);
 
   // ─── 2. Assignable id check ────────────────────────────────────────
   assert.equal(isAssignableRoleId("salesman", roles), true);
@@ -162,9 +159,13 @@ function main() {
     hasAssignableRolePermission(undefined, "sales_view", customInput),
     false,
   );
-  // Built-in roles resolve exactly as before.
+  // Retired roles grant no permissions.
   assert.equal(
     hasAssignableRolePermission("manager", "sales_manage", customInput),
+    false,
+  );
+  assert.equal(
+    hasAssignableRolePermission("owner", "sales_manage", customInput),
     true,
   );
   assert.equal(

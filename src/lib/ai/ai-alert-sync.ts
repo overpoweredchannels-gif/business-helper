@@ -28,7 +28,7 @@
  * Fix (UMAIR, 2026-11-18): on every sale / purchase / customer-payment /
  * supplier-payment save, the AI insight cache is invalidated
  * automatically — the stale active alerts that depend on the changed
- * figures are resolved — and, when the saver is owner/admin, fresh
+ * figures are resolved — and, when the saver is an owner, fresh
  * alerts are regenerated from live data immediately. The save itself
  * must NEVER fail because this sync failed: the page-level hook is
  * fire-and-forget and fail-open (try/catch, log only).
@@ -58,7 +58,7 @@
  * never churned.
  *
  * Staff saves invalidate but do NOT regenerate: the generator is
- * owner-gated (`isOwnerOrAdmin`), while resolving an alert needs no
+ * owner-gated (`isOwner`), while resolving an alert needs no
  * owner role (same as the manual status update). After a staff save the
  * card falls to its honest fallback until an owner regenerates (next
  * owner save, daily briefing, or voice summary).
@@ -248,11 +248,11 @@ export function staleAiAlertIdsForSave(
 
 /**
  * Regeneration reuses `generateAiBusinessAlerts`, which is owner-gated
- * (`isOwnerOrAdmin`). Staff saves invalidate only; the card then shows
+ * (`isOwner`). Staff saves invalidate only; the card then shows
  * its honest fallback until an owner regenerates.
  */
 export function shouldRegenerateAiAlertsAfterSave(
   role: string | null | undefined,
 ): boolean {
-  return role === "owner" || role === "admin";
+  return role === "owner";
 }

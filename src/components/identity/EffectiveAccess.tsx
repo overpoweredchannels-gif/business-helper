@@ -5,7 +5,6 @@ import { resolveGrants, type GrantSource } from "@/lib/identity/resolve-grants";
 
 const SOURCE_LABEL: Record<GrantSource, string> = {
   owner: "owner",
-  "admin-role": "admin role",
   default: "always visible",
   tick: "ticked",
   legacy: "legacy setting",

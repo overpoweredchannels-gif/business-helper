@@ -30,7 +30,7 @@ const buttonStyle: React.CSSProperties = {
   cursor: "pointer",
 };
 
-const ROLE_OPTIONS = ["salesman", "purchase_officer", "warehouse_staff", "manager", "viewer"];
+const ROLE_OPTIONS = ["salesman", "purchase_officer", "warehouse_staff", "viewer"];
 
 export default function InvitationPanel() {
   const [invitations, setInvitations] = useState<InvitationView[]>([]);

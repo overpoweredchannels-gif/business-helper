@@ -61,33 +61,6 @@ const BUILT_IN_ROLES: Record<BuiltInRole, RoleDefinition> = {
     isBuiltIn: true,
     createdAt: "",
   },
-  manager: {
-    id: "manager",
-    name: "Manager",
-    description: "Day-to-day business operations and reporting, no administrative control.",
-    permissions: [
-      "sales_view",
-      "sales_create",
-      "sales_manage",
-      "purchases_view",
-      "purchases_create",
-      "inventory_view",
-      "inventory_manage",
-      "customers_view",
-      "customers_manage",
-      "suppliers_view",
-      "suppliers_manage",
-      "reports_view",
-      "profit_view",
-      "payments_manage",
-      "expenses_manage",
-      "tasks_manage",
-      "location_view",
-      "ai_assistant",
-    ],
-    isBuiltIn: true,
-    createdAt: "",
-  },
   salesman: {
     id: "salesman",
     name: "Salesman",
@@ -170,26 +143,9 @@ const BUILT_IN_ROLES: Record<BuiltInRole, RoleDefinition> = {
     isBuiltIn: true,
     createdAt: "",
   },
-  supervisor: {
-    id: "supervisor",
-    name: "Supervisor",
-    description: "Monitor salesmen, review field activity, and approve draft sales.",
-    permissions: [
-      "sales_view",
-      "sales_create",
-      "sales_manage",
-      "customers_view",
-      "customers_manage",
-      "inventory_view",
-      "reports_view",
-      "location_view",
-      "field_sales",
-      "draft_approval",
-    ],
-    isBuiltIn: true,
-    createdAt: "",
-  },
 };
+
+export const RESERVED_ROLE_NAMES = ["admin", "manager", "supervisor"];
 
 const customRoles: RoleDefinition[] = [];
 
@@ -237,7 +193,8 @@ export function validateRoleName(role: string): string | null {
   if (role.trim().length > 50) {
     return "Role name must be 50 characters or fewer.";
   }
-  if (Object.keys(BUILT_IN_ROLES).includes(role.trim().toLowerCase())) {
+  const name = role.trim().toLowerCase();
+  if (Object.hasOwn(BUILT_IN_ROLES, name) || RESERVED_ROLE_NAMES.includes(name)) {
     return "A built-in role with this name already exists.";
   }
   if (customRoles.some((r) => r.id === normalizeRoleName(role))) {

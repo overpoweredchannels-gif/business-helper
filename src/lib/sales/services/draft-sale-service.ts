@@ -155,6 +155,9 @@ export class DraftSaleService {
       if (input.routeId && String(scope.route?.id ?? "") !== input.routeId) {
         return { ok: false, error: "The selected route is not assigned to you" };
       }
+      if (!scope.eligibleCustomerIds.includes(input.customerId)) {
+        return { ok: false, error: "This customer is not assigned to you" };
+      }
     }
 
     // Verify customer belongs to org
@@ -381,8 +384,8 @@ export class DraftSaleService {
     if (!actor.organizationId) {
       return { ok: false, error: "Organization context required" };
     }
-    if (!actor.isOwner && !actor.permissions?.includes("draft_approval")) {
-      return { ok: false, error: "Only owner or approver can approve drafts" };
+    if (!actor.isOwner) {
+      return { ok: false, error: "Only the owner can approve drafts" };
     }
 
     const supabase = createSupabaseService();
@@ -703,8 +706,8 @@ export class DraftSaleService {
     if (!actor.organizationId) {
       return { ok: false, error: "Organization context required" };
     }
-    if (!actor.isOwner && !actor.permissions?.includes("draft_approval")) {
-      return { ok: false, error: "Only owner or approver can reject drafts" };
+    if (!actor.isOwner) {
+      return { ok: false, error: "Only the owner can reject drafts" };
     }
 
     if (!reason || !reason.trim()) {

@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
     .is("revoked_at", null)
     .gt("expires_at", new Date().toISOString())
     .order("last_active_at", { ascending: false });
-  if (!(actor.isOwner || actor.role === "manager")) query = query.eq("profile_id", actor.profileId);
+  if (!actor.isOwner) query = query.eq("profile_id", actor.profileId);
   const { data, error: queryError } = await query;
   if (queryError) return NextResponse.json({ ok: false, error: queryError.message }, { status: 500 });
 
@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
     const { data: target } = await supabase.from("device_sessions").select("id, profile_id")
       .eq("id", body.sessionId).eq("organization_id", actor.organizationId).is("revoked_at", null).maybeSingle();
     if (!target) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
-    if (target.profile_id !== actor.profileId && !(actor.isOwner || actor.role === "manager")) {
+    if (target.profile_id !== actor.profileId && !actor.isOwner) {
       return NextResponse.json({ ok: false, error: "You can only revoke your own sessions." }, { status: 403 });
     }
     await supabase.from("device_sessions").update({ revoked_at: new Date().toISOString() }).eq("id", target.id);

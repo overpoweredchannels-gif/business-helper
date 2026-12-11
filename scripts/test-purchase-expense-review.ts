@@ -199,13 +199,13 @@ async function main(): Promise<void> {
   // --- (2) Permission gate matrix (gate-function level; the live HTTP
   // matrix is listed at the end — it needs a deployed build). ---
   assert.equal(canUpdateExpenseReview(owner), true, "owner passes the gate");
-  assert.equal(canUpdateExpenseReview(actor({ role: "admin" })), true, "admin passes the gate");
+  assert.equal(canUpdateExpenseReview(actor({ role: "admin" })), false, "retired admin role grants no access");
   assert.equal(canUpdateExpenseReview(purchasesTick), true, "purchases_create tick passes the gate");
   assert.equal(canUpdateExpenseReview(expensesTick), true, "expenses_manage tick passes the gate");
   assert.equal(
-    canUpdateExpenseReview(actor({ role: "manager", permissions: ["purchases_create", "expenses_manage"] })),
+    canUpdateExpenseReview(actor({ role: "purchase_officer", permissions: ["purchases_create"] })),
     true,
-    "manager passes via built-in tick permissions",
+    "purchase officer passes via built-in purchases_create",
   );
   assert.equal(canUpdateExpenseReview(actor({ role: "staff", permissions: [] })), false, "a user with neither tick fails the gate");
   assert.equal(

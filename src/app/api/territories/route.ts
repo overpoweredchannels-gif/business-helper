@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   try {
     const repository = new TerritoryRepository();
     let territories = await repository.findByOrganization(permission.actor.organizationId);
-    const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+    const canViewTeam = permission.actor.isOwner;
     if (!canViewTeam) {
       const scope = await loadSalesmanAssignmentScope({ organizationId: permission.actor.organizationId, profileId: permission.actor.profileId });
       const territoryId = String(scope?.territory?.id ?? "");

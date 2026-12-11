@@ -67,23 +67,13 @@ const EXPENSE_REVIEW_STATUSES = ["expenses_added", "no_additional_expense", "rev
 type ExpenseReviewStatus = (typeof EXPENSE_REVIEW_STATUSES)[number];
 
 /**
- * The gate is the union of the three call sites' authorized users
- * (Step 0 classification): the AI-assistant section admits owner/admin
- * only, the expense form admits the can_manage_expenses tick
- * (expenses_manage), and the review buttons admit the
- * can_create_purchases tick (purchases_create). Owner passes outright;
- * the admin role no longer exists as a product role, but the client
- * section gate (isOwnerOrAdmin) still treats it as owner-equivalent,
- * so the route mirrors that rather than under-granting a caller the UI
- * admits. Deliberately NOT the ai_assistant permission: viewer and
- * warehouse_staff hold it but cannot reach any of the three sites.
- * Manager / purchase_officer are admitted by their built-in
- * purchases_create (and expenses_manage for manager) — the same
- * semantics as the purchases_create_allowed DB function the interim
- * gate mirrors.
+ * Mirrors the three call sites: the owner-only AI assistant, the
+ * can_manage_expenses tick (expenses_manage) on the expense form, and
+ * the can_create_purchases tick (purchases_create) on the review buttons.
+ * The purchase_officer role carries purchases_create.
  */
 export function canUpdateExpenseReview(actor: ActorContext): boolean {
-  if (actor.role === "owner" || actor.role === "admin") return true;
+  if (actor.role === "owner") return true;
   const permissions = actor.permissions ?? [];
   return permissions.includes("expenses_manage") || permissions.includes("purchases_create");
 }

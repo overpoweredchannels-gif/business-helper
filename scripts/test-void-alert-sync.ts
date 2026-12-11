@@ -80,7 +80,7 @@ for (const language of ["en", "es", "it", "ur"] as const) {
 }
 assert.equal(shouldRegenerateAiAlertsAfterSave("staff"), false);
 assert.equal(shouldRegenerateAiAlertsAfterSave("owner"), true);
-assert.equal(shouldRegenerateAiAlertsAfterSave("admin"), true);
+assert.equal(shouldRegenerateAiAlertsAfterSave("admin"), false);
 
 const page = readFileSync("src/app/page.tsx", "utf8");
 const online = page.slice(page.indexOf("const applyVoidPayment"), page.indexOf("const handleCheckBalances"));

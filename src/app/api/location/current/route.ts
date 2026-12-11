@@ -37,7 +37,7 @@ async function runGet(request: NextRequest) {
 
     const actorRole = context.actor.role;
     const actorProfileId = context.actor.profileId;
-    const requesterRole = actorRole === "owner" || actorRole === "manager" ? actorRole : "employee";
+    const requesterRole = actorRole === "owner" ? "owner" : "employee";
 
     const supabase = createClient(supabaseUrl(), supabaseKey(), {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -74,7 +74,7 @@ async function runGet(request: NextRequest) {
     if (staffError) return errorResponse(`Staff query error: ${staffError.message}`, 500);
 
     let filteredStaff = employees || [];
-    if (requesterRole !== "owner" && requesterRole !== "manager" && actorProfileId) {
+    if (requesterRole !== "owner" && actorProfileId) {
       filteredStaff = filteredStaff.filter((s) => s.profile_id === actorProfileId);
     }
 

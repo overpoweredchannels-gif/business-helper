@@ -84,11 +84,11 @@ function main(): void {
   }
   assert.deepEqual(grantOf(owner, "section:products").sources, ["owner"]);
 
-  // --- resolveGrants: admin role keeps today's behaviour in the UI ---
+  // --- resolveGrants: retired admin role has no implicit access ---
   const admin = resolveGrants({ role: "admin", grantedSections: [] });
-  assert.deepEqual(grantOf(admin, "section:products").sources, ["admin-role"]);
-  assert.deepEqual(grantOf(admin, "sales-tool:returns").sources, ["admin-role"]);
-  assert.equal(grantOf(admin, "action:create_sale").granted, false, "admin is not owner for API actions without permissions");
+  assert.equal(grantOf(admin, "section:products").granted, false);
+  assert.equal(grantOf(admin, "sales-tool:returns").granted, false);
+  assert.equal(grantOf(admin, "action:create_sale").granted, false);
 
   // --- resolveGrants: granted_sections is the single source when non-empty ---
   const ticked = resolveGrants({

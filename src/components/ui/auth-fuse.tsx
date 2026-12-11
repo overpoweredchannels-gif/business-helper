@@ -300,7 +300,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
         });
       }
 
-      const staffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "supervisor", "warehouse_staff"];
+      const staffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "warehouse_staff"];
       if (role && staffRoles.includes(role)) {
         router.push("/salesman");
       } else {

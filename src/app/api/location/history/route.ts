@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   if (!profileId) {
     return NextResponse.json({ ok: false, error: "profile_id is required" }, { status: 400 });
   }
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+  const canViewTeam = permission.actor.isOwner;
   if (!canViewTeam && profileId !== permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: "You can only view your own location history" }, { status: 403 });
   }

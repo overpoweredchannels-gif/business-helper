@@ -4,7 +4,7 @@
  * Market standard (Toast 1.13 / Square "Open Cash Drawer Outside of a
  * Transaction" / Lightspeed Register Managers): opening the drawer
  * outside a sale is permission-gated and always audit-logged. Here:
- * owner/admin always; staff only when the owner enables it through the
+ * owners always; staff only when the owner enables it through the
  * organization setting `drawer_no_sale_staff_allowed` (default false —
  * the gate stays shut until the owner opens it).
  *
@@ -26,7 +26,7 @@ export function noSaleOutcome(input: {
   role?: string | null;
   staffAllowed?: unknown;
 }): NoSaleOutcome {
-  if (input.role === "owner" || input.role === "admin") return "allowed";
+  if (input.role === "owner") return "allowed";
   return parseDrawerNoSaleStaffAllowed(input.staffAllowed) ? "allowed" : "blocked";
 }
 

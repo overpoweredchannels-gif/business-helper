@@ -111,7 +111,7 @@ assert.equal(drawerEventTypeForReturn({ linkedPaymentType: null }), "cash-refund
 assert.equal(drawerEventTypeForReturn({}), "cash-refund");
 
 // ---------------------------------------------------------------------------
-// No Sale gate — owner/admin always; staff only with the owner setting;
+// No Sale gate — owners always, staff only with the owner setting;
 // authoriser is recorded for permitted staff opens (spec rule D / Q2).
 // ---------------------------------------------------------------------------
 
@@ -121,13 +121,11 @@ assert.equal(parseDrawerNoSaleStaffAllowed(undefined), false);
 assert.equal(parseDrawerNoSaleStaffAllowed("true"), false);
 
 assert.equal(noSaleOutcome({ role: "owner" }), "allowed");
-assert.equal(noSaleOutcome({ role: "admin", staffAllowed: false }), "allowed");
+assert.equal(noSaleOutcome({ role: "admin", staffAllowed: false }), "blocked");
 assert.equal(noSaleOutcome({ role: "staff", staffAllowed: false }), "blocked");
 assert.equal(noSaleOutcome({ role: "staff", staffAllowed: undefined }), "blocked");
 assert.equal(noSaleOutcome({ role: "staff", staffAllowed: true }), "allowed");
 assert.equal(noSaleOutcome({ role: null, staffAllowed: true }), "allowed");
-assert.equal(noSaleOutcome({ role: "manager", staffAllowed: true }), "allowed");
-assert.equal(noSaleOutcome({ role: "manager", staffAllowed: false }), "blocked");
 
 // A reason is mandatory; "other" needs the free-text note.
 assert.equal(isNoSaleReasonValid({ reasonCode: "making-change" }), true);

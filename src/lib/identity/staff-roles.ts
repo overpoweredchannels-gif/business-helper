@@ -7,8 +7,9 @@ const PROFILE_ROLE_BY_DESIGNATION: Record<EmployeeDesignation, string> = {
   delivery_rider: "delivery_rider",
   field_officer: "field_officer",
   collection_officer: "collection_officer",
-  supervisor: "supervisor",
-  manager: "manager",
+  // These designations are job titles. Staff access comes from permission ticks.
+  supervisor: "staff",
+  manager: "staff",
   owner: "owner",
 };
 

@@ -25,15 +25,13 @@ export type ModulePermission =
 
 export type BuiltInRole =
   | "owner"
-  | "manager"
   | "salesman"
   | "purchase_officer"
   | "warehouse_staff"
   | "viewer"
   | "delivery_rider"
   | "field_officer"
-  | "collection_officer"
-  | "supervisor";
+  | "collection_officer";
 
 export type RoleType = BuiltInRole | string;
 

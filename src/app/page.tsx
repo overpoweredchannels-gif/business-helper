@@ -997,7 +997,7 @@ export default function Home() {
   const deletedAssignableRoleIdsRef = useRef<Set<string>>(new Set());
   const [staffSectionDraft, setStaffSectionDraft] = useState<string[]>([]);
   // Per-action payment permissions (phase 17 columns). The draft mirrors the
-  // selected staff member's stored booleans; owners/admins always have full
+  // selected staff member's stored booleans; owners always have full
   // payment access through the gate, so their draft is forced to all true.
   type StaffPaymentActionKey =
     | "can_create_customer_payments"
@@ -1312,15 +1312,15 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    // Field-staff roles use the /salesman (or /supervisor for supervisors) app
+    // Field-staff roles use the /salesman app
     // UNLESS they have been granted specific business sections via
     // Staff & Permissions (staff_permissions.granted_sections). Staff with
     // granted business sections may use the main app "/", where the sidebar is
     // filtered to exactly the sections they were granted.
     const role = currentProfile?.role;
     if (!currentUser || !role) return;
-    if (role === "owner" || role === "admin") return;
-    const fieldStaffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "supervisor", "warehouse_staff"];
+    if (role === "owner") return;
+    const fieldStaffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "warehouse_staff"];
     if (!fieldStaffRoles.includes(role)) return;
     const ownPermission =
       staffPermissions.find(
@@ -1405,29 +1405,28 @@ export default function Home() {
       (permission) => permission.profile_id === selectedStaffProfileId
     );
     setStaffSectionDraft(configureSalesTools([...(selectedPermission?.granted_sections ?? [])]));
-    // Payment actions load from the stored booleans. Owners/admins always
+    // Payment actions load from the stored booleans. Owners always
     // have full payment access through the gate, so their draft reads as
     // all granted (the toggles render checked and disabled for them).
     const selectedProfile = staffProfiles.find((profile) => profile.id === selectedStaffProfileId);
-    const selectedIsOwnerOrAdmin =
-      selectedProfile?.role === "owner" || selectedProfile?.role === "admin";
+    const selectedIsOwner = selectedProfile?.role === "owner";
     setStaffPaymentActionsDraft({
-      can_create_customer_payments: selectedIsOwnerOrAdmin
+      can_create_customer_payments: selectedIsOwner
         ? true
         : (selectedPermission?.can_create_customer_payments ?? false),
-      can_edit_customer_payments: selectedIsOwnerOrAdmin
+      can_edit_customer_payments: selectedIsOwner
         ? true
         : (selectedPermission?.can_edit_customer_payments ?? false),
-      can_void_customer_payments: selectedIsOwnerOrAdmin
+      can_void_customer_payments: selectedIsOwner
         ? true
         : (selectedPermission?.can_void_customer_payments ?? false),
-      can_create_supplier_payments: selectedIsOwnerOrAdmin
+      can_create_supplier_payments: selectedIsOwner
         ? true
         : (selectedPermission?.can_create_supplier_payments ?? false),
-      can_edit_supplier_payments: selectedIsOwnerOrAdmin
+      can_edit_supplier_payments: selectedIsOwner
         ? true
         : (selectedPermission?.can_edit_supplier_payments ?? false),
-      can_void_supplier_payments: selectedIsOwnerOrAdmin
+      can_void_supplier_payments: selectedIsOwner
         ? true
         : (selectedPermission?.can_void_supplier_payments ?? false),
     });
@@ -5101,7 +5100,7 @@ export default function Home() {
     // and syncs in order when the connection returns. Online, the gate
     // stays: an ambiguous earlier sale is reconciled before a new one.
     // Slice S2: the queue read is async (SQLite over IPC on desktop).
-    if (isOwnerOrAdmin() && pendingScope && navigator.onLine && (await readPendingAtomicSale(pendingScope))) {
+    if (isOwner() && pendingScope && navigator.onLine && (await readPendingAtomicSale(pendingScope))) {
       setSalesInvoiceLoading(true);
       try {
         const recovered = await reconcilePendingAtomicSale(supabase, pendingScope);
@@ -5592,7 +5591,7 @@ export default function Home() {
       // auto-open already fire above/below via the existing paths).
       // This runs on the full invoice form too, not just Retail POS
       // (2026-11-16): the wholesale counter needs the same answer.
-      const cashChangeMessage = isOwnerOrAdmin() && salesPaymentType === "cash"
+      const cashChangeMessage = isOwner() && salesPaymentType === "cash"
         ? (() => {
           const summary = buildRetailDrawerSummary({ total: currentSalesInvoiceTotal ?? 0, received: posCashReceived, currency: getActiveBooksCurrency() });
           return summary.change > 0 ? t('page.changeDue').replace('{amount}', formatBooksMoney(summary.change)) : "";
@@ -7092,7 +7091,7 @@ export default function Home() {
       .select("id, organization_id, so_number, customer_id, order_date, expected_date, notes, status, payment_type, credit_days, invoice_discount, invoice_discount_type, tax_rate, cash_received, created_by_profile_id, created_at, updated_at")
       .eq("organization_id", orgId)
       .order("created_at", { ascending: false });
-    if (actor?.role !== "owner" && actor?.role !== "admin") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+    if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
     await readDashboardSource(
       "sales-orders",
       orgId,
@@ -7884,13 +7883,13 @@ export default function Home() {
   }, [refreshPendingSales, currentOrganizationId, currentProfile?.id]);
 
   // Slice S8 — desktop Backup (Export / Restore). Owner-only,
-  // desktop only: the Settings section itself is owner/admin-gated
+  // desktop only: the Settings section itself is owner-gated
   // and the buttons render only in the desktop shell. The desktop
   // Backup menu items call these same handlers, so the gate lives
   // here — the main process cannot know the signed-in role. Results
   // land on the Settings message states, the same as a settings save.
   const handleExportBackup = async (): Promise<void> => {
-    if (!isDesktopApp() || !isOwnerOrAdmin() || backupBusy) return;
+    if (!isDesktopApp() || !isOwner() || backupBusy) return;
     setBackupBusy(true);
     setBusinessSettingsError(null);
     try {
@@ -7910,7 +7909,7 @@ export default function Home() {
   };
 
   const handleRestoreBackup = async (allowLegacy?: boolean): Promise<void> => {
-    if (!isDesktopApp() || !isOwnerOrAdmin() || backupBusy) return;
+    if (!isDesktopApp() || !isOwner() || backupBusy) return;
     setBackupBusy(true);
     setBusinessSettingsError(null);
     setBackupLegacyPending(false);
@@ -8695,13 +8694,10 @@ export default function Home() {
   const [aiAnalyticsMessage, setAiAnalyticsMessage] = useState<string | null>(null);
   const [aiAnalyticsError, setAiAnalyticsError] = useState<string | null>(null);
   const [aiAnalyticsResult, setAiAnalyticsResult] = useState<AiBusinessQueryResult | null>(null);
-  const isOwnerOrAdmin = () => {
-    const role = currentProfile?.role;
-    return role === "owner" || role === "admin";
-  };
+  const isOwner = () => currentProfile?.role === "owner";
   // Owner-controlled staff-sale gate (src/lib/sales/staff-sale-gate.ts):
   // "approval" routes staff sales through the draft pipeline; "direct"
-  // lets staff save like an owner; owner/admin are "unaffected". The mode
+  // lets staff save like an owner; owners are "unaffected". The mode
   // is read from the organization's staff_sales_mode value — that column
   // still needs its additive migration, so until it exists every read is
   // undefined and the gate resolves to "approval" (today's behaviour).
@@ -8709,7 +8705,7 @@ export default function Home() {
     role: currentProfile?.role,
     mode: currentOrganization?.staff_sales_mode,
   });
-  // Cash drawer No Sale gate (src/lib/sales/drawer-gate.ts): owner/admin
+  // Cash drawer No Sale gate (src/lib/sales/drawer-gate.ts): owners
   // always; staff only with the owner's drawer_no_sale_staff_allowed
   // setting — a column that still needs its additive migration, so until
   // it exists every read is undefined and staff stay blocked.
@@ -8845,10 +8841,10 @@ export default function Home() {
   );
 
   useEffect(() => {
-    if (activeSection === "business-settings" && isOwnerOrAdmin()) {
+    if (activeSection === "business-settings" && isOwner()) {
       void fetchDrawerEvents();
     }
-    if (activeSection === "staff-permissions" && isOwnerOrAdmin()) {
+    if (activeSection === "staff-permissions" && isOwner()) {
       void loadAssignableCustomRoles();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -8857,7 +8853,7 @@ export default function Home() {
     (permission) => permission.profile_id === currentProfile?.id
   ) ?? selfStaffPermission;
   const hasPermission = (permissionKey: StaffPermissionKey) => {
-    if (isOwnerOrAdmin()) return true;
+    if (isOwner()) return true;
     return Boolean(currentStaffPermission?.[permissionKey]);
   };
   const canUseSalesTool = (tool: SalesTool) => hasSalesTool({ ...currentStaffPermission, role: currentProfile?.role }, tool);
@@ -8873,7 +8869,7 @@ export default function Home() {
   // customRoles array is never populated). The server enforces the
   // same way (api-context.ts RoleRepository fallback).
   const canImportExport =
-    isOwnerOrAdmin() ||
+    isOwner() ||
     hasAssignableRolePermission(currentProfile?.role ?? null, "import_export", assignableCustomRoles);
   const canManageInventory = hasPermission("can_manage_inventory");
   // ── Customizable navigation menu ──────────────────────────────────────────
@@ -8969,7 +8965,7 @@ export default function Home() {
 
   const canAccessSection = (sectionId: SectionId) => {
     if (sectionId === "dashboard") return true;
-    if (isOwnerOrAdmin()) return true;
+    if (isOwner()) return true;
     const requiredPermission = sectionPermissionMap[sectionId];
     if (requiredPermission === "owner_admin") return false;
     const granted = currentStaffPermission?.granted_sections ?? [];
@@ -9430,8 +9426,8 @@ export default function Home() {
   });
   const ownDutySessions = dutySessions.filter((session) => session.profile_id === currentProfile?.id);
   const ownLocationPoints = locationPoints.filter((point) => point.profile_id === currentProfile?.id);
-  const visibleDutySessions = isOwnerOrAdmin() ? dutySessions : ownDutySessions;
-  const visibleLocationPoints = isOwnerOrAdmin() ? locationPoints : ownLocationPoints;
+  const visibleDutySessions = isOwner() ? dutySessions : ownDutySessions;
+  const visibleLocationPoints = isOwner() ? locationPoints : ownLocationPoints;
   const latestOwnLocation = currentDutyLocation ?? ownLocationPoints[0] ?? null;
   const staffProfileById = staffProfiles.reduce((profiles, profile) => {
     profiles[profile.id] = profile;
@@ -9831,7 +9827,7 @@ export default function Home() {
       .select("id, sales_transaction_id, product_id, quantity, selling_price, purchase_price_snapshot, discount, unit_mode, sales_transactions!inner(created_by_profile_id)")
       .eq("organization_id", orgId)
       .order("id", { ascending: true });
-    if (actor?.role !== "owner" && actor?.role !== "admin") query = query.eq("sales_transactions.created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+    if (actor?.role !== "owner") query = query.eq("sales_transactions.created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
     await readDashboardSource(
       "sales-items",
       orgId,
@@ -10123,7 +10119,7 @@ export default function Home() {
           .select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number")
           .eq("organization_id", orgId)
           .order("created_at", { ascending: false });
-        if (actor?.role !== "owner" && actor?.role !== "admin") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+        if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
         // Slice S4 — desktop history reads the SQLite mirror when the
         // network is gone (or the live fetch fails), exactly like the
         // product catalogue does. A mirrored history is stamped with
@@ -12188,7 +12184,7 @@ export default function Home() {
     // approval pipeline (pending_approval + owner notification) so the owner
     // is alerted and can approve/reject — unless the owner has set staff
     // sales to "direct" (the same staff-sale gate as invoice creation).
-    // Owners/admins keep the direct flow.
+    // Owners keep the direct flow.
     if (staffSaleGateOutcome === "approval" && !soEditingId) {
       setSoLoading(true);
       try {
@@ -15789,7 +15785,7 @@ export default function Home() {
       setAiAnalyticsError(orgNotLoadedMessage);
       return;
     }
-    if (!isOwnerOrAdmin()) {
+    if (!isOwner()) {
       setAiAnalyticsError(t('page.aiAnalyticsOwnerOnly'));
       return;
     }
@@ -17546,7 +17542,7 @@ export default function Home() {
       if (!silent) setAiBriefingError(orgNotLoadedMessage);
       return { createdCount: 0, activeCount: activeAiAlerts.length, createdAlerts: [] as Array<Record<string, unknown>> };
     }
-    if (!isOwnerOrAdmin()) {
+    if (!isOwner()) {
       if (!silent) setAiBriefingError(t('page.aiAlertsOwnerOnly'));
       return { createdCount: 0, activeCount: activeAiAlerts.length, createdAlerts: [] as Array<Record<string, unknown>> };
     }
@@ -17907,8 +17903,8 @@ export default function Home() {
   // then are fresh alerts regenerated from live data (in the ACTIVE
   // books currency, via `formatBooksMoney`). Fire-and-forget and
   // fail-open by design: this must NEVER fail, delay or change a save.
-  // Staff saves invalidate only (the generator is owner-gated); owner /
-  // admin saves invalidate AND regenerate. Offline-parked saves never
+  // Staff saves invalidate only (the generator is owner-gated); owner saves
+  // invalidate and regenerate. Offline-parked saves never
   // call this — their figures have not reached the server yet.
   const refreshAiAlertsAfterSave = (mutation: AiAlertSyncSave | (() => Promise<AiAlertSyncSave>)): void => {
     const confirmedVoid = typeof mutation === "function";
@@ -18067,7 +18063,7 @@ export default function Home() {
       setAiBriefingError(orgNotLoadedMessage);
       return null;
     }
-    if (!isOwnerOrAdmin()) {
+    if (!isOwner()) {
       setAiBriefingError(t('page.aiBriefingOwnerOnly'));
       return null;
     }
@@ -18258,7 +18254,7 @@ export default function Home() {
       setAiBusinessQueryError(orgNotLoadedMessage);
       return;
     }
-    if (!isOwnerOrAdmin()) {
+    if (!isOwner()) {
       setAiBusinessQueryError(t('page.aiBusinessQueryOwnerOnly'));
       return;
     }
@@ -19140,7 +19136,7 @@ export default function Home() {
       setAiVoiceOperatorError(orgNotLoadedMessage);
       return;
     }
-    if (!isOwnerOrAdmin()) {
+    if (!isOwner()) {
       setAiVoiceOperatorError(t('page.aiVoiceOpOwnerOnly'));
       return;
     }
@@ -20366,7 +20362,7 @@ export default function Home() {
       return;
     }
 
-    if (!isOwnerOrAdmin()) {
+    if (!isOwner()) {
       setMarketAiAnalysisError(t('page.aiMarketOwnerOnly'));
       return;
     }
@@ -21056,12 +21052,7 @@ export default function Home() {
     setSecurityCheckMessage(t('page.securityCheckMarked').replace('{status}', status));
   };
 
-  const dashboardWideAccess = currentProfile?.is_active !== false && Boolean(currentOrganizationId) && (
-    isOwnerOrAdmin() || (
-      selfEmployee?.designation === "manager" && selfEmployee.is_active && selfEmployee.status === "active" &&
-      selfEmployee.organization_id === currentOrganizationId && selfEmployee.profile_id === currentProfile?.id
-    )
-  );
+  const dashboardWideAccess = currentProfile?.is_active !== false && Boolean(currentOrganizationId) && isOwner();
   const dashboardPermission = currentStaffPermission?.organization_id === currentOrganizationId &&
     currentStaffPermission?.profile_id === currentProfile?.id && currentProfile?.is_active !== false
     ? currentStaffPermission : null;
@@ -21612,7 +21603,7 @@ export default function Home() {
     node: <SectionSummaryCard summary={buildSectionSummary(section)} />,
   }));
 
-  const setupImportWidget = isOwnerOrAdmin() ? (
+  const setupImportWidget = isOwner() ? (
       <SetupImportPrompt complete={setupStage === "complete"} retentionDays={SETUP_BANNER_RETENTION_DAYS} onOpen={() => handleSectionChange("setup-import")} />
   ) : null;
   const quickSaleWidget = (
@@ -21682,7 +21673,7 @@ export default function Home() {
         onAiChat={() => handleSectionChange(floatingAiDestination("chat"))}
         customizeMode={navCustomizeMode}
         hiddenNavIds={navHidden ?? []}
-        canCustomize={isOwnerOrAdmin()}
+        canCustomize={isOwner()}
         onToggleCustomize={() => setNavCustomizeMode((v) => !v)}
         onMoveNavItem={handleNavMove}
         onDropNavItem={handleNavDrop}
@@ -21845,7 +21836,7 @@ export default function Home() {
         </section>
         )}
 
-        {activeSection === "setup-import" && isOwnerOrAdmin() && currentOrganizationId && <SetupImportHub key={currentOrganizationId} supabase={supabase} organizationId={currentOrganizationId} userId={currentUser.id} actorProfileId={currentProfile?.id ?? null} createAuditLog={createAuditLog} onNavigate={handleSectionChange} onImported={() => { void fetchProducts(); void fetchCustomers(); }} />}
+        {activeSection === "setup-import" && isOwner() && currentOrganizationId && <SetupImportHub key={currentOrganizationId} supabase={supabase} organizationId={currentOrganizationId} userId={currentUser.id} actorProfileId={currentProfile?.id ?? null} createAuditLog={createAuditLog} onNavigate={handleSectionChange} onImported={() => { void fetchProducts(); void fetchCustomers(); }} />}
         {activeSection === "dashboard" && homeWidgets.customizing && (
           <div className="mx-auto w-full max-w-7xl space-y-3 px-4 pt-4 sm:px-6 lg:px-8">
             <DashboardCustomizePanel
@@ -23719,8 +23710,8 @@ export default function Home() {
           {salesTools.filter(tool => canUseSalesTool(tool.id)).map(tool => <button key={tool.id} type="button" aria-pressed={salesTab === tool.id} onClick={() => setSalesTab(tool.id)} className={`rounded px-4 py-2 text-sm font-medium ${salesTab === tool.id ? "bg-primary" : "border border-border bg-card"}`}>{({ invoice: t('sell.tabCreateInvoice'), history: t('sell.tabLedger'), orders: t('sell.tabOrders'), returns: t('sell.tabReturns'), report: t('sell.tabReport'), loadform: t('sell.tabLoadForm'), invoices: t('sell.tabInvoiceGenerator') } as Record<string, string>)[tool.id] ?? tool.label}</button>)}
         </div>
         {!canUseSalesTool(salesTab) && <p className="text-sm text-muted-foreground">{t('sell.selectPermittedOption')}</p>}
-        {salesTab === "history" && canUseSalesTool("history") && !isOwnerOrAdmin() && <MySalesPerformance />}
-        {((salesTab === "invoice" && canUseSalesTool("invoice")) || (salesTab === "history" && isOwnerOrAdmin())) && (
+        {salesTab === "history" && canUseSalesTool("history") && !isOwner() && <MySalesPerformance />}
+        {((salesTab === "invoice" && canUseSalesTool("invoice")) || (salesTab === "history" && isOwner())) && (
         <>
         {salesTab === "invoice" && (<section className="workspace-section">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -23747,7 +23738,7 @@ export default function Home() {
             <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} disabled={salesInvoiceLoading || productsLoading} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
             {quickSaleMode && <RetailPOS key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
               sale={{ lines: salesLines, customerId: selectedCustomerIdForSale, date: salesInvoiceDate, paymentType: salesPaymentType, discount: salesDiscountAmount, discountType: salesDiscountType, tax: salesTaxRate, cashReceived: posCashReceived, scanUnit: saleScanUnit, notes: salesNotes }}
-              products={activeProducts} productNameFallback={scannedProductNames} customers={activeCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwnerOrAdmin()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
+              products={activeProducts} productNameFallback={scannedProductNames} customers={activeCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
               onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={() => setQuickAddCustomerOpen(true)} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} />}
@@ -24225,7 +24216,7 @@ export default function Home() {
             </div>
             {drawerNotice && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"><span>{drawerNotice}</span><button type="button" onClick={() => setDrawerNotice("")} className="min-h-11 rounded border border-input bg-background px-3 font-medium">{t('common.close')}</button></div>}
             {showPosReceiptCustomizer && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={samplePosReceipt} template={next} />} onSaved={() => setShowPosReceiptCustomizer(false)} onClose={() => setShowPosReceiptCustomizer(false)} />}
-            {lastPOSReceipt?.scope === `${currentOrganizationId}:${currentProfile?.id}` && isOwnerOrAdmin() && <POSReceipt receipt={lastPOSReceipt} autoOpen onDone={() => {
+            {lastPOSReceipt?.scope === `${currentOrganizationId}:${currentProfile?.id}` && isOwner() && <POSReceipt receipt={lastPOSReceipt} autoOpen onDone={() => {
               // Next-sale reset (2026-10-26): the printed receipt clears,
               // the barcode box erases, and focus returns to it, so the
               // next product can be scanned immediately.
@@ -24312,7 +24303,7 @@ export default function Home() {
             {/* Slice S3: owner-only Sync issues (desktop build only) — sales
                 the server refused, parked with their payload. Renders only
                 while open issues exist. */}
-            {isDesktopApp() && isOwnerOrAdmin() && syncIssues.length > 0 && (
+            {isDesktopApp() && isOwner() && syncIssues.length > 0 && (
               <SyncIssuesPanel
                 issues={syncIssues}
                 formatAmount={formatBooksMoney}
@@ -24321,12 +24312,12 @@ export default function Home() {
                 onDiscard={(issue) => void handleDiscardSyncIssue(issue)}
               />
             )}
-            {!isOwnerOrAdmin() && <MyPendingSales key={salesMessage ?? "pending"} />}
+            {!isOwner() && <MyPendingSales key={salesMessage ?? "pending"} />}
           </div>
         </section>
 
         )}
-        {isOwnerOrAdmin() && (!quickSaleMode || salesTab === "history") && (
+        {isOwner() && (!quickSaleMode || salesTab === "history") && (
 <RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
 <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -25297,8 +25288,8 @@ export default function Home() {
         </>
         )}
 
-        {salesTab === "report" && canUseSalesTool("report") && !isOwnerOrAdmin() && <MySalesPerformance />}
-        {salesTab === "report" && canUseSalesTool("report") && isOwnerOrAdmin() && (() => {
+        {salesTab === "report" && canUseSalesTool("report") && !isOwner() && <MySalesPerformance />}
+        {salesTab === "report" && canUseSalesTool("report") && isOwner() && (() => {
           const todayValue = toDateInputValue(new Date());
           let startValue: string;
           switch (salesReportRange) {
@@ -29998,7 +29989,7 @@ export default function Home() {
                           return [navigationLabel(sectionId, navigationItems.find((item) => item.id === sectionId)?.label ?? sectionId, language)];
                         });
                       const permissionSummary = grantedSectionLabels;
-                      const profileIsOwnerOrAdmin = profile.role === "owner" || profile.role === "admin";
+                      const profileIsOwner = profile.role === "owner";
 
                       return (
                         <tr key={profile.id}>
@@ -30031,9 +30022,9 @@ export default function Home() {
                                 <option key={role.id} value={role.id}>{role.name}</option>
                               ))}
                             </select>
-                            {profileIsOwnerOrAdmin && (
+                            {profileIsOwner && (
                               <div className="mt-2 inline-flex rounded bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
-                                {t('staff.ownerAdmin')}
+                                {t('staff.owner')}
                               </div>
                             )}
                           </td>
@@ -30048,7 +30039,7 @@ export default function Home() {
                             </label>
                           </td>
                           <td className="min-w-[260px] px-3 py-3 text-xs text-muted-foreground">
-                            {profileIsOwnerOrAdmin ? (
+                            {profileIsOwner ? (
                               <span>{t('staff.fullAccess')}</span>
                             ) : permissionSummary.length > 0 ? (
                               <span>{permissionSummary.join(", ")}</span>
@@ -30103,8 +30094,6 @@ export default function Home() {
             {(() => {
               const selectedProfile = staffProfiles.find((profile) => profile.id === selectedStaffProfileId);
               const selectedProfileIsOwner = selectedProfile?.role === "owner";
-              const selectedProfileIsOwnerOrAdmin =
-                selectedProfile?.role === "owner" || selectedProfile?.role === "admin";
               // Payment action toggles, grouped per kind. An action is only
               // effective with its section ticked (the gate needs section +
               // boolean); the Supplier Ledger section counts as the supplier
@@ -30182,10 +30171,10 @@ export default function Home() {
                           <label className="flex items-center gap-2 border-b border-border pb-2 text-sm font-medium text-foreground">
                             <input
                               type="checkbox"
-                              checked={selectedProfileIsOwnerOrAdmin || groupAllChecked}
-                              disabled={selectedProfileIsOwnerOrAdmin}
+                              checked={selectedProfileIsOwner || groupAllChecked}
+                              disabled={selectedProfileIsOwner}
                               ref={(el) => {
-                                if (el) el.indeterminate = !selectedProfileIsOwnerOrAdmin && groupSomeChecked;
+                                if (el) el.indeterminate = !selectedProfileIsOwner && groupSomeChecked;
                               }}
                               onChange={(e) => {
                                 setStaffSectionDraft((current) => {
@@ -30209,8 +30198,8 @@ export default function Home() {
                               <label key={section.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-foreground/80 hover:bg-muted/50">
                                 <input
                                   type="checkbox"
-                                  checked={selectedProfileIsOwnerOrAdmin || staffSectionDraft.includes(section.id)}
-                                  disabled={selectedProfileIsOwnerOrAdmin}
+                                  checked={selectedProfileIsOwner || staffSectionDraft.includes(section.id)}
+                                  disabled={selectedProfileIsOwner}
                                   onChange={(e) =>
                                     setStaffSectionDraft((current) =>
                                       e.target.checked
@@ -30229,11 +30218,11 @@ export default function Home() {
                     })}
                   </div>
 
-                  {(selectedProfileIsOwnerOrAdmin || staffSectionDraft.includes("sales")) && <fieldset className="mt-4 rounded border border-border p-4">
+                  {(selectedProfileIsOwner || staffSectionDraft.includes("sales")) && <fieldset className="mt-4 rounded border border-border p-4">
                     <legend className="px-2 font-medium">{t('staff.salesAccess')}</legend>
                     <p className="mb-3 text-sm text-muted-foreground">{t('staff.salesAccessHint')}</p>
                     <div className="grid gap-3 sm:grid-cols-2">{salesTools.map(tool => <label key={tool.id} className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={selectedProfileIsOwnerOrAdmin || configureSalesTools(staffSectionDraft).includes(`sales:${tool.id}`)} disabled={selectedProfileIsOwnerOrAdmin} onChange={event => setStaffSectionDraft(current => {
+                      <input type="checkbox" checked={selectedProfileIsOwner || configureSalesTools(staffSectionDraft).includes(`sales:${tool.id}`)} disabled={selectedProfileIsOwner} onChange={event => setStaffSectionDraft(current => {
                         const grants = configureSalesTools(current).filter(id => id !== `sales:${tool.id}`);
                         return event.target.checked ? [...grants, `sales:${tool.id}`] : grants;
                       })} />{tool.label}
@@ -30252,11 +30241,11 @@ export default function Home() {
                               <input
                                 type="checkbox"
                                 checked={
-                                  selectedProfileIsOwnerOrAdmin
+                                  selectedProfileIsOwner
                                     ? true
                                     : group.sectionOn && staffPaymentActionsDraft[key]
                                 }
-                                disabled={!group.sectionOn || selectedProfileIsOwnerOrAdmin}
+                                disabled={!group.sectionOn || selectedProfileIsOwner}
                                 onChange={(e) =>
                                   setStaffPaymentActionsDraft((current) => ({ ...current, [key]: e.target.checked }))
                                 }
@@ -31143,7 +31132,7 @@ export default function Home() {
 
 {activeSectionAllowed && (activeSection === "ai-voice-operator" || activeSection === "ai-analytics" || activeSection === "ai-business-query" || activeSection === "ai-assistant") && (
         <>
-        {activeSection === "ai-analytics" && isOwnerOrAdmin() && (
+        {activeSection === "ai-analytics" && isOwner() && (
           <section className="workspace-section report-screen">
             <h2>{t('ai.suggested.alertsLabel')}</h2>
             {activeAiAlerts.length === 0 ? (
@@ -31199,7 +31188,7 @@ export default function Home() {
               onEditBeforeSend={editAiVoiceBeforeSending}
               onRefreshHistory={handleRefreshAiVoiceHistory}
             />
-          ) : activeSection === "ai-business-query" && isOwnerOrAdmin() ? (
+          ) : activeSection === "ai-business-query" && isOwner() ? (
             <AiQueryPanel
               question={aiBusinessQuestion}
               onQuestion={setAiBusinessQuestion}
@@ -31306,7 +31295,7 @@ export default function Home() {
             </div>
           </div>
 
-          {isOwnerOrAdmin() && (
+          {isOwner() && (
             <div className="mt-6 rounded border border-border bg-card p-4">
               <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -32531,7 +32520,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               </span>
             </label>
 
-            {isOwnerOrAdmin() && (
+            {isOwner() && (
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
                 <span>{t('settings.staffSales')}</span>
                 <select
@@ -32548,7 +32537,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               </label>
             )}
 
-            {isOwnerOrAdmin() && (
+            {isOwner() && (
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
                 <span className="flex min-h-11 items-center gap-3">
                   <input
@@ -32565,7 +32554,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               </label>
             )}
 
-            {isOwnerOrAdmin() && (
+            {isOwner() && (
               <div className="rounded-lg border border-border bg-background p-4">
                 <h3 className="text-base font-semibold text-foreground">{t('settings.dutySchedule')}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -32608,7 +32597,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 Settings section is online-only, so the desktop Backup
                 menu is the offline-reachable spot; these buttons are
                 the same actions, here for the owner while online. */}
-            {isDesktopApp() && isOwnerOrAdmin() && (
+            {isDesktopApp() && isOwner() && (
               <div className="rounded-lg border border-border bg-background p-4">
                 <h3 className="text-base font-semibold text-foreground">{t('backup.title')}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -32663,7 +32652,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
             <p className="mt-4 whitespace-pre-wrap text-sm text-destructive">{businessSettingsError}</p>
           )}
 
-          {isOwnerOrAdmin() && (
+          {isOwner() && (
             <div className="mt-6 rounded-lg border border-border bg-background p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-base font-semibold text-foreground">{t('drawer.activityTitle')}</h3>

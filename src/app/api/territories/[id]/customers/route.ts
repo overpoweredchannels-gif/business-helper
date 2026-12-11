@@ -24,7 +24,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
   const { id } = await params;
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+  const canViewTeam = permission.actor.isOwner;
   const scope = canViewTeam ? null : await loadSalesmanAssignmentScope({ organizationId: permission.actor.organizationId, profileId: permission.actor.profileId });
   if (!canViewTeam && String(scope?.territory?.id ?? "") !== id) {
     return NextResponse.json({ ok: false, error: "This territory is not assigned to you." }, { status: 403 });

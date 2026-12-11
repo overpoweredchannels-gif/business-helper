@@ -22,7 +22,7 @@
  * Fix (UMAIR, 2026-11-18): on every sale / purchase / customer-payment
  * / supplier-payment save, the AI insight cache is invalidated
  * automatically (targeted: only the alerts for the party whose figures
- * the save changed) and, when the saver is owner/admin, fresh alerts
+ * the save changed) and, when the saver is the owner, fresh alerts
  * are regenerated from live data in the ACTIVE books currency. The
  * page-level hook (`refreshAiAlertsAfterSave`) is fire-and-forget and
  * fail-open: it must NEVER fail, delay or change a save. Staff saves
@@ -167,7 +167,7 @@ function main(): void {
 
   console.log("(b) regeneration is owner-gated; invalidation is not");
   check(shouldRegenerateAiAlertsAfterSave("owner") === true, "owner regenerates after save");
-  check(shouldRegenerateAiAlertsAfterSave("admin") === true, "admin regenerates after save");
+  check(shouldRegenerateAiAlertsAfterSave("admin") === false, "retired admin role cannot regenerate after save");
   check(shouldRegenerateAiAlertsAfterSave("salesman") === false, "staff (salesman) does NOT regenerate");
   check(shouldRegenerateAiAlertsAfterSave("staff") === false, "staff role does NOT regenerate");
   check(shouldRegenerateAiAlertsAfterSave(null) === false, "null role does NOT regenerate");

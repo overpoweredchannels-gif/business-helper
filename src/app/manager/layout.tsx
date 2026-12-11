@@ -22,7 +22,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         const res = await fetchStaffMe();
         const data = await res.json();
         const role = data?.me?.profile?.role;
-        if (role === "owner" || role === "admin") {
+        if (role === "owner") {
           // Resolve the org's books currency before children render
           // (they mount only after this gate lifts), so manager pages
           // format books amounts with formatBooksMoney in the right

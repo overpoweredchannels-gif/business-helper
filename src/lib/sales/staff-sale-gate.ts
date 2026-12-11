@@ -8,7 +8,7 @@
  *   - "direct": staff create sales/invoices through the normal save path,
  *     exactly like an owner (all other permissions still apply).
  *
- * Owner/admin users are never gated ("unaffected").
+ * Owners are never gated ("unaffected").
  *
  * The mode is read from the organization's `staff_sales_mode` value. That
  * column does not exist yet — it needs one additive migration (see the
@@ -28,6 +28,6 @@ export function staffSaleOutcome(input: {
   role?: string | null;
   mode?: unknown;
 }): StaffSaleOutcome {
-  if (input.role === "owner" || input.role === "admin") return "unaffected";
+  if (input.role === "owner") return "unaffected";
   return parseStaffSalesMode(input.mode);
 }

@@ -35,7 +35,7 @@ export const navigationItems: Array<{ id: SectionId; label: string }> = [
 ];
 
 // Which owner sidebar section maps to which legacy permission key (or is
-// owner/admin only). Grants in staff_permissions.granted_sections take
+// owner only). Grants in staff_permissions.granted_sections take
 // precedence; this map is the fallback for legacy boolean permission rows.
 export const sectionPermissionMap: Partial<Record<SectionId, StaffPermissionKey | "owner_admin">> = {
   "setup-import": "owner_admin",
@@ -145,7 +145,7 @@ export const sectionPermissionGroups: Array<{ group: string; sections: Array<{ i
   },
 ];
 
-export const staffRoles = ["owner", "admin", "manager", "staff", "accountant", "sales", "salesman", "field_officer", "collection_officer", "delivery_rider", "supervisor"];
+export const staffRoles = ["owner", "staff", "accountant", "sales", "salesman", "field_officer", "collection_officer", "delivery_rider"];
 
 export const defaultSecurityChecks: Array<{ key: string; label: string }> = [
   { key: "app_loads", label: "App loads after RLS hardening" },

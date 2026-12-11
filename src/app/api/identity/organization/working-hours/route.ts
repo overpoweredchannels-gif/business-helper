@@ -16,7 +16,7 @@ export async function PATCH(request: Request) {
   if (!actor) {
     return NextResponse.json({ ok: false, error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
   }
-  if (!actor.isOwner && actor.role !== "admin") {
+  if (!actor.isOwner) {
     return NextResponse.json({ ok: false, error: "Only the owner can change duty hours." }, { status: 403 });
   }
 

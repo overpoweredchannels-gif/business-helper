@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   const organizationId = permission.actor.organizationId;
   const supabase = createSupabaseService();
-  const canViewTeam = permission.actor.isOwner || permission.actor.role === "manager" || permission.actor.role === "supervisor" || Boolean(permission.actor.permissions?.includes("administration"));
+  const canViewTeam = permission.actor.isOwner;
   const scope = canViewTeam ? null : await loadSalesmanAssignmentScope({ organizationId, profileId: permission.actor.profileId });
   const assignedRouteId = String(scope?.route?.id ?? "");
   const assignedEmployeeId = String(scope?.employee?.id ?? "");

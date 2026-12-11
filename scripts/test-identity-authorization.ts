@@ -26,11 +26,11 @@ const owner: ActorContext = {
   permissions: [],
 };
 
-const manager: ActorContext = {
+const purchaseOfficer: ActorContext = {
   profileId: "profile-2",
   organizationId: "org-1",
-  email: "manager@example.com",
-  role: "manager",
+  email: "purchasing@example.com",
+  role: "purchase_officer",
   isOwner: false,
   isActive: true,
   permissions: ["suppliers_manage", "reports_view"],
@@ -47,15 +47,15 @@ const viewer: ActorContext = {
 };
 
 assert.equal(requireOwnerDirect(owner).allowed, true);
-assert.equal(requireOwnerDirect(manager).allowed, false);
+assert.equal(requireOwnerDirect(purchaseOfficer).allowed, false);
 
 assert.equal(requirePermissionDirect(owner, "administration").allowed, true);
-assert.equal(requirePermissionDirect(manager, "suppliers_manage").allowed, true);
-assert.equal(requirePermissionDirect(manager, "administration").allowed, false);
+assert.equal(requirePermissionDirect(purchaseOfficer, "suppliers_manage").allowed, true);
+assert.equal(requirePermissionDirect(purchaseOfficer, "administration").allowed, false);
 assert.equal(requirePermissionDirect(viewer, "suppliers_manage").allowed, false);
 
 assert.equal(requireRoleDirect(owner, "owner").allowed, true);
-assert.equal(requireRoleDirect(manager, "owner").allowed, false);
+assert.equal(requireRoleDirect(purchaseOfficer, "owner").allowed, false);
 
 assert.equal(requireOrganizationDirect(owner).allowed, true);
 assert.equal(requireOrganizationDirect({ ...viewer, organizationId: "" }).allowed, false);
@@ -78,7 +78,7 @@ async function verifyStaffCreationSafety() {
   } as unknown as EmployeeRepository;
   const service = new EmployeeService(repository);
 
-  const restrictedCreate = await service.createEmployee(manager, {
+  const restrictedCreate = await service.createEmployee(purchaseOfficer, {
     full_name: "Cannot Escalate",
     designation: "owner",
   });
@@ -94,7 +94,7 @@ async function verifyStaffCreationSafety() {
   assert.equal(getStaffProfileRole("unknown"), "salesman");
   assert.equal(getStaffProfileRole("owner"), "owner", "owner role requires an explicit owner designation");
 
-  const restrictedInvite = await new StaffOnboardingService().generateInvite(manager, "employee-test");
+  const restrictedInvite = await new StaffOnboardingService().generateInvite(purchaseOfficer, "employee-test");
   assert.equal(restrictedInvite.ok, false, "restricted callers cannot create a staff profile through invitation");
   assert.match(restrictedInvite.error ?? "", /store owner/i);
 
@@ -110,18 +110,18 @@ async function verifyStaffCreationSafety() {
   } as unknown as ProfileRepository;
   const profileService = new ProfileService(profileRepository);
   await assert.rejects(
-    profileService.updateStaffProfile(manager, "profile-staff", { display_name: "Staff", role: "owner", is_active: true }),
+    profileService.updateStaffProfile(purchaseOfficer, "profile-staff", { display_name: "Staff", role: "owner", is_active: true }),
     /owner access/i,
   );
   assert.equal(profileWrites, 0, "restricted callers cannot reach the privileged profile update repository");
-  await service.updateEmployee(manager, "employee-test", { designation: "owner" }).then(result => assert.match(result.error ?? "", /store owner/i));
+  await service.updateEmployee(purchaseOfficer, "employee-test", { designation: "owner" }).then(result => assert.match(result.error ?? "", /store owner/i));
   await profileService.updateStaffProfile(owner, "profile-staff", { display_name: "Staff", role: "salesman", is_active: true });
   assert.equal(savedProfile?.role, "salesman", "existing employee roles remain editable without being downgraded");
   await assert.rejects(profileService.updateStaffProfile(owner, owner.profileId!, { display_name: "Owner", role: "staff", is_active: true }), /own owner role/);
   await profileService.updateStaffProfile(owner, "profile-staff", { display_name: "Staff", role: "owner", is_active: true });
   assert.equal(savedProfile?.role, "owner", "an owner may explicitly assign the existing owner role");
   assert.equal(savedProfile?.organization_id, owner.organizationId, "profile updates remain organization-scoped");
-  assert.equal((await profileService.linkCurrentAuthUser(manager)).auth_user_id, manager.profileId, "self-link uses only the authenticated profile ID");
+  assert.equal((await profileService.linkCurrentAuthUser(purchaseOfficer)).auth_user_id, purchaseOfficer.profileId, "self-link uses only the authenticated profile ID");
 }
 
 async function verifyStaffImportUsesOwnerGatedProfileEndpoint() {
@@ -151,7 +151,7 @@ async function verifyStaffImportUsesOwnerGatedProfileEndpoint() {
   await assert.rejects(updateImportedStaffProfile("profile-staff", { display_name: "Staff", role: "owner", is_active: true }), /Owner-authorized/);
   const service = new ProfileService();
   await assert.rejects(updateImportedStaffProfile("profile-staff", { display_name: "Staff", role: "owner", is_active: true },
-    (id, updates) => service.updateStaffProfile(manager, id, updates)), /Owner access/);
+    (id, updates) => service.updateStaffProfile(purchaseOfficer, id, updates)), /Owner access/);
 }
 
 verifyStaffCreationSafety().then(verifyStaffImportUsesOwnerGatedProfileEndpoint).then(() => {

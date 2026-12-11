@@ -1,5 +1,6 @@
 import { ProfileRepository, ProfileRecord } from "../repositories/profile-repository";
 import { RoleRepository } from "../repositories/role-repository";
+import { RESERVED_ROLE_NAMES } from "../roles";
 import type { ActorContext } from "../types";
 import { staffRoles } from "@/lib/tradeos/constants";
 
@@ -27,6 +28,9 @@ export class ProfileService {
     if (!actor.organizationId) throw new Error("Organization context required.");
     if (!profileId) throw new Error("Staff profile is required.");
     if (typeof updates.role !== "string" || updates.role.length === 0) {
+      throw new Error("Choose a valid staff role.");
+    }
+    if (RESERVED_ROLE_NAMES.includes(updates.role.trim().toLowerCase())) {
       throw new Error("Choose a valid staff role.");
     }
     // A role is valid when it is one of the built-in staff roles, or a
