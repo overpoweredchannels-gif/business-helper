@@ -1,3 +1,4 @@
+import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -5,7 +6,7 @@ import { buildSalesmanWorkspace } from "@/lib/sales/salesman-workspace-service";
 
 export const runtime = "nodejs";
 
-export async function GET(
+async function runGET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -248,4 +249,18 @@ export async function GET(
       byCustomer: workspace?.sales.byCustomer ?? [],
     },
   });
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const headers = corsHeadersFor(request);
+  try {
+    return applyCors(await runGET(request, context), headers);
+  } catch (error) {
+    console.error("Cloud identity/employees/[id]/ledger GET failed:", error);
+    return applyCors(NextResponse.json({ error: "Unable to complete the request." }, { status: 500 }), headers);
+  }
 }

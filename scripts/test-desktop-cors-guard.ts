@@ -21,8 +21,6 @@ const KNOWN_GAPS: string[] = [
   "/api/market-intelligence/analyze",
   "/api/maps/eta",
   "/api/maps/reverse-geocode",
-  "/api/identity/employees/[id]/ledger",
-  "/api/identity/employees/[id]/reset-password",
   "/api/identity/invite",
   "/api/identity/staff/accept",
   "/api/identity/staff/invite-info",
