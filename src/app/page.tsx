@@ -171,6 +171,8 @@ import {
   type CustomRoleInput,
 } from "@/lib/identity/assignable-roles";
 import RoleManagement from "@/components/identity/RoleManagement";
+import EffectiveAccess from "@/components/identity/EffectiveAccess";
+import { labelForGrantKey } from "@/lib/identity/feature-registry";
 import PermissionMatrix from "@/components/identity/PermissionMatrix";
 import InvitationPanel from "@/components/identity/InvitationPanel";
 import SessionManagement from "@/components/identity/SessionManagement";
@@ -29989,9 +29991,12 @@ export default function Home() {
                         (permission) => permission.profile_id === profile.id
                       );
                       const grantedSectionLabels = (profilePermissions?.granted_sections ?? [])
-                        .map((sectionId) =>
-                          navigationLabel(sectionId, navigationItems.find((item) => item.id === sectionId)?.label ?? sectionId, language)
-                        );
+                        .flatMap((sectionId) => {
+                          const grantLabel = labelForGrantKey(sectionId);
+                          if (grantLabel === null) return [];
+                          if (grantLabel) return [grantLabel];
+                          return [navigationLabel(sectionId, navigationItems.find((item) => item.id === sectionId)?.label ?? sectionId, language)];
+                        });
                       const permissionSummary = grantedSectionLabels;
                       const profileIsOwnerOrAdmin = profile.role === "owner" || profile.role === "admin";
 
@@ -30158,6 +30163,13 @@ export default function Home() {
                       {t('staff.sectionsHint')}
                     </p>
                   </div>
+
+                  <EffectiveAccess
+                    role={selectedProfile.role}
+                    grantedSections={staffPermissions.find((permission) => permission.profile_id === selectedProfile.id)?.granted_sections ?? []}
+                    legacy={(staffPermissions.find((permission) => permission.profile_id === selectedProfile.id) as unknown as Record<string, unknown> | undefined) ?? null}
+                    canCreateSales={staffPermissions.find((permission) => permission.profile_id === selectedProfile.id)?.can_create_sales}
+                  />
                   <div className="grid gap-4 lg:grid-cols-2">
                     {sectionPermissionGroups.map((group) => {
                       const checkedCount = group.sections.filter((section) =>
@@ -30170,9 +30182,10 @@ export default function Home() {
                           <label className="flex items-center gap-2 border-b border-border pb-2 text-sm font-medium text-foreground">
                             <input
                               type="checkbox"
-                              checked={groupAllChecked}
+                              checked={selectedProfileIsOwnerOrAdmin || groupAllChecked}
+                              disabled={selectedProfileIsOwnerOrAdmin}
                               ref={(el) => {
-                                if (el) el.indeterminate = groupSomeChecked;
+                                if (el) el.indeterminate = !selectedProfileIsOwnerOrAdmin && groupSomeChecked;
                               }}
                               onChange={(e) => {
                                 setStaffSectionDraft((current) => {
@@ -30196,7 +30209,8 @@ export default function Home() {
                               <label key={section.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-foreground/80 hover:bg-muted/50">
                                 <input
                                   type="checkbox"
-                                  checked={staffSectionDraft.includes(section.id)}
+                                  checked={selectedProfileIsOwnerOrAdmin || staffSectionDraft.includes(section.id)}
+                                  disabled={selectedProfileIsOwnerOrAdmin}
                                   onChange={(e) =>
                                     setStaffSectionDraft((current) =>
                                       e.target.checked
@@ -30215,11 +30229,11 @@ export default function Home() {
                     })}
                   </div>
 
-                  {staffSectionDraft.includes("sales") && <fieldset className="mt-4 rounded border border-border p-4">
+                  {(selectedProfileIsOwnerOrAdmin || staffSectionDraft.includes("sales")) && <fieldset className="mt-4 rounded border border-border p-4">
                     <legend className="px-2 font-medium">{t('staff.salesAccess')}</legend>
                     <p className="mb-3 text-sm text-muted-foreground">{t('staff.salesAccessHint')}</p>
                     <div className="grid gap-3 sm:grid-cols-2">{salesTools.map(tool => <label key={tool.id} className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={configureSalesTools(staffSectionDraft).includes(`sales:${tool.id}`)} onChange={event => setStaffSectionDraft(current => {
+                      <input type="checkbox" checked={selectedProfileIsOwnerOrAdmin || configureSalesTools(staffSectionDraft).includes(`sales:${tool.id}`)} disabled={selectedProfileIsOwnerOrAdmin} onChange={event => setStaffSectionDraft(current => {
                         const grants = configureSalesTools(current).filter(id => id !== `sales:${tool.id}`);
                         return event.target.checked ? [...grants, `sales:${tool.id}`] : grants;
                       })} />{tool.label}
