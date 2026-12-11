@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
 import { missingSetup, validateSetupValue } from "../src/lib/tradeos/data-quality";
 import { suppliedUpdatePayload, resolveImportReference } from "../src/lib/import-export/references";
 import { businessReportHtml, reportRange } from "../src/lib/print/business-report";
@@ -37,8 +38,8 @@ async function main() {
   const setupRoute = await import("../src/app/api/data-quality/route");
   const reportRoute = await import("../src/app/api/reports/business-records/route");
   const referenceRoute = await import("../src/app/api/print-templates/reference/route");
-  assert.equal((await setupRoute.GET(new Request("http://fixture/api/data-quality?entity=products"))).status, 403);
-  assert.equal((await setupRoute.PATCH(new Request("http://fixture/api/data-quality", { method: "PATCH" }))).status, 403);
+  assert.equal((await setupRoute.GET(new NextRequest("http://fixture/api/data-quality?entity=products"))).status, 403);
+  assert.equal((await setupRoute.PATCH(new NextRequest("http://fixture/api/data-quality", { method: "PATCH" }))).status, 403);
   assert.equal((await reportRoute.GET(new Request("http://fixture/api/reports/business-records"))).status, 403);
   assert.equal((await referenceRoute.POST(new Request("http://fixture/api/print-templates/reference", { method: "POST" }))).status, 403);
   console.log("Meeting follow-up regressions passed: bulk validation, sparse updates, 1,501 references, ambiguous references, report boundaries/escaping, print review.");

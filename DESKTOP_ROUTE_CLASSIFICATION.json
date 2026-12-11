@@ -1067,8 +1067,8 @@
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Data-quality flags / fixes",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read/write."
+      "desktop_today": "cloudFetch with loopback CORS",
+      "notes": "SetupReview banner/review uses cloudFetch; route wraps responses with applyCors and answers desktop preflight."
     },
     "/api/audit": {
       "methods": "GET",

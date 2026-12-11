@@ -1,13 +1,14 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { setupFields, validateSetupValue, type SetupEntity } from "@/lib/tradeos/data-quality";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 export function SetupReview({ entity, onSaved }: { entity: SetupEntity; onSaved: () => void }) {
   const { t } = useRegional();
   const entityName = t(entity === "products" ? 'setup.entityProducts' : 'setup.entityCustomers');
-  const [rows, setRows] = useState<any[]>([]); const [options, setOptions] = useState<Record<string, any[]>>({});
+  const [rows, setRows] = useState<any[] | null>(null); const [options, setOptions] = useState<Record<string, any[]>>({});
+  const [loadFailed, setLoadFailed] = useState(false);
   const [expanded, setExpanded] = useState(false); const [selected, setSelected] = useState<string[]>([]);
   const [field, setField] = useState(Object.keys(setupFields[entity])[0]); const [value, setValue] = useState("");
   const [search, setSearch] = useState(""); const [onlyMissing, setOnlyMissing] = useState(true); const [page, setPage] = useState(0);
@@ -16,8 +17,8 @@ export function SetupReview({ entity, onSaved }: { entity: SetupEntity; onSaved:
   const saveLock = useRef(false);
   useEffect(() => { setConfirmation(null); }, [selected, field, value, search, onlyMissing]);
   const load = useCallback(async () => {
-    try { const res = await authorizedFetch(`/api/data-quality?entity=${entity}`); const data = await res.json(); if (!res.ok || !data.ok) throw new Error(data.error); setRows(data.rows); setOptions(data.options); }
-    catch (error) { setMessage(error instanceof Error ? error.message : t('setup.loadError')); }
+    try { const res = await cloudFetch(`/api/data-quality?entity=${entity}`); const data = await res.json(); if (!res.ok || !data.ok) throw new Error(data.error); setRows(data.rows); setOptions(data.options); setLoadFailed(false); }
+    catch (error) { setLoadFailed(true); setMessage(error instanceof Error ? error.message : t('setup.loadError')); }
   }, [entity]);
   // Fetch persisted server data when this entity changes; updates happen after the request.
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -27,10 +28,10 @@ export function SetupReview({ entity, onSaved }: { entity: SetupEntity; onSaved:
     window.addEventListener("tradeos:import-complete", refresh);
     return () => window.removeEventListener("tradeos:import-complete", refresh);
   }, [load]);
-  const filtered = useMemo(() => rows.filter(row => (!onlyMissing || row.missing.some((item: any) => item.key === field)) && row.label.toLowerCase().includes(search.toLowerCase())), [rows, onlyMissing, field, search]);
+  const filtered = useMemo(() => (rows ?? []).filter(row => (!onlyMissing || row.missing.some((item: any) => item.key === field)) && row.label.toLowerCase().includes(search.toLowerCase())), [rows, onlyMissing, field, search]);
   const choices = options[field] ?? ({ track_batch: [{ id: "true", label: t('common.yes') }, { id: "false", label: t('common.no') }], track_expiry: [{ id: "true", label: t('common.yes') }, { id: "false", label: t('common.no') }], overselling_policy: ["allow", "block"], credit_policy: ["cash_only", "limit_only", "days_only", "limit_and_days", "unrestricted"], preferred_payment_method: ["cash", "bank", "other"] } as Record<string, any[]>)[field];
   return <section className="bulk-setup-review mb-4 rounded-xl border border-primary/30 bg-card p-5 text-foreground">
-    <div className="flex flex-wrap gap-3"><strong>{t('setup.banner').replace('{count}', String(rows.length)).replace('{entity}', entityName).replace('{unset}', String(rows.filter(r => r.missing.length).length))}</strong><button type="button" disabled={busy} onClick={() => { setExpanded(!expanded); void load(); }} className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">{expanded ? t('common.close') : t('setup.reviewBulkEdit')}</button></div>
+    <div className="flex flex-wrap gap-3"><strong>{rows === null ? (loadFailed ? t('setup.loadError') : t('common.loading')) : t('setup.banner').replace('{count}', String(rows.length)).replace('{entity}', entityName).replace('{unset}', String(rows.filter(r => r.missing.length).length))}</strong><button type="button" disabled={busy} onClick={() => { setExpanded(!expanded); void load(); }} className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">{expanded ? t('common.close') : t('setup.reviewBulkEdit')}</button></div>
     <p className="text-sm">{t('setup.unsetHint')}</p>
     {expanded && <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3">
       <div className="flex flex-wrap gap-2"><select aria-label={t('setup.settingToUpdate')} value={field} onChange={e => { setField(e.target.value); setValue(""); setSelected([]); setPage(0); }}>{Object.entries(setupFields[entity]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
@@ -47,7 +48,7 @@ export function SetupReview({ entity, onSaved }: { entity: SetupEntity; onSaved:
         if (saveLock.current) return;
         saveLock.current = true;
         setBusy(true); setMessage("");
-        try { const res = await authorizedFetch("/api/data-quality", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ entity, ...confirmation }) }); const data = await res.json(); if (!res.ok || !data.ok) throw new Error(data.error); setMessage(t('setup.updatedCount').replace('{updated}', String(data.updated)).replace('{requested}', String(data.requested))); setSelected([]); setConfirmation(null); setPage(0); await load(); onSaved(); }
+        try { const res = await cloudFetch("/api/data-quality", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ entity, ...confirmation }) }); const data = await res.json(); if (!res.ok || !data.ok) throw new Error(data.error); setMessage(t('setup.updatedCount').replace('{updated}', String(data.updated)).replace('{requested}', String(data.requested))); setSelected([]); setConfirmation(null); setPage(0); await load(); onSaved(); }
         catch (error) { setMessage(error instanceof Error ? error.message : t('setup.updateFailed')); await load(); onSaved(); } finally { setBusy(false); saveLock.current = false; }
       }}>{busy ? t('setup.applying') : t('setup.confirmBulkChange')}</button><button type="button" disabled={busy} onClick={() => setConfirmation(null)}>{t('common.cancel')}</button></div>}
     </fieldset>}

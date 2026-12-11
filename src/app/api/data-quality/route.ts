@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
+import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { allPages } from "@/lib/supabase/all-pages";
@@ -7,7 +8,7 @@ import { missingSetup, setupFields, validateSetupValue, type SetupEntity } from 
 
 export const maxDuration = 60;
 
-export async function GET(request: Request) {
+async function runGET(request: NextRequest) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) return NextResponse.json({ ok: false, error: "Owner access required" }, { status: 403 });
   const entity = new URL(request.url).searchParams.get("entity") as SetupEntity;
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ ok: true, rows: result.data!.map(row => ({ ...row, label: row[label], missing: missingSetup(entity, row) })), options });
 }
 
-export async function PATCH(request: Request) {
+async function runPATCH(request: NextRequest) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) return NextResponse.json({ ok: false, error: "Owner access required" }, { status: 403 });
   try {
@@ -54,4 +55,28 @@ export async function PATCH(request: Request) {
     await audit(true);
     return NextResponse.json({ ok: true, updated, requested: ids.length });
   } catch (error) { return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "Bulk update failed" }, { status: 400 }); }
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, PATCH");
+}
+
+export async function GET(request: NextRequest) {
+  const headers = corsHeadersFor(request);
+  try {
+    return applyCors(await runGET(request), headers);
+  } catch (error) {
+    console.error("Cloud data-quality GET failed:", error);
+    return applyCors(NextResponse.json({ ok: false, error: "Unable to complete the request." }, { status: 500 }), headers);
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  const headers = corsHeadersFor(request);
+  try {
+    return applyCors(await runPATCH(request), headers);
+  } catch (error) {
+    console.error("Cloud data-quality PATCH failed:", error);
+    return applyCors(NextResponse.json({ ok: false, error: "Unable to complete the request." }, { status: 500 }), headers);
+  }
 }
