@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { resolveEligibleCustomerIds, routeCustomersForAssignmentScope } from "../src/lib/sales/salesman-workspace-service";
-import { visibleCustomersForActor } from "../src/lib/sales/visible-customers";
+import { pickerCustomersFromVisible, visibleCustomersForActor } from "../src/lib/sales/visible-customers";
 
 const territories = new Map<string, string | null>([
   ["customer-a", "territory-1"],
@@ -106,6 +106,33 @@ assert.deepEqual(
   }),
   [],
   "a non-owner without an employee record should see no customers",
+);
+
+const pickerCustomers = [
+  { id: "walk-in", customer_name: "Walk-in customer", assigned_salesman_id: null, assigned_territory_id: null, is_active: true },
+  { id: "customer-a", customer_name: "Customer A", assigned_salesman_id: "employee-1", assigned_territory_id: null, is_active: true },
+  { id: "customer-b", customer_name: "Customer B", assigned_salesman_id: "employee-2", assigned_territory_id: null, is_active: true },
+  { id: "customer-d", customer_name: "Customer D", assigned_salesman_id: "employee-1", assigned_territory_id: null, is_active: false },
+];
+
+assert.deepEqual(
+  pickerCustomersFromVisible({
+    visibleCustomers: [pickerCustomers[1], pickerCustomers[3]],
+    allCustomers: pickerCustomers,
+    walkInCustomerName: "Walk-in customer",
+  }).map((customer) => customer.id),
+  ["walk-in", "customer-a"],
+  "the POS picker should show Walk-in plus assigned active customers only",
+);
+
+assert.deepEqual(
+  pickerCustomersFromVisible({
+    visibleCustomers: pickerCustomers,
+    allCustomers: pickerCustomers,
+    walkInCustomerName: "Walk-in customer",
+  }).map((customer) => customer.id),
+  ["walk-in", "customer-a", "customer-b"],
+  "the owner POS picker should keep every active customer in order",
 );
 
 console.log("salesman assignment scope OK");

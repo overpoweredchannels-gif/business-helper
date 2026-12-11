@@ -42,7 +42,7 @@ import { QUEUE_CHANGED_EVENT, clearQueueNotices, createAtomicSale, drainPendingS
 import { loadOfflineCustomers, loadOfflineProducts, saveOfflineCustomers, saveOfflineProducts } from "@/lib/offline/offline-store";
 import { loadHistoryMirror, saveHistoryMirror } from "@/lib/offline/history-mirror";
 import { editLocalCustomerRow, getLocalCustomersBackend, newLocalCustomerCreateRow, notifyLocalCustomersChanged, type LocalCustomerRow } from "@/lib/offline/local-customers";
-import { ensureWalkInCustomerSeed, mergeLocalCustomersWithWalkInSeed, walkInCustomerRecord } from "@/lib/offline/walk-in-customer";
+import { WALK_IN_CUSTOMER_NAME, ensureWalkInCustomerSeed, mergeLocalCustomersWithWalkInSeed, walkInCustomerRecord } from "@/lib/offline/walk-in-customer";
 import { LOCAL_PURCHASES_CHANGED_EVENT, getLocalPurchasesBackend, newLocalPurchaseRow, notifyLocalPurchasesChanged, type LocalPurchaseRow } from "@/lib/offline/local-purchases";
 import { LOCAL_SUPPLIERS_CHANGED_EVENT, editLocalSupplierRow, getLocalSuppliersBackend, mergeLocalSuppliers, newLocalSupplierCreateRow, notifyLocalSuppliersChanged, type LocalSupplierRow } from "@/lib/offline/local-suppliers";
 import { getLocalReturnsBackend, isPendingReturnHistoryId, mergePendingPurchaseReturnItems, mergePendingPurchaseReturns, mergePendingSalesReturnItems, mergePendingSalesReturns, newLocalReturnRow, notifyLocalReturnsChanged, pendingReturnRequestKey, type LocalReturnRow } from "@/lib/offline/local-returns";
@@ -68,7 +68,7 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
-import { visibleCustomersForActor } from "@/lib/sales/visible-customers";
+import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sales/visible-customers";
 import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
 import { formatProductsSummary, getPaymentStatusBadgeKind, getSalesPaymentStatusKind, paymentStatusBadgeClass } from "@/lib/history/payment-status";
 import { excludeVoidedPayments, historyAmountsForPayment, isVoidedPayment } from "@/lib/payments/voided-payments";
@@ -11189,19 +11189,6 @@ export default function Home() {
     [suppliers]
   );
 
-  const activeCustomers = useMemo(
-    () => customers.filter((customer) => customer.is_active !== false),
-    [customers]
-  );
-
-  // Memoized: the picker option array must keep its identity across unrelated
-  // parent rerenders, or the picker's "Show more" expansion collapses when
-  // the parent re-renders.
-  const invoiceCustomerOptions = useMemo(
-    () => activeCustomers.map((customer) => ({ id: customer.id, label: [customer.customer_name, customer.shop_name, customer.phone].filter(Boolean).join(" — ") })),
-    [activeCustomers]
-  );
-
   const handleAddPurchaseLine = () => {
     setPurchaseLines([
       ...purchaseLines,
@@ -13094,11 +13081,35 @@ export default function Home() {
     [currentRole, selfEmployee, selfRouteCustomerIds, customers],
   );
 
-  // Suggestion-panel data for the Customers section search field and the
-  // customer pickers: one pass over the already-authorized customer list.
-  // Rank fields keep the section's full searchable surface (name, shop, phone,
-  // contact, organization, type, city/area/address) with name matches first.
-  const customerSuggestionData = useMemo(() => buildCustomerSuggestionData(customers), [customers]);
+  // Sell/POS picker scope: assigned customers only for a non-owner,
+  // with Walk-in always available for cash sales. The owner picker
+  // keeps every active customer.
+  const pickerCustomers = useMemo(
+    () =>
+      pickerCustomersFromVisible({
+        visibleCustomers,
+        allCustomers: customers,
+        walkInCustomerName: WALK_IN_CUSTOMER_NAME,
+      }),
+    [visibleCustomers, customers],
+  );
+
+  // Memoized: the picker option array must keep its identity across unrelated
+  // parent rerenders, or the picker's "Show more" expansion collapses when
+  // the parent re-renders.
+  const invoiceCustomerOptions = useMemo(
+    () => pickerCustomers.map((customer) => ({ id: customer.id, label: [customer.customer_name, customer.shop_name, customer.phone].filter(Boolean).join(" — ") })),
+    [pickerCustomers]
+  );
+  const pickerSuggestionData = useMemo(
+    () => buildCustomerSuggestionData(pickerCustomers),
+    [pickerCustomers],
+  );
+
+  // Suggestion-panel data for the Customers section search field: one
+  // pass over the actor's visible customer list. Rank fields keep the
+  // section's full searchable surface (name, shop, phone, contact,
+  // organization, type, city/area/address) with name matches first.
   const customerSectionSuggestionData = useMemo(
     () => buildCustomerSuggestionData(visibleCustomers),
     [visibleCustomers],
@@ -23788,7 +23799,7 @@ export default function Home() {
             <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} disabled={salesInvoiceLoading || productsLoading} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
             {quickSaleMode && <RetailPOS key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
               sale={{ lines: salesLines, customerId: selectedCustomerIdForSale, date: salesInvoiceDate, paymentType: salesPaymentType, discount: salesDiscountAmount, discountType: salesDiscountType, tax: salesTaxRate, cashReceived: posCashReceived, scanUnit: saleScanUnit, notes: salesNotes }}
-              products={activeProducts} productNameFallback={scannedProductNames} customers={activeCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
+              products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
               onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={() => setQuickAddCustomerOpen(true)} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} />}
@@ -23849,7 +23860,7 @@ export default function Home() {
             <div className="document-details grid gap-4 sm:grid-cols-2">
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
                 <span>{t('sell.customer')}</span>
-                <ProductSearchSelect label={t('sell.customer')} searchPlaceholder={t('sell.searchCustomer')} value={selectedCustomerIdForSale ?? ""} onChange={handleSalesCustomerChange} rankedFields={customerSuggestionData.rankFields} products={invoiceCustomerOptions} focusSignal={saleCustomerFocus} inputRef={saleCustomerInputRef} />
+                <ProductSearchSelect label={t('sell.customer')} searchPlaceholder={t('sell.searchCustomer')} value={selectedCustomerIdForSale ?? ""} onChange={handleSalesCustomerChange} rankedFields={pickerSuggestionData.rankFields} products={invoiceCustomerOptions} focusSignal={saleCustomerFocus} inputRef={saleCustomerInputRef} />
                 <button type="button" onClick={() => setQuickAddCustomerOpen(true)} className="min-h-11 self-start rounded border border-primary px-3 py-2 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">+ {t('pos.newCustomer')}</button>
               </label>
 
@@ -24578,7 +24589,7 @@ export default function Home() {
                   className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
                 >
                   <option value="">{t('sell.selectCustomer')}</option>
-                  {activeCustomers.map((customer) => (
+                  {pickerCustomers.map((customer) => (
                     <option key={customer.id} value={customer.id}>{customer.customer_name}</option>
                   ))}
                 </select>

@@ -38,3 +38,21 @@ export function visibleCustomersForActor<T extends ScopedCustomer>(input: {
     return customer.assigned_territory_id === input.assignedTerritoryId;
   });
 }
+
+// Sell/POS picker list: the actor's visible customers, active only,
+// with the Walk-in customer always available for cash sales even when
+// it is not assigned to the employee. For the owner the visible list
+// already contains Walk-in, so the order is unchanged.
+export function pickerCustomersFromVisible<
+  T extends ScopedCustomer & { customer_name?: string | null; is_active?: boolean | null },
+>(input: { visibleCustomers: T[]; allCustomers: T[]; walkInCustomerName: string }): T[] {
+  const active = input.visibleCustomers.filter((customer) => customer.is_active !== false);
+  if (active.some((customer) => customer.customer_name === input.walkInCustomerName)) {
+    return active;
+  }
+  const walkIn = input.allCustomers.find(
+    (customer) =>
+      customer.customer_name === input.walkInCustomerName && customer.is_active !== false,
+  );
+  return walkIn ? [walkIn, ...active] : active;
+}
