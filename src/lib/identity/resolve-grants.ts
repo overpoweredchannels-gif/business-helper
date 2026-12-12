@@ -67,7 +67,7 @@ export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
   }
   for (const sectionId of grants) {
     const required = sectionPermissionMap[sectionId as keyof typeof sectionPermissionMap];
-    if (required && required !== "owner_admin") {
+    if (required && required !== "owner_only") {
       const mapped = LEGACY_PERMISSION_MAP[required as keyof typeof LEGACY_PERMISSION_MAP];
       if (mapped) addPermission(mapped, "tick");
     }
@@ -80,13 +80,13 @@ export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
   for (const feature of FEATURE_REGISTRY) {
     if (feature.kind === "section" && feature.sectionId) {
       const id = feature.sectionId;
-      const salesmanNav = grants.includes(id);
+      const salesmanNav = grants.includes(id) && sectionPermissionMap[id] !== "owner_only";
       let sources: GrantSource[] = [];
       if (id === "dashboard") sources = ["default"];
       else if (isOwner) sources = ["owner"];
       else {
         const required = sectionPermissionMap[id];
-        if (required !== "owner_admin") {
+        if (required !== "owner_only") {
           if (grants.length > 0) {
             if (grants.includes(id)) sources = ["tick"];
           } else if (required && Boolean(legacy?.[required as StaffPermissionKey])) {
@@ -96,11 +96,11 @@ export function resolveGrants(input: ResolveGrantsInput): ResolvedGrants {
       }
       features.push({ feature, granted: sources.length > 0, sources, salesmanNav });
       if (!isOwner && id !== "dashboard") {
-        if (salesmanNav && sources.length === 0) {
+        if (grants.includes(id) && sources.length === 0) {
           mismatches.push({
             featureId: feature.id,
             label: feature.label,
-            reason: "Ticked, but the main app keeps it owner-only; only the salesman sidebar shows it.",
+            reason: "Ticked, but this section is owner-only, so it shows nowhere for an employee.",
           });
         }
       }

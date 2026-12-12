@@ -213,6 +213,7 @@ import {
   navigationItems,
   sectionPermissionGroups,
   sectionPermissionMap,
+  isOwnerOnlySection,
   taskPriorities,
   taskPriorityLabels,
   taskStatuses,
@@ -1334,12 +1335,14 @@ export default function Home() {
     // bounces a legacy-granted staff member to /salesman even though the
     // section gate itself would let them in.
     const legacySectionKeys = (
-      Object.values(sectionPermissionMap) as Array<StaffPermissionKey | "owner_admin" | undefined>
-    ).filter((key): key is StaffPermissionKey => key !== undefined && key !== "owner_admin");
+      Object.values(sectionPermissionMap) as Array<StaffPermissionKey | "owner_only" | undefined>
+    ).filter((key): key is StaffPermissionKey => key !== undefined && key !== "owner_only");
     const hasLegacyBusinessAccess =
       granted.length === 0 && legacySectionKeys.some((key) => Boolean(ownPermission?.[key]));
     const hasBusinessAccess =
-      granted.some((sectionId) => sectionId !== "dashboard") || hasLegacyBusinessAccess;
+      granted.some(
+        (sectionId) => sectionId !== "dashboard" && !isOwnerOnlySection(sectionId as SectionId)
+      ) || hasLegacyBusinessAccess;
     // Wait until both the org-wide client fetch AND the server-side
     // /api/identity/staff/me row have resolved so we do not wrongly bounce a
     // staff member who was granted business sections.
@@ -1406,30 +1409,13 @@ export default function Home() {
       (permission) => permission.profile_id === selectedStaffProfileId
     );
     setStaffSectionDraft(configureSalesTools([...(selectedPermission?.granted_sections ?? [])]));
-    // Payment actions load from the stored booleans. Owners always
-    // have full payment access through the gate, so their draft reads as
-    // all granted (the toggles render checked and disabled for them).
-    const selectedProfile = staffProfiles.find((profile) => profile.id === selectedStaffProfileId);
-    const selectedIsOwner = selectedProfile?.role === "owner";
     setStaffPaymentActionsDraft({
-      can_create_customer_payments: selectedIsOwner
-        ? true
-        : (selectedPermission?.can_create_customer_payments ?? false),
-      can_edit_customer_payments: selectedIsOwner
-        ? true
-        : (selectedPermission?.can_edit_customer_payments ?? false),
-      can_void_customer_payments: selectedIsOwner
-        ? true
-        : (selectedPermission?.can_void_customer_payments ?? false),
-      can_create_supplier_payments: selectedIsOwner
-        ? true
-        : (selectedPermission?.can_create_supplier_payments ?? false),
-      can_edit_supplier_payments: selectedIsOwner
-        ? true
-        : (selectedPermission?.can_edit_supplier_payments ?? false),
-      can_void_supplier_payments: selectedIsOwner
-        ? true
-        : (selectedPermission?.can_void_supplier_payments ?? false),
+      can_create_customer_payments: selectedPermission?.can_create_customer_payments ?? false,
+      can_edit_customer_payments: selectedPermission?.can_edit_customer_payments ?? false,
+      can_void_customer_payments: selectedPermission?.can_void_customer_payments ?? false,
+      can_create_supplier_payments: selectedPermission?.can_create_supplier_payments ?? false,
+      can_edit_supplier_payments: selectedPermission?.can_edit_supplier_payments ?? false,
+      can_void_supplier_payments: selectedPermission?.can_void_supplier_payments ?? false,
     });
   }, [selectedStaffProfileId, staffPermissions, staffProfiles]);
 
@@ -2070,10 +2056,11 @@ export default function Home() {
       }, {} as Record<string, { display_name: string; role: string; is_active: boolean }>)
     );
 
+    const employeeProfiles = profiles.filter((profile) => profile.role !== "owner");
     const nextSelectedStaffProfileId =
-      selectedStaffProfileId && profiles.some((profile) => profile.id === selectedStaffProfileId)
+      selectedStaffProfileId && employeeProfiles.some((profile) => profile.id === selectedStaffProfileId)
         ? selectedStaffProfileId
-        : profiles[0]?.id ?? "";
+        : employeeProfiles[0]?.id ?? "";
     setSelectedStaffProfileId(nextSelectedStaffProfileId);
   };
 
@@ -8968,7 +8955,7 @@ export default function Home() {
     if (sectionId === "dashboard") return true;
     if (isOwner()) return true;
     const requiredPermission = sectionPermissionMap[sectionId];
-    if (requiredPermission === "owner_admin") return false;
+    if (requiredPermission === "owner_only") return false;
     const granted = currentStaffPermission?.granted_sections ?? [];
     // Once the owner has configured granted_sections (non-empty), it is the
     // single source of truth. Only fall back to legacy booleans for rows that
@@ -20931,7 +20918,7 @@ export default function Home() {
     }
 
     const selectedProfile = staffProfiles.find((profile) => profile.id === selectedStaffProfileId);
-    if (!selectedProfile) {
+    if (!selectedProfile || selectedProfile.role === "owner") {
       setStaffPermissionError(t('page.staffMemberNotFound'));
       return;
     }
@@ -21121,7 +21108,7 @@ export default function Home() {
   const dashboardSectionGranted = (section: SectionId) => {
     if (dashboardWideAccess) return true;
     const permission = sectionPermissionMap[section];
-    if (!permission || permission === "owner_admin") return false;
+    if (!permission || permission === "owner_only") return false;
     return dashboardGrants.length ? dashboardGrants.includes(section) : dashboardPermission?.[permission] === true;
   };
   const dashboardSalesGrant = dashboardSectionGranted("sales");
@@ -30018,7 +30005,7 @@ export default function Home() {
 
           <div className="workspace-panel rounded-xl border border-border bg-card p-4">
             <h3 className="mb-3 text-lg font-medium text-foreground">{t('staff.profiles')}</h3>
-            {staffProfiles.length === 0 ? (
+            {staffProfiles.filter((profile) => profile.role !== "owner").length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('staff.noneFound')}</p>
             ) : (
               <div className="overflow-x-auto">
@@ -30033,7 +30020,7 @@ export default function Home() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
-                    {staffProfiles.map((profile) => {
+                    {staffProfiles.filter((profile) => profile.role !== "owner").map((profile) => {
                       const draft = staffProfileDrafts[profile.id] ?? {
                         display_name: profile.display_name ?? "",
                         role: profile.role ?? "staff",
@@ -30050,7 +30037,6 @@ export default function Home() {
                           return [navigationLabel(sectionId, navigationItems.find((item) => item.id === sectionId)?.label ?? sectionId, language)];
                         });
                       const permissionSummary = grantedSectionLabels;
-                      const profileIsOwner = profile.role === "owner";
 
                       return (
                         <tr key={profile.id}>
@@ -30083,11 +30069,6 @@ export default function Home() {
                                 <option key={role.id} value={role.id}>{role.name}</option>
                               ))}
                             </select>
-                            {profileIsOwner && (
-                              <div className="mt-2 inline-flex rounded bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
-                                {t('staff.owner')}
-                              </div>
-                            )}
                           </td>
                           <td className="px-3 py-3">
                             <label className="inline-flex items-center gap-2 text-sm">
@@ -30100,9 +30081,7 @@ export default function Home() {
                             </label>
                           </td>
                           <td className="min-w-[260px] px-3 py-3 text-xs text-muted-foreground">
-                            {profileIsOwner ? (
-                              <span>{t('staff.fullAccess')}</span>
-                            ) : permissionSummary.length > 0 ? (
+                            {permissionSummary.length > 0 ? (
                               <span>{permissionSummary.join(", ")}</span>
                             ) : (
                               <span>{t('staff.noPermissions')}</span>
@@ -30145,7 +30124,7 @@ export default function Home() {
                 className="rounded border border-border px-3 py-2"
               >
                 <option value="">{t('staff.selectStaff')}</option>
-                {staffProfiles.map((profile) => (
+                {staffProfiles.filter((profile) => profile.role !== "owner").map((profile) => (
                   <option key={profile.id} value={profile.id}>
                     {profile.display_name || profile.login_id || profile.email || profile.id}
                   </option>
@@ -30154,7 +30133,6 @@ export default function Home() {
             </label>
             {(() => {
               const selectedProfile = staffProfiles.find((profile) => profile.id === selectedStaffProfileId);
-              const selectedProfileIsOwner = selectedProfile?.role === "owner";
               // Payment action toggles, grouped per kind. An action is only
               // effective with its section ticked (the gate needs section +
               // boolean); the Supplier Ledger section counts as the supplier
@@ -30195,18 +30173,32 @@ export default function Home() {
               };
               const showPaymentActions = paymentActionGroups.some((group) => group.sectionOn);
 
-              if (!selectedProfile) {
+              if (!selectedProfile || selectedProfile.role === "owner") {
                 return <p className="mt-4 text-sm text-muted-foreground">{t('staff.selectToEdit')}</p>;
               }
 
+              // Dirty-guard (S2.0): Save stays disabled until the draft
+              // actually differs from the saved row, so an unchanged row
+              // can never be silently rewritten (legacy booleans included).
+              const savedPermission = staffPermissions.find(
+                (permission) => permission.profile_id === selectedProfile.id
+              );
+              const normalizeSections = (sections: string[]) =>
+                [...new Set(configureSalesTools(sections.filter(Boolean)))].filter(
+                  (id) => sections.includes("sales") || !id.startsWith("sales:")
+                );
+              const draftSections = normalizeSections(staffSectionDraft);
+              const savedSections = normalizeSections(savedPermission?.granted_sections ?? []);
+              const sectionsDirty =
+                draftSections.length !== savedSections.length ||
+                draftSections.some((id) => !savedSections.includes(id));
+              const paymentDirty = staffPaymentActionKeys.some(
+                (key) => staffPaymentActionsDraft[key] !== (savedPermission?.[key] ?? false)
+              );
+              const permissionsDirty = sectionsDirty || paymentDirty;
+
               return (
                 <div className="mt-4">
-                  {selectedProfileIsOwner && (
-                    <div className="mb-4 rounded border border-primary/20 bg-primary/5 p-3 text-sm text-primary">
-                      {t('staff.ownerNote')}
-                    </div>
-                  )}
-
                   <div className="mb-4 rounded border border-border bg-muted/30 p-4 text-sm text-foreground/80">
                     <p className="font-medium text-foreground">{t('staff.sections')}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
@@ -30232,10 +30224,9 @@ export default function Home() {
                           <label className="flex items-center gap-2 border-b border-border pb-2 text-sm font-medium text-foreground">
                             <input
                               type="checkbox"
-                              checked={selectedProfileIsOwner || groupAllChecked}
-                              disabled={selectedProfileIsOwner}
+                              checked={groupAllChecked}
                               ref={(el) => {
-                                if (el) el.indeterminate = !selectedProfileIsOwner && groupSomeChecked;
+                                if (el) el.indeterminate = groupSomeChecked;
                               }}
                               onChange={(e) => {
                                 setStaffSectionDraft((current) => {
@@ -30259,8 +30250,7 @@ export default function Home() {
                               <label key={section.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm text-foreground/80 hover:bg-muted/50">
                                 <input
                                   type="checkbox"
-                                  checked={selectedProfileIsOwner || staffSectionDraft.includes(section.id)}
-                                  disabled={selectedProfileIsOwner}
+                                  checked={staffSectionDraft.includes(section.id)}
                                   onChange={(e) =>
                                     setStaffSectionDraft((current) =>
                                       e.target.checked
@@ -30279,11 +30269,11 @@ export default function Home() {
                     })}
                   </div>
 
-                  {(selectedProfileIsOwner || staffSectionDraft.includes("sales")) && <fieldset className="mt-4 rounded border border-border p-4">
+                  {staffSectionDraft.includes("sales") && <fieldset className="mt-4 rounded border border-border p-4">
                     <legend className="px-2 font-medium">{t('staff.salesAccess')}</legend>
                     <p className="mb-3 text-sm text-muted-foreground">{t('staff.salesAccessHint')}</p>
                     <div className="grid gap-3 sm:grid-cols-2">{salesTools.map(tool => <label key={tool.id} className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={selectedProfileIsOwner || configureSalesTools(staffSectionDraft).includes(`sales:${tool.id}`)} disabled={selectedProfileIsOwner} onChange={event => setStaffSectionDraft(current => {
+                      <input type="checkbox" checked={configureSalesTools(staffSectionDraft).includes(`sales:${tool.id}`)} onChange={event => setStaffSectionDraft(current => {
                         const grants = configureSalesTools(current).filter(id => id !== `sales:${tool.id}`);
                         return event.target.checked ? [...grants, `sales:${tool.id}`] : grants;
                       })} />{tool.label}
@@ -30301,12 +30291,8 @@ export default function Home() {
                             <label key={key} className="flex min-h-11 items-center gap-2 rounded px-2 py-1.5 text-sm text-foreground/80 hover:bg-muted/50">
                               <input
                                 type="checkbox"
-                                checked={
-                                  selectedProfileIsOwner
-                                    ? true
-                                    : group.sectionOn && staffPaymentActionsDraft[key]
-                                }
-                                disabled={!group.sectionOn || selectedProfileIsOwner}
+                                checked={group.sectionOn && staffPaymentActionsDraft[key]}
+                                disabled={!group.sectionOn}
                                 onChange={(e) =>
                                   setStaffPaymentActionsDraft((current) => ({ ...current, [key]: e.target.checked }))
                                 }
@@ -30323,7 +30309,8 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={saveStaffPermissions}
-                    className="mt-4 rounded bg-primary px-4 py-2 text-white hover:bg-primary/90"
+                    disabled={!permissionsDirty}
+                    className="mt-4 rounded bg-primary px-4 py-2 text-white hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {t('staff.savePermissions')}
                   </button>

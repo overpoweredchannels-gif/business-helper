@@ -21,15 +21,6 @@ interface EffectiveAccessProps {
 export default function EffectiveAccess({ role, grantedSections, legacy, canCreateSales }: EffectiveAccessProps) {
   const result = resolveGrants({ role, grantedSections, legacy, canCreateSales });
 
-  if (role === "owner") {
-    return (
-      <div className="mb-4 rounded border border-border bg-muted/30 p-3 text-sm text-foreground/80">
-        <p className="font-medium text-foreground">Effective access today (read-only)</p>
-        <p className="mt-1 text-xs text-muted-foreground">Owner: full access to every section, Sales tool and action.</p>
-      </div>
-    );
-  }
-
   const sections = result.features.filter((entry) => entry.feature.kind === "section" && entry.granted);
   const tools = result.features.filter((entry) => entry.feature.kind === "sales-tool" && entry.granted);
   const actions = result.features.filter((entry) => entry.feature.kind === "action" && entry.granted);

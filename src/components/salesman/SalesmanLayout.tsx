@@ -10,7 +10,7 @@ import {
 import { supabase } from "@/lib/supabase/client";
 import { useCallback, useState } from "react";
 import { MobileNavigation } from "@/components/dashboard/MobileNavigation";
-import { navigationItems } from "@/lib/tradeos/constants";
+import { isOwnerOnlySection, navigationItems } from "@/lib/tradeos/constants";
 import { hasSalesTool } from "@/lib/sales/access";
 import { useRegional, LanguageSwitcher } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
@@ -38,7 +38,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
   // Personal field-work tools are always available. Organization-wide ledgers
   // remain visible only when explicitly granted by the owner.
   const grantedNavItems = navigationItems
-    .filter((item) => grantedSections.includes(item.id))
+    .filter((item) => grantedSections.includes(item.id) && !isOwnerOnlySection(item.id))
     .map((item) => ({ href: `/#${item.id}`, label: navigationLabel(item.id, item.label, language), icon: Settings2 }));
 
   const navItems = [

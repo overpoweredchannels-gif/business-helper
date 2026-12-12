@@ -97,7 +97,7 @@ export async function resolveActor(
       : [];
     for (const sectionId of granted) {
       const required = sectionPermissionMap[sectionId as keyof typeof sectionPermissionMap];
-      if (required && required !== "owner_admin") {
+      if (required && required !== "owner_only") {
         const mapped = LEGACY_PERMISSION_MAP[required as keyof typeof LEGACY_PERMISSION_MAP];
         if (mapped) {
           extraPermissions.push(mapped);
