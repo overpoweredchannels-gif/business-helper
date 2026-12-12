@@ -148,7 +148,7 @@ export function FxRatesPanel() {
 
       <button
         type="button"
-        disabled={busy || state.kind === "notSetup" || !rateInput.trim()}
+        disabled={busy || state.kind !== "ready" || !rateInput.trim() || rateInput.trim() === (state.rate ?? "")}
         onClick={() => void save()}
         className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       >

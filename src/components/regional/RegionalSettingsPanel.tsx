@@ -8,7 +8,7 @@ import {messages,type MessageKey} from '@/lib/regional/messages';
 import {regionalUi} from '@/lib/regional/ui-messages';
 
 const control='min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
-type Props={request:(url:string,init?:RequestInit)=>Promise<Response>;canEdit:boolean};
+type Props={request:(url:string,init?:RequestInit)=>Promise<Response>;canEdit:boolean;variant?:'regional'|'currency'};
 /** Pure error-code → localized message mapping, exported for unit testing.
  * Every failure path must resolve to an explicit message; never a blank alert
  * and never a false success. */
@@ -20,14 +20,14 @@ export function resolveRegionalErrorText(error:string|null,language:Language):st
   if(error==='loadError')return regionalUi[language].loadError;
   return regionalUi[language].saveError;
 }
-export function RegionalSettingsPanel({request,canEdit}:Props){
+export function RegionalSettingsPanel({request,canEdit,variant='regional'}:Props){
   const {enabled,language,t,ui,setLanguage}=useRegional();
   const [preferences,setPreferences]=useState<RegionalSettings|null>(null);
   const [revision,setRevision]=useState('');
   const [reload,setReload]=useState(0);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
-  const [saved,setSaved]=useState(false);
+  const [saved,setSaved]=useState(false);const [baseline,setBaseline]=useState('');
   const [previewCurrency,setPreviewCurrency]=useState<Currency>('PKR');
   useEffect(()=>{
     if(!enabled)return;
@@ -40,7 +40,7 @@ export function RegionalSettingsPanel({request,canEdit}:Props){
       // red error note — the form opens on the app defaults instead.
       const parsed=sanitizeRegionalSettings(data.preferences);
       if(controller.signal.aborted)return;
-      setPreferences(parsed);setRevision(data.revision);setError(null);
+      setPreferences(parsed);setBaseline(JSON.stringify(parsed));setRevision(data.revision);setError(null);
     }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error&&error.message==='persistenceUnavailable'?'persistenceUnavailable':'loadError');});
     return ()=>controller.abort();
   },[enabled,request,reload]);
@@ -60,7 +60,7 @@ export function RegionalSettingsPanel({request,canEdit}:Props){
         const data=await response.json();
         if(!response.ok){setError(data.error??'saveError');return;}
         const saved=sanitizeRegionalSettings(data.preferences);
-        setPreferences(saved);setRevision(data.revision);setSaved(true);
+        setPreferences(saved);setBaseline(JSON.stringify(saved));setRevision(data.revision);setSaved(true);
         // Apply the saved settings in this browser at once, each on its
         // own: the saved language becomes the UI language, the saved time
         // zone drives event-time display. The other settings are untouched.
@@ -70,16 +70,16 @@ export function RegionalSettingsPanel({request,canEdit}:Props){
     }} className="space-y-4">
       <fieldset disabled={!canEdit||busy} className="grid gap-4 sm:grid-cols-2">
         <legend className="mb-3 text-sm font-medium text-foreground">{ui('businessDefaults')}</legend>
-        <label className="space-y-2 text-sm text-foreground"><span>{t('regional.language')}</span><select className={control} value={preferences.language} onChange={e=>update('language',e.target.value as RegionalSettings['language'])}><option value="en">English</option><option value="es">Español</option><option value="it">Italiano</option><option value="ur">اردو</option></select></label>
-        <label className="space-y-2 text-sm text-foreground"><span>{t('regional.locale')}</span><select className={control} value={preferences.locale} onChange={e=>update('locale',e.target.value as RegionalSettings['locale'])}>{locales.map(locale=><option key={locale} value={locale}>{locale}</option>)}</select></label>
-        <label className="space-y-2 text-sm text-foreground"><span>{t('regional.timeZone')}</span><input className={control} dir="ltr" value={preferences.timeZone} onChange={e=>update('timeZone',e.target.value)} list="regional-timezones"/><datalist id="regional-timezones"><option value="Asia/Karachi"/><option value="Europe/Madrid"/><option value="Europe/Rome"/><option value="Europe/London"/><option value="America/New_York"/></datalist></label>
-        <label className="space-y-2 text-sm text-foreground"><span>{t('regional.currency')}</span><input className={control} readOnly value={preferences.accountingCurrency} aria-describedby="regional-currency-note"/></label>
+        {variant==='regional'&&<label className="space-y-2 text-sm text-foreground"><span>{t('regional.language')}</span><select className={control} value={preferences.language} onChange={e=>update('language',e.target.value as RegionalSettings['language'])}><option value="en">English</option><option value="es">Español</option><option value="it">Italiano</option><option value="ur">اردو</option></select></label>}
+        {variant==='regional'&&<label className="space-y-2 text-sm text-foreground"><span>{t('regional.locale')}</span><select className={control} value={preferences.locale} onChange={e=>update('locale',e.target.value as RegionalSettings['locale'])}>{locales.map(locale=><option key={locale} value={locale}>{locale}</option>)}</select></label>}
+        {variant==='regional'&&<label className="space-y-2 text-sm text-foreground"><span>{t('regional.timeZone')}</span><input className={control} dir="ltr" value={preferences.timeZone} onChange={e=>update('timeZone',e.target.value)} list="regional-timezones"/><datalist id="regional-timezones"><option value="Asia/Karachi"/><option value="Europe/Madrid"/><option value="Europe/Rome"/><option value="Europe/London"/><option value="America/New_York"/></datalist></label>}
+        {variant==='currency'&&<label className="space-y-2 text-sm text-foreground"><span>{t('regional.currency')}</span><input className={control} readOnly value={preferences.accountingCurrency} aria-describedby="regional-currency-note"/></label>}
       </fieldset>
-      <p id="regional-currency-note" className="text-sm text-muted-foreground">{ui('currencyFollowsHeader')}</p>
-      {canEdit?<button type="submit" disabled={busy} className="min-h-11 rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">{busy?ui('saving'):t('regional.save')}</button>:<p className="text-sm text-muted-foreground">{ui('ownerOnly')}</p>}
+      {variant==='currency'&&<p id="regional-currency-note" className="text-sm text-muted-foreground">{ui('currencyFollowsHeader')}</p>}
+      {variant==='regional'&&(canEdit?<button type="submit" disabled={busy||JSON.stringify(preferences)===baseline} className="min-h-11 rounded bg-primary disabled:opacity-60 px-4 py-2 text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">{busy?ui('saving'):t('regional.save')}</button>:<p className="text-sm text-muted-foreground">{ui('ownerOnly')}</p>)}
       {saved&&<p role="status" className="text-sm text-success">{ui('saved')}</p>}
     </form>}
-    <label className="block space-y-2 text-sm text-foreground"><span>{ui('preview')}</span><select className={control} value={previewCurrency} onChange={e=>setPreviewCurrency(e.target.value as Currency)}>{Object.keys(currencies).map(code=><option key={code} value={code}>{code}</option>)}</select></label>
-    <output className="block text-lg tabular-nums text-foreground"><bdi>{formatDocumentMoney({amount:'1234.56',currency:previewCurrency},preferences?.locale??({en:'en-PK',es:'es-ES',it:'it-IT',ur:'ur-PK'} as const)[language])}</bdi></output>
+    {variant==='currency'&&<><label className="block space-y-2 text-sm text-foreground"><span>{ui('preview')}</span><select className={control} value={previewCurrency} onChange={e=>setPreviewCurrency(e.target.value as Currency)}>{Object.keys(currencies).map(code=><option key={code} value={code}>{code}</option>)}</select></label>
+    <output className="block text-lg tabular-nums text-foreground"><bdi>{formatDocumentMoney({amount:'1234.56',currency:previewCurrency},preferences?.locale??({en:'en-PK',es:'es-ES',it:'it-IT',ur:'ur-PK'} as const)[language])}</bdi></output></>}
   </section>;
 }

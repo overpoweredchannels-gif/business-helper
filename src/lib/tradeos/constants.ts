@@ -20,7 +20,7 @@ export const navigationItems: Array<{ id: SectionId; label: string }> = [
   { id: "ai-analytics", label: "AI Analytics" },
   { id: "customer-credit", label: "Customer Credit" },
   { id: "supplier-ledger", label: "Supplier Ledger" },
-  { id: "business-settings", label: "Business Settings" },
+  { id: "business-settings", label: "Settings" },
   { id: "staff-permissions", label: "Staff & Permissions" },
   { id: "staff-duty", label: "Staff Duty" },
   { id: "ai-assistant", label: "AI Assistant" },
