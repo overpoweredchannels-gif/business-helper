@@ -37,7 +37,7 @@ import type { HeldCounterSale } from "@/lib/sales/held-sales";
 import { QuickAddCustomerDialog, type QuickAddCustomerFields } from "@/components/sales/QuickAddCustomerDialog";
 import { validateSaleDraft } from "@/lib/sales/sale-draft";
 import { buildRetailDrawerSummary } from "@/lib/sales/retail-summary";
-import { calculateSaleAmounts, calculateSaleLineDiscountAmount, hasAllowedPrecision, resolveSaleCashReceived, roundMoney, SALE_MONEY_DECIMAL_PLACES, SALE_QUANTITY_DECIMAL_PLACES } from "@/lib/sales/sale-amounts";
+import { calculateSaleAmounts, calculateSaleLineDiscountAmount, hasAllowedPrecision, resolveSaleCashReceived, roundMoney, SALE_MONEY_DECIMAL_PLACES, SALE_QUANTITY_DECIMAL_PLACES, type SaleAmounts } from "@/lib/sales/sale-amounts";
 import { QUEUE_CHANGED_EVENT, clearQueueNotices, createAtomicSale, drainPendingSalesQueue, readPendingAtomicSale, readPendingSalesQueue, readQueueNotices, reconcilePendingAtomicSale, type PendingSale } from "@/lib/sales/atomic-sale-client";
 import { loadOfflineCustomers, loadOfflineProducts, saveOfflineCustomers, saveOfflineProducts } from "@/lib/offline/offline-store";
 import { loadHistoryMirror, saveHistoryMirror } from "@/lib/offline/history-mirror";
@@ -8559,6 +8559,14 @@ export default function Home() {
   const [salesOrdersError, setSalesOrdersError] = useState<string | null>(null);
   const [salesOrderItems, setSalesOrderItems] = useState<SalesOrderItem[]>([]);
   const [draftReviewOrder, setDraftReviewOrder] = useState<SalesOrder | null>(null);
+  // Order opened in the read-only detail modal (View button on a card).
+  const [soViewOrder, setSoViewOrder] = useState<SalesOrder | null>(null);
+  // In-flight sales-order status change, by order id. While one is in
+  // flight the order's status buttons are disabled and show the pending
+  // label, so a second tap cannot fire a duplicate update. The badge
+  // itself only changes after the server reply + refetch — never
+  // optimistically.
+  const [soStatusPending, setSoStatusPending] = useState<Record<string, boolean>>({});
   // A draft opened from a notification (bell, toast, notification centre):
   // the sales-order id from the notification's entity_id, plus whether the
   // refresh that must run before the order can be found has completed.
@@ -12324,34 +12332,82 @@ export default function Home() {
     await applySalesOrderStatus(soId, nextStatus);
   };
 
+  // One shared sales-order total, used by the history card, the print
+  // view and the detail modal: the same calculateSaleAmounts math as the
+  // invoice save and the draft review (line gross minus line discount,
+  // then invoice discount, then tax). Returns null when the order has no
+  // lines or a line is outside the helper's supported range, so callers
+  // render "—" instead of a wrong €0.00.
+  const getSalesOrderAmounts = (order: SalesOrder): SaleAmounts | null => {
+    const items = salesOrderItems.filter((item) => item.sales_order_id === order.id);
+    if (items.length === 0) return null;
+    try {
+      return calculateSaleAmounts(
+        items.map((item) => ({
+          quantity: item.quantity_ordered,
+          sellingPrice: item.unit_price ?? 0,
+          discount: item.discount ?? 0,
+        })),
+        {
+          invoiceDiscount: order.invoice_discount ?? 0,
+          invoiceDiscountType: order.invoice_discount_type ?? "flat",
+          taxRate: order.tax_rate ?? 0,
+        },
+      );
+    } catch {
+      return null;
+    }
+  };
+
   const applySalesOrderStatus = async (soId: string, nextStatus: SalesOrder["status"]) => {
     const order = salesOrders.find((item) => item.id === soId);
     if (!order) return;
+    // In-flight lock: a second tap while the first update is still running
+    // is ignored, so one click can never fire a duplicate status update.
+    if (soStatusPending[soId]) return;
+    setSoStatusPending((prev) => ({ ...prev, [soId]: true }));
+    setSoError(null);
+    try {
+      const { data, error } = await supabase
+        .from("sales_orders")
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("id", soId)
+        .eq("organization_id", currentOrganizationId)
+        .select("id");
 
-    const { error } = await supabase
-      .from("sales_orders")
-      .update({ status: nextStatus, updated_at: new Date().toISOString() })
-      .eq("id", soId)
-      .eq("organization_id", currentOrganizationId);
+      if (error) {
+        setSoError(t('page.updateSalesOrderStatusFailed'));
+        console.error("Supabase update sales order status error:", error);
+        return;
+      }
+      // RLS 0-row check: a successful update that matched no row (RLS
+      // blocked it, or the order was deleted meanwhile) must not flip the
+      // badge or write an audit log — report it as a failure instead.
+      if (!data || data.length === 0) {
+        setSoError(t('page.updateSalesOrderStatusFailed'));
+        console.error("Supabase update sales order status matched no rows:", soId);
+        return;
+      }
 
-    if (error) {
-      setSoError(t('page.updateSalesOrderStatusFailed'));
-      console.error("Supabase update sales order status error:", error);
-      return;
+      await createAuditLog({
+        action: "updated",
+        entity_type: "sales_order",
+        entity_id: soId,
+        entity_label: order.so_number,
+        description: t('page.soMarked').replace('{number}', order.so_number).replace('{status}', nextStatus),
+        old_values: { status: order.status },
+        new_values: { status: nextStatus },
+      });
+
+      setSoMessage(t('page.soMarked').replace('{number}', order.so_number).replace('{status}', nextStatus));
+      fetchSalesOrders();
+    } finally {
+      setSoStatusPending((prev) => {
+        const next = { ...prev };
+        delete next[soId];
+        return next;
+      });
     }
-
-    await createAuditLog({
-      action: "updated",
-      entity_type: "sales_order",
-      entity_id: soId,
-      entity_label: order.so_number,
-      description: t('page.soMarked').replace('{number}', order.so_number).replace('{status}', nextStatus),
-      old_values: { status: order.status },
-      new_values: { status: nextStatus },
-    });
-
-    setSoMessage(t('page.soMarked').replace('{number}', order.so_number).replace('{status}', nextStatus));
-    fetchSalesOrders();
   };
 
   const handleDraftApproval = async (soId: string, action: "approve" | "reject") => {
@@ -12586,6 +12642,17 @@ export default function Home() {
       }),
       [t('print.noLineItems'), "-", "-", "-"],
     );
+    // Grand total (and breakdown) for the print view, from the same shared
+    // helper as the history card. "—" when the total cannot be computed.
+    const orderAmounts = getSalesOrderAmounts(order);
+    const totalsHtml = orderAmounts
+      ? `<div class="summary">
+        <p><strong>${t('common.subtotal')}:</strong> ${formatBooksMoney(orderAmounts.subtotal)}</p>
+        ${orderAmounts.invoiceDiscount > 0 ? `<p><strong>${t('common.discount')}:</strong> −${formatBooksMoney(orderAmounts.invoiceDiscount)}</p>` : ""}
+        ${orderAmounts.tax > 0 ? `<p><strong>${t('sell.tax')}:</strong> ${formatBooksMoney(orderAmounts.tax)}</p>` : ""}
+        <p><strong>${t('print.grandTotal')}:</strong> ${formatBooksMoney(orderAmounts.total)}</p>
+      </div>`
+      : `<div class="summary"><p><strong>${t('print.grandTotal')}:</strong> —</p></div>`;
 
     openPrintPreview(
       `${t('print.salesOrder')} ${order.so_number}`,
@@ -12601,6 +12668,7 @@ export default function Home() {
         <thead>${renderHeaderRows([t('sell.product'), t('sell.quantity'), t('buy.unitPrice'), t('buy.lineTotal')])}</thead>
         <tbody>${lineRowsHtml}</tbody>
       </table>
+      ${totalsHtml}
       ${order.notes ? `<div class="summary"><p><strong>${t('buy.notesPrefix')}</strong> ${escapeHtml(order.notes)}</p></div>` : ""}
       ${businessPrintFooterHtml()}`
     );
@@ -24758,6 +24826,7 @@ export default function Home() {
                 return visible.map((order) => {
                   const customer = customers.find((c) => c.id === order.customer_id);
                 const items = salesOrderItems.filter((item) => item.sales_order_id === order.id);
+                const orderAmounts = getSalesOrderAmounts(order);
                 const statusColor =
                   order.status === "cancelled"
                     ? "text-destructive"
@@ -24783,6 +24852,13 @@ export default function Home() {
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
+                          onClick={() => setSoViewOrder(order)}
+                          className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5"
+                        >
+                          {t('common.open')}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handlePrintSalesOrder(order.id)}
                           className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5"
                         >
@@ -24800,9 +24876,10 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleUpdateSalesOrderStatus(order.id, "confirmed")}
-                              className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5"
+                              disabled={!!soStatusPending[order.id]}
+                              className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                              {t('common.confirm')}
+                              {soStatusPending[order.id] ? t('page.soUpdatingStatus') : t('common.confirm')}
                             </button>
                             <button
                               type="button"
@@ -24843,16 +24920,18 @@ export default function Home() {
                             <button
                               type="button"
                               onClick={() => handleUpdateSalesOrderStatus(order.id, "delivered")}
-                              className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5"
+                              disabled={!!soStatusPending[order.id]}
+                              className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                              {t('sell.markDelivered')}
+                              {soStatusPending[order.id] ? t('page.soUpdatingStatus') : t('sell.markDelivered')}
                             </button>
                             <button
                               type="button"
                               onClick={() => handleUpdateSalesOrderStatus(order.id, "cancelled")}
-                              className="rounded border border-destructive px-3 py-1 text-xs text-destructive hover:bg-destructive/5"
+                              disabled={!!soStatusPending[order.id]}
+                              className="rounded border border-destructive px-3 py-1 text-xs text-destructive hover:bg-destructive/5 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                              {t('common.cancel')}
+                              {soStatusPending[order.id] ? t('page.soUpdatingStatus') : t('common.cancel')}
                             </button>
                           </>
                         )}
@@ -24860,9 +24939,10 @@ export default function Home() {
                           <button
                             type="button"
                             onClick={() => handleUpdateSalesOrderStatus(order.id, "cancelled")}
-                            className="rounded border border-destructive px-3 py-1 text-xs text-destructive hover:bg-destructive/5"
+                            disabled={!!soStatusPending[order.id]}
+                            className="rounded border border-destructive px-3 py-1 text-xs text-destructive hover:bg-destructive/5 disabled:cursor-not-allowed disabled:opacity-50"
                           >
-                            {t('common.cancel')}
+                            {soStatusPending[order.id] ? t('page.soUpdatingStatus') : t('common.cancel')}
                           </button>
                         )}
                       </div>
@@ -24885,6 +24965,9 @@ export default function Home() {
                       </div>
                     )}
                     {order.notes && <div className="mt-1 text-xs text-muted-foreground/80">{t('sell.notesLabel')}: {order.notes}</div>}
+                    <div className="mt-1 font-medium text-foreground tabular-nums">
+                      {t('common.total')}: {orderAmounts ? formatBooksMoney(orderAmounts.total) : "—"}
+                    </div>
                   </li>
                 );
                 });
@@ -32914,6 +32997,107 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                           : t('draft.approveConvert')}
                     </button>
                   )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {soViewOrder && (() => {
+          const order = soViewOrder;
+          const orderItems = salesOrderItems.filter((item) => item.sales_order_id === order.id);
+          const customer = customers.find((c) => c.id === order.customer_id);
+          const orderAmounts = getSalesOrderAmounts(order);
+          return (
+            <div className="fixed inset-0 z-[110] flex items-center justify-center bg-foreground/30 p-4">
+              <div className="w-full max-w-xl rounded-xl border border-border bg-card p-5 shadow-xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-semibold text-foreground">
+                      {t('print.salesOrder')} {order.so_number}
+                    </h3>
+                    <p className="mt-0.5 text-sm capitalize text-muted-foreground">{order.status}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSoViewOrder(null)}
+                    className="text-muted-foreground hover:text-foreground"
+                    title={t('common.close')}
+                  >
+                    <X className="size-5" />
+                  </button>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                  <div className="rounded border border-border bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">{t('sell.customer')}</div>
+                    <div className="mt-0.5 font-medium text-foreground">{customer?.customer_name ?? t('sell.unknown')}</div>
+                  </div>
+                  <div className="rounded border border-border bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">{t('sell.orderDate')}</div>
+                    <div className="mt-0.5 font-medium text-foreground">{getDateOnly(order.order_date) ?? formatDate(order.created_at)}</div>
+                  </div>
+                  <div className="rounded border border-border bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">{t('sell.paymentType')}</div>
+                    <div className="mt-0.5 font-medium capitalize text-foreground">{order.payment_type ?? "—"}</div>
+                  </div>
+                  <div className="rounded border border-border bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">{t('sell.expectedLabel')}</div>
+                    <div className="mt-0.5 font-medium text-foreground">{order.expected_date ? getDateOnly(order.expected_date) : "—"}</div>
+                  </div>
+                </div>
+
+                {orderItems.length > 0 ? (
+                  <ul className="mt-4 space-y-2 text-sm">
+                    {orderItems.map((item) => {
+                      const product = products.find((p) => String(p.id) === String(item.product_id));
+                      const lineTotal = safeNumber(item.unit_price) * Number(item.quantity_ordered) - safeNumber(item.discount);
+                      return (
+                        <li key={item.id} className="flex items-center justify-between gap-3 rounded border border-border px-3 py-2">
+                          <span className="text-foreground">
+                            {product?.name ?? t('sell.unknownProduct')} × {item.quantity_ordered}
+                          </span>
+                          <span className="font-medium text-foreground tabular-nums">{formatBooksMoney(lineTotal)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-4 text-sm text-muted-foreground">{t('print.noLineItems')}</p>
+                )}
+
+                <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-sm">
+                  <span className="font-medium text-foreground">{t('print.grandTotal')}</span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {orderAmounts ? formatBooksMoney(orderAmounts.total) : "—"}
+                  </span>
+                </div>
+
+                {order.notes && (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    {t('sell.notesLabel')}: {order.notes}
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = order.id;
+                      setSoViewOrder(null);
+                      handlePrintSalesOrder(id);
+                    }}
+                    className="rounded border border-primary px-4 py-2 text-sm text-primary hover:bg-primary/5"
+                  >
+                    {t('sell.print')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSoViewOrder(null)}
+                    className="workspace-button-secondary"
+                  >
+                    {t('common.close')}
+                  </button>
                 </div>
               </div>
             </div>
