@@ -37,8 +37,8 @@ export const navigationItems: Array<{ id: SectionId; label: string }> = [
 // Which owner sidebar section maps to which legacy permission key (or is
 // owner only). Grants in staff_permissions.granted_sections take
 // precedence; this map is the fallback for legacy boolean permission rows.
-export const sectionPermissionMap: Partial<Record<SectionId, StaffPermissionKey | "owner_admin">> = {
-  "setup-import": "owner_admin",
+export const sectionPermissionMap: Partial<Record<SectionId, StaffPermissionKey | "owner_only">> = {
+  "setup-import": "owner_only",
   products: "can_manage_products",
   brands: "can_manage_products",
   categories: "can_manage_products",
@@ -50,30 +50,35 @@ export const sectionPermissionMap: Partial<Record<SectionId, StaffPermissionKey 
   "supplier-payments": "can_manage_payments",
   expenses: "can_manage_expenses",
   "profit-loss": "can_view_profit",
-  "business-intelligence": "owner_admin",
-  "business-records": "owner_admin",
-  "ai-analytics": "owner_admin",
+  "business-intelligence": "owner_only",
+  "business-records": "owner_only",
+  "ai-analytics": "owner_only",
   inventory: "can_view_reports",
   "customer-credit": "can_manage_customers",
   "supplier-ledger": "can_manage_payments",
   "business-settings": "can_manage_settings",
   "task-manager": "can_manage_tasks",
-  "activity-logs": "owner_admin",
-  "staff-permissions": "owner_admin",
-  "security-check": "owner_admin",
-  deployment: "owner_admin",
-  "mobile-app": "owner_admin",
-  "ai-assistant": "owner_admin",
-  "ai-business-query": "owner_admin",
-  "ai-voice-operator": "owner_admin",
-  "market-intelligence": "owner_admin",
-  employees: "owner_admin",
-  territories: "owner_admin",
-  routes: "owner_admin",
-  notifications: "owner_admin",
-  "live-tracking": "owner_admin",
-  "staff-duty": "owner_admin",
+  "activity-logs": "owner_only",
+  "staff-permissions": "owner_only",
+  "security-check": "owner_only",
+  deployment: "owner_only",
+  "mobile-app": "owner_only",
+  "ai-assistant": "owner_only",
+  "ai-business-query": "owner_only",
+  "ai-voice-operator": "owner_only",
+  "market-intelligence": "owner_only",
+  employees: "owner_only",
+  territories: "owner_only",
+  routes: "owner_only",
+  notifications: "owner_only",
+  "live-tracking": "owner_only",
+  "staff-duty": "owner_only",
 };
+
+/** Owner-only sections: never granted to an employee, even if ticked in
+ * stored granted_sections (S2.0 strict hide). */
+export const isOwnerOnlySection = (sectionId: SectionId): boolean =>
+  sectionPermissionMap[sectionId] === "owner_only";
 
 // The owner sidebar sections grouped for the Staff & Permissions picker.
 // Dashboard is always visible so it is intentionally not listed here.

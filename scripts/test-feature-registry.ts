@@ -42,6 +42,13 @@ function main(): void {
   for (const key of Object.keys(sectionPermissionMap)) {
     assert.ok(featureForSection(key), `sectionPermissionMap key ${key} is missing from the registry`);
   }
+  for (const feature of featuresOfKind("section")) {
+    assert.equal(
+      feature.ownerOnly === true,
+      sectionPermissionMap[feature.sectionId!] === "owner_only",
+      `ownerOnly flag for ${feature.sectionId} must match sectionPermissionMap`,
+    );
+  }
   for (const group of sectionPermissionGroups) {
     for (const entry of group.sections) {
       const feature = featureForSection(entry.id);
@@ -128,7 +135,7 @@ function main(): void {
   // --- resolveGrants: ticked owner-only section is a reported mismatch ---
   const ownerOnlyTick = resolveGrants({ role: "salesman", grantedSections: ["employees"] });
   assert.equal(grantOf(ownerOnlyTick, "section:employees").granted, false, "main app keeps employees owner-only");
-  assert.equal(grantOf(ownerOnlyTick, "section:employees").salesmanNav, true, "salesman sidebar would show it");
+  assert.equal(grantOf(ownerOnlyTick, "section:employees").salesmanNav, false, "salesman sidebar hides owner-only sections (S2.0)");
   assert.ok(
     ownerOnlyTick.mismatches.some((entry) => entry.featureId === "section:employees"),
     "the tick/main-app mismatch is reported",

@@ -1,5 +1,6 @@
 import { salesTools, type SalesTool } from "../sales/access";
 import type { SectionId } from "../tradeos/types";
+import { isOwnerOnlySection } from "../tradeos/constants";
 
 // Feature registry (S1, Employee Settings reconstruction, 11 Dec 2026).
 // One explicit list of every owner section, every Sales tool and every
@@ -23,6 +24,8 @@ export interface FeatureDef {
   action?: string;
   /** section kind: true when the section is in navigationItems. */
   inNav?: boolean;
+  /** section kind: owner-only per sectionPermissionMap; never employee-visible. */
+  ownerOnly?: boolean;
 }
 
 export const GROUP_ALWAYS = "Always visible";
@@ -34,7 +37,7 @@ const section = (
   label: string,
   group: string,
   inNav = true,
-): FeatureDef => ({ id: `section:${sectionId}`, label, group, kind: "section", sectionId, inNav });
+): FeatureDef => ({ id: `section:${sectionId}`, label, group, kind: "section", sectionId, inNav, ownerOnly: isOwnerOnlySection(sectionId) });
 
 const SECTIONS: FeatureDef[] = [
   section("dashboard", "Dashboard", GROUP_ALWAYS),
