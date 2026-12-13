@@ -20774,6 +20774,60 @@ export default function Home() {
     return settingsSnapshotDirty(settingsBaseline, pick);
   };
 
+  // Polish pass 2 (references: Shopify contextual save bar) — Discard
+  // restores the last-saved baseline for that page only.
+  const discardSettingsPage = (page: "profile" | "business-rules" | "drawer") => {
+    if (!settingsBaseline) return;
+    const base = settingsBaseline as Record<string, string | boolean>;
+    if (page === "profile") {
+      setBusinessSettingsName(String(base.name ?? ""));
+      setBusinessSettingsPhone(String(base.phone ?? ""));
+      setBusinessSettingsAddress(String(base.address ?? ""));
+      setBusinessSettingsCity(String(base.city ?? ""));
+    } else if (page === "business-rules") {
+      setBusinessSettingsInvoiceFooterNote(String(base.invoiceFooterNote ?? ""));
+      setBusinessSettingsDefaultPaymentTerms(String(base.defaultPaymentTerms ?? ""));
+      setBusinessSettingsOversellingPolicy(String(base.oversellingPolicy ?? "allow"));
+      setBusinessSettingsStaffSalesMode(String(base.staffSalesMode ?? "direct"));
+    } else {
+      setBusinessSettingsDrawerNoSaleStaffAllowed(Boolean(base.drawerNoSaleStaffAllowed));
+    }
+    setBusinessSettingsError(null);
+  };
+
+  // Sticky dirty save bar (Shopify Polaris pattern, bottom for thumb
+  // reach): appears only with unsaved changes, always reachable while
+  // scrolling; clean forms show no bar. Save keeps every Slice 01
+  // guard (ready/loading/dirty) and page-specific payload.
+  const renderSettingsSaveBar = (page: "profile" | "business-rules" | "drawer") =>
+    settingsReady && settingsPageDirty(page) ? (
+      <div
+        data-testid="settings-save-bar"
+        className="animate-settingsToast sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card p-2.5 ps-4 shadow-workspace-card-hover sm:bottom-5"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+          {t('settings.unsavedChanges')}
+        </span>
+        <button
+          type="button"
+          onClick={() => discardSettingsPage(page)}
+          disabled={businessSettingsLoading}
+          className="min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        >
+          {t('settings.discard')}
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleSaveSettingsPage(page)}
+          disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty(page)}
+          className="min-h-11 shrink-0 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        >
+          {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
+        </button>
+      </div>
+    ) : null;
+
   const handleSaveSettingsPage = async (page: "profile" | "business-rules" | "drawer") => {
     if (businessSettingsLoading || !settingsReady || !settingsPageDirty(page)) return;
     setBusinessSettingsError(null);
@@ -32559,7 +32613,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
         )}
 
         {activeSectionAllowed && activeSection === "business-settings" && (
-        <section className="workspace-section operations-screen mx-auto w-full min-w-0 max-w-4xl">
+        <section className="workspace-section operations-screen mx-auto w-full min-w-0 max-w-3xl">
           <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{t('settings.title')}</h2>
           <p className="mb-5 mt-1.5 text-sm text-muted-foreground">{t('settings.homeSubtitle')}</p>
           <SaveFeedbackToast feedback={settingsToast} onDismiss={() => setSettingsToast(null)} />
@@ -32575,13 +32629,14 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               <button
                 type="button"
                 onClick={() => navigateSettings("profile")}
-                className="flex min-h-11 w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-workspace-card transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:p-5"
+                className="group flex min-h-11 w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-workspace-card transition hover:border-primary/40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:p-5"
               >
                 <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-light text-lg font-bold text-primary sm:size-14 sm:text-xl">
                   {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                  <span className="block text-xs font-bold uppercase tracking-wider text-primary">{t('settings.profile')}</span>
+                  <span className="mt-0.5 block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
                     {businessSettingsName || t('settings.profile')}
                   </span>
                   <span className="mt-0.5 block truncate text-sm text-muted-foreground">
@@ -32590,31 +32645,42 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 </span>
                 <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
               </button>
-              <nav aria-label={t('settings.title')} className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
-                {([
-                  ["profile", t('settings.profile'), t('settings.profileHint'), Building2],
-                  ["regional", t('settings.regional'), t('settings.regionalHint'), Languages],
-                  ["currency", t('settings.currency'), t('settings.currencyHint'), Coins],
-                  ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote],
-                  ["business-rules", t('settings.businessRules'), t('settings.businessRulesHint'), SlidersHorizontal],
-                ] as Array<[SettingsPage, string, string, typeof Building2]>).map(([page, title, hint, Icon]) => (
-                  <button
-                    key={page}
-                    type="button"
-                    onClick={() => navigateSettings(page)}
-                    className="flex min-h-11 w-full items-center gap-3 border-b border-border px-4 py-3.5 text-start transition last:border-b-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:px-5 sm:py-4"
-                  >
-                    <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-light text-primary">
-                      <Icon className="size-5" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-semibold text-foreground">{title}</span>
-                      <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{hint}</span>
-                    </span>
-                    <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
-                  </button>
-                ))}
-              </nav>
+              {([
+                [t('settings.general'), [
+                  ["regional", t('settings.regional'), t('settings.regionalHint'), Languages, ({ en: "English", es: "Español", it: "Italiano", ur: "اردو" } as Record<string, string>)[language] ?? language],
+                  ["currency", t('settings.currency'), t('settings.currencyHint'), Coins, booksCurrency],
+                ]],
+                [t('settings.operations'), [
+                  ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote, ""],
+                  ["business-rules", t('settings.businessRules'), t('settings.businessRulesHint'), SlidersHorizontal, ""],
+                ]],
+              ] as Array<[string, Array<[SettingsPage, string, string, typeof Building2, string]>]>).map(([group, rows]) => (
+                <div key={group}>
+                  <h3 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">{group}</h3>
+                  <nav aria-label={group} className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
+                    {rows.map(([page, title, hint, Icon, value]) => (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => navigateSettings(page)}
+                        className="group flex min-h-11 w-full items-center gap-3 border-b border-border px-4 py-3.5 text-start transition last:border-b-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-4 sm:px-5 sm:py-4"
+                      >
+                        <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-light text-primary transition group-hover:bg-primary group-hover:text-primary-foreground">
+                          <Icon className="size-5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[15px] font-semibold leading-snug text-foreground">{title}</span>
+                          <span className="mt-0.5 block truncate text-sm text-muted-foreground">{hint}</span>
+                        </span>
+                        {value && (
+                          <span className="shrink-0 text-sm font-semibold text-muted-foreground">{value}</span>
+                        )}
+                        <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground transition group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
+                      </button>
+                    ))}
+                  </nav>
+                </div>
+              ))}
             {isDesktopApp() && isOwner() && (
               <div className="rounded-lg border border-border bg-background p-4">
                 <h3 className="text-base font-semibold text-foreground">{t('backup.title')}</h3>
@@ -32665,13 +32731,18 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
                 {t('settings.back')}
               </button>
-              <h3 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                {settingsPage === "profile" ? t('settings.profile')
-                  : settingsPage === "regional" ? t('settings.regional')
-                  : settingsPage === "currency" ? t('settings.currency')
-                  : settingsPage === "drawer" ? t('settings.drawer')
-                  : t('settings.businessRules')}
-              </h3>
+              <div>
+                <h3 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                  {settingsPage === "profile" ? t('settings.profile')
+                    : settingsPage === "regional" ? t('settings.regional')
+                    : settingsPage === "currency" ? t('settings.currency')
+                    : settingsPage === "drawer" ? t('settings.drawer')
+                    : t('settings.businessRules')}
+                </h3>
+                {businessSettingsName && (
+                  <p className="mt-0.5 truncate text-sm text-muted-foreground">{businessSettingsName}</p>
+                )}
+              </div>
 
               {settingsPage === "regional" && (
                 <RegionalSettingsPanel key={searchScopeKey} variant="regional" request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
@@ -32704,11 +32775,10 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       <input type="text" value={businessSettingsCity} disabled={!settingsReady} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                     </label>
                   </div>
-                  <button type="button" onClick={() => void handleSaveSettingsPage("profile")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("profile")} className="min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
-                {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
-              </button>
                 </div>
               )}
+
+              {settingsPage === "profile" && renderSettingsSaveBar("profile")}
 
               {settingsPage === "business-rules" && (
                 <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
@@ -32738,9 +32808,6 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       <span className="text-xs text-muted-foreground/80">{t('settings.staffSalesHint')}</span>
                     </label>
                   )}
-                  <button type="button" onClick={() => void handleSaveSettingsPage("business-rules")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("business-rules")} className="min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
-                {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
-              </button>
                   {isOwner() && (
                     <div className="rounded-xl border border-border bg-background p-4">
                       <h4 className="text-base font-bold text-foreground">{t('settings.dutySchedule')}</h4>
@@ -32764,6 +32831,8 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 </div>
               )}
 
+              {settingsPage === "business-rules" && renderSettingsSaveBar("business-rules")}
+
               {settingsPage === "drawer" && (
                 <div className="space-y-4">
                   {isOwner() && (
@@ -32775,11 +32844,9 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         </span>
                         <span className="text-xs text-muted-foreground/80">{t('settings.drawerNoSaleStaffHint')}</span>
                       </label>
-                      <button type="button" onClick={() => void handleSaveSettingsPage("drawer")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("drawer")} className="min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
-                {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
-              </button>
                     </div>
                   )}
+              {renderSettingsSaveBar("drawer")}
           {isOwner() && (
             <div className="mt-2 min-w-0 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">

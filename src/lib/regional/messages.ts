@@ -3525,6 +3525,10 @@ const en = {
   'settings.back': 'Back to Business Settings',
   'settings.loading': 'Loading your business settings...',
   'settings.saveChanges': 'Save changes',
+  'settings.general': 'General',
+  'settings.operations': 'Operations',
+  'settings.unsavedChanges': 'Unsaved changes',
+  'settings.discard': 'Discard',
   // Desktop backup (Slice S8 — desktop shell only)
   'backup.title': 'Backup',
   'backup.description': 'A backup copy of this PC’s data is saved every day to the backup folder. Export a copy to a USB stick, or restore the data from a backup file.',
@@ -7957,6 +7961,10 @@ export const messages: Record<Language, Record<MessageKey, string>> = {
     'settings.back': 'Volver a configuración',
     'settings.loading': 'Cargando la configuración...',
     'settings.saveChanges': 'Guardar cambios',
+    'settings.general': 'General',
+    'settings.operations': 'Operaciones',
+    'settings.unsavedChanges': 'Cambios sin guardar',
+    'settings.discard': 'Descartar',
     // Desktop backup (Slice S8 — desktop shell only)
     'backup.title': 'Copia de seguridad',
     'backup.description': 'Cada día se guarda una copia de seguridad de los datos de este PC en la carpeta de copias. Exporta una copia a una memoria USB o restaura los datos desde un archivo de copia.',
@@ -12384,6 +12392,10 @@ export const messages: Record<Language, Record<MessageKey, string>> = {
     'settings.back': 'Torna alle impostazioni',
     'settings.loading': 'Caricamento impostazioni...',
     'settings.saveChanges': 'Salva modifiche',
+    'settings.general': 'Generale',
+    'settings.operations': 'Operazioni',
+    'settings.unsavedChanges': 'Modifiche non salvate',
+    'settings.discard': 'Annulla',
     // Desktop backup (Slice S8 — desktop shell only)
     'backup.title': 'Backup',
     'backup.description': 'Ogni giorno viene salvata una copia di backup dei dati di questo PC nella cartella dei backup. Esporta una copia su una chiavetta USB oppure ripristina i dati da un file di backup.',
@@ -16811,6 +16823,10 @@ export const messages: Record<Language, Record<MessageKey, string>> = {
     'settings.back': 'کاروباری ترتیبات پر واپس',
     'settings.loading': 'کاروباری ترتیبات لوڈ ہو رہی ہیں...',
     'settings.saveChanges': 'تبدیلیاں محفوظ کریں',
+    'settings.general': 'عام',
+    'settings.operations': 'آپریشنز',
+    'settings.unsavedChanges': 'غیر محفوظ تبدیلیاں',
+    'settings.discard': 'رد کریں',
     // Desktop backup (Slice S8 — desktop shell only)
     'backup.title': 'بیک اپ',
     'backup.description': 'اس پی سی کا ڈیٹا ہر روز بیک اپ فولڈر میں محفوظ ہوتا ہے۔ یو ایس بی پر کاپی برآمد کریں، یا بیک اپ فائل سے ڈیٹا بحال کریں۔',
