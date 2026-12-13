@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
@@ -24,12 +25,19 @@ export function GET(request: NextRequest) {
 
 async function handleGet(request: NextRequest) {
   const permission = await requirePermission(request, "location_view");
+  const profileId = request.nextUrl.searchParams.get("profile_id");
+  if (profileId) {
+    const own = profileId === permission.actor?.profileId;
+    observePermission(
+      { route: "/api/location/history", method: "GET", action: own ? "tracking.view_own" : "tracking.view_team" },
+      { actor: permission.actor, allowed: permission.allowed && (own || permission.actor?.isOwner === true) },
+    );
+  }
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
   const { searchParams } = new URL(request.url);
-  const profileId = searchParams.get("profile_id");
   if (!profileId) {
     return NextResponse.json({ ok: false, error: "profile_id is required" }, { status: 400 });
   }

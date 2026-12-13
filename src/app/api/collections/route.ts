@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -7,6 +8,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   const permission = await requirePermission(request, "sales_view");
+  observePermission({ route: "/api/collections", method: "GET", action: "collections.view" }, permission, { collectionRange: permission.actor?.isOwner ? "all" : "own" });
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -42,6 +44,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const permission = await requirePermission(request, "field_sales");
+  observePermission({ route: "/api/collections", method: "POST", action: "collections.create" }, permission, { collectionRange: permission.actor?.isOwner ? "all" : "own" });
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

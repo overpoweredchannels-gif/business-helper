@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner, requirePermission } from "@/lib/identity/authorization";
@@ -14,6 +15,10 @@ export function GET(request: NextRequest) {
 
 async function handleGet(request: NextRequest) {
   const permission = await requirePermission(request, "location_view");
+  observePermission(
+    { route: "/api/territories", method: "GET", action: permission.actor?.isOwner ? "territories.view_all" : "territories.view_own" },
+    permission,
+  );
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -40,6 +45,7 @@ export function POST(request: NextRequest) {
 
 async function handlePost(request: NextRequest) {
   const permission = await requireOwner(request);
+  observePermission({ route: "/api/territories", method: "POST", action: "territories.create" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

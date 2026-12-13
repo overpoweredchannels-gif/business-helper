@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { canViewAllSales } from "@/lib/sales/access";
@@ -22,6 +23,7 @@ export const runtime = "nodejs";
  */
 export async function GET(request: NextRequest) {
   const permission = await requireSalesTool(request, "invoices");
+  observePermission({ route: "/api/sales/invoices/query", method: "GET", action: permission.actor?.isOwner ? "sales.view_all" : "sales.view_own" }, permission, { customerRange: "all" });
   if (!permission.allowed || !permission.actor?.organizationId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

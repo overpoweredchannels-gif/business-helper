@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
@@ -20,12 +21,16 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
   }
 
+  const canViewAllRoutes = context.actor.isOwner
+    || context.actor.permissions?.includes("sales_manage")
+    || context.actor.permissions?.includes("administration");
+  observePermission(
+    { route: "/api/routes", method: "GET", action: canViewAllRoutes ? "routes.view_all" : "routes.view_own" },
+    { actor: context.actor, allowed: true },
+  );
   try {
     const repository = new SalesRouteRepository();
     let routes = await repository.findByOrganization(context.actor.organizationId);
-    const canViewAllRoutes = context.actor.isOwner
-      || context.actor.permissions?.includes("sales_manage")
-      || context.actor.permissions?.includes("administration");
     if (!canViewAllRoutes) {
       const scope = await loadSalesmanAssignmentScope({
         organizationId: context.actor.organizationId,
@@ -47,6 +52,7 @@ export function POST(request: NextRequest) {
 
 async function handlePost(request: NextRequest) {
   const permission = await requireOwner(request);
+  observePermission({ route: "/api/routes", method: "POST", action: "routes.create" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

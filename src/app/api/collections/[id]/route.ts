@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -7,6 +8,7 @@ export const runtime = "nodejs";
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requireOwner(request);
+  observePermission({ route: "/api/collections/[id]", method: "PATCH", action: "approvals.collections_review" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient, createSupabaseService } from "@/lib/supabase/server";
@@ -35,6 +36,7 @@ export function isValidCustomerClientId(value: unknown): value is string {
 
 async function runGET(request: NextRequest) {
   const permission = await requirePermission(request, "customers_view");
+  observePermission({ route: "/api/customers", method: "GET", action: "customers.view" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -58,6 +60,7 @@ async function runGET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const permission = await requirePermission(request, "customers_manage");
+    observePermission({ route: "/api/customers", method: "POST", action: "customers.create" }, permission);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },

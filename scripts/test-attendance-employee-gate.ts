@@ -41,11 +41,11 @@ async function main(): Promise<void> {
 
   // --- requireEmployee is used: GET with allowOwnerWithoutRecord, POST without options. ---
   assert.ok(
-    src.includes('requireEmployee(request, { allowOwnerWithoutRecord: true })'),
+    /requireEmployee\(request, \{\s*allowOwnerWithoutRecord: true/.test(src),
     "GET uses requireEmployee with allowOwnerWithoutRecord",
   );
   assert.ok(
-    src.includes("const check = await requireEmployee(request);"),
+    /requireEmployee\(request, \{\s*shadow: \{[^}]*action: "attendance.record_own"/.test(src),
     "POST uses requireEmployee with no options",
   );
   assert.ok(

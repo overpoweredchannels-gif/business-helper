@@ -39,7 +39,10 @@ function rpcRow<T>(data: T[] | T | null): T | null {
 }
 
 async function handleGet(request: NextRequest) {
-  const check = await requireEmployee(request, { allowOwnerWithoutRecord: true });
+  const check = await requireEmployee(request, {
+    allowOwnerWithoutRecord: true,
+    shadow: { route: "/api/attendance", method: "GET", action: "attendance.view_own" },
+  });
   if (!check.allowed) {
     return NextResponse.json({ ok: false, error: check.reason }, { status: check.status });
   }
@@ -94,7 +97,9 @@ async function handleGet(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest) {
-  const check = await requireEmployee(request);
+  const check = await requireEmployee(request, {
+    shadow: { route: "/api/attendance", method: "POST", action: "attendance.record_own" },
+  });
   if (!check.allowed) {
     return NextResponse.json({ ok: false, error: check.reason }, { status: check.status });
   }

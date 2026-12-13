@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { PurchaseService } from "@/lib/purchases/services/purchase-service";
@@ -17,6 +18,7 @@ export async function OPTIONS(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const auth = await requirePermission(request, "purchases_view");
+  observePermission({ route: "/api/purchases", method: "GET", action: "purchases.view" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(
       NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 }),
@@ -32,6 +34,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const auth = await requirePermission(request, "purchases_create");
+  observePermission({ route: "/api/purchases", method: "POST", action: "purchases.create" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(
       NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 }),
