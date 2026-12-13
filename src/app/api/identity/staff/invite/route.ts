@@ -13,8 +13,8 @@ async function runPOST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => ({}));
-  const employeeId = (body.employeeId as string) ?? "";
-  if (!employeeId) {
+  const employeeId = body?.employeeId;
+  if (typeof employeeId !== "string" || !employeeId) {
     return NextResponse.json({ error: "Employee ID is required." }, { status: 400 });
   }
 
@@ -24,19 +24,13 @@ async function runPOST(request: NextRequest) {
     return NextResponse.json({ error: result.error ?? "Invite generation failed." }, { status: 400 });
   }
 
-  const origin =
-    (request.headers.get("x-forwarded-proto") ?? "https") +
-    "://" +
-    (request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? "localhost:3000");
-  const inviteLink = buildInviteLink(origin, result.code);
+  const inviteLink = buildInviteLink(request.nextUrl.origin, result.code, permission.actor.organizationId);
 
   return NextResponse.json({
-    employee: result.employee,
     loginId: result.loginId,
-    code: result.code,
     inviteLink,
     expiresAt: result.expiresAt,
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export function OPTIONS(request: NextRequest) {

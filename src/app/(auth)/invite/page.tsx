@@ -3,10 +3,12 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  Lock, User, Hash, Briefcase, Building2, Phone, Loader2,
+  Lock, User, Hash, Briefcase, Building2, Loader2,
   CheckCircle2, AlertCircle, ArrowLeft, Eye, EyeOff,
 } from "lucide-react";
 import { validateStaffPassword } from "@/lib/identity/staff-invitation";
+import { callCloudEndpoint } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 interface InviteInfo {
@@ -15,7 +17,6 @@ interface InviteInfo {
   loginId: string;
   designation: string | null;
   organizationName: string;
-  phone: string | null;
   status: string;
 }
 
@@ -35,6 +36,7 @@ function InviteContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const codeFromUrl = searchParams.get("code") ?? "";
+  const invitationOrg = searchParams.get("org") ?? undefined;
 
   const [code, setCode] = useState(codeFromUrl.toUpperCase());
   const [info, setInfo] = useState<InviteInfo | null>(null);
@@ -58,13 +60,15 @@ function InviteContent() {
     setLoadingInfo(true);
     setLoadError(null);
     try {
-      const res = await fetch(`/api/identity/staff/invite-info?code=${encodeURIComponent(inviteCode)}`);
-      const data = await res.json();
-      if (data.ok && data.info) {
+      const query = new URLSearchParams({ code: inviteCode });
+      if (invitationOrg) query.set("org", invitationOrg);
+      const res = await callCloudEndpoint(`/api/identity/staff/invite-info?${query}`, { cache: "no-store" });
+      const data = await readJsonBody(res);
+      if (res.ok && data?.ok && data.info) {
         setInfo(data.info);
       } else {
         setInfo(null);
-        setLoadError(data.error || t('auth.invite.notFound'));
+        setLoadError(data?.error || t('auth.invite.notFound'));
       }
     } catch {
       setInfo(null);
@@ -72,7 +76,7 @@ function InviteContent() {
     } finally {
       setLoadingInfo(false);
     }
-  }, [t]);
+  }, [t, invitationOrg]);
 
   useEffect(() => {
     if (codeFromUrl) loadInvite(codeFromUrl.toUpperCase());
@@ -120,28 +124,27 @@ function InviteContent() {
     }
     setLoading(true);
     try {
-      const res = await fetch("/api/identity/staff/accept", {
+      const res = await callCloudEndpoint("/api/identity/staff/accept", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: code.trim(), password }),
+        body: JSON.stringify({ code: code.trim(), password, organizationId: invitationOrg }),
       });
-      const data = await res.json();
-      if (!data.ok) {
-        setError(data.error || t('auth.invite.acceptFailed'));
+      const data = await readJsonBody(res);
+      if (!res.ok || !data?.ok) {
+        setError(data?.error || t('auth.invite.acceptFailed'));
         return;
       }
       setSuccess(
         t('auth.invite.activated').replace('{name}', info?.fullName ?? ""),
       );
-      setTimeout(() => router.push("/login"), 1600);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('auth.invite.genericError'));
+    } catch {
+      setError(t('auth.invite.genericError'));
     } finally {
       setLoading(false);
     }
   };
 
-  const showPasswordField = Boolean(info) || loadError;
+  const showPasswordField = Boolean(info);
 
   return (
     <div className="aankh-auth-card">
@@ -156,7 +159,8 @@ function InviteContent() {
         <div className="flex flex-col items-center gap-3 py-6">
           <CheckCircle2 className="size-12 text-success" />
           <p className="text-sm text-success text-center">{success}</p>
-          <p className="text-xs text-body">{t('auth.invite.redirecting')}</p>
+          {info?.loginId && <p className="text-sm font-medium">{t('auth.profileId')} <bdi>{info.loginId}</bdi></p>}
+          <button type="button" onClick={() => router.push("/login")} className="min-h-11 rounded-lg bg-primary px-4 text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('auth.signInToTradeOs')}</button>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="grid gap-4">
@@ -170,18 +174,19 @@ function InviteContent() {
                 className="flex h-11 w-full rounded-lg border border-input bg-card px-3.5 py-2.5 pl-10 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 placeholder={t('auth.invite.codePlaceholder')}
                 value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                disabled={loadingInfo || loading}
+                onChange={(e) => { setCode(e.target.value.toUpperCase()); setInfo(null); setLoadError(null); setError(null); }}
                 required
               />
             </div>
           </div>
 
-          {code.trim() && !info && !loadError && (
+          {code.trim() && !info && (
             <button
               type="button"
               disabled={loadingInfo}
               onClick={() => loadInvite(code)}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-primary/30 bg-primary/5 text-sm font-medium text-primary-on-dark hover:bg-primary/10 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-input bg-muted text-sm font-medium text-foreground hover:bg-accent disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {loadingInfo ? <Loader2 className="size-4 animate-spin" /> : null}
               {loadingInfo ? t('auth.invite.checking') : t('auth.invite.checkInvitation')}
@@ -210,7 +215,6 @@ function InviteContent() {
                   Briefcase,
                 )}
               </div>
-              {info.phone ? lockedField(t('auth.invite.mobileNumber'), info.phone, Phone) : null}
             </div>
           )}
 
@@ -234,7 +238,7 @@ function InviteContent() {
                   <button
                     type="button"
                     onClick={() => setShowPassword((s) => !s)}
-                    className="absolute inset-y-0 end-0 grid min-h-11 min-w-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0 end-0 grid min-h-11 min-w-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                   >
                     {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -260,7 +264,7 @@ function InviteContent() {
                   <button
                     type="button"
                     onClick={() => setShowConfirm((s) => !s)}
-                    className="absolute inset-y-0 end-0 grid min-h-11 min-w-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0 end-0 grid min-h-11 min-w-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={showConfirm ? t('auth.hidePassword') : t('auth.showPassword')}
                   >
                     {showConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -277,14 +281,14 @@ function InviteContent() {
             </div>
           )}
 
-          <button
+          {showPasswordField && <button
             type="submit"
             disabled={loading || loadingInfo}
-            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary text-primary-foreground font-medium shadow-sm transition-all hover:shadow-md disabled:opacity-50"
+            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary text-primary-foreground font-medium shadow-sm transition-all hover:shadow-md disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {loading ? <Loader2 className="size-4 animate-spin" /> : null}
             {loading ? t('auth.invite.activating') : t('auth.invite.activate')}
-          </button>
+          </button>}
 
           <button
             type="button"

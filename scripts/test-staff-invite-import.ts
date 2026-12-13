@@ -1,3 +1,4 @@
+import "./test-employee-invitations";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StaffOnboardingService } from "../src/lib/identity/services/staff-onboarding-service";
@@ -10,42 +11,51 @@ const org = "10000000-0000-0000-0000-000000000001";
 const id = "20000000-0000-0000-0000-000000000001";
 const actor = { organizationId: org, profileId: id, isOwner: true } as ActorContext;
 
-async function inviteCase(status: string, expired = false, concurrent = false) {
-  const employee: Record<string, unknown> = { id, organization_id: org, profile_id: id,
-    full_name: "Local synthetic staff", designation: "salesman", login_id: "LOCAL01",
-    hidden_email: "local01@staff.tradeos.internal", invite_code: "OLD_CODE", invite_status: status,
-    invite_expires_at: new Date(Date.now() + (expired ? -60000 : 3600000)).toISOString() };
-  let authCreates = 0, profileCreates = 0, renewals = 0;
+async function inviteCase(status: string) {
+  const employee = {
+    id, organization_id: org, profile_id: id, full_name: "Local synthetic staff",
+    hidden_email: "local01@staff.tradeos.internal", login_id: "LOCAL01", invite_status: status, status: "inactive",
+  };
+  const hashes: string[] = [];
   const client = {
-    auth: { admin: { createUser: () => { authCreates++; throw new Error("Unexpected Auth creation"); } } },
+    auth: { admin: { createUser: () => { throw new Error("Unexpected Auth creation"); } } },
     from(table: string) {
-      let columns = "*";
+      assert.equal(table, "employees");
       const filters: Record<string, string> = {};
       const query = {
-        select(value: string) { columns = value; return query; },
+        select() { return query; },
         eq(key: string, value: string) { filters[key] = value; return query; },
-        insert() { if (table === "profiles") profileCreates++; throw new Error("Unexpected insert"); },
-        update(value: Record<string, unknown>) { assert.equal(table, "employees"); renewals++; Object.assign(employee, value); return query; },
         async maybeSingle() {
-          assert.equal(filters.id, id); assert.equal(filters.organization_id, org);
-          const projected = Object.fromEntries(columns.split(",").map(s => s.trim()).filter(Boolean).map(k => [k, employee[k]]));
-          return { data: projected, error: null };
+          assert.deepEqual(filters, { id, organization_id: org });
+          return { data: employee, error: null };
         },
-        async single() { return { data: { ...employee }, error: null }; },
       };
       return query;
     },
+    async rpc(name: string, input: { p_employee: string; p_org: string; p_hash: string }) {
+      assert.equal(name, "rotate_employee_invite");
+      assert.equal(input.p_employee, id);
+      assert.equal(input.p_org, org);
+      assert.match(input.p_hash, /^[0-9a-f]{64}$/);
+      hashes.push(input.p_hash);
+      return { data: "2026-12-14T00:00:00Z", error: null };
+    },
   } as unknown as SupabaseClient;
   const service = new StaffOnboardingService(() => client);
-  const results = await Promise.all(Array.from({ length: concurrent ? 2 : 1 }, () => service.generateInvite(actor, id)));
-  assert.equal(authCreates, 0); assert.equal(profileCreates, 0);
+  const first = await service.generateInvite(actor, id);
   if (status === "accepted") {
-    assert.equal(results[0].ok, false); assert.match(results[0].error!, /already accepted/); assert.equal(renewals, 0);
-  } else {
-    assert.ok(results.every(r => r.ok && r.loginId === "LOCAL01"));
-    assert.equal(renewals, expired ? 1 : 0);
-    assert.ok(results.every(r => expired ? r.code !== "OLD_CODE" : r.code === "OLD_CODE"));
+    assert.equal(first.ok, false);
+    assert.match(first.error!, /already accepted/);
+    assert.equal(hashes.length, 0);
+    return;
   }
+  const second = await service.generateInvite(actor, id);
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(first.loginId, second.loginId);
+  assert.notEqual(first.code, second.code);
+  assert.notEqual(hashes[0], hashes[1]);
+  assert.equal(first.expiresAt, "2026-12-14T00:00:00Z");
 }
 
 async function imports() {
@@ -111,8 +121,7 @@ async function imports() {
 }
 
 async function main() {
-  await inviteCase("pending"); await inviteCase("accepted"); await inviteCase("pending", true);
-  await inviteCase("pending", false, true);
+  await inviteCase("pending"); await inviteCase("accepted"); await inviteCase("expired");
   await imports();
   console.log("PASS local invitation cases; staff matching and lookup errors; preview and bypass rejection preserve profile/permission state with zero writes; skip and unsupported INSERT guards. No remote access.");
 }

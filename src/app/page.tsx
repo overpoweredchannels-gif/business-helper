@@ -177,7 +177,6 @@ import RoleManagement from "@/components/identity/RoleManagement";
 import EffectiveAccess from "@/components/identity/EffectiveAccess";
 import { labelForGrantKey } from "@/lib/identity/feature-registry";
 import PermissionMatrix from "@/components/identity/PermissionMatrix";
-import InvitationPanel from "@/components/identity/InvitationPanel";
 import SessionManagement from "@/components/identity/SessionManagement";
 import LoginLockoutPanel from "@/components/identity/LoginLockoutPanel";
 import AuditLogPanel from "@/components/identity/AuditLogPanel";
@@ -32339,9 +32338,6 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 void loadAssignableCustomRoles();
               }}
             />
-          </div>
-          <div className="rounded border border-border bg-card">
-            <InvitationPanel />
           </div>
           <div className="rounded border border-border bg-card">
             <SessionManagement />

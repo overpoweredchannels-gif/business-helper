@@ -29,7 +29,7 @@ export class EmployeeService {
   }
 
   validateEmployeeInput(input: Record<string, unknown>): string | null {
-    const fullName = (input.full_name as string) ?? "";
+    const fullName = toNullableString(input.full_name) ?? "";
     if (!fullName.trim()) {
       return "Employee name is required.";
     }
@@ -77,7 +77,7 @@ export class EmployeeService {
 
     const payload: EmployeeInput = {
       organization_id: actor.organizationId,
-      profile_id: toNullableString(input.profile_id),
+      profile_id: null,
       employee_id: toNullableString(input.employee_id),
       full_name: (input.full_name as string)?.trim(),
       phone: toNullableString(input.phone),
@@ -86,20 +86,28 @@ export class EmployeeService {
       designation: ((input.designation as string) || DEFAULT_STAFF_DESIGNATION) as EmployeeInput["designation"],
       department: toNullableString(input.department),
       joining_date: toNullableString(input.joining_date),
-      status: (input.status as EmployeeInput["status"]) ?? "active",
-      assigned_supervisor_id: toNullableString(input.assigned_supervisor_id),
-      assigned_territory_id: toNullableString(input.assigned_territory_id),
-      assigned_route_id: toNullableString(input.assigned_route_id),
+      status: "inactive",
       photo_url: toNullableString(input.photo_url),
       emergency_contact: (input.emergency_contact as Employee["emergency_contact"]) ?? null,
-      is_active: input.is_active !== false,
+      is_active: false,
     };
+    // A client-created UUID makes a retry after a lost response safe.
+    if (input.save_id !== undefined) {
+      if (typeof input.save_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.save_id)) {
+        return { error: "The employee save request is invalid." };
+      }
+      payload.id = input.save_id;
+    }
 
     try {
       const employee = await this.repository.create(payload);
       return { employee };
     } catch (error) {
-      return { error: error instanceof Error ? error.message : "Failed to create employee" };
+      if (payload.id && (error as { code?: string })?.code === "23505") {
+        const saved = await this.repository.findById(payload.id, actor.organizationId);
+        if (saved) return { employee: saved };
+      }
+      return { error: "Could not save the employee. Please try again." };
     }
   }
 
@@ -118,7 +126,7 @@ export class EmployeeService {
 
     const payload: EmployeeInput = {};
     const stringFields: (keyof Employee)[] = [
-      "profile_id", "employee_id", "full_name", "phone", "cnic", "email",
+      "employee_id", "full_name", "phone", "cnic", "email",
       "department", "joining_date", "assigned_supervisor_id",
       "assigned_territory_id", "assigned_route_id", "photo_url",
     ];

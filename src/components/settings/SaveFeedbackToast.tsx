@@ -20,18 +20,22 @@ export type SaveFeedback = {
 export function SaveFeedbackToast({
   feedback,
   onDismiss,
+  onRetry,
+  retryLabel = "Retry",
 }: {
   feedback: SaveFeedback | null;
   onDismiss: () => void;
+  onRetry?: () => void;
+  retryLabel?: string;
 }) {
   useEffect(() => {
-    if (!feedback) return;
+    if (!feedback || onRetry) return;
     const timer = window.setTimeout(
       onDismiss,
       feedback.kind === "success" ? 4000 : 8000,
     );
     return () => window.clearTimeout(timer);
-  }, [feedback, onDismiss]);
+  }, [feedback, onDismiss, onRetry]);
 
   if (!feedback) return null;
   const success = feedback.kind === "success";
@@ -75,9 +79,14 @@ export function SaveFeedbackToast({
           </svg>
         )}
       </span>
-      <p className="min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground">
-        {feedback.message}
-      </p>
+      <div className="min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground">
+        <h3>{feedback.message}</h3>
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="min-h-11 min-w-11 rounded px-2 text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {retryLabel}
+          </button>
+        )}
+      </div>
       <button
         type="button"
         onClick={onDismiss}
@@ -86,13 +95,13 @@ export function SaveFeedbackToast({
       >
         <X aria-hidden className="size-5" />
       </button>
-      <span
+      {!onRetry && <span
         aria-hidden
         className={`animate-settingsToastProgress absolute inset-x-0 bottom-0 h-1 origin-left rtl:origin-right ${
           success ? "bg-success" : "bg-destructive"
         }`}
         style={{ animationDuration: success ? "4000ms" : "8000ms" }}
-      />
+      />}
     </div>
   );
 }

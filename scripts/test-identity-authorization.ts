@@ -9,7 +9,7 @@ import { getRolePermissions } from "../src/lib/identity/roles";
 import { EmployeeService } from "../src/lib/identity/services/employee-service";
 import { StaffOnboardingService } from "../src/lib/identity/services/staff-onboarding-service";
 import { ProfileService } from "../src/lib/identity/services/profile-service";
-import { getStaffProfileRole } from "../src/lib/identity/staff-roles";
+import { INVITED_STAFF_ROLE } from "../src/lib/identity/staff-roles";
 import { canImportStaffEntity, updateImportedStaffProfile } from "../src/lib/import-export/staff-profile-update";
 import type { EmployeeRepository } from "../src/lib/identity/repositories/employee-repository";
 import type { ProfileRepository } from "../src/lib/identity/repositories/profile-repository";
@@ -88,11 +88,10 @@ async function verifyStaffCreationSafety() {
   const defaultCreate = await service.createEmployee(owner, { full_name: "Default Staff" });
   assert.ok(defaultCreate.employee);
   assert.equal(persistedDesignation, "salesman", "server-side default is the existing restricted role");
-  assert.equal(getStaffProfileRole(persistedDesignation), "salesman", "invited profile inherits the restricted role");
-  assert.equal(getStaffProfileRole(null), "salesman", "missing employee designation cannot default to owner");
-  assert.equal(getStaffProfileRole("constructor"), "salesman");
-  assert.equal(getStaffProfileRole("unknown"), "salesman");
-  assert.equal(getStaffProfileRole("owner"), "owner", "owner role requires an explicit owner designation");
+  assert.equal(INVITED_STAFF_ROLE, "staff", "invite activation never derives privileges from a designation");
+  assert.equal(defaultCreate.employee.is_active, false);
+  assert.equal(defaultCreate.employee.status, "inactive");
+  assert.equal(defaultCreate.employee.profile_id, null);
 
   const restrictedInvite = await new StaffOnboardingService().generateInvite(purchaseOfficer, "employee-test");
   assert.equal(restrictedInvite.ok, false, "restricted callers cannot create a staff profile through invitation");

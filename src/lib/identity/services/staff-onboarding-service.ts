@@ -1,5 +1,5 @@
 import { createSupabaseService } from "@/lib/supabase/server";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import { EmployeeRepository } from "../repositories/employee-repository";
 import {
   buildBaseLoginId,
@@ -7,13 +7,10 @@ import {
   generateInviteCode,
   buildHiddenEmail,
   validateStaffPassword,
-  INVITE_TTL_HOURS,
 } from "../staff-invitation";
-import { buildLegacyPermissionRow } from "../legacy";
 import { logAuditEvent } from "../audit";
+import { INVITED_STAFF_ROLE } from "../staff-roles";
 import type { ActorContext } from "../types";
-import type { Employee } from "@/lib/tradeos/types";
-import { getStaffProfileRole } from "../staff-roles";
 import {
   buildLockoutMessage,
   checkLoginAllowed,
@@ -26,8 +23,6 @@ import {
 export interface StaffInviteResult {
   ok: boolean;
   error?: string;
-  employee?: Employee;
-  inviteLink?: string;
   loginId?: string;
   code?: string;
   expiresAt?: string;
@@ -41,7 +36,6 @@ export interface StaffInviteInfo {
   loginId?: string;
   designation?: string;
   organizationName?: string;
-  phone?: string;
   status?: string;
 }
 
@@ -80,6 +74,13 @@ export const STAFF_LOGIN_GENERIC_ERROR = "Profile ID ya password ghalat hai";
  */
 const UNKNOWN_PROFILE_DUMMY_EMAIL = `no-such-profile@${HIDDEN_EMAIL_DOMAIN}`;
 
+const INVALID_INVITE = "This invitation is invalid, expired, or already used. Ask the owner for a fresh link.";
+
+function digestInvite(code: string): string | null {
+  const token = code.trim().toUpperCase();
+  return /^[A-HJ-NP-Z2-9]{26}$/.test(token) ? createHash("sha256").update(token).digest("hex") : null;
+}
+
 export class StaffOnboardingService {
   private readonly employeeRepository: EmployeeRepository;
 
@@ -87,345 +88,191 @@ export class StaffOnboardingService {
     this.employeeRepository = new EmployeeRepository(createClient);
   }
 
-  /** Owner generates a Profile ID + invite for an employee. No email needed. */
+  /** Create a new link, including when replacing a previously issued one. */
   async generateInvite(actor: ActorContext, employeeId: string): Promise<StaffInviteResult> {
-    if (!actor.isOwner) {
+    if (!actor.isOwner || !actor.organizationId || !actor.profileId) {
       return { ok: false, error: "Only the store owner can invite staff." };
     }
-    if (!actor.organizationId || !actor.profileId) {
-      return { ok: false, error: "Organization context required." };
-    }
-
     const employee = await this.employeeRepository.findForInvitation(employeeId, actor.organizationId);
-    if (!employee || employee.organization_id !== actor.organizationId) {
-      return { ok: false, error: "Employee not found in this organization." };
+    if (!employee || employee.organization_id !== actor.organizationId || employee.status === "archived") {
+      return { ok: false, error: "Employee is unavailable for an invitation." };
     }
     if (employee.invite_status === "accepted") {
       return { ok: false, error: "This employee has already accepted their invitation." };
     }
 
     const supabase = this.createClient();
-
-    // If already invited (pending), return existing invite data instead of creating duplicates.
-    if (employee.invite_status === "pending" && employee.login_id && employee.hidden_email && employee.invite_code) {
-      const isExpired = Boolean(employee.invite_expires_at && new Date(employee.invite_expires_at).getTime() <= Date.now());
-      if (isExpired) {
-        const inviteCode = generateInviteCode();
-        const expiresAt = new Date(Date.now() + INVITE_TTL_HOURS * 60 * 60 * 1000).toISOString();
-        const { data: refreshed, error: refreshError } = await supabase.from("employees").update({
-          invite_code: inviteCode,
-          invite_expires_at: expiresAt,
-          updated_at: new Date().toISOString(),
-        }).eq("id", employee.id).eq("organization_id", actor.organizationId).select("*").single();
-        if (refreshError) return { ok: false, error: `Failed to renew invitation: ${refreshError.message}` };
-        return { ok: true, employee: refreshed as Employee, loginId: employee.login_id, code: inviteCode, expiresAt };
+    const code = generateInviteCode();
+    const hash = digestInvite(code);
+    if (!hash) return { ok: false, error: "Could not create the invitation. Please try again." };
+    if (employee.profile_id) {
+      if (!employee.login_id || !employee.hidden_email) {
+        return { ok: false, error: "This employee already has a linked account." };
       }
-      return {
-        ok: true,
-        employee: employee as Employee,
-        loginId: employee.login_id,
-        code: employee.invite_code,
-        expiresAt: employee.invite_expires_at ?? undefined,
-      };
+      const { data: expiresAt, error } = await supabase.rpc("rotate_employee_invite", {
+        p_employee: employee.id, p_org: actor.organizationId, p_hash: hash,
+      });
+      if (error || !expiresAt) {
+        return { ok: false, error: "Could not replace this invitation. Wait for any activation to finish and try again." };
+      }
+      return { ok: true, loginId: employee.login_id, code, expiresAt };
     }
 
-    // Helper: check if a hidden_email already exists in Supabase auth
-    const isHiddenEmailTaken = async (email: string): Promise<boolean> => {
-      try {
-        const { data } = await supabase.auth.admin.listUsers();
-        return data.users.some((u) => u.email?.toLowerCase() === email.toLowerCase());
-      } catch {
-        return false; // if list fails, assume not taken (will be caught at create)
-      }
+    const isLoginIdTaken = async (loginId: string) => {
+      const result = await supabase.from("profiles").select("id").eq("login_id", loginId).maybeSingle();
+      if (result.error) throw result.error;
+      return Boolean(result.data);
     };
+    const base = buildBaseLoginId(employee.full_name);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const candidate = attempt === 0 ? base : `${base}${randomBytes(3).toString("hex")}`;
+      const loginId = await makeUniqueLoginId(candidate, isLoginIdTaken);
+      const hiddenEmail = buildHiddenEmail(loginId, actor.organizationId);
+      const { data: created, error: authError } = await supabase.auth.admin.createUser({
+        email: hiddenEmail,
+        password: `idp_${randomBytes(24).toString("base64url")}X1`,
+        email_confirm: true,
+        app_metadata: { organization_id: actor.organizationId },
+        user_metadata: { full_name: employee.full_name, staff_onboarding: true },
+      });
+      if (authError?.code === "email_exists" || authError?.code === "user_already_exists") continue;
+      if (authError || !created.user) break;
+      const userId = created.user.id;
 
-    // The unique constraint that will reject this insert lives on `profiles.login_id`
-    // (global, `profiles_login_id_uidx`) and may contain orphaned/other-org leftovers
-    // not present in `employees`. Check BOTH tables so the generated id can't collide.
-    const isLoginIdTaken = async (loginId: string): Promise<boolean> => {
-      const employeeHit = await supabase
-        .from("employees")
-        .select("id")
-        .eq("organization_id", actor.organizationId)
-        .eq("login_id", loginId)
-        .maybeSingle();
-      if (employeeHit.data) return true;
-      const profileHit = await supabase
-        .from("profiles")
-        .select("id")
-        .eq("login_id", loginId)
-        .maybeSingle();
-      return Boolean(profileHit.data);
-    };
-
-    // Generate a login_id that is unique in BOTH employees table AND auth (via hidden_email)
-    let loginId = await makeUniqueLoginId(buildBaseLoginId(employee.full_name ?? "STAFF"), isLoginIdTaken);
-    let inviteCode = generateInviteCode();
-    let hiddenEmail = buildHiddenEmail(loginId, actor.organizationId);
-    let expiresAt = new Date(Date.now() + INVITE_TTL_HOURS * 60 * 60 * 1000);
-
-    // Ensure hidden_email is also unique in auth (handles leftovers from failed prior attempts)
-    for (let attempt = 0; attempt < 5 && await isHiddenEmailTaken(hiddenEmail); attempt++) {
-      loginId = await makeUniqueLoginId(`${loginId}${attempt + 1}`, isLoginIdTaken);
-      inviteCode = generateInviteCode();
-      hiddenEmail = buildHiddenEmail(loginId, actor.organizationId);
-      expiresAt = new Date(Date.now() + INVITE_TTL_HOURS * 60 * 60 * 1000);
-    }
-
-    const defaultRole = getStaffProfileRole(employee.designation);
-    const displayName = employee.full_name?.trim() ?? "Staff";
-
-    // The owner wants visibility in Staff & Permissions immediately and
-    // permissions applied BEFORE the invite link is handed out. Those lists are driven by
-    // the profiles + staff_permissions tables, so we provision the hidden auth account,
-    // profile row, and permission row now (account stays inactive until the employee
-    // activates it). The staff member only ever sees their Profile ID + password.
-    const tempPassword = `idp_${randomBytes(12).toString("base64url")}X1`;
-    let userId = "";
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        const { data: createdUser, error: createError } = await supabase.auth.admin.createUser({
-          email: hiddenEmail,
-          password: tempPassword,
-          email_confirm: true,
-          user_metadata: { full_name: displayName, staff_onboarding: true },
-        });
-        if (createError) {
-          const msg = createError.message.toLowerCase();
-          if (msg.includes("already registered") || msg.includes("already exists") || msg.includes("duplicate")) {
-            // Should not happen since we pre-checked, but handle as fallback
-            loginId = await makeUniqueLoginId(`${loginId}${attempt + 1}`, isLoginIdTaken);
-            hiddenEmail = buildHiddenEmail(loginId, actor.organizationId);
-            continue;
-          }
-          return { ok: false, error: createError.message };
-        }
-        if (!createdUser.user) {
-          return { ok: false, error: "Failed to prepare staff account." };
-        }
-        userId = createdUser.user.id;
-        await supabase.auth.admin.updateUserById(userId, {
-          app_metadata: {
-            ...(createdUser.user.app_metadata ?? {}),
-            organization_id: actor.organizationId,
-          },
-        });
-        break;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-        if (msg.includes("already registered") || msg.includes("already exists") || msg.includes("duplicate")) {
-          loginId = await makeUniqueLoginId(`${loginId}${attempt + 1}`, isLoginIdTaken);
-          hiddenEmail = buildHiddenEmail(loginId, actor.organizationId);
+      const { error: profileError } = await supabase.from("profiles").insert({
+        id: userId,
+        organization_id: actor.organizationId,
+        auth_user_id: userId,
+        email: hiddenEmail,
+        login_id: loginId,
+        phone: employee.phone,
+        full_name: employee.full_name,
+        display_name: employee.full_name,
+        role: INVITED_STAFF_ROLE,
+        is_active: false,
+      });
+      if (profileError) {
+        // A definite constraint failure did not create the profile.
+        if (profileError.code === "23505") {
+          await supabase.auth.admin.deleteUser(userId);
           continue;
         }
-        return { ok: false, error: err instanceof Error ? err.message : "Failed to prepare staff account." };
+        break;
       }
+
+      const { data: expiresAt, error: linkError } = await supabase.rpc("link_employee_invite", {
+        p_employee: employee.id, p_org: actor.organizationId, p_user: userId, p_hash: hash,
+        p_login: loginId, p_email: hiddenEmail,
+      });
+      if (!linkError && !expiresAt) {
+        // A concurrent issuance won. This identity was never linked.
+        await supabase.from("profiles").delete().eq("id", userId).eq("organization_id", actor.organizationId);
+        await supabase.auth.admin.deleteUser(userId);
+      }
+      // On a transport error the write may have committed. Leave the
+      // account inactive; the next issuance can replace a committed link.
+      if (linkError || !expiresAt) break;
+      return { ok: true, loginId, code, expiresAt };
     }
-
-    if (!userId) {
-      return { ok: false, error: "Failed to prepare a unique staff account after multiple attempts." };
-    }
-
-    const profilePayload = {
-      id: userId,
-      organization_id: actor.organizationId,
-      auth_user_id: userId,
-      email: hiddenEmail,
-      login_id: loginId,
-      phone: employee.phone,
-      full_name: displayName,
-      display_name: displayName,
-      role: defaultRole,
-      is_active: false, // remains inactive until activated via invite link
-    };
-    const { error: profileError } = await supabase.from("profiles").insert(profilePayload);
-    if (profileError) {
-      await supabase.auth.admin.deleteUser(userId);
-      return { ok: false, error: `Profile creation failed: ${profileError.message}` };
-    }
-
-    const permissionRow = buildLegacyPermissionRow(actor.organizationId, userId, defaultRole);
-    const { error: permissionError } = await supabase
-      .from("staff_permissions")
-      .upsert(permissionRow, { onConflict: "organization_id,profile_id" });
-    if (permissionError) {
-      await supabase.from("profiles").delete().eq("id", userId).eq("organization_id", actor.organizationId);
-      await supabase.auth.admin.deleteUser(userId);
-      return { ok: false, error: `Permission assignment failed: ${permissionError.message}` };
-    }
-
-    const { data: updated, error } = await supabase
-      .from("employees")
-      .update({
-        profile_id: userId,
-        login_id: loginId,
-        hidden_email: hiddenEmail,
-        invite_code: inviteCode,
-        invite_status: "pending",
-        invite_expires_at: expiresAt.toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", employee.id)
-      .select(
-        "id, organization_id, profile_id, employee_id, full_name, phone, cnic, email, designation, department, joining_date, status, assigned_supervisor_id, assigned_territory_id, assigned_route_id, photo_url, emergency_contact, is_active, created_at, updated_at, login_id, hidden_email, invite_code, invite_status, invite_expires_at",
-      )
-      .single();
-
-    if (error) {
-      await supabase.from("staff_permissions").delete().eq("profile_id", userId).eq("organization_id", actor.organizationId);
-      await supabase.from("profiles").delete().eq("id", userId).eq("organization_id", actor.organizationId);
-      await supabase.auth.admin.deleteUser(userId);
-      return { ok: false, error: `Failed to create invitation: ${error.message}` };
-    }
-
-    await logAuditEvent({
-      organizationId: actor.organizationId,
-      actorProfileId: actor.profileId,
-      actorEmail: actor.email,
-      action: "staff_invite_created",
-      entityType: "employee",
-      entityId: employee.id,
-      description: `Generated Profile ID ${loginId} for ${employee.full_name}.`,
-      success: true,
-    });
-
-    return {
-      ok: true,
-      employee: updated as Employee,
-      loginId,
-      code: inviteCode,
-      expiresAt: expiresAt.toISOString(),
-    };
+    return { ok: false, error: "Could not create the invitation. Please try again." };
   }
 
-  /** Public lookup for the accept page (no auth). */
-  async getInviteInfo(code: string): Promise<StaffInviteInfo> {
-    const normalized = code.trim().toUpperCase();
-    const supabase = createSupabaseService();
-    const { data, error } = await supabase
-      .from("employees")
-      .select(
-        "id, full_name, login_id, designation, phone, invite_status, invite_expires_at, organization_id",
-      )
-      .eq("invite_code", normalized)
-      .maybeSingle();
+  async getInviteInfo(code: string, organizationId?: string): Promise<StaffInviteInfo> {
+    const hash = digestInvite(code);
+    if (!hash) return { ok: false, error: INVALID_INVITE };
+    const supabase = this.createClient();
+    let query = supabase.from("employees")
+      .select("id, full_name, login_id, designation, invite_status, organization_id")
+      .eq("invite_code", hash).eq("invite_status", "pending").eq("status", "inactive")
+      .gt("invite_expires_at", new Date().toISOString());
+    if (organizationId) query = query.eq("organization_id", organizationId);
+    const { data, error } = await query.maybeSingle();
+    if (error || !data) return { ok: false, error: INVALID_INVITE };
 
-    if (error || !data) {
-      return { ok: false, error: "Invitation not found." };
-    }
-    if (data.invite_status === "accepted") {
-      return { ok: false, error: "This invitation has already been used." };
-    }
-    if (data.invite_status === "revoked") {
-      return { ok: false, error: "This invitation has been revoked." };
-    }
-    if (
-      data.invite_expires_at &&
-      new Date(data.invite_expires_at).getTime() < Date.now()
-    ) {
-      return { ok: false, error: "This invitation has expired. Ask your manager for a new one." };
-    }
-
-    const { data: org } = await supabase
-      .from("organizations")
-      .select("name")
-      .eq("id", data.organization_id)
-      .maybeSingle();
-
+    const { data: org } = await supabase.from("organizations").select("name").eq("id", data.organization_id).maybeSingle();
     return {
       ok: true,
-      employeeId: String(data.id),
-      fullName: data.full_name ?? "",
-      loginId: data.login_id ?? "",
-      designation: data.designation ?? null,
+      employeeId: data.id,
+      fullName: data.full_name,
+      loginId: data.login_id,
+      designation: data.designation,
       organizationName: org?.name ?? "",
-      phone: data.phone ?? null,
-      status: data.invite_status ?? "pending",
+      status: data.invite_status,
     };
   }
 
-  /** Employee sets their password to activate the pre-provisioned hidden-email account. */
-  async acceptInvite(code: string, password: string): Promise<StaffAcceptResult> {
+  /** Activate only the inactive identity reserved by this invitation. */
+  async acceptInvite(code: string, password: string, organizationId?: string): Promise<StaffAcceptResult> {
     const passwordError = validateStaffPassword(password);
-    if (passwordError) {
-      return { ok: false, error: passwordError };
+    if (passwordError) return { ok: false, error: passwordError };
+    const hash = digestInvite(code);
+    if (!hash) return { ok: false, error: INVALID_INVITE };
+
+    const supabase = this.createClient();
+    const claimId = randomUUID();
+    const { data, error } = await supabase.rpc("claim_employee_invite", {
+      p_hash: hash, p_org: organizationId ?? null, p_claim: claimId,
+    }).maybeSingle<{
+      employee_id: string; org_id: string; user_id: string; email: string; login_id: string;
+    }>();
+    if (error || !data) return { ok: false, error: INVALID_INVITE };
+
+    const complete = (activate: boolean) => supabase.rpc("finish_employee_invite", {
+      p_employee: data.employee_id, p_org: data.org_id, p_claim: claimId, p_activate: activate,
+    });
+    const { data: current, error: lookupError } = await supabase.auth.admin.getUserById(data.user_id);
+    const user = current?.user;
+    if (lookupError || !user || user.email !== data.email ||
+        (user.app_metadata.organization_id && user.app_metadata.organization_id !== data.org_id)) {
+      await complete(false);
+      return { ok: false, error: INVALID_INVITE };
     }
 
-    const info = await this.getInviteInfo(code);
-    if (!info.ok || info.error) {
-      return { ok: false, error: info.error ?? "Invitation could not be used." };
+    const { error: passwordErrorFromAuth } = await supabase.auth.admin.updateUserById(data.user_id, {
+      password,
+      ban_duration: "87600h",
+      app_metadata: { ...user.app_metadata, organization_id: data.org_id },
+    });
+    if (passwordErrorFromAuth) {
+      // Leave an uncertain Auth write claimed until the recovery window.
+      if (passwordErrorFromAuth.status && passwordErrorFromAuth.status < 500) await complete(false);
+      return { ok: false, error: "Could not set the password. Please try again." };
     }
 
-    const normalized = code.trim().toUpperCase();
-    const supabase = createSupabaseService();
-
-    const { data: employee, error: employeeError } = await supabase
-      .from("employees")
-      .select("id, organization_id, full_name, login_id, hidden_email, designation, phone, email, profile_id")
-      .eq("invite_code", normalized)
-      .single();
-    if (employeeError || !employee) {
-      return { ok: false, error: "Invitation could not be loaded." };
+    const { data: activated, error: activationError } = await complete(true);
+    if (activationError || !activated) {
+      return { ok: false, error: "Could not finish activation. If this link expired, ask the owner for a new one." };
     }
-
-    const userId = employee.profile_id;
-    if (!userId) {
-      return { ok: false, error: "Staff account is not provisioned. Ask your manager to re-issue the invite." };
-    }
-
-    const hiddenEmail =
-      employee.hidden_email ??
-      buildHiddenEmail(employee.login_id ?? "staff", employee.organization_id);
 
     try {
-      // Set the employee's real password; the account was already created on invite.
-      const { error: updateError } = await supabase.auth.admin.updateUserById(userId, { password });
-      if (updateError) {
-        if (updateError.message && updateError.message.toLowerCase().includes("used before")) {
-          return { ok: false, error: "This account has already been activated. Please sign in." };
-        }
-        return { ok: false, error: `Password setup failed: ${updateError.message}` };
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Password setup failed.";
-      if (/used before|already been/i.test(message)) {
-        return { ok: false, error: "This account has already been activated. Please sign in." };
-      }
-      return { ok: false, error: message };
-    }
-
-    // Activate the pre-provisioned profile.
-    const { error: profileError } = await supabase
-      .from("profiles")
-      .update({ is_active: true })
-      .eq("id", userId);
-    if (profileError) {
-      return { ok: false, error: `Profile activation failed: ${profileError.message}` };
-    }
-
-    const { error: acceptError } = await supabase
-      .from("employees")
-      .update({
-        invite_status: "accepted",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", employee.id);
-    if (acceptError) {
-      return { ok: false, error: `Invitation acceptance failed: ${acceptError.message}` };
+      await this.enableAcceptedLogin(supabase, data.user_id, data.org_id);
+    } catch {
+      // If Auth is unavailable now, Profile ID sign-in can finish this step.
     }
 
     await logAuditEvent({
-      organizationId: employee.organization_id,
-      actorProfileId: userId,
-      actorEmail: hiddenEmail,
+      organizationId: data.org_id,
+      actorProfileId: data.user_id,
       action: "staff_invitation_accepted",
       entityType: "employee",
-      entityId: employee.id,
-      description: `${employee.full_name} activated their Profile ID ${employee.login_id}.`,
+      entityId: data.employee_id,
+      description: "Employee accepted their invitation.",
       success: true,
     });
+    return { ok: true, loginId: data.login_id };
+  }
 
-    return { ok: true, loginId: employee.login_id ?? undefined };
+  private async enableAcceptedLogin(supabase: ReturnType<typeof createSupabaseService>, userId: string, orgId: string): Promise<boolean> {
+    const { data: employee, error } = await supabase.from("employees")
+      .select("id").eq("organization_id", orgId).eq("profile_id", userId)
+      .eq("invite_status", "accepted").eq("invite_auth_pending", true)
+      .eq("status", "active").eq("is_active", true).maybeSingle();
+    if (error || !employee) return false;
+    const { error: authError } = await supabase.auth.admin.updateUserById(userId, { ban_duration: "none" });
+    if (authError) return false;
+    await supabase.from("employees").update({ invite_auth_pending: false })
+      .eq("organization_id", orgId).eq("id", employee.id).eq("profile_id", userId);
+    return true;
   }
 
   /** Profile ID + Password login → returns Supabase session tokens for setSession. */
@@ -512,10 +359,15 @@ export class StaffOnboardingService {
       return { ok: false, error: STAFF_LOGIN_GENERIC_ERROR };
     }
 
-    const { data: session, error: signInError } = await supabase.auth.signInWithPassword({
+    const credentials = {
       email: profile.email,
       password,
-    });
+    };
+    let { data: session, error: signInError } = await supabase.auth.signInWithPassword(credentials);
+    if (signInError?.code === "user_banned" && profile.organization_id &&
+        await this.enableAcceptedLogin(supabase, profile.id, profile.organization_id).catch(() => false)) {
+      ({ data: session, error: signInError } = await supabase.auth.signInWithPassword(credentials));
+    }
     if (signInError || !session.session) {
       // Wrong password: record the failure. The attempt that trips the
       // lock still returns the generic error; the lock message appears on

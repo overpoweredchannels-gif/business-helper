@@ -19,9 +19,6 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { routes: 
 // bug to triage in a separate "desktop CORS sweep" slice, not an accepted state.
 const KNOWN_GAPS: string[] = [
   "/api/market-intelligence/analyze",
-  "/api/identity/invite",
-  "/api/identity/staff/accept",
-  "/api/identity/staff/invite-info",
   "/api/identity/staff/unlock",
   "/api/import-export/guidance",
   "/api/staff/delete-inactive",

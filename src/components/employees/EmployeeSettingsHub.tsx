@@ -60,7 +60,7 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
         ))}
       </div>
 
-      {tab === "employees" && <EmployeeManagement onViewProfile={openProfile} />}
+      {tab === "employees" && <EmployeeManagement onViewProfile={openProfile} isOwner={isOwner} />}
 
       {tab === "profile" && (selectedEmployeeId ? (
         <EmployeeProfileView

@@ -7,7 +7,7 @@ const EMPLOYEE_COLUMNS = `
   id, organization_id, profile_id, employee_id, full_name, phone, cnic, email,
   designation, department, joining_date, status, assigned_supervisor_id,
   assigned_territory_id, assigned_route_id, photo_url, emergency_contact,
-  is_active, created_at, updated_at
+  is_active, created_at, updated_at, login_id, invite_status, invite_expires_at
 `;
 
 export class EmployeeRepository {
@@ -16,7 +16,7 @@ export class EmployeeRepository {
   /** Server-only invitation lookup; general employee projections omit invite secrets. */
   async findForInvitation(id: string, organizationId: string): Promise<Employee | null> {
     const { data, error } = await this.createClient().from("employees")
-      .select(`${EMPLOYEE_COLUMNS}, login_id, hidden_email, invite_code, invite_status, invite_expires_at`)
+      .select(`${EMPLOYEE_COLUMNS}, hidden_email`)
       .eq("id", id).eq("organization_id", organizationId).maybeSingle();
     if (error) throw error;
     return data as Employee | null;

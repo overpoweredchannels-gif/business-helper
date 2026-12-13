@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Customer, Employee, EmployeeDesignation, SalesRoute, SalesRouteStop, Territory } from "@/lib/tradeos/types";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
@@ -8,6 +8,7 @@ import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { buildWhatsAppUrl, buildWhatsAppInviteMessage } from "@/lib/identity/staff-invitation";
 import { DEFAULT_STAFF_DESIGNATION } from "@/lib/identity/staff-roles";
+import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 const DESIGNATIONS: EmployeeDesignation[] = [
@@ -21,32 +22,13 @@ const DESIGNATIONS: EmployeeDesignation[] = [
 ];
 
 const inputStyle: React.CSSProperties = {
+  minHeight: "2.75rem",
   padding: "0.5rem 0.75rem",
-  border: "1px solid #d1d5db",
+  border: "1px solid var(--color-input)",
   borderRadius: "0.375rem",
   fontSize: "0.875rem",
-  background: "#fff",
-  color: "#111827",
-};
-
-const buttonStyle: React.CSSProperties = {
-  padding: "0.5rem 1rem",
-  background: "#111827",
-  color: "#fff",
-  border: "none",
-  borderRadius: "0.375rem",
-  fontSize: "0.875rem",
-  cursor: "pointer",
-};
-
-const dangerButtonStyle: React.CSSProperties = {
-  padding: "0.375rem 0.75rem",
-  background: "#dc2626",
-  color: "#fff",
-  border: "none",
-  borderRadius: "0.375rem",
-  fontSize: "0.75rem",
-  cursor: "pointer",
+  background: "var(--color-card)",
+  color: "var(--color-foreground)",
 };
 
 const emptyForm: Record<string, string> = {
@@ -58,7 +40,7 @@ const emptyForm: Record<string, string> = {
   department: "",
   joining_date: "",
   employee_id: "",
-  status: "active",
+  status: "inactive",
   assigned_supervisor_id: "",
   assigned_territory_id: "",
   assigned_route_id: "",
@@ -76,7 +58,13 @@ type EmployeeSummary = Employee & {
   customers: Array<{ id: string; customer_name: string; shop_name?: string | null; invoice_count: number; total_sales: number; remaining_balance: number; unpaid_invoices: number }>;
 };
 
-export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: (employeeId: string) => void }) {
+const actionClass = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-input bg-card px-3 py-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+const primaryAction = "inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
+
+type InviteShare = { employee: Employee; inviteLink: string; loginId: string; expiresAt: string };
+type Confirmation = { action: "delete" | "replace" | "deactivate"; employee: Employee };
+
+export default function EmployeeManagement({ onViewProfile, isOwner }: { onViewProfile?: (employeeId: string) => void; isOwner: boolean }) {
   const { t, language } = useRegional();
   const designationDisplay = (d: string) => {
     const labels: Record<string, string> = {
@@ -94,10 +82,19 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
   const [form, setForm] = useState<Record<string, string>>({ ...emptyForm });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
-  const [isOwner, setIsOwner] = useState(true);
+  const [feedback, setFeedback] = useState<(SaveFeedback & { retry?: () => void }) | null>(null);
+  const feedbackId = useRef(0);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const saveId = useRef<string | null>(null);
+  const inviteLock = useRef(false);
+  const [share, setShare] = useState<InviteShare | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [organizationName, setOrganizationName] = useState("your organization");
-  const [invitingId, setInvitingId] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
   const [tab, setTab] = useState<"management" | "profiles">("management");
   const [territories, setTerritories] = useState<Territory[]>([]);
   const [routes, setRoutes] = useState<SalesRoute[]>([]);
@@ -107,10 +104,6 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<string[]>([]);
   const [summaries, setSummaries] = useState<EmployeeSummary[]>([]);
   const [expandedProfileId, setExpandedProfileId] = useState<string | null>(null);
-  // In-app two-step delete confirmation: window.confirm() silently no-ops
-  // wherever the native dialog does not resolve, which made Delete appear
-  // completely dead (no prompt, no error, no change).
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const loadOrganization = async () => {
     try {
@@ -133,12 +126,11 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
       ]);
       const [data, optionsData, summariesData] = await Promise.all([readJsonBody(res), readJsonBody(optionsRes), readJsonBody(summariesRes)]);
       if (res.status === 403) {
-        setIsOwner(false);
-        setMessage({ type: "error", text: data?.error || t('fsm.routes.accessDenied') });
+        setMessage({ type: "error", text: t('fsm.routes.accessDenied') });
       } else if (Array.isArray(data?.employees)) {
         setEmployees(data.employees);
       } else {
-        setMessage({ type: "error", text: data?.error || t('fsm.employees.loadEmployeesFailed') });
+        setMessage({ type: "error", text: t('fsm.employees.loadEmployeesFailed') });
       }
       if (optionsData?.ok) {
         setTerritories(optionsData.territories ?? []);
@@ -149,22 +141,27 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
       const customerRes = await cloudFetch("/api/customers");
       const customerData = await readJsonBody(customerRes);
       if (customerData && Array.isArray(customerData.customers)) setCustomers(customerData.customers);
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
+    } catch {
+      setMessage({ type: "error", text: t('tracking.networkError') });
     } finally {
+      setNow(Date.now());
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
+    void load();
+    const clock = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(clock);
   }, []);
 
   const setField = (key: string, value: string) => {
+    setFeedback(null);
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
   const resetForm = () => {
+    saveId.current = null;
     setForm({ ...emptyForm });
     setEditingId(null);
     setAssignmentScope("route_only");
@@ -172,6 +169,8 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
   };
 
   const startEdit = (employee: Employee) => {
+    setFeedback(null);
+    saveId.current = null;
     setEditingId(employee.id);
     setForm({
       full_name: employee.full_name ?? "",
@@ -191,22 +190,37 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
     setSelectedCustomerIds(customers.filter((customer) => customer.assigned_salesman_id === employee.id).map((customer) => customer.id));
   };
 
+  const editingEmployee = employees.find((employee) => employee.id === editingId);
+  const canAssignInEdit = Boolean(editingEmployee && (
+    editingEmployee.invite_status === "accepted" ||
+    (editingEmployee.status === "active" && editingEmployee.invite_status === "none")
+  ));
+  const pendingCount = employees.filter((employee) => employee.invite_status === "pending" &&
+    Date.parse(employee.invite_expires_at ?? "") > now).length;
+
   const save = async () => {
-    if (!form.full_name?.trim()) {
-      setMessage({ type: "error", text: t('fsm.employees.nameRequired') });
+    if (saveLock.current) return;
+    if (!form.full_name.trim()) {
+      setFeedback({ id: ++feedbackId.current, kind: "error", message: t('fsm.employees.nameRequired') });
       return;
     }
+    saveLock.current = true;
+    setSaving(true);
+    setFeedback(null);
+    setMessage(null);
     try {
+      if (!editingId) saveId.current ??= crypto.randomUUID();
       const res = await cloudFetch(
         editingId ? `/api/identity/employees/${editingId}` : "/api/identity/employees",
         {
           method: editingId ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(form),
+          body: JSON.stringify(editingId ? form : { ...form, save_id: saveId.current }),
         },
       );
       const data = await readJsonBody(res);
-      if (data?.employee) {
+      if (!res.ok || !data?.employee) throw new Error("employee save failed");
+      if (canAssignInEdit) {
         const assignmentRes = await cloudFetch(`/api/identity/employees/${data.employee.id}/assignment`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -218,103 +232,86 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
           }),
         });
         const assignmentData = await readJsonBody(assignmentRes);
-        if (!assignmentRes.ok || !assignmentData?.ok) throw new Error(assignmentData?.error ?? "Employee saved, but assignment failed");
-        setMessage({ type: "ok", text: editingId ? t('fsm.employees.employeeUpdated') : t('fsm.employees.employeeAdded') });
-        resetForm();
-        load();
-      } else {
-        setMessage({ type: "error", text: data?.error || t('fsm.employees.saveFailed') });
+        if (!assignmentRes.ok || !assignmentData?.ok) throw new Error("assignment save failed");
       }
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
+      setEmployees((previous) => editingId
+        ? previous.map((employee) => employee.id === editingId ? data.employee : employee)
+        : [data.employee, ...previous.filter((employee) => employee.id !== data.employee.id)]);
+      resetForm();
+      setFeedback({ id: ++feedbackId.current, kind: "success", message: t('fsm.employees.savedSuccessfully') });
+      void load();
+    } catch {
+      setFeedback({ id: ++feedbackId.current, kind: "error", message: t('fsm.employees.saveFailed'), retry: () => void save() });
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
     }
+  };
+
+  const requestSave = () => {
+    if (editingEmployee?.status === "active" && form.status !== "active") {
+      setConfirmation({ action: "deactivate", employee: editingEmployee });
+      return;
+    }
+    void save();
   };
 
   const remove = async (id: string) => {
     try {
       const res = await cloudFetch(`/api/identity/employees/${id}`, { method: "DELETE" });
       const data = await readJsonBody(res);
-      if (data?.success) {
-        setMessage({ type: "ok", text: t('fsm.employees.employeeDeleted') });
-        if (editingId === id) resetForm();
-        setPendingDeleteId(null);
-        load();
-      } else {
-        setMessage({ type: "error", text: data?.error || t('fsm.employees.deleteFailed') });
-      }
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
+      if (!res.ok || !data?.success) throw new Error("employee delete failed");
+      setMessage({ type: "ok", text: t('fsm.employees.employeeDeleted') });
+      if (editingId === id) resetForm();
+      void load();
+    } catch {
+      setMessage({ type: "error", text: t('fsm.employees.deleteFailed') });
     }
   };
 
-  const generateInvite = async (emp: Employee): Promise<{ loginId?: string; code?: string; inviteLink?: string; error?: string } | null> => {
+  const generateInvite = async (employee: Employee) => {
+    if (inviteLock.current) return;
+    inviteLock.current = true;
+    setInviting(true);
+    setMessage(null);
+    setFeedback(null);
+    setCopied(false);
     try {
       const res = await cloudFetch("/api/identity/staff/invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ employeeId: emp.id }),
+        body: JSON.stringify({ employeeId: employee.id }),
       });
       const data = await readJsonBody(res);
-      if (data?.loginId && data?.code) {
-        return { loginId: data.loginId, code: data.code, inviteLink: data.inviteLink };
-      }
-      return { error: data?.error || "Invite generation failed" };
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : t('tracking.networkError') };
+      if (!res.ok || !data?.loginId || !data.inviteLink || !data.expiresAt) throw new Error("invite creation failed");
+      setShare({ employee, loginId: data.loginId, inviteLink: data.inviteLink, expiresAt: data.expiresAt });
+      void load();
+    } catch {
+      setFeedback({ id: ++feedbackId.current, kind: "error", message: t('fsm.employees.inviteGenFailed'), retry: () => void generateInvite(employee) });
+    } finally {
+      inviteLock.current = false;
+      setInviting(false);
     }
   };
 
-  const inviteViaWhatsApp = async (emp: Employee) => {
-    if (!emp.phone) {
-      setMessage({ type: "error", text: t('fsm.employees.phoneForInvite') });
-      return;
-    }
-    setInvitingId(emp.id);
-    setMessage(null);
+  const copyInviteLink = async (invite: InviteShare) => {
     try {
-      const result = await generateInvite(emp);
-      if (!result) return;
-      if (result.error || !result.loginId || !result.inviteLink) {
-        setMessage({ type: "error", text: result.error || t('fsm.employees.inviteGenFailed') });
-        return;
-      }
-      const text = buildWhatsAppInviteMessage({
-        organizationName,
-        employeeName: emp.full_name,
-        designationLabel: designationDisplay(emp.designation),
-        loginId: result.loginId,
-        inviteLink: result.inviteLink,
-        language,
-      });
-      const waUrl = buildWhatsAppUrl(emp.phone) + `?text=${encodeURIComponent(text)}`;
-      window.open(waUrl, "_blank", "noopener,noreferrer");
-      setMessage({ type: "ok", text: t('fsm.employees.profileIdGenerated').replace('{loginId}', result.loginId).replace('{name}', emp.full_name) });
-      load();
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
-    } finally {
-      setInvitingId(null);
+      await navigator.clipboard.writeText(invite.inviteLink);
+      setCopied(true);
+    } catch {
+      setFeedback({ id: ++feedbackId.current, kind: "error", message: t('fsm.employees.inviteCopyFailed'), retry: () => void copyInviteLink(invite) });
     }
   };
 
-  const copyInviteLink = async (emp: Employee) => {
-    setInvitingId(emp.id);
-    setMessage(null);
-    try {
-      const result = await generateInvite(emp);
-      if (!result || result.error || !result.inviteLink) {
-        setMessage({ type: "error", text: result?.error || t('fsm.employees.inviteGenFailed') });
-        return;
-      }
-      await navigator.clipboard.writeText(result.inviteLink);
-      setMessage({ type: "ok", text: t('fsm.employees.inviteLinkCopied').replace('{name}', emp.full_name) });
-      load();
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
-    } finally {
-      setInvitingId(null);
-    }
-  };
+  const shareAvailable = share !== null && Date.parse(share.expiresAt) > now;
+  const whatsAppLink = shareAvailable && buildWhatsAppUrl(share.employee.phone ?? "", buildWhatsAppInviteMessage({
+    organizationName,
+    employeeName: share.employee.full_name,
+    designationLabel: designationDisplay(share.employee.designation),
+    loginId: share.loginId,
+    inviteLink: share.inviteLink,
+    language,
+  }));
 
   const availableRoutes = routes.filter((route) => !form.assigned_territory_id || route.territory_id === form.assigned_territory_id);
   const selectedRouteCustomerIdSet = new Set(routeStops.filter((stop) => stop.route_id === form.assigned_route_id && stop.customer_id).map((stop) => String(stop.customer_id)));
@@ -327,6 +324,44 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
 
   return (
     <div className="operations-section py-4">
+      <SaveFeedbackToast feedback={share ? null : feedback} onDismiss={() => setFeedback(null)} onRetry={feedback?.retry} retryLabel={t('dashboard.retry')} />
+      {confirmation && (
+        <EmployeeDialog title={t(confirmation.action === "replace" ? 'fsm.employees.replaceInvite' : confirmation.action === "deactivate" ? 'fsm.employees.deactivateEmployee' : 'fsm.employees.delete')}
+          onClose={() => setConfirmation(null)}>
+          <p className="mt-2 text-sm text-body">{t(confirmation.action === "replace"
+            ? 'fsm.employees.replaceInviteWarning' : confirmation.action === "deactivate"
+              ? 'fsm.employees.deactivateEmployeeWarning' : 'fsm.employees.deleteConfirmPrompt')}</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className={actionClass} onClick={() => setConfirmation(null)}>{t('common.cancel')}</button>
+            <button type="button" className={confirmation.action === "replace" ? primaryAction : actionClass + " text-destructive"}
+              onClick={() => {
+                const { action, employee } = confirmation;
+                setConfirmation(null);
+                if (action === "replace") void generateInvite(employee);
+                else if (action === "deactivate") void save();
+                else void remove(employee.id);
+              }}
+            >
+              {t(confirmation.action === "replace" ? 'fsm.employees.replaceInvite' : confirmation.action === "deactivate" ? 'fsm.employees.deactivateEmployee' : 'fsm.employees.confirmDelete')}
+            </button>
+          </div>
+        </EmployeeDialog>
+      )}
+      {share && (
+        <EmployeeDialog title={t('fsm.employees.shareInvite')} onClose={() => { setShare(null); setFeedback(null); }}>
+          <p className="mt-2 text-sm text-body">{t('fsm.employees.inviteLinkExpiry')}</p>
+          <input aria-label={t('fsm.employees.shareInvite')} className="mt-3 min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            readOnly value={share.inviteLink} onFocus={(event) => event.target.select()} />
+          {feedback?.kind === "error" && <p role="alert" className="mt-2 text-sm text-destructive">{feedback.message}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className={actionClass} disabled={!shareAvailable} onClick={() => { setFeedback(null); void copyInviteLink(share); }}>
+              {t(copied ? 'fsm.employees.inviteCopied' : 'fsm.employees.copyLink')}
+            </button>
+            {whatsAppLink && <a className={primaryAction} href={whatsAppLink} target="_blank" rel="noreferrer">{t('fsm.employees.whatsappInvite')}</a>}
+            <button type="button" className={actionClass} onClick={() => { setShare(null); setFeedback(null); }}>{t('fsm.employees.close')}</button>
+          </div>
+        </EmployeeDialog>
+      )}
       <div className="operations-toolbar">
         <div>
           <h2 style={{ fontSize: "1.25rem", fontWeight: 600, margin: "0" }}>{t('fsm.employees.title')}</h2>
@@ -335,7 +370,7 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
           </p>
         </div>
         <button
-          style={{ padding: "0.375rem 0.75rem", fontSize: "0.75rem", cursor: "pointer" }}
+          className={actionClass}
           onClick={load}
         >
           {t('fsm.routes.refresh')}
@@ -347,24 +382,24 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
           style={{
             fontSize: "0.875rem",
             margin: "0.75rem 0",
-            color: message.type === "ok" ? "#166534" : "#dc2626",
+            color: message.type === "ok" ? "var(--color-success)" : "var(--color-destructive)",
           }}
         >
           {message.text}
         </p>
       )}
 
-      <div style={{ display: "flex", gap: "0.5rem", margin: "1rem 0", borderBottom: "1px solid #e5e7eb", paddingBottom: "0.75rem" }}>
-        <button style={{ ...buttonStyle, background: tab === "management" ? "#111827" : "#fff", color: tab === "management" ? "#fff" : "#374151", border: "1px solid #d1d5db" }} onClick={() => setTab("management")}>{t('fsm.employees.tabManagement')}</button>
-        <button style={{ ...buttonStyle, background: tab === "profiles" ? "#111827" : "#fff", color: tab === "profiles" ? "#fff" : "#374151", border: "1px solid #d1d5db" }} onClick={() => setTab("profiles")}>{t('fsm.employees.tabProfiles')}</button>
+      <div style={{ display: "flex", gap: "0.5rem", margin: "1rem 0", borderBottom: "1px solid var(--color-border)", paddingBottom: "0.75rem" }}>
+        <button type="button" className={tab === "management" ? primaryAction : actionClass} aria-pressed={tab === "management"} onClick={() => setTab("management")}>{t('fsm.employees.tabManagement')}</button>
+        <button type="button" className={tab === "profiles" ? primaryAction : actionClass} aria-pressed={tab === "profiles"} onClick={() => setTab("profiles")}>{t('fsm.employees.tabProfiles')}</button>
       </div>
 
       {tab === "management" ? <>
 
       {isOwner && (
-        <div
+        <fieldset disabled={saving} className="min-w-0 [&_input:focus-visible]:outline-2 [&_input:focus-visible]:outline-ring [&_select:focus-visible]:outline-2 [&_select:focus-visible]:outline-ring"
           style={{
-            border: "1px solid #e5e7eb",
+            border: "1px solid var(--color-border)",
             borderRadius: "0.5rem",
             padding: "1rem",
             margin: "1rem 0",
@@ -373,13 +408,19 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
             gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
           }}
         >
+          <legend className="px-1 text-base font-semibold text-foreground">
+            {editingId ? t('fsm.employees.edit') : t('fsm.employees.addNewEmployee')}
+            {!editingId && pendingCount > 0 && <span role="status" className="ms-2 rounded-full bg-muted px-2 py-1 text-xs font-medium text-foreground">
+              {t('fsm.employees.pendingInviteCount').replace('{count}', String(pendingCount))}
+            </span>}
+          </legend>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.fullName')}</label>
-            <input style={inputStyle} value={form.full_name} onChange={(e) => setField("full_name", e.target.value)} />
+            <label htmlFor="employee-full-name" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.fullName')}</label>
+            <input id="employee-full-name" style={inputStyle} value={form.full_name} onChange={(e) => setField("full_name", e.target.value)} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.designation')}</label>
-            <select style={inputStyle} value={form.designation} onChange={(e) => setField("designation", e.target.value)}>
+            <label htmlFor="employee-designation" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.designation')}</label>
+            <select id="employee-designation" style={inputStyle} value={form.designation} onChange={(e) => setField("designation", e.target.value)}>
               {DESIGNATIONS.map((d) => (
                 <option key={d} value={d}>
                   {designationDisplay(d)}
@@ -387,22 +428,23 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
               ))}
             </select>
           </div>
+          {canAssignInEdit && <>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.territory')}</label>
+            <label style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.territory')}</label>
             <select style={inputStyle} value={form.assigned_territory_id} onChange={(event) => { setField("assigned_territory_id", event.target.value); setField("assigned_route_id", ""); setSelectedCustomerIds([]); }}>
               <option value="">{t('fsm.employees.noTerritory')}</option>
               {territories.map((territory) => <option key={territory.id} value={territory.id}>{territory.name}</option>)}
             </select>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.route')}</label>
+            <label style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.route')}</label>
             <select style={inputStyle} value={form.assigned_route_id} disabled={!form.assigned_territory_id} onChange={(event) => { setField("assigned_route_id", event.target.value); setSelectedCustomerIds([]); }}>
               <option value="">{t('fsm.employees.noRoute')}</option>
               {availableRoutes.map((route) => <option key={route.id} value={route.id}>{route.name}</option>)}
             </select>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.assignCustomers')}</label>
+            <label style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.assignCustomers')}</label>
             <select style={inputStyle} value={assignmentScope} disabled={!form.assigned_territory_id} onChange={(event) => setAssignmentScope(event.target.value as "route_only" | "route_all" | "selected")}>
               <option value="route_only">{t('fsm.employees.assignRouteOnly')}</option>
               <option value="route_all">{t('fsm.employees.assignAllSelection')}</option>
@@ -410,46 +452,47 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
             </select>
           </div>
           {assignmentScope === "selected" && form.assigned_territory_id && (
-            <div style={{ gridColumn: "1 / -1", border: "1px solid #e5e7eb", borderRadius: "0.4rem", padding: "0.75rem" }}>
+            <div style={{ gridColumn: "1 / -1", border: "1px solid var(--color-border)", borderRadius: "0.4rem", padding: "0.75rem" }}>
               <div style={{ fontSize: "0.78rem", fontWeight: 600, marginBottom: "0.5rem" }}>Choose customers from {form.assigned_route_id ? "this route" : "this territory"}</div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: "0.4rem", maxHeight: "220px", overflowY: "auto" }}>
-                {eligibleCustomers.map((customer) => <label key={customer.id} style={{ display: "flex", gap: "0.45rem", border: "1px solid #e5e7eb", borderRadius: "0.35rem", padding: "0.45rem", fontSize: "0.75rem" }}><input type="checkbox" checked={selectedCustomerIds.includes(customer.id)} onChange={(event) => setSelectedCustomerIds((current) => event.target.checked ? [...current, customer.id] : current.filter((id) => id !== customer.id))} /><span>{customer.customer_name}{customer.shop_name ? ` · ${customer.shop_name}` : ""}</span></label>)}
-                {eligibleCustomers.length === 0 && <span style={{ fontSize: "0.75rem", color: "#6b7280" }}>{t('fsm.employees.noCustomersAvailable')}</span>}
+                {eligibleCustomers.map((customer) => <label key={customer.id} style={{ display: "flex", gap: "0.45rem", border: "1px solid var(--color-border)", borderRadius: "0.35rem", padding: "0.45rem", fontSize: "0.75rem" }}><input type="checkbox" checked={selectedCustomerIds.includes(customer.id)} onChange={(event) => setSelectedCustomerIds((current) => event.target.checked ? [...current, customer.id] : current.filter((id) => id !== customer.id))} /><span>{customer.customer_name}{customer.shop_name ? ` · ${customer.shop_name}` : ""}</span></label>)}
+                {eligibleCustomers.length === 0 && <span style={{ fontSize: "0.75rem", color: "var(--color-muted-foreground)" }}>{t('fsm.employees.noCustomersAvailable')}</span>}
               </div>
             </div>
           )}
+          </>}
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.phone')}</label>
-            <input style={inputStyle} value={form.phone} onChange={(e) => setField("phone", e.target.value)} placeholder="03xx-xxxxxxx" />
+            <label htmlFor="employee-phone" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.phone')}</label>
+            <input id="employee-phone" style={inputStyle} value={form.phone} onChange={(e) => setField("phone", e.target.value)} placeholder="03xx-xxxxxxx" />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.cnic')}</label>
-            <input style={inputStyle} value={form.cnic} onChange={(e) => setField("cnic", e.target.value)} />
+            <label htmlFor="employee-cnic" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.cnic')}</label>
+            <input id="employee-cnic" style={inputStyle} value={form.cnic} onChange={(e) => setField("cnic", e.target.value)} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.email')}</label>
-            <input style={inputStyle} value={form.email} onChange={(e) => setField("email", e.target.value)} />
+            <label htmlFor="employee-email" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.email')}</label>
+            <input id="employee-email" style={inputStyle} value={form.email} onChange={(e) => setField("email", e.target.value)} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.department')}</label>
-            <input style={inputStyle} value={form.department} onChange={(e) => setField("department", e.target.value)} />
+            <label htmlFor="employee-department" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.department')}</label>
+            <input id="employee-department" style={inputStyle} value={form.department} onChange={(e) => setField("department", e.target.value)} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.employeeId')}</label>
-            <input style={inputStyle} value={form.employee_id} onChange={(e) => setField("employee_id", e.target.value)} />
+            <label htmlFor="employee-employee_id" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.employeeId')}</label>
+            <input id="employee-employee_id" style={inputStyle} value={form.employee_id} onChange={(e) => setField("employee_id", e.target.value)} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.joiningDate')}</label>
-            <input style={inputStyle} type="date" value={form.joining_date} onChange={(e) => setField("joining_date", e.target.value)} />
+            <label htmlFor="employee-joining_date" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.joiningDate')}</label>
+            <input id="employee-joining_date" style={inputStyle} type="date" value={form.joining_date} onChange={(e) => setField("joining_date", e.target.value)} />
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.employees.status')}</label>
-            <select style={inputStyle} value={form.status} onChange={(e) => setField("status", e.target.value)}>
+          {editingEmployee?.profile_id && (editingEmployee.invite_status === "accepted" || editingEmployee.invite_status === "none") && <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+            <label htmlFor="employee-status" style={{ fontSize: "0.75rem", color: "var(--color-foreground)" }}>{t('fsm.employees.status')}</label>
+            <select id="employee-status" style={inputStyle} value={form.status} onChange={(e) => setField("status", e.target.value)}>
               <option value="active">{t('products.active')}</option>
               <option value="inactive">{t('products.inactive')}</option>
               <option value="archived">{t('common.archived')}</option>
             </select>
-          </div>
+          </div>}
           <div
             style={{
               display: "flex",
@@ -458,25 +501,25 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
               gridColumn: "1 / -1",
             }}
           >
-            <button style={buttonStyle} onClick={save}>
-              {editingId ? t('fsm.employees.saveChanges') : t('fsm.employees.addEmployee')}
+            <button type="button" className={primaryAction} onClick={requestSave}>
+              {saving ? t('common.saving') : t(editingId ? 'fsm.employees.saveChanges' : 'common.save')}
             </button>
             {editingId && (
               <button
-                style={{ ...buttonStyle, background: "#6b7280" }}
-                onClick={resetForm}
+                className={actionClass}
+                onClick={() => { setFeedback(null); resetForm(); }}
               >
                 {t('common.cancel')}
               </button>
             )}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {loading ? (
-        <p style={{ fontSize: "0.875rem", color: "#6b7280" }}>{t('fsm.employees.loadingEmployees')}</p>
+        <p style={{ fontSize: "0.875rem", color: "var(--color-muted-foreground)" }}>{t('fsm.employees.loadingEmployees')}</p>
       ) : employees.length === 0 ? (
-        <p style={{ fontSize: "0.875rem", color: "#6b7280" }}>
+        <p style={{ fontSize: "0.875rem", color: "var(--color-muted-foreground)" }}>
           No employees yet. Add your first field sales team member above.
         </p>
       ) : (
@@ -489,7 +532,7 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
                 justifyContent: "space-between",
                 alignItems: "center",
                 padding: "0.75rem 1rem",
-                borderTop: index === 0 ? "none" : "1px solid #e5e7eb",
+                borderTop: index === 0 ? "none" : "1px solid var(--color-border)",
                 gap: "0.75rem",
                 flexWrap: "wrap",
               }}
@@ -502,8 +545,8 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
                       style={{
                         marginLeft: "0.5rem",
                         fontSize: "0.7rem",
-                        background: "#fee2e2",
-                        color: "#991b1b",
+                        background: "var(--color-destructive-bg)",
+                        color: "var(--color-destructive)",
                         borderRadius: "999px",
                         padding: "0.125rem 0.5rem",
                       }}
@@ -512,27 +555,12 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
                     </span>
                   )}
                 </div>
-                <div style={{ fontSize: "0.75rem", color: "#6b7280" }}>
+                <div style={{ fontSize: "0.75rem", color: "var(--color-muted-foreground)" }}>
                   {designationDisplay(emp.designation)}
                   {emp.phone ? ` · ${emp.phone}` : ""}
                   {emp.employee_id ? ` · ID: ${emp.employee_id}` : ""}
                   {emp.login_id ? ` · Profile ID: ${emp.login_id}` : ""}
                 </div>
-                {emp.invite_status && emp.invite_status !== "none" && (
-                  <div style={{ marginTop: "0.375rem" }}>
-                    <span
-                      style={{
-                        fontSize: "0.7rem",
-                        background: emp.invite_status === "accepted" ? "#dcfce7" : emp.invite_status === "pending" ? "#fef9c3" : "#f3f4f6",
-                        color: emp.invite_status === "accepted" ? "#166534" : emp.invite_status === "pending" ? "#854d0e" : "#6b7280",
-                        borderRadius: "999px",
-                        padding: "0.125rem 0.5rem",
-                      }}
-                    >
-                      Invite: {emp.invite_status}
-                    </span>
-                  </div>
-                )}
               </div>
               {isOwner && (
                 <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
@@ -545,50 +573,20 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
                       {t('employees.hub.profileTab')}
                     </button>
                   )}
-                  {emp.invite_status !== "accepted" && (
-                    <>
-                      <button
-                        style={{ ...buttonStyle, fontSize: "0.75rem", padding: "0.375rem 0.75rem", background: "#059669" }}
-                        onClick={() => inviteViaWhatsApp(emp)}
-                        disabled={invitingId === emp.id}
-                      >
-                        {invitingId === emp.id ? t('fsm.employees.generating') : t('fsm.employees.whatsappInvite')}
-                      </button>
-                      <button
-                        style={{ padding: "0.375rem 0.75rem", fontSize: "0.75rem", cursor: "pointer" }}
-                        onClick={() => copyInviteLink(emp)}
-                        disabled={invitingId === emp.id}
-                      >
-                        {t('fsm.employees.copyLink')}
-                      </button>
-                    </>
-                  )}
-                  <button
-                    style={{ padding: "0.375rem 0.75rem", fontSize: "0.75rem", cursor: "pointer" }}
-                    onClick={() => startEdit(emp)}
-                  >
-                    {t('fsm.employees.edit')}
-                  </button>
-                  {pendingDeleteId === emp.id ? (
-                    <>
-                      <span style={{ fontSize: "0.75rem", color: "#991b1b", alignSelf: "center" }}>
-                        {t('fsm.employees.deleteConfirmPrompt')}
-                      </span>
-                      <button style={dangerButtonStyle} onClick={() => remove(emp.id)}>
-                        {t('fsm.employees.confirmDelete')}
-                      </button>
-                      <button
-                        style={{ padding: "0.375rem 0.75rem", fontSize: "0.75rem", cursor: "pointer" }}
-                        onClick={() => setPendingDeleteId(null)}
-                      >
-                        {t('common.cancel')}
-                      </button>
-                    </>
-                  ) : (
-                    <button style={dangerButtonStyle} onClick={() => setPendingDeleteId(emp.id)}>
-                      {t('fsm.employees.delete')}
+                  {emp.status !== "archived" && emp.invite_status !== "accepted" &&
+                    (!emp.profile_id || emp.invite_status === "pending" || emp.invite_status === "expired") && (
+                    <button type="button" className={actionClass} disabled={inviting}
+                      onClick={() => {
+                        if (emp.invite_status === "pending" || emp.invite_status === "expired") {
+                          setConfirmation({ action: "replace", employee: emp });
+                        } else void generateInvite(emp);
+                      }}
+                    >
+                      {t(emp.invite_status === "pending" || emp.invite_status === "expired" ? 'fsm.employees.replaceInvite' : 'fsm.employees.createInvite')}
                     </button>
                   )}
+                  <button type="button" className={actionClass} onClick={() => startEdit(emp)}>{t('fsm.employees.edit')}</button>
+                  <button type="button" className={actionClass + " text-destructive"} onClick={() => setConfirmation({ action: "delete", employee: emp })}>{t('fsm.employees.delete')}</button>
                 </div>
               )}
             </div>
@@ -599,27 +597,41 @@ export default function EmployeeManagement({ onViewProfile }: { onViewProfile?: 
         <div className="operations-card overflow-hidden rounded-xl border border-border bg-card">
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", minWidth: "980px", borderCollapse: "collapse", fontSize: "0.78rem" }}>
-              <thead><tr style={{ background: "#f9fafb", textAlign: "left", color: "#4b5563" }}><th style={{ padding: "0.7rem" }}>{t('fsm.employees.colEmployee')}</th><th>{t('fsm.employees.colTerritoryRoute')}</th><th>{t('fsm.employees.colCustomers')}</th><th>{t('fsm.employees.colInvoices')}</th><th>{t('fsm.employees.colTotalSales')}</th><th>{t('fsm.employees.colRemaining')}</th><th>{t('fsm.employees.colUnpaid')}</th><th>{t('fsm.employees.colActions')}</th></tr></thead>
+              <thead><tr style={{ background: "var(--color-muted)", textAlign: "left", color: "var(--color-body)" }}><th style={{ padding: "0.7rem" }}>{t('fsm.employees.colEmployee')}</th><th>{t('fsm.employees.colTerritoryRoute')}</th><th>{t('fsm.employees.colCustomers')}</th><th>{t('fsm.employees.colInvoices')}</th><th>{t('fsm.employees.colTotalSales')}</th><th>{t('fsm.employees.colRemaining')}</th><th>{t('fsm.employees.colUnpaid')}</th><th>{t('fsm.employees.colActions')}</th></tr></thead>
               <tbody>{summaries.map((employee) => <Fragment key={employee.id}>
-                <tr style={{ borderTop: "1px solid #e5e7eb" }}>
-                  <td style={{ padding: "0.7rem" }}><strong>{employee.full_name}</strong><div style={{ color: "#6b7280", textTransform: "capitalize" }}>{designationDisplay(employee.designation)}</div></td>
-                  <td>{employee.assigned_territory_name ?? "No territory"}<div style={{ color: "#6b7280" }}>{employee.assigned_route_name ?? "No route"}</div></td>
-                  <td>{employee.assigned_customer_count}</td><td>{employee.invoice_count}<div style={{ color: "#6b7280" }}>{employee.authored_invoice_count} created by employee</div></td>
-                  <td>{formatMoney(employee.total_sales)}</td><td style={{ color: employee.remaining_balance > 0 ? "#b45309" : "#166534", fontWeight: 600 }}>{formatMoney(employee.remaining_balance)}</td><td>{employee.unpaid_invoices}</td>
-                  <td><div style={{ display: "flex", gap: "0.35rem" }}>{onViewProfile && (<button type="button" onClick={() => onViewProfile(employee.id)} className="min-h-11 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('employees.hub.profileTab')}</button>)}<button style={smallProfileButton} onClick={() => setExpandedProfileId((current) => current === employee.id ? null : employee.id)}>{expandedProfileId === employee.id ? t('fsm.employees.close') : t('fsm.employees.colCustomers')}</button><button style={smallProfileButton} onClick={() => { startEdit(employee); setTab("management"); }}>{t('fsm.employees.assign')}</button></div></td>
+                <tr style={{ borderTop: "1px solid var(--color-border)" }}>
+                  <td style={{ padding: "0.7rem" }}><strong>{employee.full_name}</strong><div style={{ color: "var(--color-muted-foreground)", textTransform: "capitalize" }}>{designationDisplay(employee.designation)}</div></td>
+                  <td>{employee.assigned_territory_name ?? "No territory"}<div style={{ color: "var(--color-muted-foreground)" }}>{employee.assigned_route_name ?? "No route"}</div></td>
+                  <td>{employee.assigned_customer_count}</td><td>{employee.invoice_count}<div style={{ color: "var(--color-muted-foreground)" }}>{employee.authored_invoice_count} created by employee</div></td>
+                  <td>{formatMoney(employee.total_sales)}</td><td style={{ color: employee.remaining_balance > 0 ? "var(--color-warning)" : "var(--color-success)", fontWeight: 600 }}>{formatMoney(employee.remaining_balance)}</td><td>{employee.unpaid_invoices}</td>
+                  <td><div style={{ display: "flex", gap: "0.35rem" }}>{onViewProfile && (<button type="button" onClick={() => onViewProfile(employee.id)} className="min-h-11 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('employees.hub.profileTab')}</button>)}<button className={actionClass} onClick={() => setExpandedProfileId((current) => current === employee.id ? null : employee.id)}>{expandedProfileId === employee.id ? t('fsm.employees.close') : t('fsm.employees.colCustomers')}</button><button className={actionClass} onClick={() => { startEdit(employee); setTab("management"); }}>{t('fsm.employees.edit')}</button></div></td>
                 </tr>
-                {expandedProfileId === employee.id && <tr key={`${employee.id}-customers`}><td colSpan={8} style={{ padding: "0.8rem", background: "#fafafa" }}>
+                {expandedProfileId === employee.id && <tr key={`${employee.id}-customers`}><td colSpan={8} style={{ padding: "0.8rem", background: "var(--color-muted)" }}>
                   <div style={{ fontWeight: 600, marginBottom: "0.5rem" }}>{t('fsm.employees.assignedPortfolio')}</div>
-                  {employee.customers.length === 0 ? <span style={{ color: "#6b7280" }}>{t('fsm.employees.noCustomersAssigned')}</span> : <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr style={{ textAlign: "left", color: "#6b7280" }}><th style={{ padding: "0.4rem" }}>{t('fsm.employees.colCustomer')}</th><th>{t('fsm.employees.colInvoices')}</th><th>{t('fsm.employees.colSales')}</th><th>{t('fsm.employees.colRemaining')}</th><th>{t('fsm.employees.colUnpaid')}</th></tr></thead><tbody>{employee.customers.map((customer) => <tr key={customer.id} style={{ borderTop: "1px solid #e5e7eb" }}><td style={{ padding: "0.45rem" }}>{customer.customer_name}{customer.shop_name ? ` · ${customer.shop_name}` : ""}</td><td>{customer.invoice_count}</td><td>{formatMoney(customer.total_sales)}</td><td>{formatMoney(customer.remaining_balance)}</td><td>{customer.unpaid_invoices}</td></tr>)}</tbody></table></div>}
+                  {employee.customers.length === 0 ? <span style={{ color: "var(--color-muted-foreground)" }}>{t('fsm.employees.noCustomersAssigned')}</span> : <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr style={{ textAlign: "left", color: "var(--color-muted-foreground)" }}><th style={{ padding: "0.4rem" }}>{t('fsm.employees.colCustomer')}</th><th>{t('fsm.employees.colInvoices')}</th><th>{t('fsm.employees.colSales')}</th><th>{t('fsm.employees.colRemaining')}</th><th>{t('fsm.employees.colUnpaid')}</th></tr></thead><tbody>{employee.customers.map((customer) => <tr key={customer.id} style={{ borderTop: "1px solid var(--color-border)" }}><td style={{ padding: "0.45rem" }}>{customer.customer_name}{customer.shop_name ? ` · ${customer.shop_name}` : ""}</td><td>{customer.invoice_count}</td><td>{formatMoney(customer.total_sales)}</td><td>{formatMoney(customer.remaining_balance)}</td><td>{customer.unpaid_invoices}</td></tr>)}</tbody></table></div>}
                 </td></tr>}
               </Fragment>)}</tbody>
             </table>
           </div>
-          {!loading && summaries.length === 0 && <p style={{ padding: "1rem", color: "#6b7280", fontSize: "0.8rem" }}>{t('fsm.employees.noProfilesFound')}</p>}
+          {!loading && summaries.length === 0 && <p style={{ padding: "1rem", color: "var(--color-muted-foreground)", fontSize: "0.8rem" }}>{t('fsm.employees.noProfilesFound')}</p>}
         </div>
       )}
     </div>
   );
 }
 
-const smallProfileButton: React.CSSProperties = { padding: "0.3rem 0.6rem", fontSize: "0.72rem", cursor: "pointer", border: "1px solid #d1d5db", borderRadius: "0.35rem", background: "#fff" };
+function EmployeeDialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} aria-label={title} onClose={onClose}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-border bg-card p-5 text-foreground shadow-xl backdrop:bg-foreground/30"
+    >
+      <h3 className="text-lg font-semibold">{title}</h3>
+      {children}
+    </dialog>
+  );
+}

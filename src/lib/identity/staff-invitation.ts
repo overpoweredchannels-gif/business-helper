@@ -13,7 +13,6 @@
 import { messages } from "@/lib/regional/messages";
 import type { Language } from "@/lib/regional/settings";
 
-export const INVITE_TTL_HOURS = 72;
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /** Deterministic-ish Profile ID from a name, made unique per organization. */
@@ -44,9 +43,9 @@ export async function makeUniqueLoginId(
   return candidate;
 }
 
-/** 8-character invite code (same alphabet as role invitations). */
+/** A 130-bit bearer token. Only its digest is stored on the employee. */
 export function generateInviteCode(): string {
-  const randomValues = new Uint32Array(8);
+  const randomValues = new Uint8Array(26);
   crypto.getRandomValues(randomValues);
   let code = "";
   for (const value of randomValues) {
@@ -62,14 +61,23 @@ export function buildHiddenEmail(loginId: string, organizationId: string): strin
   return `${safe}_${orgPart}@staff.tradeos.internal`;
 }
 
-export function buildInviteLink(origin: string, inviteCode: string): string {
-  const base = `${origin}/invite`.replace(/\/+$/, "");
-  return `${base}?code=${encodeURIComponent(inviteCode)}`;
+export function buildInviteLink(origin: string, inviteCode: string, organizationId: string): string {
+  const url = new URL("/invite", origin);
+  url.searchParams.set("code", inviteCode);
+  url.searchParams.set("org", organizationId);
+  return url.href;
 }
 
-export function buildWhatsAppUrl(phone: string): string {
+export function isInviteOrganizationId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function buildWhatsAppUrl(phone: string, message: string): string | null {
   const digits = phone.replace(/[^0-9]/g, "");
-  return `https://wa.me/${digits}`;
+  const international = digits.startsWith("00") ? digits.slice(2)
+    : /^03\d{9}$/.test(digits) ? `92${digits.slice(1)}` : digits;
+  if (!/^[1-9]\d{7,14}$/.test(international)) return null;
+  return `https://wa.me/${international}?text=${encodeURIComponent(message)}`;
 }
 
 export function buildWhatsAppInviteMessage(input: {
