@@ -1,4 +1,5 @@
 import "./validation-environment";
+import "./test-employee-action-permissions";
 import assert from "node:assert/strict";
 import { navigationItems, sectionPermissionGroups, sectionPermissionMap } from "../src/lib/tradeos/constants";
 import { salesTools } from "../src/lib/sales/access";
