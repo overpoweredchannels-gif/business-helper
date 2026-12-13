@@ -25,15 +25,18 @@ async function runGET(request: NextRequest) {
     const org = await db.from("organizations").select("name, working_hours").eq("id", orgId).single();
     if (org.error) throw org.error;
     const today = dutyToday(timezoneFromWorkingHours(org.data.working_hours));
-    const [territories, attendance, sessions] = await Promise.all([
+    const [territories, attendance, sessions, leave] = await Promise.all([
       db.from("territories").select("id, name").eq("organization_id", orgId),
       db.from("attendance_records").select("employee_id, duty_start, duty_end, scheduled_start, scheduled_end, total_hours, status").eq("organization_id", orgId).eq("date", today),
       db.from("staff_duty_sessions").select("profile_id, status, scheduled_end_at, ended_at, ended_reason")
         .eq("organization_id", orgId).or(`status.eq.on_duty,ended_at.gte.${new Date(Date.now() - 36 * 3_600_000).toISOString()}`)
         .order("started_at", { ascending: false }),
+      db.from("leave_requests").select("employee_id").eq("organization_id", orgId).eq("status", "approved")
+        .lte("start_date", today).gte("end_date", today),
     ]);
-    if (territories.error || attendance.error || sessions.error) throw new Error("Could not load employee status.");
-    return NextResponse.json({ employees, organizationName: org.data.name, territories: territories.data, attendance: attendance.data, sessions: sessions.data, today },
+    if (territories.error || attendance.error || sessions.error || leave.error) throw new Error("Could not load employee status.");
+    return NextResponse.json({ employees, organizationName: org.data.name, territories: territories.data, attendance: attendance.data,
+      sessions: sessions.data, leaveEmployeeIds: leave.data.map(({ employee_id }) => employee_id) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load employees";

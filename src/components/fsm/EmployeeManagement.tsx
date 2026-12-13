@@ -12,17 +12,17 @@ import type { Employee } from "@/lib/tradeos/types";
 
 type Attendance = Parameters<typeof dayDutyStatus>[0] & { employee_id: string; status: string };
 type Session = { profile_id: string; status: string; scheduled_end_at: string | null; ended_at: string | null; ended_reason: string | null };
-type Directory = { employees: Employee[]; territories: { id: string; name: string }[]; attendance: Attendance[]; sessions: Session[]; organizationName?: string };
+type Directory = { employees: Employee[]; territories: { id: string; name: string }[]; attendance: Attendance[]; sessions: Session[]; leaveEmployeeIds: string[]; organizationName?: string };
 export type EmployeeCardRecord = Employee & { territoryName?: string; organizationName?: string };
 
-function dutyBadge(employee: Employee, attendance: Attendance | undefined, session: Session | undefined, now: number) {
+function dutyBadge(employee: Employee, attendance: Attendance | undefined, session: Session | undefined, onLeave: boolean, now: number) {
   if (employee.status !== "active" || employee.is_active === false) return null;
   if (session?.status === "on_duty") {
     return session.scheduled_end_at && Date.parse(session.scheduled_end_at) <= now
       ? { label: "Duty exceeded · still working", tone: "text-destructive bg-destructive-bg" }
       : { label: "On duty", tone: "text-success bg-success/10" };
   }
-  if (attendance?.status === "leave") return { label: "On leave", tone: "text-body bg-muted" };
+  if (onLeave || attendance?.status === "leave") return { label: "On leave", tone: "text-body bg-muted" };
   if (!attendance?.duty_start) return { label: "Duty not started", tone: "text-destructive bg-destructive-bg" };
   if (session?.ended_reason === "automatic_cutoff" && session.ended_at === attendance.duty_end) {
     return { label: "Duty auto-stopped", tone: "text-warning-text bg-warning/10" };
@@ -64,6 +64,7 @@ export default function EmployeeManagement({ onOpen }: { onOpen: (employee: Empl
   const pending = employees.filter(({ invite_status, invite_expires_at }) => invite_status === "pending" && Date.parse(invite_expires_at ?? "") > now).length;
   const territoryById = new Map(data?.territories.map(({ id, name }) => [id, name]));
   const attendanceByEmployee = new Map(data?.attendance.map((record) => [record.employee_id, record]));
+  const onLeave = new Set(data?.leaveEmployeeIds);
   const sessionByProfile = new Map<string, Session>();
   for (const session of data?.sessions ?? []) if (!sessionByProfile.has(session.profile_id)) sessionByProfile.set(session.profile_id, session);
 
@@ -94,7 +95,7 @@ export default function EmployeeManagement({ onOpen }: { onOpen: (employee: Empl
       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {employees.map((employee) => {
           const area = territoryById.get(employee.assigned_territory_id ?? "");
-          const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), now);
+          const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), onLeave.has(employee.id), now);
           const status = employee.status === "active" && employee.is_active === false ? "inactive" : employee.status;
           return (
             <li key={employee.id}>

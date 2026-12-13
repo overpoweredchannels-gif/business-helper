@@ -2241,8 +2241,6 @@ export default function Home() {
     if (liveDisplayCurrency !== resolvedBooksCurrency) {
       setCurrency(resolvedBooksCurrency);
     }
-    if (!preserveEdits) {
-    }
     if (organization?.id) {
       setSettingsBaseline({
         name: organization?.name ?? "",
@@ -20935,8 +20933,6 @@ export default function Home() {
     discardSettingsPage("profile");
     discardSettingsPage("business-rules");
     discardSettingsPage("drawer");
-    if (settingsBaseline) {
-    }
   };
 
   // Sticky dirty save bar (Shopify Polaris pattern, bottom for thumb
