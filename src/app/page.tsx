@@ -32988,7 +32988,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               </div>
 
               {settingsPage === "regional" && (
-                <RegionalSettingsPanel key={searchScopeKey} variant="regional" request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
+                <RegionalSettingsPanel key={searchScopeKey} variant="regional" businessName={businessSettingsName} request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
               )}
               {settingsPage === "currency" && (
                 <>
