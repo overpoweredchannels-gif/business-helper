@@ -14,14 +14,33 @@
 
 export type SettingsSavePage = "profile" | "business-rules" | "drawer";
 
-export type SettingsFieldValue = string | boolean | null;
+export type SettingsFieldValue = string | boolean | number | null;
 
 interface FieldSpec {
-  kind: "string" | "boolean" | "enum";
+  kind: "string" | "boolean" | "enum" | "number";
   /** string fields: trimmed; empty becomes null unless required. */
   required?: boolean;
   maxLength?: number;
   values?: readonly string[];
+  /** number fields: inclusive range. */
+  min?: number;
+  max?: number;
+  /** string fields: format check on the trimmed non-empty value;
+   * returns an error message or null when valid. */
+  validate?: (value: string) => string | null;
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^\+?[0-9][0-9\s-]{5,18}$/;
+const TAX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{2,19}$/;
+
+function httpsUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /** DB column allowlist per settings page. Anything not listed here is
@@ -33,6 +52,55 @@ export const SETTINGS_PAGE_FIELDS: Record<SettingsSavePage, Record<string, Field
     phone: { kind: "string", maxLength: 40 },
     address: { kind: "string", maxLength: 500 },
     city: { kind: "string", maxLength: 120 },
+    // Slice 03 profile extras (migration 20261213_business_profile_fields).
+    logo_url: {
+      kind: "string",
+      maxLength: 1000,
+      validate: (value) =>
+        httpsUrl(value) ? null : "Logo must be an https image link.",
+    },
+    whatsapp_number: {
+      kind: "string",
+      maxLength: 40,
+      validate: (value) =>
+        PHONE_RE.test(value) ? null : "Enter a valid WhatsApp number.",
+    },
+    email: {
+      kind: "string",
+      maxLength: 254,
+      validate: (value) =>
+        EMAIL_RE.test(value) ? null : "Enter a valid email address.",
+    },
+    google_maps_url: {
+      kind: "string",
+      maxLength: 1000,
+      validate: (value) => {
+        const url = httpsUrl(value);
+        if (!url) return "Paste a Google Maps link (https).";
+        const host = url.hostname.toLowerCase();
+        const isGoogleMaps =
+          host === "maps.app.goo.gl" ||
+          host === "goo.gl" ||
+          host === "maps.google.com" ||
+          (host.startsWith("www.google.") && url.pathname.startsWith("/maps")) ||
+          (host.startsWith("google.") && url.pathname.startsWith("/maps"));
+        return isGoogleMaps ? null : "Paste a Google Maps link.";
+      },
+    },
+    latitude: { kind: "number", min: -90, max: 90 },
+    longitude: { kind: "number", min: -180, max: 180 },
+    ntn: {
+      kind: "string",
+      maxLength: 20,
+      validate: (value) =>
+        TAX_ID_RE.test(value) ? null : "Enter a valid NTN (letters, digits, hyphens).",
+    },
+    strn: {
+      kind: "string",
+      maxLength: 20,
+      validate: (value) =>
+        TAX_ID_RE.test(value) ? null : "Enter a valid STRN/GST number (letters, digits, hyphens).",
+    },
   },
   "business-rules": {
     invoice_footer_note: { kind: "string", maxLength: 1000 },
@@ -65,6 +133,24 @@ function normalizeValue(
       ? { ok: true, value }
       : { ok: false, message: "Must be true or false." };
   }
+  if (spec.kind === "number") {
+    if (value === null || value === undefined || value === "") {
+      return { ok: true, value: null };
+    }
+    const num = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(num)) {
+      return { ok: false, message: "Must be a number." };
+    }
+    if (
+      (spec.min !== undefined && num < spec.min) ||
+      (spec.max !== undefined && num > spec.max)
+    ) {
+      return { ok: false, message: `Must be between ${spec.min} and ${spec.max}.` };
+    }
+    // Store at most 7dp so the expected-values equality check compares
+    // exactly what numeric(10,7) persisted.
+    return { ok: true, value: Math.round(num * 1e7) / 1e7 };
+  }
   if (spec.kind === "enum") {
     return typeof value === "string" && spec.values?.includes(value)
       ? { ok: true, value }
@@ -87,6 +173,8 @@ function normalizeValue(
   if (spec.maxLength && trimmed.length > spec.maxLength) {
     return { ok: false, message: `Must be at most ${spec.maxLength} characters.` };
   }
+  const formatError = spec.validate?.(trimmed);
+  if (formatError) return { ok: false, message: formatError };
   return { ok: true, value: trimmed };
 }
 
@@ -153,6 +241,17 @@ export function validateSettingsSave(
   if ("error" in fields && fields.error) return reject(fields.error, fields.fieldErrors ?? {});
   const expected = readSide("expected");
   if ("error" in expected && expected.error) return reject(expected.error, expected.fieldErrors ?? {});
+
+  if (page === "profile") {
+    const hasLat = fields.values.latitude !== null;
+    const hasLng = fields.values.longitude !== null;
+    if (hasLat !== hasLng) {
+      const key = hasLat ? "longitude" : "latitude";
+      return reject("Some fields are invalid.", {
+        [key]: "Enter both latitude and longitude, or leave both empty.",
+      });
+    }
+  }
 
   return { ok: true, save: { page, fields: fields.values, expected: expected.values } };
 }

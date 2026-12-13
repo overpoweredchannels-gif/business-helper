@@ -12,11 +12,25 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = createSupabaseService();
-    const { data: org } = await supabase
+    // Slice 03: profile identity for newly issued documents. The extras
+    // columns may not exist pre-migration — fall back to the core select
+    // instead of failing document generation.
+    const { data: orgWithExtras, error } = await supabase
       .from("organizations")
-      .select("name, address, city, phone")
+      .select(
+        "name, address, city, phone, logo_url, whatsapp_number, email, google_maps_url, latitude, longitude, ntn, strn",
+      )
       .eq("id", permission.actor.organizationId)
       .maybeSingle();
+    const org = error
+      ? (
+          await supabase
+            .from("organizations")
+            .select("name, address, city, phone")
+            .eq("id", permission.actor.organizationId)
+            .maybeSingle()
+        ).data
+      : orgWithExtras;
 
     return NextResponse.json({ ok: true, branding: org ?? null });
   } catch (err) {

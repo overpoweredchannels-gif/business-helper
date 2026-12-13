@@ -61,25 +61,76 @@ async function runPatch(request: Request) {
     );
   }
   const { page, fields, expected } = validated.save;
-  const columns = Object.keys(fields);
-
   const supabase = createSupabaseService();
 
   // Conditional write: every allowlisted column must still hold the
   // value the form loaded. PostgREST filters make this a single atomic
   // UPDATE ... WHERE, so two racing saves cannot both land.
-  let update = supabase
-    .from("organizations")
-    .update(fields)
-    .eq("id", actor.organizationId);
-  for (const column of columns) {
-    const value = expected[column];
-    update =
-      value === null ? update.is(column, null) : update.eq(column, value);
-  }
-  const { data: updatedRows, error: updateError } = await update.select(
-    columns.join(", "),
+  const conditionalUpdate = async (
+    writeFields: typeof fields,
+    writeExpected: typeof expected,
+  ) => {
+    const cols = Object.keys(writeFields);
+    let update = supabase
+      .from("organizations")
+      .update(writeFields)
+      .eq("id", actor.organizationId);
+    for (const column of cols) {
+      const value = writeExpected[column];
+      update =
+        value === null ? update.is(column, null) : update.eq(column, value);
+    }
+    return update.select(cols.join(", "));
+  };
+
+  let columns = Object.keys(fields);
+  let { data: updatedRows, error: updateError } = await conditionalUpdate(
+    fields,
+    expected,
   );
+
+  // Slice 03 pre-migration safety: if the profile-extras columns do not
+  // exist yet (migration not run on this database) and the save carries
+  // no extra values, persist the core profile fields instead of failing
+  // the whole save. Carrying actual extra values is an honest 503 —
+  // never a silent drop.
+  const PROFILE_EXTRA_COLUMNS = [
+    "logo_url", "whatsapp_number", "email", "google_maps_url",
+    "latitude", "longitude", "ntn", "strn",
+  ];
+  const missingColumn =
+    updateError &&
+    (updateError.code === "42703" || updateError.code === "PGRST204");
+  if (missingColumn && page === "profile") {
+    const carriesExtras = PROFILE_EXTRA_COLUMNS.some(
+      (column) => fields[column] !== null && fields[column] !== undefined,
+    );
+    if (carriesExtras) {
+      return json(
+        {
+          ok: false,
+          error:
+            "The new profile fields are not available on this database yet. Save without them, or run the profile migration first.",
+        },
+        503,
+      );
+    }
+    const coreFields = Object.fromEntries(
+      Object.entries(fields).filter(
+        ([column]) => !PROFILE_EXTRA_COLUMNS.includes(column),
+      ),
+    );
+    const coreExpected = Object.fromEntries(
+      Object.entries(expected).filter(
+        ([column]) => !PROFILE_EXTRA_COLUMNS.includes(column),
+      ),
+    );
+    columns = Object.keys(coreFields);
+    ({ data: updatedRows, error: updateError } = await conditionalUpdate(
+      coreFields,
+      coreExpected,
+    ));
+  }
   if (updateError) {
     console.error("[settings-page] update failed:", updateError);
     return json({ ok: false, error: "Failed to save business settings." }, 500);

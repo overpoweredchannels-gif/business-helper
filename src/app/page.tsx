@@ -833,6 +833,19 @@ export default function Home() {
   const [businessSettingsPhone, setBusinessSettingsPhone] = useState("");
   const [businessSettingsAddress, setBusinessSettingsAddress] = useState("");
   const [businessSettingsCity, setBusinessSettingsCity] = useState("");
+  // Slice 03 profile extras. Loaded by a separate select so a database
+  // without the profile migration still loads/saves the core profile;
+  // extras stay disabled (with an explanation) until the columns exist.
+  const [businessSettingsLogoUrl, setBusinessSettingsLogoUrl] = useState("");
+  const [businessSettingsWhatsapp, setBusinessSettingsWhatsapp] = useState("");
+  const [businessSettingsEmail, setBusinessSettingsEmail] = useState("");
+  const [businessSettingsMapsUrl, setBusinessSettingsMapsUrl] = useState("");
+  const [businessSettingsLatitude, setBusinessSettingsLatitude] = useState("");
+  const [businessSettingsLongitude, setBusinessSettingsLongitude] = useState("");
+  const [businessSettingsNtn, setBusinessSettingsNtn] = useState("");
+  const [businessSettingsStrn, setBusinessSettingsStrn] = useState("");
+  const [profileExtrasAvailable, setProfileExtrasAvailable] = useState(true);
+  const [logoUploading, setLogoUploading] = useState(false);
   const [businessSettingsInvoiceFooterNote, setBusinessSettingsInvoiceFooterNote] = useState("");
   const [businessSettingsDefaultPaymentTerms, setBusinessSettingsDefaultPaymentTerms] = useState("");
   const [businessSettingsOversellingPolicy, setBusinessSettingsOversellingPolicy] = useState("allow");
@@ -2180,6 +2193,14 @@ export default function Home() {
     setBusinessSettingsPhone(organization?.phone ?? "");
     setBusinessSettingsAddress(organization?.address ?? "");
     setBusinessSettingsCity(organization?.city ?? "");
+    setBusinessSettingsLogoUrl(organization?.logo_url ?? "");
+    setBusinessSettingsWhatsapp(organization?.whatsapp_number ?? "");
+    setBusinessSettingsEmail(organization?.email ?? "");
+    setBusinessSettingsMapsUrl(organization?.google_maps_url ?? "");
+    setBusinessSettingsLatitude(organization?.latitude == null ? "" : String(organization.latitude));
+    setBusinessSettingsLongitude(organization?.longitude == null ? "" : String(organization.longitude));
+    setBusinessSettingsNtn(organization?.ntn ?? "");
+    setBusinessSettingsStrn(organization?.strn ?? "");
     setBusinessSettingsInvoiceFooterNote(organization?.invoice_footer_note ?? "");
     setBusinessSettingsDefaultPaymentTerms(organization?.default_payment_terms ?? "");
     setBusinessSettingsOversellingPolicy(organization?.overselling_policy ?? "allow");
@@ -2234,6 +2255,14 @@ export default function Home() {
         phone: organization?.phone ?? "",
         address: organization?.address ?? "",
         city: organization?.city ?? "",
+        logoUrl: organization?.logo_url ?? "",
+        whatsappNumber: organization?.whatsapp_number ?? "",
+        email: organization?.email ?? "",
+        googleMapsUrl: organization?.google_maps_url ?? "",
+        latitude: organization?.latitude == null ? "" : String(organization.latitude),
+        longitude: organization?.longitude == null ? "" : String(organization.longitude),
+        ntn: organization?.ntn ?? "",
+        strn: organization?.strn ?? "",
         invoiceFooterNote: organization?.invoice_footer_note ?? "",
         defaultPaymentTerms: organization?.default_payment_terms ?? "",
         oversellingPolicy: organization?.overselling_policy ?? "allow",
@@ -2300,7 +2329,19 @@ export default function Home() {
       return;
     }
 
-    populateBusinessSettings(data, {
+    // Slice 03 extras: separate tolerant select (see state comment).
+    let mergedOrganization = data;
+    if (data) {
+      const { data: extras, error: extrasError } = await supabase
+        .from("organizations")
+        .select("logo_url, whatsapp_number, email, google_maps_url, latitude, longitude, ntn, strn")
+        .eq("id", orgId)
+        .maybeSingle();
+      if (fetchSeq !== settingsOrgFetchSeqRef.current) return;
+      setProfileExtrasAvailable(!extrasError);
+      if (!extrasError && extras) mergedOrganization = { ...data, ...extras };
+    }
+    populateBusinessSettings(mergedOrganization, {
       preserveEdits: options?.preserveEdits ?? settingsDirtyRef.current,
     });
     // Slice S1: keep the offline identity cache fresh on every successful
@@ -2309,7 +2350,7 @@ export default function Home() {
     if (data) {
       saveIdentityCache({
         organizationId: data.id,
-        organizationRow: data,
+        organizationRow: mergedOrganization,
         booksCurrency: booksCurrencyRef.current,
       });
     }
@@ -20824,6 +20865,14 @@ export default function Home() {
     phone: businessSettingsPhone,
     address: businessSettingsAddress,
     city: businessSettingsCity,
+    logoUrl: businessSettingsLogoUrl,
+    whatsappNumber: businessSettingsWhatsapp,
+    email: businessSettingsEmail,
+    googleMapsUrl: businessSettingsMapsUrl,
+    latitude: businessSettingsLatitude,
+    longitude: businessSettingsLongitude,
+    ntn: businessSettingsNtn,
+    strn: businessSettingsStrn,
     invoiceFooterNote: businessSettingsInvoiceFooterNote,
     defaultPaymentTerms: businessSettingsDefaultPaymentTerms,
     oversellingPolicy: businessSettingsOversellingPolicy,
@@ -20834,7 +20883,7 @@ export default function Home() {
   };
   const settingsPageDirty = (page: SettingsPage | "duty"): boolean => {
     const keys: Record<string, string[]> = {
-      profile: ["name", "phone", "address", "city"],
+      profile: ["name", "phone", "address", "city", "logoUrl", "whatsappNumber", "email", "googleMapsUrl", "latitude", "longitude", "ntn", "strn"],
       "business-rules": ["invoiceFooterNote", "defaultPaymentTerms", "oversellingPolicy", "staffSalesMode"],
       drawer: ["drawerNoSaleStaffAllowed"],
       duty: ["dutyStart", "dutyEnd"],
@@ -20875,6 +20924,14 @@ export default function Home() {
       setBusinessSettingsPhone(String(base.phone ?? ""));
       setBusinessSettingsAddress(String(base.address ?? ""));
       setBusinessSettingsCity(String(base.city ?? ""));
+      setBusinessSettingsLogoUrl(String(base.logoUrl ?? ""));
+      setBusinessSettingsWhatsapp(String(base.whatsappNumber ?? ""));
+      setBusinessSettingsEmail(String(base.email ?? ""));
+      setBusinessSettingsMapsUrl(String(base.googleMapsUrl ?? ""));
+      setBusinessSettingsLatitude(String(base.latitude ?? ""));
+      setBusinessSettingsLongitude(String(base.longitude ?? ""));
+      setBusinessSettingsNtn(String(base.ntn ?? ""));
+      setBusinessSettingsStrn(String(base.strn ?? ""));
     } else if (page === "business-rules") {
       setBusinessSettingsInvoiceFooterNote(String(base.invoiceFooterNote ?? ""));
       setBusinessSettingsDefaultPaymentTerms(String(base.defaultPaymentTerms ?? ""));
@@ -20904,6 +20961,7 @@ export default function Home() {
     settingsReady && isOwner() && settingsPageDirty(page) ? (
       <div
         data-testid="settings-save-bar"
+        data-context-help-skip=""
         className="animate-settingsToast sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card p-2.5 ps-4 shadow-workspace-card-hover sm:bottom-5"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
@@ -20949,6 +21007,14 @@ export default function Home() {
             phone: businessSettingsPhone,
             address: businessSettingsAddress,
             city: businessSettingsCity,
+            logoUrl: profileExtrasAvailable ? businessSettingsLogoUrl : "",
+            whatsappNumber: profileExtrasAvailable ? businessSettingsWhatsapp : "",
+            email: profileExtrasAvailable ? businessSettingsEmail : "",
+            googleMapsUrl: profileExtrasAvailable ? businessSettingsMapsUrl : "",
+            latitude: profileExtrasAvailable ? businessSettingsLatitude : "",
+            longitude: profileExtrasAvailable ? businessSettingsLongitude : "",
+            ntn: profileExtrasAvailable ? businessSettingsNtn : "",
+            strn: profileExtrasAvailable ? businessSettingsStrn : "",
           })
         : page === "business-rules"
           ? buildBusinessRulesPayload(
@@ -21017,6 +21083,38 @@ export default function Home() {
     } finally {
       settingsSaveInFlightRef.current = false;
       setBusinessSettingsLoading(false);
+    }
+  };
+
+  // Slice 03: upload stores the file and returns its URL; the URL only
+  // becomes the saved logo through the profile save bar (Discard undoes
+  // it, audit/stale-tab rules apply). A failed upload keeps every edit.
+  const handleUploadBusinessLogo = async (file: File | null) => {
+    if (!file || logoUploading || !isOwner() || !profileExtrasAvailable) return;
+    setLogoUploading(true);
+    setBusinessSettingsError(null);
+    try {
+      const formData = new FormData();
+      formData.append("logo", file);
+      const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
+      const response = await fetchImpl(
+        "/api/identity/organization/profile-logo",
+        { method: "POST", body: formData },
+      );
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.logoUrl) {
+        setBusinessSettingsError(result?.error ?? t('settings.logoUploadFailed'));
+        showSettingsToast("error", t('settings.logoUploadFailed'));
+        return;
+      }
+      setBusinessSettingsLogoUrl(String(result.logoUrl));
+      setSettingsFieldErrors((prev) => ({ ...prev, logo_url: "" }));
+    } catch (err) {
+      setBusinessSettingsError(t('settings.logoUploadFailed'));
+      showSettingsToast("error", t('settings.logoUploadFailed'));
+      console.error("Error uploading business logo:", err);
+    } finally {
+      setLogoUploading(false);
     }
   };
 
@@ -32775,9 +32873,14 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 onClick={() => navigateSettings("profile")}
                 className="group flex min-h-11 w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-workspace-card transition hover:border-primary/40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:p-5"
               >
-                <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-light text-lg font-bold text-primary sm:size-14 sm:text-xl">
-                  {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
-                </span>
+                {businessSettingsLogoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- owner-uploaded logo from public storage
+                  <img src={businessSettingsLogoUrl} alt="" className="size-12 shrink-0 rounded-full border border-border bg-background object-contain sm:size-14" />
+                ) : (
+                  <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-light text-lg font-bold text-primary sm:size-14 sm:text-xl">
+                    {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
+                  </span>
+                )}
                 <span className="min-w-0 flex-1">
                   <span className="block text-xs font-bold uppercase tracking-wider text-primary">{t('settings.profile')}</span>
                   <span className="mt-0.5 block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
@@ -32899,28 +33002,159 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               )}
 
               {settingsPage === "profile" && (
-                <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="flex min-w-0 flex-col gap-2 text-sm">
-                      <span className="font-medium text-foreground">{t('settings.businessName')}</span>
-                      <input type="text" value={businessSettingsName} disabled={!settingsReady || !isOwner()} aria-invalid={Boolean(settingsFieldErrors.name)} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                      {settingsFieldErrors.name && (
-                        <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.name}</span>
-                      )}
-                    </label>
-                    <div className="min-w-0 sm:max-w-xs">
-                      <PhoneWithCode compact label={t('customers.phone')} value={businessSettingsPhone} disabled={!settingsReady || !isOwner()} onChange={setBusinessSettingsPhone} />
-                    </div>
+                <div className="min-w-0 space-y-4 sm:space-y-5">
+                  {/* Identity preview: how the business appears on documents. */}
+                  <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:gap-4 sm:p-5">
+                    {businessSettingsLogoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- owner-uploaded logo from public storage
+                      <img src={businessSettingsLogoUrl} alt="" className="size-14 shrink-0 rounded-2xl border border-border bg-background object-contain sm:size-16" />
+                    ) : (
+                      <span aria-hidden className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-primary-light text-xl font-bold text-primary sm:size-16 sm:text-2xl">
+                        {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                        {businessSettingsName || t('settings.profile')}
+                      </span>
+                      <span className="mt-0.5 block truncate text-sm text-muted-foreground">
+                        {[businessSettingsCity, businessSettingsPhone].filter(Boolean).join(" · ") || t('settings.profileIdentityHint')}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">{t('settings.profileIdentityHint')}</span>
+                    </span>
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                    <label className="flex min-w-0 flex-col gap-2 text-sm">
-                      <span className="font-medium text-foreground">{t('customers.address')}</span>
-                      <input type="text" value={businessSettingsAddress} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-2 text-sm">
-                      <span className="font-medium text-foreground">{t('customers.city')}</span>
-                      <input type="text" value={businessSettingsCity} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                    </label>
+
+                  {!profileExtrasAvailable && (
+                    <p role="note" className="rounded-xl border border-border bg-muted px-4 py-3 text-sm font-medium text-muted-foreground">{t('settings.profileExtrasUnavailable')}</p>
+                  )}
+
+                  <div className="operations-controls space-y-5 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+                    {/* Logo */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-3">
+                      <div className="min-w-0 flex-1 basis-48">
+                        <p className="text-sm font-medium text-foreground">{t('settings.profileLogo')}</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">{t('settings.logoHint')}</p>
+                        {settingsFieldErrors.logo_url && (
+                          <p role="alert" className="mt-1 text-sm font-medium text-destructive">{settingsFieldErrors.logo_url}</p>
+                        )}
+                      </div>
+                      {isOwner() && (
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          <label className={`inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring ${!settingsReady || !profileExtrasAvailable || logoUploading ? "pointer-events-none opacity-50" : ""}`}>
+                            {logoUploading ? t('common.saving') : businessSettingsLogoUrl ? t('settings.changeLogo') : t('settings.uploadLogo')}
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="sr-only"
+                              disabled={!settingsReady || !profileExtrasAvailable || logoUploading}
+                              onChange={(e) => { void handleUploadBusinessLogo(e.target.files?.[0] ?? null); e.target.value = ""; }}
+                            />
+                          </label>
+                          {businessSettingsLogoUrl && (
+                            <button type="button" disabled={!settingsReady || !profileExtrasAvailable} onClick={() => setBusinessSettingsLogoUrl("")} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-destructive transition hover:bg-destructive-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                              {t('settings.removeLogo')}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Contact */}
+                    <div className="space-y-4">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('settings.profileContact')}</h4>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.businessName')}</span>
+                          <input type="text" value={businessSettingsName} disabled={!settingsReady || !isOwner()} aria-invalid={Boolean(settingsFieldErrors.name)} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.name && (
+                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.name}</span>
+                          )}
+                        </label>
+                        <div className="min-w-0 sm:max-w-xs">
+                          <PhoneWithCode compact label={t('customers.phone')} value={businessSettingsPhone} disabled={!settingsReady || !isOwner()} onChange={setBusinessSettingsPhone} />
+                        </div>
+                        <div className="min-w-0 sm:max-w-xs">
+                          <PhoneWithCode compact label={t('customers.whatsapp')} value={businessSettingsWhatsapp} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} onChange={setBusinessSettingsWhatsapp} />
+                          {settingsFieldErrors.whatsapp_number && (
+                            <span role="alert" className="mt-1 block text-sm font-medium text-destructive">{settingsFieldErrors.whatsapp_number}</span>
+                          )}
+                        </div>
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('customers.email')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
+                          <input type="email" inputMode="email" autoComplete="email" value={businessSettingsEmail} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.email)} onChange={(e) => setBusinessSettingsEmail(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.email && (
+                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.email}</span>
+                          )}
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Location */}
+                    <div className="space-y-4">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('settings.profileLocation')}</h4>
+                      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('customers.address')}</span>
+                          <input type="text" value={businessSettingsAddress} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                        </label>
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('customers.city')}</span>
+                          <input type="text" value={businessSettingsCity} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                        </label>
+                      </div>
+                      <label className="flex min-w-0 flex-col gap-2 text-sm">
+                        <span className="font-medium text-foreground">{t('settings.googleMapsLink')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
+                        <input type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={businessSettingsMapsUrl} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.google_maps_url)} onChange={(e) => setBusinessSettingsMapsUrl(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                        <span className="text-xs text-muted-foreground">{t('settings.googleMapsHint')}</span>
+                        {settingsFieldErrors.google_maps_url && (
+                          <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.google_maps_url}</span>
+                        )}
+                        {businessSettingsMapsUrl.trim().startsWith("https://") && (
+                          <a href={businessSettingsMapsUrl.trim()} target="_blank" rel="noreferrer" className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            {t('settings.openInMaps')}
+                          </a>
+                        )}
+                      </label>
+                      <div className="grid max-w-md grid-cols-2 gap-3 sm:gap-4">
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.latitude')}</span>
+                          <input type="text" inputMode="decimal" placeholder="31.5204" value={businessSettingsLatitude} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.latitude)} onChange={(e) => setBusinessSettingsLatitude(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.latitude && (
+                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.latitude}</span>
+                          )}
+                        </label>
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.longitude')}</span>
+                          <input type="text" inputMode="decimal" placeholder="74.3587" value={businessSettingsLongitude} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.longitude)} onChange={(e) => setBusinessSettingsLongitude(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.longitude && (
+                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.longitude}</span>
+                          )}
+                        </label>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{t('settings.coordsHint')}</p>
+                    </div>
+
+                    {/* Tax */}
+                    <div className="space-y-4">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('settings.profileTax')}</h4>
+                      <div className="grid max-w-md grid-cols-2 gap-3 sm:gap-4">
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.ntn')}</span>
+                          <input type="text" value={businessSettingsNtn} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.ntn)} onChange={(e) => setBusinessSettingsNtn(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.ntn && (
+                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.ntn}</span>
+                          )}
+                        </label>
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.strn')}</span>
+                          <input type="text" value={businessSettingsStrn} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.strn)} onChange={(e) => setBusinessSettingsStrn(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.strn && (
+                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.strn}</span>
+                          )}
+                        </label>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{t('settings.taxHint')}</p>
+                    </div>
                   </div>
                 </div>
               )}
