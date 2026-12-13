@@ -48,16 +48,43 @@ export interface ProfileFields {
   phone: string;
   address: string;
   city: string;
+  logoUrl: string;
+  whatsappNumber: string;
+  email: string;
+  googleMapsUrl: string;
+  latitude: string;
+  longitude: string;
+  ntn: string;
+  strn: string;
 }
 
+const optionalNumber = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : trimmed;
+};
+
 /** Profile page payload — identity fields ONLY. Must never carry
- * working_hours, staff_sales_mode, overselling, footer/terms or currency. */
+ * working_hours, staff_sales_mode, overselling, footer/terms or currency.
+ * Slice 03 extras ride the same allowlisted save so stale-tab protection,
+ * audit and Discard cover them exactly like name/phone. A non-numeric
+ * latitude/longitude is passed through as text so the server returns a
+ * field-level error instead of the client silently dropping it. */
 export function buildProfilePayload(fields: ProfileFields) {
   return {
     name: fields.name.trim(),
     phone: optional(fields.phone),
     address: optional(fields.address),
     city: optional(fields.city),
+    logo_url: optional(fields.logoUrl),
+    whatsapp_number: optional(fields.whatsappNumber),
+    email: optional(fields.email),
+    google_maps_url: optional(fields.googleMapsUrl),
+    latitude: optionalNumber(fields.latitude),
+    longitude: optionalNumber(fields.longitude),
+    ntn: optional(fields.ntn),
+    strn: optional(fields.strn),
   };
 }
 

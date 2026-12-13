@@ -5,10 +5,14 @@ import {
 } from "../src/features/business-settings/settings-safety";
 
 // Valid profile save: trims, empty optional -> null, expected preserved.
+const PROFILE_NULL_EXTRAS = {
+  logo_url: null, whatsapp_number: null, email: null, google_maps_url: null,
+  latitude: null, longitude: null, ntn: null, strn: null,
+};
 const ok = validateSettingsSave({
   page: "profile",
-  fields: { name: "  OP TRADERS ", phone: "", address: "Main St", city: "Kotla" },
-  expected: { name: "OP TRADERS", phone: null, address: null, city: "Old" },
+  fields: { name: "  OP TRADERS ", phone: "", address: "Main St", city: "Kotla", ...PROFILE_NULL_EXTRAS, email: " shop@example.com ", latitude: "31.52040001", longitude: 74.3587, ntn: "1234567-8" },
+  expected: { name: "OP TRADERS", phone: null, address: null, city: "Old", ...PROFILE_NULL_EXTRAS },
 });
 assert.equal(ok.ok, true);
 if (ok.ok) {
@@ -17,16 +21,46 @@ if (ok.ok) {
     phone: null,
     address: "Main St",
     city: "Kotla",
+    ...PROFILE_NULL_EXTRAS,
+    email: "shop@example.com",
+    latitude: 31.5204,
+    longitude: 74.3587,
+    ntn: "1234567-8",
   });
 }
+
+// Slice 03 field-format validation: bad email / maps host / coords / tax id
+// are field-level rejections, never silent writes.
+const profileWith = (patch: Record<string, unknown>) => validateSettingsSave({
+  page: "profile",
+  fields: { name: "X", phone: null, address: null, city: null, ...PROFILE_NULL_EXTRAS, ...patch },
+  expected: { name: "X", phone: null, address: null, city: null, ...PROFILE_NULL_EXTRAS },
+});
+for (const [patch, key] of [
+  [{ email: "not-an-email" }, "email"],
+  [{ whatsapp_number: "abc" }, "whatsapp_number"],
+  [{ google_maps_url: "https://example.com/maps" }, "google_maps_url"],
+  [{ google_maps_url: "http://maps.app.goo.gl/x" }, "google_maps_url"],
+  [{ logo_url: "javascript:alert(1)" }, "logo_url"],
+  [{ latitude: 91, longitude: 74 }, "latitude"],
+  [{ latitude: "north", longitude: 74 }, "latitude"],
+  [{ latitude: 31.5 }, "longitude"],
+  [{ ntn: "12 34" }, "ntn"],
+  [{ strn: "!" }, "strn"],
+] as Array<[Record<string, unknown>, string]>) {
+  const rejected = profileWith(patch);
+  assert.equal(rejected.ok, false, `${key} accepted ${JSON.stringify(patch)}`);
+  if (!rejected.ok) assert.ok(rejected.rejection.fieldErrors[key], `${key} missing field error`);
+}
+assert.equal(profileWith({ google_maps_url: "https://www.google.com/maps/place/X" }).ok, true);
 
 // Unexpected top-level field (e.g. smuggled organization id) rejected.
 assert.equal(
   validateSettingsSave({
     page: "profile",
     organizationId: "other-org",
-    fields: { name: "X", phone: null, address: null, city: null },
-    expected: { name: "X", phone: null, address: null, city: null },
+    fields: { name: "X", phone: null, address: null, city: null, ...PROFILE_NULL_EXTRAS },
+    expected: { name: "X", phone: null, address: null, city: null, ...PROFILE_NULL_EXTRAS },
   }).ok,
   false,
 );
@@ -42,7 +76,21 @@ for (const page of ["profile", "business-rules", "drawer"] as const) {
           ? "allow"
           : key === "staff_sales_mode"
             ? "direct"
-            : "x",
+            : key === "latitude"
+              ? 31.5
+              : key === "longitude"
+                ? 74.3
+                : key === "email"
+                  ? "shop@example.com"
+                  : key === "whatsapp_number"
+                    ? "+923001234567"
+                    : key === "logo_url"
+                      ? "https://example.com/logo.png"
+                      : key === "google_maps_url"
+                        ? "https://maps.app.goo.gl/abc"
+                        : key === "ntn" || key === "strn"
+                          ? "1234567-8"
+                          : "x",
     ]),
   );
   for (const forbidden of [
@@ -74,8 +122,8 @@ for (const page of ["profile", "business-rules", "drawer"] as const) {
 // Server-side validation: required name, enums, boolean, lengths, types.
 const blankName = validateSettingsSave({
   page: "profile",
-  fields: { name: "   ", phone: null, address: null, city: null },
-  expected: { name: "X", phone: null, address: null, city: null },
+  fields: { name: "   ", phone: null, address: null, city: null, ...PROFILE_NULL_EXTRAS },
+  expected: { name: "X", phone: null, address: null, city: null, ...PROFILE_NULL_EXTRAS },
 });
 assert.equal(blankName.ok, false);
 if (!blankName.ok) assert.ok(blankName.rejection.fieldErrors.name);

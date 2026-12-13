@@ -28,12 +28,28 @@ const profile = buildProfilePayload({
   phone: " 0370 ",
   address: "",
   city: "Kotla",
+  logoUrl: " https://example.com/logo.png ",
+  whatsappNumber: "+923001234567",
+  email: " shop@example.com ",
+  googleMapsUrl: "https://maps.app.goo.gl/abc",
+  latitude: "31.5204",
+  longitude: "74.3587",
+  ntn: "1234567-8",
+  strn: "",
 });
 assert.deepEqual(profile, {
   name: "OP TRADERS",
   phone: "0370",
   address: null,
   city: "Kotla",
+  logo_url: "https://example.com/logo.png",
+  whatsapp_number: "+923001234567",
+  email: "shop@example.com",
+  google_maps_url: "https://maps.app.goo.gl/abc",
+  latitude: 31.5204,
+  longitude: 74.3587,
+  ntn: "1234567-8",
+  strn: null,
 });
 for (const forbidden of [
   "working_hours",
