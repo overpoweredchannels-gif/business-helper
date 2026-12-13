@@ -6,7 +6,6 @@ import { can, evaluateAction, type ActionActor } from "../src/lib/identity/actio
 import { actionDefinition, delegableActions, isActionId, PERMISSION_ACTIONS, type ActionId } from "../src/lib/identity/permission-actions";
 import { observePermission, shadowObservation } from "../src/lib/identity/permission-shadow";
 import { generatePermissionReport } from "./report-employee-permissions";
-import manifest from "../DESKTOP_ROUTE_CLASSIFICATION.json";
 
 const org = "10000000-0000-4000-8000-000000000001";
 const otherOrg = "10000000-0000-4000-8000-000000000002";
@@ -40,11 +39,14 @@ assert.equal(evaluateAction(actor, "collections.view", employee, { settings: { c
 
 // Each wired method advertises its action IDs, and every source annotation is
 // covered, including dynamic own/team choices and requireEmployee options.
+const manifest = JSON.parse(readFileSync("DESKTOP_ROUTE_CLASSIFICATION.json", "utf8")) as {
+  routes: Record<string, { methods: string; shadow_actions?: Record<string, string[]> }>;
+};
 let wiredRoutes = 0;
 for (const [route, entry] of Object.entries(manifest.routes)) {
   const src = readFileSync(`src/app${route}/route.ts`, "utf8");
   const annotations = [...src.matchAll(/\{ route: "(\/api\/[^"]+)", method: "(\w+)", action: ([^}]+)\}/g)];
-  if (!("shadow_actions" in entry)) {
+  if (!entry.shadow_actions) {
     assert.equal(annotations.length, 0, route);
     continue;
   }
