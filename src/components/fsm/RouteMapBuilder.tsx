@@ -300,16 +300,7 @@ export default function RouteMapBuilder({
 
   if (loadError) {
     return (
-      <div
-        style={{
-          padding: "1rem",
-          background: "#fef2f2",
-          border: "1px solid #fecaca",
-          borderRadius: "0.5rem",
-          color: "#991b1b",
-          fontSize: "0.875rem",
-        }}
-      >
+      <div role="status" className="rounded-lg border border-border bg-muted p-4 text-sm text-foreground">
         {loadError}
       </div>
     );

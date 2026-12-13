@@ -624,7 +624,7 @@ function checkVersionTag(cliTag) {
 
 // -------------------------------------------------------- checks (8) + (9)
 
-const BEARER_MARKERS = /getUser\s*\(|getClaims\s*\(|resolveActor\s*\(|requirePermission\s*\(|requireOwner\s*\(|requireSalesTool\s*\(|requireAuthenticatedOrg\s*\(|Authorization/;
+const BEARER_MARKERS = /getUser\s*\(|getClaims\s*\(|resolveActor\s*\(|requirePermission\s*\(|requireOwner\s*\(|requireSalesTool\s*\(|requireAuthenticatedOrg\s*\(|requireOrganization\s*\(|Authorization/;
 // Note: requireAuthenticatedOrg (Slice 6, business-brain + conversation
 // routes) delegates to requireOrganization -> resolveActor -> getUser(token);
 // it verifies the Bearer itself, it only spells the check one level up.

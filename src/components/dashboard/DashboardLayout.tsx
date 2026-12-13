@@ -26,6 +26,7 @@ interface Notification {
 interface DashboardLayoutProps {
   children: React.ReactNode;
   navigationItems: Array<{ id: SectionId; label: string }>;
+  showPersonalEmployeeLinks?: boolean;
   activeSection: SectionId;
   onSectionChange: (id: SectionId) => void;
   organizationName?: string;
@@ -62,6 +63,7 @@ interface DashboardLayoutProps {
 export function DashboardLayout({
   children,
   navigationItems,
+  showPersonalEmployeeLinks,
   activeSection,
   onSectionChange,
   organizationName,
@@ -103,6 +105,7 @@ customizeMode,
     <div className="aankh-owner-frame flex min-h-dvh w-full min-w-0">
       <Sidebar
         items={localizedNavigation}
+        showPersonalEmployeeLinks={showPersonalEmployeeLinks}
         activeSection={activeSection}
         onSectionChange={(id) => {
           onSectionChange(id);
@@ -126,6 +129,8 @@ customizeMode,
       <MobileNavigation open={mobileMenuOpen} onClose={closeMenu}>
             <Sidebar
               items={localizedNavigation}
+              showPersonalEmployeeLinks={showPersonalEmployeeLinks}
+              onPersonalLinkClick={closeMenu}
               activeSection={activeSection}
               onSectionChange={(id) => {
                 onSectionChange(id);

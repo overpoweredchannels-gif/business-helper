@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
 import { resolveActor } from "@/lib/identity/api-context";
 import { SalesRouteRepository } from "@/lib/identity/repositories/sales-route-repository";
@@ -30,7 +31,15 @@ function toNullableString(value: unknown): string | null {
   return trimmed.length === 0 ? null : trimmed;
 }
 
-export async function GET(request: NextRequest, context: RouteContext) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, PATCH, POST, DELETE");
+}
+
+export function GET(request: NextRequest, context: RouteContext) {
+  return withDesktopCors(request, () => handleGet(request, context));
+}
+
+async function handleGet(request: NextRequest, context: RouteContext) {
   const actorContext = await resolveActor(request);
   if (!actorContext.actor) {
     return NextResponse.json({ error: actorContext.error ?? "Unauthorized" }, { status: actorContext.status ?? 401 });
@@ -64,7 +73,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
   }
 }
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
+export function PATCH(request: NextRequest, context: RouteContext) {
+  return withDesktopCors(request, () => handlePatch(request, context));
+}
+
+async function handlePatch(request: NextRequest, context: RouteContext) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -118,7 +131,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   }
 }
 
-export async function POST(request: NextRequest, context: RouteContext) {
+export function POST(request: NextRequest, context: RouteContext) {
+  return withDesktopCors(request, () => handlePost(request, context));
+}
+
+async function handlePost(request: NextRequest, context: RouteContext) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -272,7 +289,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
   }
 }
 
-export async function DELETE(request: NextRequest, context: RouteContext) {
+export function DELETE(request: NextRequest, context: RouteContext) {
+  return withDesktopCors(request, () => handleDelete(request, context));
+}
+
+async function handleDelete(request: NextRequest, context: RouteContext) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });

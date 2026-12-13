@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Customer, Territory } from "@/lib/tradeos/types";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse, readJsonBody } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import TerritoryMapPicker, { TerritoryGeoSelection } from "@/components/fsm/TerritoryMapPicker";
 
@@ -56,24 +57,28 @@ export default function TerritoriesManager() {
     setLoading(true);
     try {
       const [res, customerRes] = await Promise.all([
-        authorizedFetch("/api/territories"),
-        authorizedFetch("/api/customers"),
+        cloudFetch("/api/territories"),
+        cloudFetch("/api/customers"),
       ]);
       // Parse and apply each response independently: a failure in the
       // customers request must not discard a successful territories load
       // (previously both were parsed together, so one bad response left the
       // page on its "No territories yet." state until a manual Refresh).
-      const data = await res.json().catch(() => ({}));
+      const data = (await readJsonBody(res)) ?? {};
       if (res.status === 403) {
         setIsOwner(false);
         setMessage({ type: "error", text: data.error || t('fsm.routes.accessDenied') });
-      } else if (Array.isArray(data.territories)) {
+      } else if (res.ok && Array.isArray(data.territories)) {
         setTerritories(data.territories);
       } else {
-        setMessage({ type: "error", text: data.error || t('fsm.territories.loadFailed') });
+        setMessage({ type: "error", text: data.error || `${t('fsm.territories.loadFailed')} (HTTP ${res.status})` });
       }
-      const customerData = await customerRes.json().catch(() => ({}));
-      if (Array.isArray(customerData.customers)) setCustomers(customerData.customers);
+      const customerData = (await readJsonBody(customerRes)) ?? {};
+      if (customerRes.ok && Array.isArray(customerData.customers)) {
+        setCustomers(customerData.customers);
+      } else if (res.ok && Array.isArray(data.territories)) {
+        setMessage({ type: "error", text: customerData.error || `${t('tracking.networkError')} (HTTP ${customerRes.status})` });
+      }
     } catch (err) {
       setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
     } finally {
@@ -91,7 +96,7 @@ export default function TerritoriesManager() {
       return;
     }
     try {
-      const res = await authorizedFetch("/api/territories", {
+      const res = await cloudFetch("/api/territories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -102,7 +107,7 @@ export default function TerritoriesManager() {
           radius_km: geoSelection?.radiusKm ?? null,
         }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('fsm.territories.createFailed'));
       if (data.territory) {
         setMessage({ type: "ok", text: `Territory "${name.trim()}" created.` });
         setName("");
@@ -133,13 +138,13 @@ export default function TerritoriesManager() {
   const saveCustomers = async (territory: Territory) => {
     setSavingCustomers(true);
     try {
-      const response = await authorizedFetch(`/api/territories/${territory.id}/customers`, {
+      const response = await cloudFetch(`/api/territories/${territory.id}/customers`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ customer_ids: selectedCustomerIds }),
       });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error ?? t('fsm.territories.saveCustomersFailed'));
+      const result = await readApiResponse(response, t('fsm.territories.saveCustomersFailed'));
+      if (!result.ok) throw new Error(t('fsm.territories.saveCustomersFailed'));
       setMessage({ type: "ok", text: `${selectedCustomerIds.length} customer(s) saved in ${territory.name}.` });
       await load();
     } catch (error) {

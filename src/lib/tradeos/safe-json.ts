@@ -18,3 +18,16 @@ export async function readJsonBody(res: Response): Promise<Record<string, any> |
     return null;
   }
 }
+
+/** Parse an API response and surface its message or a status-based fallback. */
+export async function readApiResponse(res: Response, fallback: string) {
+  const data = await readJsonBody(res);
+  const statusMessage = `${fallback} (HTTP ${res.status})`;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error(statusMessage);
+  }
+  if (!res.ok || data.ok === false) {
+    throw new Error((typeof data.error === "string" && data.error.trim()) || statusMessage);
+  }
+  return data;
+}

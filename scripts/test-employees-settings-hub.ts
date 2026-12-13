@@ -42,6 +42,8 @@ assert.match(hub, /employees\.hub\.collectionsSoon/, "4. Collections tab is an h
 for (const key of ["employeesTab", "profileTab", "approvalsTab", "collectionsTab"]) {
   assert.match(hub, new RegExp(`employees\\.hub\\.${key}`), `5. Hub uses employees.hub.${key}`);
 }
+assert.match(hub, /: <EmployeeProfilePicker onSelect=\{openProfile\}/, "Profile offers the picker before an employee is selected");
+assert.doesNotMatch(hub, /disabled: !selectedEmployeeId/, "Profile opens before an employee is selected");
 
 // 2. Profile view: ledger over cloudFetch + readJsonBody, never a raw fetch that
 //    can throw the empty-body JSON error on desktop.
@@ -126,7 +128,7 @@ assert.match(
 assert.match(ledgerRoute, /Failed to connect to the database/, "32. Ledger route returns a JSON 500, never an empty body");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].classification, "CLOUD", "33. Ledger is classified CLOUD");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, true, "34. Ledger is marked migrated");
-assert.deepEqual(manifest.counts, { CLOUD: 49, LOCAL: 16, "USER-JWT": 60 }, "35. Manifest counts moved 48/61 to 49/60");
+assert.deepEqual(manifest.counts, { CLOUD: 56, LOCAL: 16, "USER-JWT": 53 }, "35. Manifest counts include the Slice 1 cloud migrations");
 
 // 9. Live check: with the service key missing the ledger GET returns a
 //    non-empty JSON 500 (same fixture shape as test-employees-desktop-cloud-routes).

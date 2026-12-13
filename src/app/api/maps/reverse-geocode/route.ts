@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOrganization } from "@/lib/identity/authorization";
 import { reverseGeocode, mapsClient } from "@/lib/maps/google-maps";
 
@@ -12,7 +13,15 @@ export const runtime = "nodejs";
  * lat/lng numbers. Uses Google Geocoding (reverse) when GOOGLE_MAPS_API_KEY is
  * configured; otherwise returns a null place with a `configured:false` flag.
  */
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const permission = await requireOrganization(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });

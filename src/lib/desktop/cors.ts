@@ -25,6 +25,19 @@ export function applyCors<T extends NextResponse>(response: T, headers: Record<s
   return response;
 }
 
+export async function withDesktopCors(
+  request: NextRequest,
+  handler: () => Promise<NextResponse>,
+): Promise<NextResponse> {
+  const headers = corsHeadersFor(request);
+  try {
+    return applyCors(await handler(), headers);
+  } catch (error) {
+    console.error("Desktop cloud route failed:", request.nextUrl.pathname, error);
+    return applyCors(NextResponse.json({ ok: false, error: "Unable to complete the request." }, { status: 500 }), headers);
+  }
+}
+
 /**
  * Preflight for desktop cross-origin calls (a POST with Authorization +
  * Content-Type, or any request carrying an Authorization header, triggers

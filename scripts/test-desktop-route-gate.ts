@@ -45,6 +45,25 @@ const green = runGate([]);
 assert.equal(green.status, 0, "1. Gate passes on the real manifest");
 assert.match(green.stdout, /GATE: PASS/, "2. Real-manifest run prints GATE: PASS");
 
+const { routes } = JSON.parse(readFileSync(MANIFEST, "utf8"));
+for (const route of [
+  "/api/location/live", "/api/location/history",
+  "/api/territories", "/api/territories/[id]/customers",
+  "/api/routes", "/api/routes/[id]", "/api/routes/dashboard",
+  "/api/maps/eta", "/api/maps/reverse-geocode",
+]) {
+  assert.equal(routes[route].classification, "CLOUD", `${route} requires the cloud host`);
+  assert.equal(routes[route].migrated, true, `${route} is covered by the cloud renderer gate`);
+  assert.equal(routes[route].pending_renderer_fetches, undefined, `${route} has no renderer exceptions`);
+}
+for (const name of ["LiveTrackingView", "TerritoriesManager", "RoutesManager"]) {
+  const source = readFileSync(join(ROOT, "src", "components", "fsm", `${name}.tsx`), "utf8");
+  // The general scanner only checks literal URLs. Cover these managers'
+  // template-literal calls too, including dynamic route and employee IDs.
+  assert.doesNotMatch(source, /\b(?:fetch|authorizedFetch)\s*\(/, `${name} fetches through cloudFetch`);
+  assert.doesNotMatch(source, /\.json\(\)/, `${name} guards response parsing`);
+}
+
 // 2. UMAIR's explicit test — a CLOUD route relabelled LOCAL must fail,
 //    naming the route (flip in a scratch manifest, never the real one).
 const flipped = withTempManifest((data) => {
@@ -120,7 +139,7 @@ const highRun = runGate(["--manifest", highBaseline]);
 assert.equal(highRun.status, 0, "15. Gate passes when pending fetches are at/below the ratchet baseline");
 assert.match(highRun.stdout, /pending direct CLOUD fetches: 7 \(ratchet baseline 999/, "16. Ratchet line shows count 7 against baseline 999");
 rmSync(join(highBaseline, ".."), { recursive: true, force: true });
-//    (c) The real-manifest run prints the ratchet line at baseline 8.
+//    (c) The real-manifest run prints the ratchet line at baseline 7.
 assert.match(green.stdout, /pending direct CLOUD fetches: 7 \(ratchet baseline 7/, "17. Real-manifest run shows the ratchet line (7 vs baseline 7)");
 //    (d) A manifest with no ratchet field at all -> FAIL (the baseline is mandatory).
 const noRatchet = withTempManifest((data) => {

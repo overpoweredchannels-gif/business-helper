@@ -27,7 +27,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { readJsonBody } from "../src/lib/tradeos/safe-json";
+import { readApiResponse, readJsonBody } from "../src/lib/tradeos/safe-json";
 
 let passed = 0;
 
@@ -69,6 +69,19 @@ async function main(): Promise<void> {
   check(
     (await readJsonBody(new Response("<!DOCTYPE html><html>error</html>", { status: 500 }))) === null,
     "HTML error page -> null",
+  );
+
+  await assert.rejects(
+    readApiResponse(new Response("<html>Bad Gateway</html>", { status: 502 }), "Could not load tracking"),
+    { name: "Error", message: "Could not load tracking (HTTP 502)" },
+  );
+  await assert.rejects(
+    readApiResponse(Response.json({ error: "Access denied" }, { status: 403 }), "Could not load tracking"),
+    { name: "Error", message: "Access denied" },
+  );
+  await assert.rejects(
+    readApiResponse(new Response("", { status: 200 }), "Could not load tracking"),
+    { name: "Error", message: "Could not load tracking (HTTP 200)" },
   );
 
   console.log("(e) the component is wired to the guard");

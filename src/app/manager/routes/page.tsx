@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { Loader2, AlertCircle, Route as RouteIcon, Users, CheckCircle2, Clock4, XCircle, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -31,8 +32,8 @@ export default function ManagerRoutesPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authorizedFetch("/api/routes/dashboard");
-      const data = await res.json();
+      const res = await cloudFetch("/api/routes/dashboard");
+      const data = await readApiResponse(res, t('manager.routes.loadFailed'));
       if (data.ok) {
         setRoutes(data.routes || []);
       } else {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner, requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { logAuditEvent } from "@/lib/identity/audit";
@@ -18,7 +19,15 @@ async function getTerritory(id: string, organizationId: string) {
   return data;
 }
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, PATCH");
+}
+
+export function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  return withDesktopCors(request, () => handleGet(request, context));
+}
+
+async function handleGet(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requirePermission(request, "location_view");
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -47,7 +56,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   return NextResponse.json({ ok: true, territory, customers: data ?? [] });
 }
 
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  return withDesktopCors(request, () => handlePatch(request, context));
+}
+
+async function handlePatch(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });

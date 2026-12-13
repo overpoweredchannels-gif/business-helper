@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { formatTime } from "@/lib/tradeos/formatters";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { getMapProvider } from "@/lib/maps/map-provider";
 import { getPlaceName } from "@/lib/maps/client-maps";
 import {
@@ -32,6 +33,7 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
   const [pollInterval, setPollInterval] = useState(15000);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [history, setHistory] = useState<Record<string, TracePoint[]>>({});
+  const [historyErrors, setHistoryErrors] = useState<Record<string, string | undefined>>({});
   const [booting, setBooting] = useState<string | null>(null);
   const [liveLabel, setLiveLabel] = useState<Record<string, string>>({});
   const [traceModal, setTraceModal] = useState<string | null>(null);
@@ -39,14 +41,10 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
 
   const load = useCallback(async () => {
     try {
-      const res = await authorizedFetch("/api/location/live");
-      const data = await res.json();
-      if (data.ok) {
-        setEmployees(data.employees || []);
-        setError(null);
-      } else {
-        setError(data.error || t('fsm.tracking.loadFailed'));
-      }
+      const res = await cloudFetch("/api/location/live");
+      const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
+      setEmployees(data.employees || []);
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('tracking.networkError'));
     } finally {
@@ -105,18 +103,20 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
     setExpanded((prev) => (prev === emp.profileId ? null : emp.profileId));
     if (emp.profileId !== expanded) {
       setBooting(emp.profileId);
+      setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: undefined }));
       try {
-        const res = await authorizedFetch(
+        const res = await cloudFetch(
           `/api/location/history?profile_id=${encodeURIComponent(emp.profileId)}&minutes=15`
         );
-        const data = await res.json();
-        if (data.ok) {
-          setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
-        }
-      } catch {
-        // ignore; trail is best-effort
+        const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
+        setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
+      } catch (error) {
+        setHistoryErrors((prev) => ({
+          ...prev,
+          [emp.profileId]: error instanceof Error ? error.message : t('tracking.networkError'),
+        }));
       } finally {
-        setBooting(null);
+        setBooting((pending) => (pending === emp.profileId ? null : pending));
       }
     }
   };
@@ -315,7 +315,7 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
                   )}
                   <button
                     onClick={() => toggleDetails(emp)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Clock className="size-3.5" />
                     {expanded === emp.profileId ? t('fsm.tracking.hideMovement') : t('fsm.tracking.viewMovement')}
@@ -330,6 +330,8 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
                       <div className="flex items-center gap-2 text-xs text-body">
                         <Loader2 className="size-3.5 animate-spin" /> {t('fsm.tracking.loadingTrail')}
                       </div>
+                    ) : historyErrors[emp.profileId] ? (
+                      <p role="alert" className="text-xs text-destructive">{historyErrors[emp.profileId]}</p>
                     ) : points.length === 0 ? (
                       <div className="text-xs text-light-text">
                         {t('fsm.tracking.noHistory')}

@@ -1322,6 +1322,9 @@ export default function Home() {
     const role = currentProfile?.role;
     if (!currentUser || !role) return;
     if (role === "owner") return;
+    // An explicit return from personal tools opens the main shell.
+    // Business sections still use the existing permission gates.
+    if (new URLSearchParams(window.location.search).get("workspace") === "main") return;
     const fieldStaffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "warehouse_staff"];
     if (!fieldStaffRoles.includes(role)) return;
     const ownPermission =
@@ -1980,10 +1983,10 @@ export default function Home() {
           if (response.ok && data?.me?.permissions) {
             setSelfStaffPermission(data.me.permissions);
           }
-          if (response.ok && data?.me?.employee) {
-            setSelfEmployee(data.me.employee);
+          if (response.ok) {
+            setSelfEmployee(data?.me?.employee ?? null);
+            return;
           }
-          if (response.ok) return;
         } catch {
           // fall through to the retry below
         }
@@ -21711,6 +21714,11 @@ export default function Home() {
   return (
     <DashboardLayout
         navigationItems={orderedNavItems}
+        showPersonalEmployeeLinks={Boolean(
+          selfEmployee && currentProfile?.is_active !== false && selfEmployee.profile_id === currentProfile?.id &&
+          selfEmployee.organization_id === currentProfile?.organization_id &&
+          selfEmployee.status === "active" && selfEmployee.is_active !== false
+        )}
         activeSection={activeSection}
         onSectionChange={handleSectionChange}
         organizationName={organizationDisplayName}

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { Loader2, MapPin, ArrowLeft, Navigation, Route as RouteIcon, AlertCircle, ExternalLink } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
@@ -42,8 +43,8 @@ export default function RouteDetailPage() {
       setLoading(true);
       setError(null);
       try {
-        const res = await authorizedFetch(`/api/routes/${routeId}`);
-        const data = await res.json();
+        const res = await cloudFetch(`/api/routes/${routeId}`);
+        const data = await readApiResponse(res, t('salesman.routes.detailNotFound'));
         if (data.route) {
           setRoute(data.route);
           setStops(data.stops ?? []);

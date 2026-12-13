@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   LayoutDashboard, LogOut, Menu, X, Settings2, PlusCircle, Users, Route as RouteIcon,
-  BarChart3, MapPin, UserRound, CalendarClock, Clock,
+  BarChart3, MapPin, UserRound, CalendarClock, Clock, ArrowLeft,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useCallback, useState } from "react";
@@ -65,6 +65,14 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
       </div>
 
       <nav className="flex-1 overflow-y-auto p-2 space-y-0.5">
+        <Link
+          href="/?workspace=main"
+          onClick={closeMenu}
+          className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft aria-hidden="true" className="size-4 shrink-0 rtl:rotate-180" />
+          <span>{ui('owner.mainApp')}</span>
+        </Link>
         {navItems.map((item) => {
           const Icon = item.icon;
           const itemPath = item.href.split(/[?#]/)[0];

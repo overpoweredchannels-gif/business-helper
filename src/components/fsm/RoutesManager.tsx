@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { SalesRoute, SalesRouteStop, Customer, Employee, Territory } from "@/lib/tradeos/types";
 import { buildMultiStopNavigationUrl, getMapProvider } from "@/lib/maps/map-provider";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse, readJsonBody } from "@/lib/tradeos/safe-json";
 import RouteMapBuilder, { RouteMapStop } from "@/components/fsm/RouteMapBuilder";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
@@ -76,42 +77,53 @@ export default function RoutesManager() {
     setLoading(true);
     try {
       const [routeRes, territoryRes, employeeRes, customerRes] = await Promise.all([
-        authorizedFetch("/api/routes"),
-        authorizedFetch("/api/territories"),
-        authorizedFetch("/api/identity/employees"),
-        authorizedFetch("/api/customers"),
+        cloudFetch("/api/routes"),
+        cloudFetch("/api/territories"),
+        cloudFetch("/api/identity/employees"),
+        cloudFetch("/api/customers"),
       ]);
       // Parse and apply each response independently: previously all four
       // bodies were parsed before any state was set, so one failing request
       // (e.g. employees) silently discarded the routes and territories too
       // and the page sat on "No routes yet." until a manual Refresh.
-      const routeData = await routeRes.json().catch(() => ({}));
-      const territoryData = await territoryRes.json().catch(() => ({}));
-      const employeeData = await employeeRes.json().catch(() => ({}));
-      const customerData = await customerRes.json().catch(() => ({}));
+      const routeData = (await readJsonBody(routeRes)) ?? {};
+      const territoryData = (await readJsonBody(territoryRes)) ?? {};
+      const employeeData = (await readJsonBody(employeeRes)) ?? {};
+      const customerData = (await readJsonBody(customerRes)) ?? {};
       if (routeRes.status === 403) {
         setIsOwner(false);
         setMessage({ type: "error", text: routeData.error || t('fsm.routes.accessDenied') });
         return;
       }
-      if (Array.isArray(routeData.routes)) {
-        setRoutes(routeData.routes);
+      const loadedRoutes: SalesRoute[] = routeRes.ok && Array.isArray(routeData.routes) ? routeData.routes : [];
+      if (routeRes.ok && Array.isArray(routeData.routes)) {
+        setRoutes(loadedRoutes);
       } else {
-        setMessage({ type: "error", text: routeData.error || t('fsm.routes.loadRoutesFailed') });
+        setMessage({ type: "error", text: routeData.error || `${t('fsm.routes.loadRoutesFailed')} (HTTP ${routeRes.status})` });
       }
-      if (Array.isArray(territoryData.territories)) {
+      if (territoryRes.ok && Array.isArray(territoryData.territories)) {
         setTerritories(territoryData.territories);
       }
-      if (Array.isArray(employeeData.employees)) {
+      if (employeeRes.ok && Array.isArray(employeeData.employees)) {
         setSalesmen(employeeData.employees);
         const map: Record<string, string> = {};
-        for (const route of routeData.routes ?? []) {
+        for (const route of loadedRoutes) {
           if (route.assigned_salesman_id) map[route.id] = route.assigned_salesman_id;
         }
         setSalesmanByRoute(map);
       }
-      if (Array.isArray(customerData.customers)) {
+      if (customerRes.ok && Array.isArray(customerData.customers)) {
         setCustomers(customerData.customers);
+      }
+      const failedDependency = [
+        [territoryRes, territoryData, "territories"],
+        [employeeRes, employeeData, "employees"],
+        [customerRes, customerData, "customers"],
+      ] as const;
+      const failed = failedDependency.find(([response, data, key]) => !response.ok || !Array.isArray(data[key]));
+      if (routeRes.ok && failed) {
+        const [response, data] = failed;
+        setMessage({ type: "error", text: data.error || `${t('tracking.networkError')} (HTTP ${response.status})` });
       }
     } catch (err) {
       setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
@@ -134,7 +146,7 @@ export default function RoutesManager() {
       return;
     }
     try {
-      const res = await authorizedFetch("/api/routes", {
+      const res = await cloudFetch("/api/routes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -146,20 +158,19 @@ export default function RoutesManager() {
             : null,
         }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('fsm.routes.createFailed'));
       if (data.route) {
-        const customerSync = await authorizedFetch(`/api/routes/${data.route.id}`, {
+        const customerSync = await cloudFetch(`/api/routes/${data.route.id}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "sync_customers", customer_ids: selectedRouteCustomerIds }),
         });
-        const customerSyncData = await customerSync.json();
-        if (!customerSync.ok) throw new Error(customerSyncData.error ?? t('fsm.routes.saveCustomersFailed'));
+        await readApiResponse(customerSync, t('fsm.routes.saveCustomersFailed'));
         // Batch-persist any stops planned on the map.
         const plannedStopIds: string[] = [];
         if (routeStops.length > 0) {
           for (const stop of routeStops) {
-            const stopResponse = await authorizedFetch(`/api/routes/${data.route.id}`, {
+            const stopResponse = await cloudFetch(`/api/routes/${data.route.id}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -171,21 +182,21 @@ export default function RoutesManager() {
                 longitude: stop.longitude,
               }),
             });
-            const stopData = await stopResponse.json();
-            if (!stopResponse.ok || !stopData.stop) throw new Error(stopData.error ?? `Failed to save stop ${stop.label}`);
+            const stopData = await readApiResponse(stopResponse, t('fsm.routes.addStopFailed'));
+            if (!stopData.stop) throw new Error(t('fsm.routes.addStopFailed'));
             plannedStopIds.push(String(stopData.stop.id));
           }
-          const savedRouteResponse = await authorizedFetch(`/api/routes/${data.route.id}`);
-          const savedRouteData = await savedRouteResponse.json();
-          if (!savedRouteResponse.ok || !Array.isArray(savedRouteData.stops)) throw new Error(savedRouteData.error ?? "Failed to load saved route stops");
+          const savedRouteResponse = await cloudFetch(`/api/routes/${data.route.id}`);
+          const savedRouteData = await readApiResponse(savedRouteResponse, t('fsm.routes.loadStopsFailed'));
+          if (!Array.isArray(savedRouteData.stops)) throw new Error(t('fsm.routes.loadStopsFailed'));
           const remainingStopIds = savedRouteData.stops.map((stop: SalesRouteStop) => String(stop.id)).filter((id: string) => !plannedStopIds.includes(id));
-          const reorderResponse = await authorizedFetch(`/api/routes/${data.route.id}`, {
+          const reorderResponse = await cloudFetch(`/api/routes/${data.route.id}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "reorder", ordered_stop_ids: [...plannedStopIds, ...remainingStopIds] }),
           });
-          const reorderData = await reorderResponse.json();
-          if (!reorderResponse.ok || !Array.isArray(reorderData.stops)) throw new Error(reorderData.error ?? "Failed to preserve the planned stop order");
+          const reorderData = await readApiResponse(reorderResponse, t('fsm.routes.reorderStopsFailed'));
+          if (!Array.isArray(reorderData.stops)) throw new Error(t('fsm.routes.reorderStopsFailed'));
         }
         const taggedCount = routeStops.filter((stop) => stop.customerId).length;
         setMessage({ type: "ok", text: t('fsm.routes.routeCreated').replace('{name}', name.trim()).replace('{customers}', String(selectedRouteCustomerIds.length)).replace('{mapped}', String(taggedCount)) });
@@ -247,8 +258,8 @@ export default function RoutesManager() {
   const loadStops = async (routeId: string) => {
     setLoadingStops(true);
     try {
-      const res = await authorizedFetch(`/api/routes/${routeId}`);
-      const data = await res.json();
+      const res = await cloudFetch(`/api/routes/${routeId}`);
+      const data = await readApiResponse(res, t('fsm.routes.loadStopsFailed'));
       if (Array.isArray(data.stops)) {
         setStops(data.stops);
         setSelectedRouteCustomerIds(data.stops.filter((stop: SalesRouteStop) => stop.customer_id).map((stop: SalesRouteStop) => String(stop.customer_id)));
@@ -265,13 +276,12 @@ export default function RoutesManager() {
   const saveRouteCustomers = async (route: SalesRoute) => {
     setSavingRouteCustomers(true);
     try {
-      const response = await authorizedFetch(`/api/routes/${route.id}`, {
+      const response = await cloudFetch(`/api/routes/${route.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "sync_customers", customer_ids: selectedRouteCustomerIds }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? t('fsm.routes.saveCustomersFailed'));
+      const result = await readApiResponse(response, t('fsm.routes.saveCustomersFailed'));
       if (Array.isArray(result.stops)) setStops(result.stops);
       setMessage({ type: "ok", text: t('fsm.routes.customersSaved').replace('{customers}', String(selectedRouteCustomerIds.length)).replace('{route}', route.name) });
     } catch (error) {
@@ -309,7 +319,7 @@ export default function RoutesManager() {
       return;
     }
     try {
-      const res = await authorizedFetch(`/api/routes/${routeId}`, {
+      const res = await cloudFetch(`/api/routes/${routeId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -321,7 +331,7 @@ export default function RoutesManager() {
           longitude: Number.isFinite(lng) ? lng : null,
         }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('fsm.routes.addStopFailed'));
       if (data.stop) {
         setMessage({ type: "ok", text: t('fsm.routes.stopAdded') });
         setDraft({ ...emptyStopDraft });
@@ -337,12 +347,12 @@ export default function RoutesManager() {
   const removeStop = async (routeId: string, stopId: string) => {
     if (!window.confirm(t('fsm.routes.confirmRemoveStop'))) return;
     try {
-      const res = await authorizedFetch(`/api/routes/${routeId}`, {
+      const res = await cloudFetch(`/api/routes/${routeId}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ stop_id: stopId }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('fsm.routes.removeStopFailed'));
       if (data.success) {
         setMessage({ type: "ok", text: t('fsm.routes.stopRemoved') });
         if (Array.isArray(data.stops)) setStops(data.stops);
@@ -362,7 +372,7 @@ export default function RoutesManager() {
     reordered.splice(target, 0, moving);
     setStops(reordered);
     try {
-      const res = await authorizedFetch(`/api/routes/${routeId}`, {
+      const res = await cloudFetch(`/api/routes/${routeId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -370,7 +380,7 @@ export default function RoutesManager() {
           ordered_stop_ids: reordered.map((stop) => stop.id),
         }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('fsm.routes.reorderStopsFailed'));
       if (Array.isArray(data.stops)) {
         setStops(data.stops);
         setMessage({ type: "ok", text: t('fsm.routes.stopOrderUpdated') });
@@ -394,7 +404,7 @@ export default function RoutesManager() {
         return;
       }
       const scope = employeeId ? (assignmentScopeByRoute[routeId] ?? "route_only") : "route_only";
-      const res = await authorizedFetch(`/api/identity/employees/${targetEmployeeId}/assignment`, {
+      const res = await cloudFetch(`/api/identity/employees/${targetEmployeeId}/assignment`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -404,7 +414,7 @@ export default function RoutesManager() {
           customer_ids: scope === "selected" ? selectedRouteCustomerIds : [],
         }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('fsm.routes.assignSalesmanFailed'));
       if (data.ok) {
         setMessage({ type: "ok", text: employeeId ? t('fsm.routes.employeeAssigned').replace('{count}', String(data.customer_ids?.length ?? 0)) : t('fsm.routes.employeeRemoved') });
         setRoutes((current) => current.map((item) => item.id === routeId ? { ...item, assigned_salesman_id: employeeId || null } : item));
@@ -434,16 +444,15 @@ export default function RoutesManager() {
     }
     // Stops are only in state after expanding the route; fetch them fresh so
     // "Navigate Route" works straight from the list without expanding first.
-    let routeStopsForNav = stops;
+    let routeStopsForNav: SalesRouteStop[];
     try {
-      const res = await authorizedFetch(`/api/routes/${routeId}`);
-      const data = await res.json();
-      if (Array.isArray(data.stops)) {
-        routeStopsForNav = data.stops;
-        setStops(data.stops);
-      }
-    } catch {
-      // fall through with whatever is in state
+      const res = await cloudFetch(`/api/routes/${routeId}`);
+      const data = await readApiResponse(res, t('fsm.routes.loadStopsFailed'));
+      routeStopsForNav = Array.isArray(data.stops) ? data.stops : [];
+      setStops(routeStopsForNav);
+    } catch (error) {
+      setMessage({ type: "error", text: error instanceof Error ? error.message : t('fsm.routes.loadStopsFailed') });
+      return;
     }
     const coords = routeStopsForNav.filter(
       (stop) =>

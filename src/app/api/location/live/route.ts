@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { deriveTrackingStatus, trackingStatusLabel } from "@/lib/location/tracking-status";
 
 export const runtime = "nodejs";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const permission = await requirePermission(request, "location_view");
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });

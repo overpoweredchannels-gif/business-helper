@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
 import { resolveActor } from "@/lib/identity/api-context";
 import { SalesRouteRepository } from "@/lib/identity/repositories/sales-route-repository";
 import { SalesRoute } from "@/lib/tradeos/types";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const context = await resolveActor(request);
   if (!context.actor) {
     return NextResponse.json({ error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
@@ -32,7 +41,11 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
+}
+
+async function handlePost(request: NextRequest) {
   const permission = await requireOwner(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });

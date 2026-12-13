@@ -3,9 +3,9 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 49,
+    "CLOUD": 56,
     "LOCAL": 16,
-    "USER-JWT": 60
+    "USER-JWT": 53
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 7,
@@ -199,8 +199,9 @@
       "called_from_desktop": "yes",
       "access_today": "google-maps lib; GOOGLE_MAPS_API_KEY (server env, google-maps.ts:3)",
       "purpose": "Driving distance + time from owner location to an employee (Google Maps)",
-      "desktop_today": "Fails \u2014 key not shipped in desktop env",
-      "notes": "desktop.yml ships only NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/maps/reverse-geocode": {
       "methods": "GET",
@@ -208,8 +209,9 @@
       "called_from_desktop": "yes",
       "access_today": "google-maps lib; GOOGLE_MAPS_API_KEY (server env)",
       "purpose": "Place name / street / address for a coordinate (Google Maps)",
-      "desktop_today": "Fails \u2014 key not shipped in desktop env",
-      "notes": "Same as /api/maps/eta."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/auth/mobile-session": {
       "methods": "POST",
@@ -240,10 +242,8 @@
       "notes": "Employees S scope migrated. Explicitly tracked remaining direct callers are deferred.",
       "migrated": true,
       "pending_renderer_fetches": {
-        "src/app/manager/customers/page.tsx": 1,
         "src/app/manager/targets/page.tsx": 1,
-        "src/app/manager/team/page.tsx": 1,
-        "src/components/fsm/RoutesManager.tsx": 1
+        "src/app/manager/team/page.tsx": 1
       }
     },
     "/api/identity/employees/[id]": {
@@ -561,11 +561,8 @@
       "group_note": "GET is CLOUD; POST is LOCAL and still uses the user client.",
       "migrated": true,
       "pending_renderer_fetches": {
-        "src/app/manager/customers/page.tsx": 1,
         "src/app/salesman/feedback/page.tsx": 1,
-        "src/app/salesman/collections/page.tsx": 1,
-        "src/components/fsm/RoutesManager.tsx": 1,
-        "src/components/fsm/TerritoriesManager.tsx": 1
+        "src/app/salesman/collections/page.tsx": 1
       },
       "local_methods": [
         "POST"
@@ -954,48 +951,53 @@
     },
     "/api/territories": {
       "methods": "GET, POST",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes (3 files)",
       "access_today": "TerritoryRepository (service) + salesman-workspace-service (service)",
       "purpose": "Territories (list / create)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped CRUD."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/territories/[id]/customers": {
       "methods": "GET, PATCH",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Customers in a territory",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read/write."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/routes": {
       "methods": "GET, POST",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes (3 files)",
       "access_today": "resolveActor + SalesRouteRepository (service) + salesman-workspace-service (service)",
       "purpose": "Sales routes (list / create)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped CRUD."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/routes/[id]": {
       "methods": "DELETE, GET, PATCH, POST",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes",
       "access_today": "resolveActor + SalesRouteRepository (service); POST direct service",
       "purpose": "One route (read / update / delete / action)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped CRUD."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/routes/dashboard": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Routes dashboard (coverage stats)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/routes/[id]/optimize": {
       "methods": "POST",
@@ -1111,21 +1113,23 @@
     },
     "/api/location/history": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Location history (movement trail) for one employee",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/location/live": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct)",
       "purpose": "Live location feed",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
+      "migrated": true
     },
     "/api/supervisor/team": {
       "methods": "GET",

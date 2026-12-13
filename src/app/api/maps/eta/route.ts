@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOrganization } from "@/lib/identity/authorization";
 import { getDirections, mapsClient } from "@/lib/maps/google-maps";
 
@@ -11,7 +12,15 @@ export const runtime = "nodejs";
  * employee's live location via the Google Directions API. Used by the Navigate
  * button so the owner sees "18 min · 12.4 km" before launching turn-by-turn.
  */
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const permission = await requireOrganization(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });

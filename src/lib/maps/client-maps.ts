@@ -1,6 +1,7 @@
 "use client";
 
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readJsonBody } from "@/lib/tradeos/safe-json";
 
 export interface ReverseGeocodeResult {
   label: string;
@@ -36,11 +37,11 @@ export function getPlaceName(lat: number, lng: number): Promise<ReverseGeocodeRe
 
   const pending = (async () => {
     try {
-      const res = await authorizedFetch(
+      const res = await cloudFetch(
         `/api/maps/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`
       );
-      const data = await res.json();
-      if (data.ok && data.place?.label) {
+      const data = await readJsonBody(res);
+      if (res.ok && data?.ok && data.place?.label) {
         return {
           label: data.place.label,
           latitude: data.place.latitude,
@@ -71,12 +72,12 @@ export function getEta(
 
   const pending = (async () => {
     try {
-      const res = await authorizedFetch(
+      const res = await cloudFetch(
         `/api/maps/eta?originLat=${encodeURIComponent(originLat)}&originLng=${encodeURIComponent(originLng)}` +
           `&destLat=${encodeURIComponent(destLat)}&destLng=${encodeURIComponent(destLng)}`
       );
-      const data = await res.json();
-      if (data.ok && data.eta) {
+      const data = await readJsonBody(res);
+      if (res.ok && data?.ok && data.eta) {
         return {
           distanceMeters: data.eta.distanceMeters,
           durationSeconds: data.eta.durationSeconds,

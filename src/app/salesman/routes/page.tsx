@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
-import { fetchStaffMe } from "@/lib/desktop/cloud-endpoint";
+import { cloudFetch, fetchStaffMe } from "@/lib/desktop/cloud-endpoint";
 import { Route as RouteIcon, Loader2, MapPin, ChevronRight, AlertCircle } from "lucide-react";
+import { readApiResponse, readJsonBody } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 interface RouteItem {
@@ -28,8 +28,8 @@ export default function MyRoutesPage() {
     setError(null);
     try {
       const meRes = await fetchStaffMe();
-      const meData = await meRes.json();
-      if (!meData.ok || !meData.me?.employee) {
+      const meData = await readJsonBody(meRes);
+      if (!meData?.ok || !meData.me?.employee) {
         setError(t('salesman.routes.noProfile'));
         setLoading(false);
         return;
@@ -37,8 +37,8 @@ export default function MyRoutesPage() {
       const empId = meData.me.employee.id;
       setEmployeeId(empId);
 
-      const routesRes = await authorizedFetch("/api/routes");
-      const routesData = await routesRes.json();
+      const routesRes = await cloudFetch("/api/routes");
+      const routesData = await readApiResponse(routesRes, t('salesman.routes.loadFailed'));
       if (Array.isArray(routesData.routes)) {
         const mine = routesData.routes.filter((r: RouteItem) => r.assigned_salesman_id === empId);
         setRoutes(mine);

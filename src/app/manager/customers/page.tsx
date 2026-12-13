@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { Store, Loader2, Search, Save, AlertCircle, CheckCircle2, MapPin, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 interface Customer {
@@ -54,18 +56,21 @@ export default function CustomersPage() {
     setError(null);
     try {
       const [cRes, eRes, tRes] = await Promise.all([
-        authorizedFetch("/api/customers"),
-        authorizedFetch("/api/identity/employees"),
-        authorizedFetch("/api/territories"),
+        cloudFetch("/api/customers"),
+        cloudFetch("/api/identity/employees"),
+        cloudFetch("/api/territories"),
       ]);
-      const cData = await cRes.json();
-      const eData = await eRes.json();
-      const tData = await tRes.json();
-      if (cData.error) setError(cData.error);
-      else setCustomers(cData.customers ?? []);
-      const emps = Array.isArray(eData.employees) ? eData.employees : Array.isArray(eData) ? eData : [];
-      setEmployees(emps.filter((e: Employee) => FIELD_STAFF.includes(e.designation ?? "")));
-      setTerritories(tData.territories ?? []);
+      const [customersResult, employeesResult, territoriesResult] = await Promise.allSettled(
+        [cRes, eRes, tRes].map((res) => readApiResponse(res, t('tracking.networkError'))),
+      );
+      if (customersResult.status === "fulfilled") setCustomers(customersResult.value.customers ?? []);
+      if (employeesResult.status === "fulfilled") {
+        const employees: Employee[] = employeesResult.value.employees ?? [];
+        setEmployees(employees.filter((e) => FIELD_STAFF.includes(e.designation ?? "")));
+      }
+      if (territoriesResult.status === "fulfilled") setTerritories(territoriesResult.value.territories ?? []);
+      const failed = [customersResult, employeesResult, territoriesResult].find((result) => result.status === "rejected");
+      if (failed) setError(failed.reason instanceof Error ? failed.reason.message : t('tracking.networkError'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('tracking.networkError'));
     } finally {
