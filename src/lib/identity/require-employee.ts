@@ -1,5 +1,6 @@
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveActor } from "./api-context";
+import { observePermission, type ShadowRoute } from "./permission-shadow";
 import type { ActorContext } from "./types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -20,6 +21,7 @@ export type RequireEmployeeOptions = {
    * everyone else when there is no row.
    */
   allowOwnerWithoutRecord?: boolean;
+  shadow?: ShadowRoute;
 };
 
 /**
@@ -109,6 +111,7 @@ export async function requireEmployee(
 
   const row = (data ?? null) as EmployeeRecord | null;
   const decision = decideEmployeeAccess(actor, row, error, options);
+  if (options.shadow) observePermission(options.shadow, { allowed: decision.allowed, actor });
   if (!decision.allowed) {
     return decision;
   }

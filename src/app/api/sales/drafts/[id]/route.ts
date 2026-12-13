@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
@@ -22,6 +23,7 @@ async function runPost(request: NextRequest, context: DraftContext): Promise<Nex
   // granted employee may approve is still an open question for UMAIR — so
   // only the owner approves or rejects here until he answers it.
   const permission = await requireOwner(request);
+  observePermission({ route: "/api/sales/drafts/[id]", method: "POST", action: "approvals.sales_review" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

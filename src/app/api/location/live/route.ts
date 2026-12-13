@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
@@ -16,6 +17,7 @@ export function GET(request: NextRequest) {
 
 async function handleGet(request: NextRequest) {
   const permission = await requirePermission(request, "location_view");
+  observePermission({ route: "/api/location/live", method: "GET", action: permission.actor?.isOwner ? "tracking.view_team" : "tracking.view_own" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

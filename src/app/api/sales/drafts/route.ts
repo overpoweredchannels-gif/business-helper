@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { hasSalesTool, canViewAllSales } from "@/lib/sales/access";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { NextRequest, NextResponse } from "next/server";
@@ -8,6 +9,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   const permission = await requireSalesTool(request, "orders");
+  observePermission({ route: "/api/sales/drafts", method: "GET", action: permission.actor?.isOwner ? "sales.view_all" : "sales.view_own" }, permission, { customerRange: "all" });
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -42,6 +44,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (!hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "invoice") && !hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "orders")) {
+    observePermission({ route: "/api/sales/drafts", method: "POST", action: "sales.create" }, { actor: context.actor, allowed: false });
     return NextResponse.json({ ok: false, error: "Sales invoice or order permission is required." }, { status: 403 });
   }
 
@@ -106,5 +109,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
   }
 
+  const hasOrganizationCustomerAccess = context.actor.isOwner
+    || context.actor.permissions?.includes("sales_manage")
+    || context.actor.permissions?.includes("administration");
+  observePermission(
+    { route: "/api/sales/drafts", method: "POST", action: "sales.create" },
+    { actor: context.actor, allowed: true },
+    { customerRange: hasOrganizationCustomerAccess ? "all" : "assigned" },
+  );
   return NextResponse.json({ ok: true, draft: result.draft });
 }

@@ -1,3 +1,4 @@
+import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { requireEmployee } from "@/lib/identity/require-employee";
@@ -30,7 +31,10 @@ export async function OPTIONS(request: NextRequest) {
 }
 
 async function handleGet(request: NextRequest) {
-  const check = await requireEmployee(request, { allowOwnerWithoutRecord: true });
+  const check = await requireEmployee(request, {
+    allowOwnerWithoutRecord: true,
+    shadow: { route: "/api/leave", method: "GET", action: "leave.view_own" },
+  });
   if (!check.allowed) {
     return NextResponse.json({ ok: false, error: check.reason }, { status: check.status });
   }
@@ -67,7 +71,9 @@ async function handleGet(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest) {
-  const check = await requireEmployee(request);
+  const check = await requireEmployee(request, {
+    shadow: { route: "/api/leave", method: "POST", action: "leave.submit" },
+  });
   if (!check.allowed) {
     return NextResponse.json({ ok: false, error: check.reason }, { status: check.status });
   }
@@ -116,6 +122,7 @@ async function handlePatch(request: NextRequest) {
   // question for UMAIR — so only the owner approves or rejects here until
   // he answers it.
   const permission = await requireOwner(request);
+  observePermission({ route: "/api/leave", method: "PATCH", action: "approvals.leave_review" }, permission);
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

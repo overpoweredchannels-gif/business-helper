@@ -77,7 +77,10 @@ assert.match(
   /\/api\/purchases \(LOCAL\) calls createSupabaseService\(\)/,
   "4. Flip failure names /api/purchases and the service call",
 );
-assert.match(flip.stdout, /route\.ts:27/, "5. Flip failure names the route file line");
+const purchasesSource = readFileSync(join(ROOT, "src/app/api/purchases/route.ts"), "utf8");
+const firstServiceCall = purchasesSource.split("\n").findIndex((line) => line.includes("createSupabaseService()")) + 1;
+assert.ok(firstServiceCall > 0);
+assert.match(flip.stdout, new RegExp(`purchases/route\\.ts:${firstServiceCall}\\b`), "5. Flip failure names the route file line");
 rmSync(join(flipped, ".."), { recursive: true, force: true });
 
 // 3. Migrated-route hardening bites: a migrated route that never verifies a
