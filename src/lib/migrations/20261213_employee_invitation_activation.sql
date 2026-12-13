@@ -5,21 +5,8 @@ alter table public.employees
   add column invite_claimed_at timestamptz,
   add column invite_auth_pending boolean not null default false;
 
--- Replace outstanding links issued under the old 72-hour/plaintext scheme.
--- Accepted accounts are left alone. Old role invitations remain historical.
-update public.employees
-set invite_code = null,
-    invite_expires_at = null,
-    invite_status = case when invite_status = 'pending' then 'expired' else invite_status end,
-    status = case when status = 'archived' then status else 'inactive' end,
-    is_active = false
-where invite_status in ('pending', 'expired', 'revoked');
-
--- Previously accepted links are no longer needed for lookup.
-update public.employees set invite_code = null where invite_status = 'accepted' and invite_code is not null;
-
 alter table public.employees add constraint employee_invitation_inactive_check
-  check (invite_status not in ('pending', 'expired', 'revoked') or (status <> 'active' and not is_active));
+  check (invite_status not in ('pending', 'expired', 'revoked') or (status <> 'active' and not is_active)) not valid;
 
 create function public.guard_employee_invite_columns()
 returns trigger language plpgsql set search_path = '' as $$
@@ -65,14 +52,6 @@ $$;
 create trigger guard_unaccepted_employee_profile
   before update of is_active, role, organization_id, email, login_id, auth_user_id on public.profiles
   for each row execute function public.guard_unaccepted_employee_profile();
-
--- Deny previously interrupted invitations that may have activated the profile
--- before recording acceptance. Limit this to linked, non-owner staff accounts.
-update public.profiles p set is_active = false
-where p.role <> 'owner' and p.is_active is distinct from false
-  and exists (select 1 from public.employees e where e.profile_id = p.id
-    and e.organization_id = p.organization_id and e.hidden_email = p.email
-    and e.invite_status in ('pending', 'expired', 'revoked'));
 
 create function public.link_employee_invite(p_employee uuid, p_org uuid, p_user uuid, p_hash text, p_login text, p_email text)
 returns timestamptz language sql set search_path = '' as $$

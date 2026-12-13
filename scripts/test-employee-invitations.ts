@@ -45,6 +45,7 @@ async function verifyMigration() {
         values ('${oldEmployee}','${org}','Old Invite','pending','PLAINTEXT',now()+interval '72 hours','active',true);
     `);
     await db.exec(readFileSync("src/lib/migrations/20261213_employee_invitation_activation.sql", "utf8"));
+    await db.exec(readFileSync("src/lib/migrations/20261213_employee_invitation_cutover.sql", "utf8"));
     const legacy = await db.query("select invite_status, invite_code, is_active from employees where id = $1", [oldEmployee]);
     assert.deepEqual(legacy.rows[0], { invite_status: "expired", invite_code: null, is_active: false });
 
