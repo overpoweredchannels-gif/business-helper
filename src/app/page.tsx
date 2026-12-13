@@ -117,7 +117,8 @@ import type { SuggestionStatus } from "@/components/search/SuggestionPopover";
 import { MyPendingSales } from "@/components/salesman/MyPendingSales";
 import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
-import { Bell, X, ChevronRight, ArrowLeft, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
+import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, SlidersHorizontal, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
+import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { buildBusinessRulesPayload, buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
@@ -853,11 +854,14 @@ export default function Home() {
   const [businessSettingsDutyStart, setBusinessSettingsDutyStart] = useState("08:00");
   const [businessSettingsDutyEnd, setBusinessSettingsDutyEnd] = useState("16:00");
   const [dutyScheduleLoading, setDutyScheduleLoading] = useState(false);
-  const [dutyScheduleMessage, setDutyScheduleMessage] = useState<string | null>(null);
   const [dutyScheduleError, setDutyScheduleError] = useState<string | null>(null);
   const [businessSettingsLoading, setBusinessSettingsLoading] = useState(false);
-  const [businessSettingsMessage, setBusinessSettingsMessage] = useState<string | null>(null);
   const [businessSettingsError, setBusinessSettingsError] = useState<string | null>(null);
+  // Save feedback toast (animated tick) — replaces the small green line
+  // that was too easy to miss (Umair feedback 13 Dec).
+  const [settingsToast, setSettingsToast] = useState<SaveFeedback | null>(null);
+  const showSettingsToast = (kind: SaveFeedback["kind"], message: string) =>
+    setSettingsToast({ id: Date.now(), kind, message });
   // Slice 01 — Business Settings hub/subpage shell. settingsLoadState
   // gates every save: a form that has not loaded the real org row (or
   // failed to) can never overwrite it with blanks/defaults (DEF-004).
@@ -7916,7 +7920,7 @@ export default function Home() {
     try {
       const result = await exportDesktopBackup();
       if (result.ok && result.path) {
-        setBusinessSettingsMessage(t('backup.exported').replace('{path}', result.path));
+        showSettingsToast("success", t('backup.exported').replace('{path}', result.path));
       } else if (!result.cancelled) {
         setBusinessSettingsError(
           result.error === "store-unavailable" ? t('backup.storeUnavailable') : t('backup.exportFailed'),
@@ -7937,13 +7941,13 @@ export default function Home() {
     try {
       const result = await restoreDesktopBackup(allowLegacy);
       if (result.ok) {
-        setBusinessSettingsMessage(t('backup.restored'));
+        showSettingsToast("success", t('backup.restored'));
       } else if (!result.cancelled) {
         // Sunday small fix — a legacy (unstamped) backup is not an
         // error: show the warning and offer the explicit confirm.
         if (result.error === "legacy-backup") {
           setBackupLegacyPending(true);
-          setBusinessSettingsMessage(t('backup.legacyRestore'));
+          showSettingsToast("success", t('backup.legacyRestore'));
         } else {
           setBusinessSettingsError(
             result.error === "scope-mismatch"
@@ -20772,7 +20776,6 @@ export default function Home() {
 
   const handleSaveSettingsPage = async (page: "profile" | "business-rules" | "drawer") => {
     if (businessSettingsLoading || !settingsReady || !settingsPageDirty(page)) return;
-    setBusinessSettingsMessage(null);
     setBusinessSettingsError(null);
     if (page === "profile" && !businessSettingsName.trim()) {
       setBusinessSettingsError(t('page.businessNameRequired'));
@@ -20816,6 +20819,7 @@ export default function Home() {
       if (error) {
         console.error("Supabase business settings update error:", JSON.stringify(error, null, 2));
         setBusinessSettingsError(t('page.bizSettingsSaveFailedErr').replace('{error}', JSON.stringify(error, null, 2)));
+        showSettingsToast("error", t('page.failedSaveBizSettings'));
         return;
       }
       await createAuditLog({
@@ -20828,11 +20832,12 @@ export default function Home() {
         new_values: payload,
       });
       await fetchCurrentOrganization(currentOrganizationId);
-      setBusinessSettingsMessage(t('page.businessSettingsSaved'));
+      showSettingsToast("success", t('page.businessSettingsSaved'));
     } catch (err) {
       setBusinessSettingsError(
         err instanceof Error ? err.message : t('page.failedSaveBizSettings')
       );
+      showSettingsToast("error", t('page.failedSaveBizSettings'));
       console.error("Error saving business settings:", err);
     } finally {
       setBusinessSettingsLoading(false);
@@ -20841,7 +20846,6 @@ export default function Home() {
 
   const navigateSettings = (page: SettingsPage) => {
     setSettingsPage(page);
-    setBusinessSettingsMessage(null);
     setBusinessSettingsError(null);
     if (typeof window !== "undefined" && window.location.hash !== settingsHash(page)) {
       window.history.pushState(null, "", settingsHash(page));
@@ -20855,7 +20859,6 @@ export default function Home() {
   const handleSaveDutySchedule = async () => {
     if (dutyScheduleLoading || !settingsReady || !settingsPageDirty("duty")) return;
     if (!businessSettingsDutyStart || !businessSettingsDutyEnd) return;
-    setDutyScheduleMessage(null);
     setDutyScheduleError(null);
     setDutyScheduleLoading(true);
     try {
@@ -20872,9 +20875,10 @@ export default function Home() {
         throw new Error(result.error ?? t('page.failedSaveDutySchedule'));
       }
       await fetchCurrentOrganization(currentOrganizationId);
-      setDutyScheduleMessage(result.message ?? t('page.dutyScheduleSaved'));
+      showSettingsToast("success", result.message ?? t('page.dutyScheduleSaved'));
     } catch (err) {
       setDutyScheduleError(err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
+      showSettingsToast("error", err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
     } finally {
       setDutyScheduleLoading(false);
     }
@@ -32555,53 +32559,57 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
         )}
 
         {activeSectionAllowed && activeSection === "business-settings" && (
-        <section className="workspace-section operations-screen">
-          <h2 className="text-2xl font-semibold text-foreground">{t('settings.title')}</h2>
-          <p className="mb-4 mt-1 text-sm text-muted-foreground">{t('settings.homeSubtitle')}</p>
+        <section className="workspace-section operations-screen mx-auto w-full min-w-0 max-w-4xl">
+          <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{t('settings.title')}</h2>
+          <p className="mb-5 mt-1.5 text-sm text-muted-foreground">{t('settings.homeSubtitle')}</p>
+          <SaveFeedbackToast feedback={settingsToast} onDismiss={() => setSettingsToast(null)} />
           {settingsLoadState === "loading" && (
             <p role="status" className="mb-4 text-sm text-muted-foreground">{t('settings.loading')}</p>
           )}
-          {businessSettingsMessage && (
-            <p role="status" className="mb-4 text-sm text-success">{businessSettingsMessage}</p>
-          )}
           {businessSettingsError && (
-            <p role="alert" className="mb-4 whitespace-pre-wrap text-sm text-destructive">{businessSettingsError}</p>
+            <p role="alert" className="mb-4 whitespace-pre-wrap break-words rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{businessSettingsError}</p>
           )}
 
           {settingsPage === "home" && (
-            <div className="space-y-5">
+            <div className="space-y-4 sm:space-y-5">
               <button
                 type="button"
                 onClick={() => navigateSettings("profile")}
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-border bg-card p-5 text-start shadow-workspace-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-h-11 w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-workspace-card transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:p-5"
               >
-                <span className="min-w-0">
-                  <span className="block truncate text-lg font-semibold text-foreground">
+                <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-light text-lg font-bold text-primary sm:size-14 sm:text-xl">
+                  {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
                     {businessSettingsName || t('settings.profile')}
                   </span>
-                  <span className="mt-1 block truncate text-sm text-muted-foreground">
+                  <span className="mt-0.5 block truncate text-sm text-muted-foreground">
                     {[businessSettingsCity, businessSettingsPhone].filter(Boolean).join(" · ") || t('settings.profileHint')}
                   </span>
                 </span>
                 <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
               </button>
-              <nav aria-label={t('settings.title')} className="overflow-hidden rounded-lg border border-border bg-card shadow-workspace-card">
+              <nav aria-label={t('settings.title')} className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
                 {([
-                  ["profile", t('settings.profile'), t('settings.profileHint')],
-                  ["regional", t('settings.regional'), t('settings.regionalHint')],
-                  ["currency", t('settings.currency'), t('settings.currencyHint')],
-                  ["drawer", t('settings.drawer'), t('settings.drawerHint')],
-                  ["business-rules", t('settings.businessRules'), t('settings.businessRulesHint')],
-                ] as Array<[SettingsPage, string, string]>).map(([page, title, hint]) => (
+                  ["profile", t('settings.profile'), t('settings.profileHint'), Building2],
+                  ["regional", t('settings.regional'), t('settings.regionalHint'), Languages],
+                  ["currency", t('settings.currency'), t('settings.currencyHint'), Coins],
+                  ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote],
+                  ["business-rules", t('settings.businessRules'), t('settings.businessRulesHint'), SlidersHorizontal],
+                ] as Array<[SettingsPage, string, string, typeof Building2]>).map(([page, title, hint, Icon]) => (
                   <button
                     key={page}
                     type="button"
                     onClick={() => navigateSettings(page)}
-                    className="flex min-h-11 w-full items-center justify-between gap-3 border-b border-border px-5 py-4 text-start last:border-b-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-11 w-full items-center gap-3 border-b border-border px-4 py-3.5 text-start transition last:border-b-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:px-5 sm:py-4"
                   >
-                    <span className="min-w-0">
-                      <span className="block font-medium text-foreground">{title}</span>
-                      <span className="mt-0.5 block text-sm text-muted-foreground">{hint}</span>
+                    <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-light text-primary">
+                      <Icon className="size-5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-semibold text-foreground">{title}</span>
+                      <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{hint}</span>
                     </span>
                     <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
                   </button>
@@ -32648,16 +32656,16 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
           )}
 
           {settingsPage !== "home" && (
-            <div className="space-y-5">
+            <div className="min-w-0 space-y-4 sm:space-y-5">
               <button
                 type="button"
                 onClick={() => navigateSettings("home")}
-                className="inline-flex min-h-11 items-center gap-2 rounded px-2 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
                 {t('settings.back')}
               </button>
-              <h3 className="text-lg font-semibold text-foreground">
+              <h3 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                 {settingsPage === "profile" ? t('settings.profile')
                   : settingsPage === "regional" ? t('settings.regional')
                   : settingsPage === "currency" ? t('settings.currency')
@@ -32676,35 +32684,34 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               )}
 
               {settingsPage === "profile" && (
-                <div className="operations-controls space-y-4">
+                <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                      <span>{t('settings.businessName')}</span>
-                      <input type="text" value={businessSettingsName} disabled={!settingsReady} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                    <label className="flex min-w-0 flex-col gap-2 text-sm">
+                      <span className="font-medium text-foreground">{t('settings.businessName')}</span>
+                      <input type="text" value={businessSettingsName} disabled={!settingsReady} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                     </label>
-                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                      <span>{t('customers.phone')}</span>
-                      <input type="text" value={businessSettingsPhone} disabled={!settingsReady} onChange={(e) => setBusinessSettingsPhone(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                    <div className="min-w-0 sm:max-w-xs">
+                      <PhoneWithCode compact label={t('customers.phone')} value={businessSettingsPhone} disabled={!settingsReady} onChange={setBusinessSettingsPhone} />
+                    </div>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+                    <label className="flex min-w-0 flex-col gap-2 text-sm">
+                      <span className="font-medium text-foreground">{t('customers.address')}</span>
+                      <input type="text" value={businessSettingsAddress} disabled={!settingsReady} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                    </label>
+                    <label className="flex min-w-0 flex-col gap-2 text-sm">
+                      <span className="font-medium text-foreground">{t('customers.city')}</span>
+                      <input type="text" value={businessSettingsCity} disabled={!settingsReady} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                     </label>
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                      <span>{t('customers.address')}</span>
-                      <input type="text" value={businessSettingsAddress} disabled={!settingsReady} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                    </label>
-                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                      <span>{t('customers.city')}</span>
-                      <input type="text" value={businessSettingsCity} disabled={!settingsReady} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                    </label>
-                  </div>
-                  <button type="button" onClick={() => void handleSaveSettingsPage("profile")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("profile")} className="min-h-11 rounded bg-primary px-4 py-2 font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                  <button type="button" onClick={() => void handleSaveSettingsPage("profile")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("profile")} className="min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
                 {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
               </button>
                 </div>
               )}
 
               {settingsPage === "business-rules" && (
-                <div className="operations-controls space-y-4">
+                <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
                     <span>{t('settings.invoiceFooterNote')}</span>
                     <textarea value={businessSettingsInvoiceFooterNote} disabled={!settingsReady} onChange={(e) => setBusinessSettingsInvoiceFooterNote(e.target.value)} rows={3} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
@@ -32715,7 +32722,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   </label>
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
                     <span>{t('categories.oversellingPolicy')}</span>
-                    <select value={businessSettingsOversellingPolicy} disabled={!settingsReady} onChange={(e) => setBusinessSettingsOversellingPolicy(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+                    <select value={businessSettingsOversellingPolicy} disabled={!settingsReady} onChange={(e) => setBusinessSettingsOversellingPolicy(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
                       <option value="allow">{t('settings.allowOversellingOption')}</option>
                       <option value="block">{t('settings.blockOversellingOption')}</option>
                     </select>
@@ -32724,35 +32731,34 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   {isOwner() && (
                     <label className="flex flex-col gap-2 text-sm text-foreground/80">
                       <span>{t('settings.staffSales')}</span>
-                      <select value={businessSettingsStaffSalesMode} disabled={!settingsReady} onChange={(e) => setBusinessSettingsStaffSalesMode(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+                      <select value={businessSettingsStaffSalesMode} disabled={!settingsReady} onChange={(e) => setBusinessSettingsStaffSalesMode(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
                         <option value="direct">{t('settings.staffSalesDirectOption')}</option>
                         <option value="approval">{t('settings.staffSalesApprovalOption')}</option>
                       </select>
                       <span className="text-xs text-muted-foreground/80">{t('settings.staffSalesHint')}</span>
                     </label>
                   )}
-                  <button type="button" onClick={() => void handleSaveSettingsPage("business-rules")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("business-rules")} className="min-h-11 rounded bg-primary px-4 py-2 font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                  <button type="button" onClick={() => void handleSaveSettingsPage("business-rules")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("business-rules")} className="min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
                 {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
               </button>
                   {isOwner() && (
-                    <div className="rounded-lg border border-border bg-background p-4">
-                      <h4 className="text-base font-semibold text-foreground">{t('settings.dutySchedule')}</h4>
+                    <div className="rounded-xl border border-border bg-background p-4">
+                      <h4 className="text-base font-bold text-foreground">{t('settings.dutySchedule')}</h4>
                       <p className="mt-1 text-xs text-muted-foreground">{t('settings.dutyScheduleHint')}</p>
-                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                        <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                          <span>{t('settings.startDutyTime')}</span>
+                      <div className="mt-4 grid max-w-md grid-cols-2 gap-3 sm:gap-4">
+                        <label className="flex min-w-0 flex-col gap-2 text-sm text-foreground/80">
+                          <span className="font-medium text-foreground">{t('settings.startDutyTime')}</span>
                           <input type="time" value={businessSettingsDutyStart} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDutyStart(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                         </label>
                         <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                          <span>{t('settings.endDutyTime')}</span>
+                          <span className="font-medium text-foreground">{t('settings.endDutyTime')}</span>
                           <input type="time" value={businessSettingsDutyEnd} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDutyEnd(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                         </label>
                       </div>
-                      <button type="button" onClick={handleSaveDutySchedule} disabled={!settingsReady || dutyScheduleLoading || !settingsPageDirty("duty")} className="mt-4 min-h-11 rounded bg-primary px-4 py-2 font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                      <button type="button" onClick={handleSaveDutySchedule} disabled={!settingsReady || dutyScheduleLoading || !settingsPageDirty("duty")} className="mt-4 min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
                         {dutyScheduleLoading ? t('settings.savingSchedule') : t('settings.saveDutySchedule')}
                       </button>
-                      {dutyScheduleMessage && <p className="mt-3 text-sm text-success">{dutyScheduleMessage}</p>}
-                      {dutyScheduleError && <p className="mt-3 text-sm text-destructive">{dutyScheduleError}</p>}
+                      {dutyScheduleError && <p role="alert" className="mt-3 break-words rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{dutyScheduleError}</p>}
                     </div>
                   )}
                 </div>
@@ -32761,7 +32767,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               {settingsPage === "drawer" && (
                 <div className="space-y-4">
                   {isOwner() && (
-                    <div className="operations-controls space-y-4">
+                    <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
                       <label className="flex flex-col gap-2 text-sm text-foreground/80">
                         <span className="flex min-h-11 items-center gap-3">
                           <input type="checkbox" checked={businessSettingsDrawerNoSaleStaffAllowed} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDrawerNoSaleStaffAllowed(e.target.checked)} className="h-5 w-5 shrink-0" />
@@ -32769,15 +32775,15 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         </span>
                         <span className="text-xs text-muted-foreground/80">{t('settings.drawerNoSaleStaffHint')}</span>
                       </label>
-                      <button type="button" onClick={() => void handleSaveSettingsPage("drawer")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("drawer")} className="min-h-11 rounded bg-primary px-4 py-2 font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                      <button type="button" onClick={() => void handleSaveSettingsPage("drawer")} disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty("drawer")} className="min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
                 {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
               </button>
                     </div>
                   )}
           {isOwner() && (
-            <div className="mt-6 rounded-lg border border-border bg-background p-4">
+            <div className="mt-2 min-w-0 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-base font-semibold text-foreground">{t('drawer.activityTitle')}</h3>
+                <h3 className="text-base font-bold text-foreground">{t('drawer.activityTitle')}</h3>
                 <button
                   type="button"
                   onClick={() => void fetchDrawerEvents()}

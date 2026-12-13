@@ -6,6 +6,7 @@ import { currencies, type Currency } from "@/lib/regional/settings";
 import { supabase } from "@/lib/supabase/client";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { isNetworkError } from "@/lib/offline/identity-cache";
+import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 
 type LoadState =
   | { kind: "loading" }
@@ -15,7 +16,7 @@ type LoadState =
   | { kind: "error" };
 
 const control =
-  "min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** Owner-facing FX rate manager. Rates are stored server-side (fx_quotes) as
  * PKR per 1 unit of the selected currency. When a rate exists, every amount
@@ -28,6 +29,7 @@ export function FxRatesPanel() {
   const [rateInput, setRateInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
+  const [toast, setToast] = useState<SaveFeedback | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const load = useCallback(async (currency: Currency) => {
@@ -75,6 +77,7 @@ export function FxRatesPanel() {
       const token = data.session?.access_token;
       if (!token) {
         setSaveError(t("fx.error"));
+        setToast({ id: Date.now(), kind: "error", message: t("fx.error") });
         return;
       }
       const response = await cloudFetch("/api/fx/rates", {
@@ -84,27 +87,33 @@ export function FxRatesPanel() {
       });
       const payload = (await response.json().catch(() => ({}))) as { rate?: string; rateDate?: string };
       if (!response.ok) {
-        setSaveError(response.status === 503 ? t("fx.notSetup") : t("fx.error"));
+        const message = response.status === 503 ? t("fx.notSetup") : t("fx.error");
+        setSaveError(message);
+        setToast({ id: Date.now(), kind: "error", message });
         return;
       }
       setState({ kind: "ready", rate: payload.rate ?? rateInput.trim(), rateDate: payload.rateDate ?? null });
       setSavedTick(true);
+      setToast({ id: Date.now(), kind: "success", message: t("fx.saved") });
       refreshFxRate();
     } catch (err) {
-      setSaveError(isNetworkError(err) ? t("offline.internetRequired") : t("fx.error"));
+      const message = isNetworkError(err) ? t("offline.internetRequired") : t("fx.error");
+      setSaveError(message);
+      setToast({ id: Date.now(), kind: "error", message });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <section aria-labelledby="fx-rates-title" className="mt-5 space-y-4 rounded border border-border bg-background p-5">
+    <section aria-labelledby="fx-rates-title" className="min-w-0 space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+      <SaveFeedbackToast feedback={toast} onDismiss={() => setToast(null)} />
       <div>
-        <h3 id="fx-rates-title" className="text-lg font-semibold text-foreground">{t("fx.title")}</h3>
+        <h3 id="fx-rates-title" className="text-lg font-bold tracking-tight text-foreground">{t("fx.title")}</h3>
         <p className="mt-1 text-sm text-muted-foreground">{t("fx.hint")}</p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid max-w-xl gap-4 sm:grid-cols-2">
         <label className="block space-y-1.5">
           <span className="text-sm font-medium text-foreground">{t("fx.currency")}</span>
           <select
@@ -144,13 +153,13 @@ export function FxRatesPanel() {
         <p className="text-sm text-muted-foreground">{t("fx.inUse")}</p>
       )}
       {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
-      {savedTick && <p role="status" className="text-sm text-foreground">{t("fx.saved")}</p>}
+      
 
       <button
         type="button"
         disabled={busy || state.kind !== "ready" || !rateInput.trim() || rateInput.trim() === (state.rate ?? "")}
         onClick={() => void save()}
-        className="inline-flex min-h-11 items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-primary px-6 py-2 text-sm font-semibold sm:w-auto text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       >
         {busy ? t("common.saving") : t("fx.save")}
       </button>

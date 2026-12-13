@@ -39,34 +39,52 @@ export function PhoneWithCode({
   label,
   value,
   onChange,
+  compact = false,
+  disabled = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  /** Compact settings variant: short "+92" code chip and a proportionate
+   * number field instead of a full-width country-name select. */
+  compact?: boolean;
+  disabled?: boolean;
 }) {
   const { code, national } = splitPhone(value);
   return (
-    <label className="flex flex-col gap-2 text-sm text-foreground/80">
-      <span>{label}</span>
-      <span className="flex gap-2">
+    <label className="flex min-w-0 flex-col gap-2 text-sm text-foreground/80">
+      <span className={compact ? "font-medium text-foreground" : undefined}>{label}</span>
+      <span className="flex min-w-0 gap-2">
         <select
           aria-label={`${label} country code`}
           value={code}
+          disabled={disabled}
           onChange={(e) => onChange(joinPhone(e.target.value, national))}
-          className="rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={
+            compact
+              ? "min-h-11 w-[5.75rem] shrink-0 rounded-lg border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              : "rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          }
         >
           <option value="">Code</option>
           {DIAL_CODES.map((entry) => (
             <option key={`${entry.code}-${entry.country}`} value={entry.code}>
-              {entry.country} (+{entry.code})
+              {compact ? `+${entry.code}` : `${entry.country} (+${entry.code})`}
             </option>
           ))}
         </select>
         <input
           type="tel"
+          inputMode="tel"
+          autoComplete="tel-national"
           value={national}
+          disabled={disabled}
           onChange={(e) => onChange(joinPhone(code, e.target.value))}
-          className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={
+            compact
+              ? "min-h-11 w-full min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+              : "w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          }
         />
       </span>
     </label>
