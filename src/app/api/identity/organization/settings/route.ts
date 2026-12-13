@@ -23,10 +23,33 @@ export async function PATCH(request: Request) {
       { status: permission.actor ? 403 : 401 },
     );
   }
+  // Slice 02: this writes the whole organizations.settings jsonb, which
+  // other server code trusts (e.g. session policy). Owner-only, plain
+  // object, bounded size — a granted settings editor must not be able
+  // to replace it wholesale.
+  if (!permission.actor.isOwner) {
+    return NextResponse.json(
+      { error: "Only the owner can change business settings." },
+      { status: 403 },
+    );
+  }
 
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
+  const settings =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>).settings ?? body
+      : null;
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    return NextResponse.json({ error: "Invalid settings." }, { status: 400 });
+  }
+  if (JSON.stringify(settings).length > 16384) {
+    return NextResponse.json({ error: "Settings too large." }, { status: 400 });
+  }
   const service = new OrganizationService();
-  const updated = await service.updateSettings(permission.actor, body.settings ?? body);
+  const updated = await service.updateSettings(
+    permission.actor,
+    settings as Record<string, unknown>,
+  );
 
   return NextResponse.json({ organization: updated });
 }

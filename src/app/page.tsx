@@ -868,6 +868,18 @@ export default function Home() {
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("home");
   const [settingsLoadState, setSettingsLoadState] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [settingsBaseline, setSettingsBaseline] = useState<Record<string, unknown> | null>(null);
+  // Slice 02 — settings safety: server field errors, dirty mirror for
+  // navigation guards (defined before the dirty helpers), save lock,
+  // and an org-fetch sequence so a late response for a previous
+  // organization can never populate the form.
+  const [settingsFieldErrors, setSettingsFieldErrors] = useState<Record<string, string>>({});
+  const settingsDirtyRef = useRef(false);
+  const settingsSaveInFlightRef = useRef(false);
+  const settingsOrgFetchSeqRef = useRef(0);
+  const settingsOrgIdRef = useRef<string | null>(null);
+  const settingsDiscardRef = useRef<(() => void) | null>(null);
+  const activeSectionRef = useRef<string>("dashboard");
+  const settingsPageRef = useRef<SettingsPage>("home");
   // Slice S8 — a backup Export / Restore is in flight (desktop shell only).
   const [backupBusy, setBackupBusy] = useState(false);
   // Sunday small fix — a legacy (unstamped) backup was picked for
@@ -2150,8 +2162,20 @@ export default function Home() {
     setLocationPoints(data ?? []);
   };
 
-  const populateBusinessSettings = (organization: any | null) => {
+  const populateBusinessSettings = (
+    organization: any | null,
+    options?: { preserveEdits?: boolean },
+  ) => {
     setCurrentOrganization(organization);
+    // Slice 02: a background refetch of the SAME org must not clobber
+    // unsaved edits. Baseline (last-saved snapshot) still refreshes
+    // below, so Discard/Save compare against the newest stored values.
+    const preserveEdits =
+      options?.preserveEdits === true &&
+      organization?.id != null &&
+      organization.id === settingsOrgIdRef.current;
+    if (organization?.id) settingsOrgIdRef.current = organization.id;
+    if (!preserveEdits) {
     setBusinessSettingsName(organization?.name ?? "");
     setBusinessSettingsPhone(organization?.phone ?? "");
     setBusinessSettingsAddress(organization?.address ?? "");
@@ -2161,6 +2185,7 @@ export default function Home() {
     setBusinessSettingsOversellingPolicy(organization?.overselling_policy ?? "allow");
     setBusinessSettingsStaffSalesMode(parseStaffSalesMode(organization?.staff_sales_mode));
     setBusinessSettingsDrawerNoSaleStaffAllowed(parseDrawerNoSaleStaffAllowed(organization?.drawer_no_sale_staff_allowed));
+    }
     // Books currency: the column when the migration has run, else the
     // legacy regional_preferences.accountingCurrency, else PKR — the
     // same resolution the migration backfill writes, so the value (and
@@ -2199,8 +2224,10 @@ export default function Home() {
     if (liveDisplayCurrency !== resolvedBooksCurrency) {
       setCurrency(resolvedBooksCurrency);
     }
-    setBusinessSettingsDutyStart(organization?.working_hours?.duty_start ?? "08:00");
-    setBusinessSettingsDutyEnd(organization?.working_hours?.duty_end ?? "16:00");
+    if (!preserveEdits) {
+      setBusinessSettingsDutyStart(organization?.working_hours?.duty_start ?? "08:00");
+      setBusinessSettingsDutyEnd(organization?.working_hours?.duty_end ?? "16:00");
+    }
     if (organization?.id) {
       setSettingsBaseline({
         name: organization?.name ?? "",
@@ -2222,12 +2249,16 @@ export default function Home() {
     }
   };
 
-  const fetchCurrentOrganization = async (organizationId?: string | null) => {
+  const fetchCurrentOrganization = async (
+    organizationId?: string | null,
+    options?: { preserveEdits?: boolean },
+  ) => {
     const orgId = organizationId ?? currentOrganizationId;
     if (!orgId) {
       populateBusinessSettings(null);
       return;
     }
+    const fetchSeq = ++settingsOrgFetchSeqRef.current;
     setSettingsLoadState("loading");
 
     // All six columns the old tolerant read dropped one by one
@@ -2248,6 +2279,9 @@ export default function Home() {
       .eq("id", orgId)
       .maybeSingle();
 
+    // Slice 02: a newer fetch (or an org switch) superseded this one —
+    // a late response must never populate the form for the wrong org.
+    if (fetchSeq !== settingsOrgFetchSeqRef.current) return;
     if (error) {
       console.error("Supabase fetch organization error:", JSON.stringify(error, null, 2));
       // Slice S1 (desktop only): a network failure loading the org is an
@@ -2266,7 +2300,9 @@ export default function Home() {
       return;
     }
 
-    populateBusinessSettings(data);
+    populateBusinessSettings(data, {
+      preserveEdits: options?.preserveEdits ?? settingsDirtyRef.current,
+    });
     // Slice S1: keep the offline identity cache fresh on every successful
     // online org load (the SQLite backend in S2 replaces the storage
     // behind this call, not the call sites).
@@ -8633,6 +8669,25 @@ export default function Home() {
     confirmLabel: string;
     onConfirm: () => void;
   } | null>(null);
+  // Slice 02 — warn before abandoning unsaved Business Settings edits.
+  // Clean form: proceed immediately. Dirty: in-app confirm; cancelling
+  // (Keep) leaves the form and its edits untouched.
+  const guardSettingsLeave = (proceed: () => void) => {
+    if (!settingsDirtyRef.current) {
+      proceed();
+      return;
+    }
+    setConfirmDialog({
+      title: t('settings.discardUnsavedTitle'),
+      body: t('settings.discardUnsavedBody'),
+      confirmLabel: t('settings.discardUnsavedConfirm'),
+      onConfirm: () => {
+        settingsDiscardRef.current?.();
+        settingsDirtyRef.current = false;
+        proceed();
+      },
+    });
+  };
   const [draftReviewAction, setDraftReviewAction] = useState<"approve" | "reject" | null>(null);
   const [draftReviewReason, setDraftReviewReason] = useState("");
   const [draftReviewLoading, setDraftReviewLoading] = useState(false);
@@ -19925,6 +19980,20 @@ export default function Home() {
   };
 
   const handleSectionChange = (sectionId: SectionId, settingsTarget: SettingsPage = "home") => {
+    // Slice 02: leaving Business Settings (or switching its subpage via
+    // hash/back-forward) with unsaved edits asks first. Cancelling
+    // restores the settings hash so URL and screen stay in sync.
+    if (
+      activeSectionRef.current === "business-settings" &&
+      settingsDirtyRef.current &&
+      (sectionId !== "business-settings" || settingsTarget !== settingsPageRef.current)
+    ) {
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", settingsHash(settingsPageRef.current));
+      }
+      guardSettingsLeave(() => handleSectionChange(sectionId, settingsTarget));
+      return;
+    }
     if (sectionId !== "ai-business-query") {
       stopAiBusinessVoice();
     }
@@ -20776,6 +20845,25 @@ export default function Home() {
     }, {});
     return settingsSnapshotDirty(settingsBaseline, pick);
   };
+  // Slice 02: mirror overall dirtiness for navigation guards and the
+  // browser-level unload warning (tab close / refresh with unsaved edits).
+  activeSectionRef.current = activeSection;
+  settingsPageRef.current = settingsPage;
+  settingsDirtyRef.current =
+    settingsPageDirty("profile") ||
+    settingsPageDirty("business-rules") ||
+    settingsPageDirty("drawer") ||
+    settingsPageDirty("duty");
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (settingsDirtyRef.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
 
   // Polish pass 2 (references: Shopify contextual save bar) — Discard
   // restores the last-saved baseline for that page only.
@@ -20796,6 +20884,16 @@ export default function Home() {
       setBusinessSettingsDrawerNoSaleStaffAllowed(Boolean(base.drawerNoSaleStaffAllowed));
     }
     setBusinessSettingsError(null);
+    setSettingsFieldErrors({});
+  };
+  settingsDiscardRef.current = () => {
+    discardSettingsPage("profile");
+    discardSettingsPage("business-rules");
+    discardSettingsPage("drawer");
+    if (settingsBaseline) {
+      setBusinessSettingsDutyStart(String(settingsBaseline.dutyStart ?? "08:00"));
+      setBusinessSettingsDutyEnd(String(settingsBaseline.dutyEnd ?? "16:00"));
+    }
   };
 
   // Sticky dirty save bar (Shopify Polaris pattern, bottom for thumb
@@ -20803,7 +20901,7 @@ export default function Home() {
   // scrolling; clean forms show no bar. Save keeps every Slice 01
   // guard (ready/loading/dirty) and page-specific payload.
   const renderSettingsSaveBar = (page: "profile" | "business-rules" | "drawer") =>
-    settingsReady && settingsPageDirty(page) ? (
+    settingsReady && isOwner() && settingsPageDirty(page) ? (
       <div
         data-testid="settings-save-bar"
         className="animate-settingsToast sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card p-2.5 ps-4 shadow-workspace-card-hover sm:bottom-5"
@@ -20832,9 +20930,11 @@ export default function Home() {
     ) : null;
 
   const handleSaveSettingsPage = async (page: "profile" | "business-rules" | "drawer") => {
-    if (businessSettingsLoading || !settingsReady || !settingsPageDirty(page)) return;
+    if (businessSettingsLoading || settingsSaveInFlightRef.current || !settingsReady || !settingsPageDirty(page)) return;
     setBusinessSettingsError(null);
+    setSettingsFieldErrors({});
     if (page === "profile" && !businessSettingsName.trim()) {
+      setSettingsFieldErrors({ name: t('page.businessNameRequired') });
       setBusinessSettingsError(t('page.businessNameRequired'));
       return;
     }
@@ -20842,7 +20942,7 @@ export default function Home() {
       setBusinessSettingsError(orgNotLoadedMessage);
       return;
     }
-    const payload =
+    const fields =
       page === "profile"
         ? buildProfilePayload({
             name: businessSettingsName,
@@ -20858,50 +20958,76 @@ export default function Home() {
                 oversellingPolicy: businessSettingsOversellingPolicy,
                 staffSalesMode: businessSettingsStaffSalesMode,
               },
-              isOwner(),
+              // Slice 02: the server route is owner-only, so the full
+              // allowlisted field set is always sent (staff never reach
+              // a save; their form is read-only).
+              true,
               parseStaffSalesMode,
             )
           : buildDrawerPayload(businessSettingsDrawerNoSaleStaffAllowed);
-    const oldValues = currentOrganization
-      ? Object.fromEntries(
-          Object.keys(payload).map((key) => [key, currentOrganization[key] ?? null]),
-        )
-      : null;
+    // Expected = the raw stored values this form loaded with. The server
+    // writes only if they still match (stale-tab protection); raw values
+    // (not trimmed form values) so legacy stored text compares exactly.
+    const expected = Object.fromEntries(
+      Object.keys(fields).map((key) => [key, currentOrganization?.[key] ?? null]),
+    );
+    settingsSaveInFlightRef.current = true;
     setBusinessSettingsLoading(true);
     try {
-      const { error } = await supabase
-        .from("organizations")
-        .update(payload)
-        .eq("id", currentOrganizationId);
-      if (error) {
-        console.error("Supabase business settings update error:", JSON.stringify(error, null, 2));
-        setBusinessSettingsError(t('page.bizSettingsSaveFailedErr').replace('{error}', JSON.stringify(error, null, 2)));
+      // Desktop local server has no service key: route via cloudFetch
+      // (CLOUD classification, same pattern as purchases expense review).
+      const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
+      const response = await fetchImpl(
+        "/api/identity/organization/settings-page",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ page, fields, expected }),
+        },
+      );
+      const result = await response.json().catch(() => null);
+      if (response.status === 409) {
+        // Changed under this form: keep the user's edits, refresh the
+        // baseline to the newest stored values so Save retries on top
+        // of them and Discard loads them.
+        await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: true });
+        setBusinessSettingsError(t('settings.conflict'));
+        showSettingsToast("error", t('settings.conflict'));
+        return;
+      }
+      if (!response.ok || !result?.ok) {
+        if (result?.fieldErrors && typeof result.fieldErrors === "object") {
+          setSettingsFieldErrors(result.fieldErrors);
+        }
+        setBusinessSettingsError(result?.error ?? t('page.failedSaveBizSettings'));
         showSettingsToast("error", t('page.failedSaveBizSettings'));
         return;
       }
-      await createAuditLog({
-        action: "updated",
-        entity_type: "business_settings",
-        entity_id: currentOrganizationId,
-        entity_label: businessSettingsName.trim(),
-        description: t('page.bizSettingsUpdatedDesc'),
-        old_values: oldValues,
-        new_values: payload,
-      });
-      await fetchCurrentOrganization(currentOrganizationId);
+      // Reload authoritative persisted values (server audit already
+      // written; no client-side audit insert to skip or duplicate).
+      await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: false });
       showSettingsToast("success", t('page.businessSettingsSaved'));
     } catch (err) {
+      // Failed save: edits stay exactly as typed.
       setBusinessSettingsError(
         err instanceof Error ? err.message : t('page.failedSaveBizSettings')
       );
       showSettingsToast("error", t('page.failedSaveBizSettings'));
       console.error("Error saving business settings:", err);
     } finally {
+      settingsSaveInFlightRef.current = false;
       setBusinessSettingsLoading(false);
     }
   };
 
   const navigateSettings = (page: SettingsPage) => {
+    if (page !== settingsPage && settingsDirtyRef.current) {
+      guardSettingsLeave(() => {
+        settingsDirtyRef.current = false;
+        navigateSettings(page);
+      });
+      return;
+    }
     setSettingsPage(page);
     setBusinessSettingsError(null);
     if (typeof window !== "undefined" && window.location.hash !== settingsHash(page)) {
@@ -20919,19 +21045,26 @@ export default function Home() {
     setDutyScheduleError(null);
     setDutyScheduleLoading(true);
     try {
-      const response = await authorizedFetch("/api/identity/organization/working-hours", {
+      const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
+      const response = await fetchImpl("/api/identity/organization/working-hours", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           dutyStart: businessSettingsDutyStart,
           dutyEnd: businessSettingsDutyEnd,
+          expectedDutyStart: settingsBaseline?.dutyStart ?? undefined,
+          expectedDutyEnd: settingsBaseline?.dutyEnd ?? undefined,
         }),
       });
       const result = await response.json();
+      if (response.status === 409) {
+        await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: true });
+        throw new Error(t('settings.conflict'));
+      }
       if (!response.ok || !result.ok) {
         throw new Error(result.error ?? t('page.failedSaveDutySchedule'));
       }
-      await fetchCurrentOrganization(currentOrganizationId);
+      await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: false });
       showSettingsToast("success", result.message ?? t('page.dutyScheduleSaved'));
     } catch (err) {
       setDutyScheduleError(err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
@@ -32631,6 +32764,9 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
           {businessSettingsError && (
             <p role="alert" className="mb-4 whitespace-pre-wrap break-words rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{businessSettingsError}</p>
           )}
+          {!isOwner() && settingsPage !== "home" && (
+            <p role="note" className="mb-4 rounded-xl border border-border bg-muted px-4 py-3 text-sm font-medium text-muted-foreground">{t('settings.readOnlyOwner')}</p>
+          )}
 
           {settingsPage === "home" && (
             <div className="space-y-4 sm:space-y-5">
@@ -32767,20 +32903,23 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="flex min-w-0 flex-col gap-2 text-sm">
                       <span className="font-medium text-foreground">{t('settings.businessName')}</span>
-                      <input type="text" value={businessSettingsName} disabled={!settingsReady} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                      <input type="text" value={businessSettingsName} disabled={!settingsReady || !isOwner()} aria-invalid={Boolean(settingsFieldErrors.name)} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                      {settingsFieldErrors.name && (
+                        <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.name}</span>
+                      )}
                     </label>
                     <div className="min-w-0 sm:max-w-xs">
-                      <PhoneWithCode compact label={t('customers.phone')} value={businessSettingsPhone} disabled={!settingsReady} onChange={setBusinessSettingsPhone} />
+                      <PhoneWithCode compact label={t('customers.phone')} value={businessSettingsPhone} disabled={!settingsReady || !isOwner()} onChange={setBusinessSettingsPhone} />
                     </div>
                   </div>
                   <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
                     <label className="flex min-w-0 flex-col gap-2 text-sm">
                       <span className="font-medium text-foreground">{t('customers.address')}</span>
-                      <input type="text" value={businessSettingsAddress} disabled={!settingsReady} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                      <input type="text" value={businessSettingsAddress} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                     </label>
                     <label className="flex min-w-0 flex-col gap-2 text-sm">
                       <span className="font-medium text-foreground">{t('customers.city')}</span>
-                      <input type="text" value={businessSettingsCity} disabled={!settingsReady} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                      <input type="text" value={businessSettingsCity} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                     </label>
                   </div>
                 </div>
@@ -32792,15 +32931,15 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
                     <span>{t('settings.invoiceFooterNote')}</span>
-                    <textarea value={businessSettingsInvoiceFooterNote} disabled={!settingsReady} onChange={(e) => setBusinessSettingsInvoiceFooterNote(e.target.value)} rows={3} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                    <textarea value={businessSettingsInvoiceFooterNote} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsInvoiceFooterNote(e.target.value)} rows={3} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                   </label>
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
                     <span>{t('settings.defaultPaymentTerms')}</span>
-                    <textarea value={businessSettingsDefaultPaymentTerms} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDefaultPaymentTerms(e.target.value)} rows={2} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                    <textarea value={businessSettingsDefaultPaymentTerms} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDefaultPaymentTerms(e.target.value)} rows={2} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                   </label>
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
                     <span>{t('categories.oversellingPolicy')}</span>
-                    <select value={businessSettingsOversellingPolicy} disabled={!settingsReady} onChange={(e) => setBusinessSettingsOversellingPolicy(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+                    <select value={businessSettingsOversellingPolicy} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsOversellingPolicy(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
                       <option value="allow">{t('settings.allowOversellingOption')}</option>
                       <option value="block">{t('settings.blockOversellingOption')}</option>
                     </select>
@@ -32809,7 +32948,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   {isOwner() && (
                     <label className="flex flex-col gap-2 text-sm text-foreground/80">
                       <span>{t('settings.staffSales')}</span>
-                      <select value={businessSettingsStaffSalesMode} disabled={!settingsReady} onChange={(e) => setBusinessSettingsStaffSalesMode(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+                      <select value={businessSettingsStaffSalesMode} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsStaffSalesMode(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
                         <option value="direct">{t('settings.staffSalesDirectOption')}</option>
                         <option value="approval">{t('settings.staffSalesApprovalOption')}</option>
                       </select>
@@ -32823,11 +32962,11 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       <div className="mt-4 grid max-w-md grid-cols-2 gap-3 sm:gap-4">
                         <label className="flex min-w-0 flex-col gap-2 text-sm text-foreground/80">
                           <span className="font-medium text-foreground">{t('settings.startDutyTime')}</span>
-                          <input type="time" value={businessSettingsDutyStart} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDutyStart(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          <input type="time" value={businessSettingsDutyStart} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDutyStart(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                         </label>
                         <label className="flex flex-col gap-2 text-sm text-foreground/80">
                           <span className="font-medium text-foreground">{t('settings.endDutyTime')}</span>
-                          <input type="time" value={businessSettingsDutyEnd} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDutyEnd(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          <input type="time" value={businessSettingsDutyEnd} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDutyEnd(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                         </label>
                       </div>
                       <button type="button" onClick={handleSaveDutySchedule} disabled={!settingsReady || dutyScheduleLoading || !settingsPageDirty("duty")} className="mt-4 min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">

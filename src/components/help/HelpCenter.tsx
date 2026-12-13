@@ -63,6 +63,11 @@ export function HelpCenter({ userId }: { userId: string }) {
       const seen = new Set<HTMLElement>();
       root.querySelectorAll<HTMLElement>('input:not([type="hidden"]), select, textarea, button, a[href], h1, h2, h3, [role="tab"]').forEach(element => {
         if (element.closest('[data-app-help], [data-context-help-skip], [aria-hidden="true"], [hidden]') || !element.getClientRects().length) return;
+        // DEF-005: never nest the "?" help button inside another
+        // interactive element (invalid HTML, click/focus confusion) —
+        // controls inside a button/link get no separate help icon.
+        const interactiveAncestor = element.closest('button, a[href]');
+        if (interactiveAncestor && interactiveAncestor !== element) return;
         const toggle = element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type);
         const anchor = toggle ? element.labels?.[0] ?? element.closest("label") ?? element : element;
         let rect = anchor.getBoundingClientRect();

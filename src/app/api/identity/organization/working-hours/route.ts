@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { AuditRepository } from "@/lib/audit/audit-repository";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -10,7 +11,7 @@ function timeToMinutes(value: string): number {
   return hours * 60 + minutes;
 }
 
-export async function PATCH(request: Request) {
+async function runPatch(request: Request) {
   const context = await resolveActor(request);
   const actor = context.actor;
   if (!actor) {
@@ -20,7 +21,19 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: false, error: "Only the owner can change duty hours." }, { status: 403 });
   }
 
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ ok: false, error: "Invalid request body." }, { status: 400 });
+  }
+  const unknownKeys = Object.keys(body).filter(
+    (key) => !["dutyStart", "dutyEnd", "expectedDutyStart", "expectedDutyEnd"].includes(key),
+  );
+  if (unknownKeys.length) {
+    return NextResponse.json(
+      { ok: false, error: `Unexpected field(s): ${unknownKeys.join(", ")}.` },
+      { status: 400 },
+    );
+  }
   const dutyStart = typeof body.dutyStart === "string" ? body.dutyStart.trim() : "";
   const dutyEnd = typeof body.dutyEnd === "string" ? body.dutyEnd.trim() : "";
   if (!TIME_PATTERN.test(dutyStart) || !TIME_PATTERN.test(dutyEnd)) {
@@ -38,6 +51,27 @@ export async function PATCH(request: Request) {
     .single();
   if (lookupError || !organization) {
     return NextResponse.json({ ok: false, error: lookupError?.message ?? "Organization not found." }, { status: 404 });
+  }
+
+  // Stale-tab protection (Slice 02): when the form sends the duty times
+  // it loaded with, refuse to overwrite a schedule changed since.
+  const expectedStart = typeof body.expectedDutyStart === "string" ? body.expectedDutyStart : null;
+  const expectedEnd = typeof body.expectedDutyEnd === "string" ? body.expectedDutyEnd : null;
+  const stored = organization.working_hours && typeof organization.working_hours === "object"
+    ? organization.working_hours as Record<string, unknown>
+    : {};
+  if (
+    (expectedStart !== null && stored.duty_start !== expectedStart) ||
+    (expectedEnd !== null && stored.duty_end !== expectedEnd)
+  ) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "settings.conflict",
+        current: { dutyStart: stored.duty_start ?? null, dutyEnd: stored.duty_end ?? null },
+      },
+      { status: 409 },
+    );
   }
 
   const previous = organization.working_hours && typeof organization.working_hours === "object"
@@ -79,4 +113,14 @@ export async function PATCH(request: Request) {
     workingHours,
     message: "Duty schedule saved. It applies when the next duty session starts.",
   });
+}
+
+// Desktop calls this CLOUD route on the Vercel endpoint (cloudFetch);
+// loopback-only CORS, same pattern as /api/fx/rates.
+export async function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "PATCH");
+}
+
+export async function PATCH(request: NextRequest) {
+  return applyCors(await runPatch(request), corsHeadersFor(request));
 }

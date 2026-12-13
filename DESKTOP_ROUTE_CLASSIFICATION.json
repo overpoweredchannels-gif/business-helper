@@ -342,12 +342,13 @@
     },
     "/api/identity/organization/working-hours": {
       "methods": "PATCH",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct) + resolveActor",
       "purpose": "Organization working hours",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped write; RLS verification needed."
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts (Slice 02): cloudFetch() with Bearer from page.tsx handleSaveDutySchedule; server verifies the token itself (resolveActor, owner-only); loopback-only CORS; offline -> save error surfaces, edits preserved.",
+      "notes": "Slice 02: migrated from USER-JWT (desktop 500s) to CLOUD alongside settings-page; expected duty times stale-check added.",
+      "migrated": true
     },
     "/api/identity/profile/current": {
       "methods": "GET, PATCH",
@@ -1184,6 +1185,16 @@
       "purpose": "Test-only: Supabase URL origins for the POS release test target",
       "desktop_today": "404 in production (by design)",
       "notes": "Test-only route; no service key, no DB. Works as designed."
+    },
+    "/api/identity/organization/settings-page": {
+      "methods": "PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); owner-only, per-page field allowlist, expected-values concurrency check",
+      "purpose": "Business Settings page saves (profile / business-rules / drawer)",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts (Slice 02): cloudFetch() with Bearer from page.tsx handleSaveSettingsPage; server verifies the token itself (resolveActor, owner-only); loopback-only CORS; offline -> save error surfaces, edits preserved, never a silent loss.",
+      "notes": "Slice 02: replaces direct client organizations update (which worked on desktop via RLS); CLOUD routing keeps desktop saves working without a local service key.",
+      "migrated": true
     }
   },
   "tip_subject": "Slice 0: desktop route classification CI gate",
