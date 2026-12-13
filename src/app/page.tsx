@@ -536,6 +536,17 @@ function formatAiInsightLabel(timestamp: string | null | undefined, keys: AiInsi
   return t(keys.daysAgo).replace('{days}', String(days));
 }
 
+function useNextInvoicePreview(sales: readonly SalesTransaction[]) {
+  return useMemo(() => {
+    let max = 0;
+    for (const tx of sales) {
+      const match = /^S-(\d+)$/.exec(String(tx.invoice_number ?? ""));
+      if (match) max = Math.max(max, Number(match[1]));
+    }
+    return max > 0 ? `S-${String(max + 1).padStart(6, "0")}` : null;
+  }, [sales]);
+}
+
 export default function Home() {
   const router = useRouter();
   const { t, language, currency: displayCurrency, fxRate: displayFxRate, setCurrency, setLanguage } = useRegional();
@@ -7693,10 +7704,11 @@ export default function Home() {
   const [pendingSyncing, setPendingSyncing] = useState(false);
   const [pendingSyncNote, setPendingSyncNote] = useState<string | null>(null);
   const [pendingSyncError, setPendingSyncError] = useState<string | null>(null);
+  const syncProfileId = currentProfile?.id;
 
   const refreshPendingSales = useCallback(async () => {
-    if (!currentOrganizationId || !currentProfile?.id) return;
-    const scope = `${currentOrganizationId}:${currentProfile.id}`;
+    if (!currentOrganizationId || !syncProfileId) return;
+    const scope = `${currentOrganizationId}:${syncProfileId}`;
     // Slice S2: the queue read is async (SQLite over IPC on desktop).
     // A failed read counts as empty — the drain effect re-checks.
     // Slice S4: the full queue rows feed the history merge (pending
@@ -7710,7 +7722,7 @@ export default function Home() {
       setPendingHistorySales([]);
     }
     setPendingSalesNotices(readQueueNotices(scope));
-  }, [currentOrganizationId, currentProfile?.id]);
+  }, [currentOrganizationId, syncProfileId]);
 
   // Slice S6 — the pending (unsynced) purchases for the history
   // display. Mirrors refreshPendingSales: the merge into the purchase
@@ -7718,26 +7730,26 @@ export default function Home() {
   // pending row here.
   const [pendingHistoryPurchases, setPendingHistoryPurchases] = useState<LocalPurchaseRow[]>([]);
   const refreshPendingPurchases = useCallback(async () => {
-    if (!currentOrganizationId || !currentProfile?.id) return;
-    const scope = `${currentOrganizationId}:${currentProfile.id}`;
+    if (!currentOrganizationId || !syncProfileId) return;
+    const scope = `${currentOrganizationId}:${syncProfileId}`;
     try {
       setPendingHistoryPurchases(await getLocalPurchasesBackend().list(scope));
     } catch {
       setPendingHistoryPurchases([]);
     }
-  }, [currentOrganizationId, currentProfile?.id]);
+  }, [currentOrganizationId, syncProfileId]);
 
   // Slice S3: refresh the owner-only Sync issues list (open issues
   // only; silent provisional-link rows stay hidden until they fail).
   const refreshSyncIssues = useCallback(async () => {
-    if (!currentOrganizationId || !currentProfile?.id) return;
-    const scope = `${currentOrganizationId}:${currentProfile.id}`;
+    if (!currentOrganizationId || !syncProfileId) return;
+    const scope = `${currentOrganizationId}:${syncProfileId}`;
     try {
       setSyncIssues(openSyncIssues(await getSyncIssuesBackend().list(scope)));
     } catch {
       setSyncIssues([]);
     }
-  }, [currentOrganizationId, currentProfile?.id]);
+  }, [currentOrganizationId, syncProfileId]);
 
   useEffect(() => {
     if (!currentOrganizationId || !currentProfile?.id) return;
@@ -7823,15 +7835,15 @@ export default function Home() {
   }, [currentOrganizationId, currentProfile?.id, refreshSyncIssues, refreshPendingSales, refreshPendingPurchases]);
 
   const handleDiscardSyncIssue = useCallback(async (issue: SyncIssue) => {
-    if (!currentOrganizationId || !currentProfile?.id) return;
-    const scope = `${currentOrganizationId}:${currentProfile.id}`;
+    if (!currentOrganizationId || !syncProfileId) return;
+    const scope = `${currentOrganizationId}:${syncProfileId}`;
     try {
       await getSyncIssuesBackend().setStatus(scope, issue.id, "discarded");
     } catch {
       /* A failed discard leaves the row open — the panel still shows it. */
     }
     await refreshSyncIssues();
-  }, [currentOrganizationId, currentProfile?.id, refreshSyncIssues]);
+  }, [currentOrganizationId, syncProfileId, refreshSyncIssues]);
 
   useEffect(() => {
     if (!currentOrganizationId || !currentProfile?.id) return;
@@ -8150,14 +8162,7 @@ export default function Home() {
   // only (max S-number in the loaded sales history + 1). The server
   // still assigns the real number at save, so a stale preview here is
   // harmless display text, never a reservation.
-  const nextInvoicePreview = useMemo(() => {
-    let max = 0;
-    for (const tx of salesTransactions) {
-      const match = /^S-(\d+)$/.exec(String(tx.invoice_number ?? ""));
-      if (match) max = Math.max(max, Number(match[1]));
-    }
-    return max > 0 ? `S-${String(max + 1).padStart(6, "0")}` : null;
-  }, [salesTransactions]);
+  const nextInvoicePreview = useNextInvoicePreview(salesTransactions);
   // Bumped when a receipt dialog closes, so the POS barcode box erases
   // for the next sale (next-sale reset, 2026-10-26).
   const [saleBarcodeClearSignal, setSaleBarcodeClearSignal] = useState(0);
