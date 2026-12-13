@@ -19,8 +19,6 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { routes: 
 // bug to triage in a separate "desktop CORS sweep" slice, not an accepted state.
 const KNOWN_GAPS: string[] = [
   "/api/market-intelligence/analyze",
-  "/api/maps/eta",
-  "/api/maps/reverse-geocode",
   "/api/identity/invite",
   "/api/identity/staff/accept",
   "/api/identity/staff/invite-info",
@@ -45,7 +43,9 @@ function problemFor(route: string): string | null {
   if (!hasOptions) return "no exported OPTIONS handler";
 
   if (!src.includes("desktopPreflightResponse")) return "OPTIONS does not use desktopPreflightResponse";
-  if (!src.includes("applyCors")) return "responses do not use applyCors";
+  if (!/\b(?:applyCors|withDesktopCors)\s*\(/.test(src)) {
+    return "responses do not use applyCors or withDesktopCors";
+  }
   return null;
 }
 
