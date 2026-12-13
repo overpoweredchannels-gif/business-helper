@@ -111,3 +111,71 @@ export function parseRegionalSettings(input: unknown): RegionalSettings {
   if (parseTimeZone(v.timeZone) === null) throw new Error('regional.timeZoneInvalid');
   return { language: v.language as Language, locale: v.locale as RegionalLocale, timeZone: v.timeZone as string, accountingCurrency: v.accountingCurrency };
 }
+
+/** Native name of each supported UI language, shown the same in every UI
+ * language so a user can always recognise their own language. */
+export const languageNativeNames: Record<Language, string> = {
+  en: 'English', es: 'Español', it: 'Italiano', ur: 'اردو',
+};
+
+/** Human label for a stored locale, e.g. "Pakistan — English" in an English
+ * UI and "پاکستان — انگریزی" in an Urdu UI. The raw locale code (en-PK) is
+ * an internal value and must never be shown to the user. */
+export function localeCountryFormatLabel(locale: RegionalLocale, uiLanguage: Language): string {
+  const [languagePart, regionPart] = locale.split('-');
+  try {
+    const region = new Intl.DisplayNames([uiLanguage], { type: 'region' }).of(regionPart);
+    const language = new Intl.DisplayNames([uiLanguage], { type: 'language' }).of(languagePart);
+    if (region && language) return `${region} — ${language}`;
+  } catch { /* fall through to the native-name label below */ }
+  return `${regionPart} — ${languageNativeNames[languagePart as Language] ?? languagePart}`;
+}
+
+/** Every IANA time zone the runtime knows. The settings UI offers only
+ * these in a select, so an invalid free-text zone cannot be entered. */
+export function allTimeZones(): string[] {
+  try {
+    const zones = Intl.supportedValuesOf('timeZone');
+    if (zones.length > 0) return zones;
+  } catch { /* older runtime: fall back to the common zones below */ }
+  return ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Europe/London', 'Europe/Madrid', 'Europe/Rome', 'America/New_York', 'UTC'];
+}
+
+const timeZoneOffsetCache = new Map<string, string>();
+/** Current UTC offset label for a zone, e.g. "UTC+05:00". Cached per day so
+ * rendering a few hundred options does not rebuild formatters each time. */
+export function timeZoneOffsetLabel(zone: string, at: Date = new Date()): string {
+  const cacheKey = `${zone}|${at.toDateString()}`;
+  const cached = timeZoneOffsetCache.get(cacheKey);
+  if (cached) return cached;
+  let label = '';
+  try {
+    const part = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' })
+      .formatToParts(at).find(p => p.type === 'timeZoneName')?.value ?? '';
+    label = part === 'GMT' ? 'UTC+00:00' : part.replace(/^GMT/, 'UTC');
+  } catch { label = ''; }
+  timeZoneOffsetCache.set(cacheKey, label);
+  return label;
+}
+
+/** Human label for a time zone, e.g. "Karachi — Asia (UTC+05:00)". */
+export function timeZoneLabel(zone: string, at: Date = new Date()): string {
+  const parts = zone.split('/');
+  const city = (parts[parts.length - 1] ?? zone).replace(/_/g, ' ');
+  const region = parts.length > 1 ? parts.slice(0, -1).join(' / ').replace(/_/g, ' ') : '';
+  const offset = timeZoneOffsetLabel(zone, at);
+  return `${city}${region ? ` — ${region}` : ''}${offset ? ` (${offset})` : ''}`;
+}
+
+/** Zones matching a search query (city, region or offset), always keeping
+ * the currently selected zone in the list so the select never loses its
+ * value while filtering. */
+export function filterTimeZones(zones: string[], query: string, keep?: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return zones;
+  const matches = zones.filter(zone =>
+    zone.toLowerCase().replace(/_/g, ' ').includes(q) ||
+    timeZoneLabel(zone).toLowerCase().includes(q));
+  if (keep && zones.includes(keep) && !matches.includes(keep)) return [keep, ...matches];
+  return matches;
+}
