@@ -351,6 +351,7 @@
       "migrated": true
     },
     "/api/identity/profile/current": {
+      "shadow_actions": {"GET": ["profile.view_own"], "PATCH": ["profile.update_own"]},
       "methods": "GET, PATCH",
       "classification": "USER-JWT",
       "called_from_desktop": "yes",
@@ -488,6 +489,7 @@
       "notes": "Admin power over lockout state; Vercel only."
     },
     "/api/purchases": {
+      "shadow_actions": {"GET": ["purchases.view"], "POST": ["purchases.create"]},
       "methods": "GET, POST",
       "classification": "CLOUD",
       "called_from_desktop": "yes",
@@ -552,6 +554,7 @@
       "notes": "User-client only."
     },
     "/api/customers": {
+      "shadow_actions": {"GET": ["customers.view"], "POST": ["customers.create"]},
       "methods": "GET, POST",
       "classification": "CLOUD",
       "called_from_desktop": "yes (11 files)",
@@ -616,6 +619,7 @@
       "notes": "Deferred: org-scoped read."
     },
     "/api/sales/drafts": {
+      "shadow_actions": {"GET": ["sales.view_own", "sales.view_all"], "POST": ["sales.create"]},
       "methods": "GET, POST",
       "classification": "USER-JWT",
       "called_from_desktop": "yes (3 files)",
@@ -634,6 +638,7 @@
       "notes": "Deferred: same as /api/sales/drafts."
     },
     "/api/sales/drafts/[id]": {
+      "shadow_actions": {"POST": ["approvals.sales_review"]},
       "methods": "POST",
       "classification": "USER-JWT",
       "called_from_desktop": "yes (via cloudFetch)",
@@ -652,6 +657,7 @@
       "notes": "Deferred: org-scoped read."
     },
     "/api/sales/invoices/query": {
+      "shadow_actions": {"GET": ["sales.view_own", "sales.view_all"]},
       "methods": "GET",
       "classification": "USER-JWT",
       "called_from_desktop": "yes",
@@ -951,6 +957,7 @@
       "notes": "Deferred: org-scoped write; storage bucket policy unverified (low confidence \u2014 see section 7)."
     },
     "/api/territories": {
+      "shadow_actions": {"GET": ["territories.view_own", "territories.view_all"], "POST": ["territories.create"]},
       "methods": "GET, POST",
       "classification": "CLOUD",
       "called_from_desktop": "yes (3 files)",
@@ -971,6 +978,7 @@
       "migrated": true
     },
     "/api/routes": {
+      "shadow_actions": {"GET": ["routes.view_own", "routes.view_all"], "POST": ["routes.create"]},
       "methods": "GET, POST",
       "classification": "CLOUD",
       "called_from_desktop": "yes (3 files)",
@@ -1010,6 +1018,7 @@
       "notes": "Needs the service key AND the Google Maps server key; Vercel only."
     },
     "/api/attendance": {
+      "shadow_actions": {"GET": ["attendance.view_own"], "POST": ["attendance.record_own"]},
       "methods": "GET, POST",
       "classification": "USER-JWT",
       "called_from_desktop": "yes",
@@ -1019,6 +1028,7 @@
       "notes": "Deferred: org-scoped read/write."
     },
     "/api/leave": {
+      "shadow_actions": {"GET": ["leave.view_own"], "POST": ["leave.submit"], "PATCH": ["approvals.leave_review"]},
       "methods": "GET, PATCH, POST",
       "classification": "CLOUD",
       "called_from_desktop": "yes (salesman/leave, employees hub approvals)",
@@ -1038,6 +1048,7 @@
       "notes": "Deferred: org-scoped read/write."
     },
     "/api/collections": {
+      "shadow_actions": {"GET": ["collections.view"], "POST": ["collections.create"]},
       "methods": "GET, POST",
       "classification": "USER-JWT",
       "called_from_desktop": "yes (3 files)",
@@ -1047,6 +1058,7 @@
       "notes": "Deferred: org-scoped read/write."
     },
     "/api/collections/[id]": {
+      "shadow_actions": {"PATCH": ["approvals.collections_review"]},
       "methods": "PATCH",
       "classification": "USER-JWT",
       "called_from_desktop": "yes",
@@ -1113,6 +1125,7 @@
       "migrated": true
     },
     "/api/location/history": {
+      "shadow_actions": {"GET": ["tracking.view_own", "tracking.view_team"]},
       "methods": "GET",
       "classification": "CLOUD",
       "called_from_desktop": "yes",
@@ -1123,6 +1136,7 @@
       "migrated": true
     },
     "/api/location/live": {
+      "shadow_actions": {"GET": ["tracking.view_own", "tracking.view_team"]},
       "methods": "GET",
       "classification": "CLOUD",
       "called_from_desktop": "yes",
