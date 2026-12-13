@@ -24,7 +24,7 @@ import NavigateModal from "./NavigateModal";
 
 type FilterKey = "all" | "on_duty" | "off_duty" | "with_location" | "moving" | "live" | "stale";
 
-export default function LiveTrackingView({ compact = false }: { compact?: boolean }) {
+export default function LiveTrackingView({ compact = false, profileId }: { compact?: boolean; profileId?: string }) {
   const { t } = useRegional();
   const [employees, setEmployees] = useState<CurrentLocationView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,16 +41,16 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
 
   const load = useCallback(async () => {
     try {
-      const res = await cloudFetch("/api/location/live");
+      const res = await cloudFetch(profileId ? `/api/location/live?profile_id=${encodeURIComponent(profileId)}` : "/api/location/live");
       const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
       setEmployees(data.employees || []);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('tracking.networkError'));
+      setError(!profileId && err instanceof Error ? err.message : t('fsm.tracking.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, profileId]);
 
   useEffect(() => {
     load();
@@ -113,7 +113,7 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
       } catch (error) {
         setHistoryErrors((prev) => ({
           ...prev,
-          [emp.profileId]: error instanceof Error ? error.message : t('tracking.networkError'),
+          [emp.profileId]: !profileId && error instanceof Error ? error.message : t('fsm.tracking.loadFailed'),
         }));
       } finally {
         setBooting((pending) => (pending === emp.profileId ? null : pending));
@@ -205,7 +205,7 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
           No employees match the current filter.
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className={profileId ? "grid gap-4" : "grid gap-4 md:grid-cols-2 xl:grid-cols-3"}>
           {filtered.map((emp) => {
             const points = history[emp.profileId] ?? [];
             const embedUrl =
@@ -281,7 +281,7 @@ export default function LiveTrackingView({ compact = false }: { compact?: boolea
                     allowFullScreen
                     referrerPolicy="no-referrer-when-downgrade"
                     className="w-full border-y border-border"
-                    style={{ height: compact ? 160 : 180 }}
+                    style={{ height: profileId ? 300 : compact ? 160 : 180 }}
                   />
                 ) : (
                   <div className="flex items-center gap-2 bg-muted/30 px-4 py-6 text-xs text-light-text border-y border-border">

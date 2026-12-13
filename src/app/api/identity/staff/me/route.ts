@@ -36,7 +36,7 @@ async function runMe(request: NextRequest) {
   const { data: employee, error: employeeError } = await supabase
     .from("employees")
     .select(
-      "id, organization_id, profile_id, employee_id, full_name, phone, cnic, email, designation, department, joining_date, status, assigned_supervisor_id, assigned_territory_id, assigned_route_id, photo_url, is_active"
+      "id, organization_id, profile_id, employee_id, full_name, phone, email, designation, department, joining_date, status, assigned_supervisor_id, assigned_territory_id, assigned_route_id, photo_url, is_active"
     )
     .eq("profile_id", context.actor.profileId)
     .eq("organization_id", context.actor.organizationId)

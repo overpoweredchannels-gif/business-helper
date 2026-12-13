@@ -81,9 +81,10 @@ async function main() {
   assert.equal(typeof (await forbidden.json()).error, "string");
 
   const employee = read("src/components/fsm/EmployeeManagement.tsx");
-  assert.equal(employee.match(/\bcloudFetch\(/g)?.length, 8);
-  assert.equal(employee.match(/\bauthorizedFetch\(/g)?.length, 1);
-  assert.match(employee, /authorizedFetch\("\/api\/identity\/organization\/current"\)/);
+  assert.match(employee, /\/api\/identity\/employees\?cards=1/);
+  assert.match(employee, /readApiResponse\(await cloudFetch\(url\)/);
+  assert.match(employee, /cloudFetch\(employee \? `\/api\/identity\/employees\//);
+  assert.doesNotMatch(employee, /\bauthorizedFetch\(/);
   assert.doesNotMatch(employee, /\.json\(\)/);
   const history = read("src/components/sales/CustomerHistory.tsx");
   assert.match(history, /cloudFetch\("\/api\/customers\/assignment-options"\)[\s\S]*?readJsonBody\(response\)/);

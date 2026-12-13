@@ -4,10 +4,19 @@ import { requireSalesTool } from "@/lib/sales/authorization";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const permission = await requireSalesTool(request, "orders");
   observePermission({ route: "/api/sales/drafts", method: "GET", action: permission.actor?.isOwner ? "sales.view_all" : "sales.view_own" }, permission, { customerRange: "all" });
   if (!permission.allowed || !permission.actor) {

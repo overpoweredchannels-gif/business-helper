@@ -60,6 +60,8 @@ async function handleGet(request: NextRequest) {
   if (scope === "mine" || !canSeeAll) {
     if (!emp) return NextResponse.json({ ok: true, requests: [] });
     query = query.eq("employee_id", emp.id);
+  } else if (searchParams.get("employee_id")) {
+    query = query.eq("employee_id", searchParams.get("employee_id")!);
   }
 
   if (status) query = query.eq("status", status);

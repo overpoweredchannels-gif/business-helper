@@ -3,10 +3,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { logAuditEvent } from "@/lib/identity/audit";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
 
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "PATCH");
+}
+
+export function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  return withDesktopCors(request, () => handlePatch(request, context));
+}
+
+async function handlePatch(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requireOwner(request);
   observePermission({ route: "/api/collections/[id]", method: "PATCH", action: "approvals.collections_review" }, permission);
   if (!permission.allowed || !permission.actor) {

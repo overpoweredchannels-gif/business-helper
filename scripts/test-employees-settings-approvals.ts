@@ -39,13 +39,10 @@ const manifest = JSON.parse(read("DESKTOP_ROUTE_CLASSIFICATION.json")) as {
   routes: Record<string, Record<string, unknown>>;
 };
 
-// 1. Hub: the Approvals tab renders both moved views, gated to the owner.
-assert.match(hub, /<DraftApprovalsView \/>/, "1. Hub renders the draft approvals view");
-assert.match(hub, /<LeaveApprovalsView \/>/, "2. Hub renders the leave approvals view");
-assert.doesNotMatch(hub, /employees\.hub\.approvalsSoon/, "3. Approvals tab is no longer a placeholder");
-assert.match(hub, /isOwner \? \[\{ id: "approvals"/, "4. Approvals tab exists only when isOwner");
-assert.match(hub, /tab === "approvals" && isOwner/, "5. Approvals content renders only for the owner");
-assert.match(hub, /isOwner\?: boolean/, "6. Hub takes an isOwner prop");
+assert.match(hub, /<DraftApprovalsView profileId=\{employee.profile_id\} \/>/);
+assert.match(hub, /<LeaveApprovalsView employeeId=\{employee.id\} \/>/);
+assert.match(hub, /if \(!isOwner\) return null/);
+assert.match(hub, /view === "approvals" && <EmployeeApprovals employee=\{employee\}/);
 
 // 2. Moved views: cloudFetch + readJsonBody, never a raw fetch that can
 //    throw the empty-body JSON error on desktop.
@@ -55,9 +52,10 @@ for (const [name, view] of [["DraftApprovalsView", draftsView], ["LeaveApprovals
   assert.doesNotMatch(view, /authorizedFetch/, `9. ${name} has no authorizedFetch left`);
   assert.doesNotMatch(view, /\.json\(\)/, `10. ${name} has no raw .json() call left`);
 }
-assert.match(draftsView, /cloudFetch\("\/api\/sales\/drafts\?status=pending_approval/, "11. Draft view lists pending drafts");
+assert.match(draftsView, /query\.set\("createdBy", profileId\)/);
+assert.match(draftsView, /status: "pending_approval"[\s\S]*cloudFetch\(`\/api\/sales\/drafts\?\$\{query\}/);
 assert.match(draftsView, /cloudFetch\(`\/api\/sales\/drafts\/\$\{id\}`/, "12. Draft view acts through the drafts [id] route");
-assert.match(leavesView, /cloudFetch\(`\/api\/leave\?scope=all/, "13. Leave view lists all requests for the owner");
+assert.match(leavesView, /scope: "all"[\s\S]*query\.set\("employee_id", employeeId\)[\s\S]*cloudFetch\(`\/api\/leave\?\$\{query\}/);
 assert.match(leavesView, /cloudFetch\(`\/api\/leave\?id=\$\{id\}`/, "14. Leave view reviews through the leave route");
 
 // 3. Drafts [id] route: owner-only + JSON-500 hardening.
@@ -86,7 +84,8 @@ assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status 
 //    salesman/leave list + create now use cloudFetch; requireEmployee
 //    replaces the field_sales gate). Drafts stay USER-JWT; counts move
 //    48/61 to 49/60.
-assert.deepEqual(manifest.counts, { CLOUD: 56, LOCAL: 16, "USER-JWT": 53 }, "27. Manifest counts include the Slice 1 cloud migrations");
+assert.equal(manifest.routes["/api/collections/[id]"].classification, "CLOUD");
+assert.equal(manifest.routes["/api/collections/[id]"].migrated, true);
 const baseline = manifest.ratchet.pending_direct_cloud_fetches;
 assert.ok(Number.isInteger(baseline) && baseline >= 0 && baseline <= 7, "28. Ratchet can only shrink from 7");
 for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]"]) {

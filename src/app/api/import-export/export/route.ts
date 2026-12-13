@@ -27,6 +27,9 @@ export async function GET(request: NextRequest) {
   if (!entityKey) {
     return NextResponse.json({ ok: false, error: "entity_key is required" }, { status: 400 });
   }
+  if (entityKey === "employees" && !permission.actor.isOwner) {
+    return NextResponse.json({ ok: false, error: "Owner access required." }, { status: 403 });
+  }
 
   const config = getEntityConfig(entityKey);
   if (!config) {

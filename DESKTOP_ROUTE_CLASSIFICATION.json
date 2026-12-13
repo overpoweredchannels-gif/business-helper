@@ -3,9 +3,9 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 56,
+    "CLOUD": 58,
     "LOCAL": 16,
-    "USER-JWT": 53
+    "USER-JWT": 52
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 4,
@@ -254,6 +254,15 @@
       "purpose": "Read / update / delete one employee",
       "desktop_today": "Employees and Customer History use cloudFetch with the authenticated organization and loopback CORS.",
       "notes": "Employees S scope migrated. Explicitly tracked remaining direct callers are deferred.",
+      "migrated": true
+    },
+    "/api/identity/employees/[id]/card": {
+      "methods": "GET, PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "requireOwner + createSupabaseService",
+      "purpose": "Owner employee card views, record export and settings",
+      "desktop_today": "Authenticated cloudFetch and loopback CORS.",
       "migrated": true
     },
     "/api/identity/employees/[id]/assignment": {
@@ -1060,12 +1069,13 @@
     "/api/collections/[id]": {
       "shadow_actions": {"PATCH": ["approvals.collections_review"]},
       "methods": "PATCH",
-      "classification": "USER-JWT",
-      "called_from_desktop": "yes",
-      "access_today": "createSupabaseService (direct)",
+      "classification": "CLOUD",
+      "migrated": true,
+      "called_from_desktop": "yes, via cloudFetch",
+      "access_today": "requireOwner + cloud service client",
       "purpose": "Update one collection",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped write."
+      "desktop_today": "Cloud review with loopback CORS",
+      "notes": "Employee card and retained manager view use the owner-only collection decision route."
     },
     "/api/feedback": {
       "methods": "GET, POST",

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { Banknote, Loader2, AlertCircle, CheckCircle2, ThumbsUp, ThumbsDown } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -50,13 +52,12 @@ export default function CollectionsApprovalPage() {
     setActing(id);
     setMessage(null);
     try {
-      const res = await authorizedFetch(`/api/collections/${id}`, {
+      const res = await cloudFetch(`/api/collections/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('manager.collections.actionFailed'));
+      await readApiResponse(res, t('manager.collections.actionFailed'));
       setMessage({ type: "ok", text: action === "approve" ? t('manager.collections.approved') : t('manager.collections.rejected') });
       await load();
     } catch (err) {

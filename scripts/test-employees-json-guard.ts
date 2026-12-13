@@ -89,17 +89,10 @@ async function main(): Promise<void> {
     new URL("../src/components/fsm/EmployeeManagement.tsx", import.meta.url),
     "utf8",
   );
-  check(
-    componentSource.includes('import { readJsonBody } from "@/lib/tradeos/safe-json"'),
-    "EmployeeManagement imports readJsonBody from safe-json",
-  );
+  check(componentSource.includes('import { readApiResponse } from "@/lib/tradeos/safe-json"'), "EmployeeManagement imports guarded response parsing");
   check(!componentSource.includes(".json()"), "EmployeeManagement has no remaining .json() call on a fetch response");
-  check(
-    componentSource.includes("readJsonBody(res)") &&
-      componentSource.includes("readJsonBody(optionsRes)") &&
-      componentSource.includes("readJsonBody(summariesRes)"),
-    "load() parses all three parallel fetches through readJsonBody",
-  );
+  check(componentSource.includes("readApiResponse(await cloudFetch(url)") && componentSource.includes("readApiResponse(response,"),
+    "Directory loading and employee save both use guarded parsing");
 
   console.log("(f) the test is wired into the suite");
   const packageSource = readFileSync(new URL("../package.json", import.meta.url), "utf8");
