@@ -14,6 +14,7 @@ import { requirePermission } from '@/lib/identity/authorization';
 import { createSupabaseService } from '@/lib/supabase/server';
 import { isCurrency } from '@/lib/regional/settings';
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from '@/lib/desktop/cors';
+import { AuditRepository } from '@/lib/audit/audit-repository';
 
 export const runtime = 'nodejs';
 
@@ -110,6 +111,14 @@ async function runPost(request: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Invalid JSON body' }, { status: 400 });
   }
 
+  const unknownKeys = Object.keys(body).filter((key) => !['currency', 'rate'].includes(key));
+  if (unknownKeys.length) {
+    return NextResponse.json(
+      { ok: false, error: `Unexpected field(s): ${unknownKeys.join(', ')}.` },
+      { status: 400 }
+    );
+  }
+
   const currency = typeof body.currency === 'string' ? body.currency.toUpperCase() : '';
   if (!isCurrency(currency) || currency === 'PKR') {
     return NextResponse.json({ ok: false, error: 'Unsupported currency' }, { status: 400 });
@@ -131,7 +140,7 @@ async function runPost(request: NextRequest) {
 
   const { data: activeQuotes, error: activeError } = await supabase
     .from('fx_quotes')
-    .select('id')
+    .select('id, rate, rate_date')
     .eq('organization_id', orgId)
     .eq('base_currency', 'PKR')
     .eq('quote_currency', currency)
@@ -149,6 +158,17 @@ async function runPost(request: NextRequest) {
     }
     console.error('[FX] Failed to read active quote:', activeError);
     return NextResponse.json({ ok: false, error: 'Failed to save FX rate' }, { status: 500 });
+  }
+
+  // Duplicate save (double-tap / retry) with the rate already active:
+  // no new quote, no supersede churn — return the existing one.
+  if (activeQuotes && activeQuotes.length > 0 && Number(activeQuotes[0].rate) === Number(rate)) {
+    return NextResponse.json({
+      ok: true,
+      currency,
+      rate: String(activeQuotes[0].rate),
+      rateDate: activeQuotes[0].rate_date,
+    });
   }
 
   const { data: newQuote, error: insertError } = await supabase
@@ -181,6 +201,20 @@ async function runPost(request: NextRequest) {
       .from('fx_quotes')
       .update({ superseded_by: newQuote.id })
       .eq('id', activeQuotes[0].id);
+  }
+
+  try {
+    await new AuditRepository(supabase).create({
+      organization_id: orgId,
+      actor_profile_id: profileId,
+      action: 'updated',
+      entity_type: 'fx_rate',
+      entity_id: orgId,
+      description: `Updated exchange rate ${currency} = ${rate} PKR`,
+      new_values: { currency, rate },
+    });
+  } catch (auditError) {
+    console.error('FX rate was saved but its audit entry failed', auditError);
   }
 
   return NextResponse.json(
