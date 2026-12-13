@@ -152,6 +152,48 @@ html { zoom: var(--app-zoom, 1); }
   animation: scaleIn 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Business Settings save feedback toast: card slides/pops in, the tick
+   draws itself, and a progress bar shows the auto-dismiss countdown. */
+@keyframes settingsToastIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes settingsPop {
+  0% { transform: scale(0.4); }
+  60% { transform: scale(1.15); }
+  100% { transform: scale(1); }
+}
+@keyframes settingsTickDraw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes settingsToastProgress {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+@utility animate-settingsToast {
+  animation: settingsToastIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@utility animate-settingsPop {
+  animation: settingsPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@utility animate-settingsToastProgress {
+  animation: settingsToastProgress 4s linear forwards;
+}
+.settings-tick-path {
+  stroke-dasharray: 24;
+  animation: settingsTickDraw 0.45s ease-out 0.15s forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-settingsToast,
+  .animate-settingsPop,
+  .animate-settingsToastProgress,
+  .settings-tick-path {
+    animation: none;
+  }
+  .settings-tick-path { stroke-dashoffset: 0; }
+}
+
 .dark {
   --color-workspace-canvas: var(--color-background);
   --color-forest: #0D3125;
