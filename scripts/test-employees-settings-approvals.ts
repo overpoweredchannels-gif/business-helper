@@ -87,7 +87,8 @@ assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status 
 //    replaces the field_sales gate). Drafts stay USER-JWT; counts move
 //    48/61 to 49/60.
 assert.deepEqual(manifest.counts, { CLOUD: 56, LOCAL: 16, "USER-JWT": 53 }, "27. Manifest counts include the Slice 1 cloud migrations");
-assert.equal(manifest.ratchet.pending_direct_cloud_fetches, 7, "28. Ratchet stays at 7");
+const baseline = manifest.ratchet.pending_direct_cloud_fetches;
+assert.ok(Number.isInteger(baseline) && baseline >= 0 && baseline <= 7, "28. Ratchet can only shrink from 7");
 for (const route of ["/api/sales/drafts", "/api/sales/drafts/[id]"]) {
   assert.equal(manifest.routes[route].classification, "USER-JWT", `29. ${route} stays USER-JWT`);
   assert.match(String(manifest.routes[route].notes), /Slice 2/, `30. ${route} note records slice 2`);

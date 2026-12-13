@@ -122,12 +122,9 @@ async function main(): Promise<void> {
     assert.equal(entry.classification, "CLOUD", `1. ${route} must stay CLOUD`);
     assert.equal(entry.migrated, true, `1. ${route} must be migrated: true`);
   }
-  assert.equal(
-    manifest.ratchet?.pending_direct_cloud_fetches,
-    7,
-    "1. ratchet baseline is 7 after the delete-inactive + reset-password migration",
-  );
-  console.log("1. manifest: 15 Slice 6 routes CLOUD + migrated, ratchet 7");
+  const baseline = manifest.ratchet?.pending_direct_cloud_fetches ?? -1;
+  assert.ok(Number.isInteger(baseline) && baseline >= 0 && baseline <= 7, "1. ratchet can only shrink from the previous baseline of 7");
+  console.log(`1. manifest: 15 Slice 6 routes CLOUD + migrated, ratchet ${baseline}`);
 
   // Rule 2 — this slice's migrated routes must not be fetched directly.
   // The desktop route gate tests own the repo-wide pending count and
