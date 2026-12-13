@@ -462,7 +462,7 @@ async function main() {
       ["src/app/salesman/collections/page.tsx", "formatBooksMoney"],
       ["src/app/salesman/drafts/page.tsx", "formatBooksMoney"],
       ["src/app/salesman/visits/[id]/page.tsx", "formatBooksMoney"],
-      ["src/components/fsm/EmployeeManagement.tsx", "formatBooksMoney"],
+      ["src/components/employees/EmployeeCardViews.tsx", "formatBooksMoney"],
       ["src/components/salesman/MySalesPerformance.tsx", "formatBooksMoney"],
       ["src/lib/sales/retail-summary.ts", "formatBooksAmount"],
     ]);

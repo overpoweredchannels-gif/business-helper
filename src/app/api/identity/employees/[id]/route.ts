@@ -2,6 +2,7 @@ import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/deskt
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner, requirePermission } from "@/lib/identity/authorization";
 import { EmployeeService } from "@/lib/identity/services/employee-service";
+import { logAuditEvent } from "@/lib/identity/audit";
 
 async function runGET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requirePermission(request, "administration");
@@ -17,7 +18,8 @@ async function runGET(request: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "Employee not found" }, { status: 404 });
   }
 
-  return NextResponse.json({ employee });
+  return NextResponse.json({ employee: permission.actor.isOwner ? employee : { ...employee, cnic: null } },
+    { headers: { "Cache-Control": "no-store" } });
 }
 
 async function runPATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -52,6 +54,8 @@ async function runDELETE(request: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ error: result.error ?? "Failed to delete employee" }, { status: 400 });
   }
 
+  await logAuditEvent({ organizationId: permission.actor.organizationId, actorProfileId: permission.actor.profileId,
+    action: "employee_archived", entityType: "employee", entityId: id, description: "Archived employee and retained attributed activity." });
   return NextResponse.json({ success: true });
 }
 

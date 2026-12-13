@@ -52,10 +52,11 @@ async function handleGet(request: NextRequest) {
     .select("profile_id, id, status, scheduled_end_at, device_status, last_error")
     .eq("organization_id", organizationId)
     .eq("status", "on_duty");
-  if (!canViewTeam) {
-    locationsQuery = locationsQuery.eq("profile_id", permission.actor.profileId);
-    employeesQuery = employeesQuery.eq("profile_id", permission.actor.profileId);
-    sessionsQuery = sessionsQuery.eq("profile_id", permission.actor.profileId);
+  const profileId = canViewTeam ? request.nextUrl.searchParams.get("profile_id") : permission.actor.profileId;
+  if (profileId) {
+    locationsQuery = locationsQuery.eq("profile_id", profileId);
+    employeesQuery = employeesQuery.eq("profile_id", profileId);
+    sessionsQuery = sessionsQuery.eq("profile_id", profileId);
   }
 
   const [

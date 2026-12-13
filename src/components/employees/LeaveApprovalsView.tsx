@@ -41,7 +41,7 @@ const STATUS_TONE: Record<string, string> = {
   cancelled: "text-muted-foreground bg-muted",
 };
 
-export default function LeaveApprovalsView() {
+export default function LeaveApprovalsView({ employeeId }: { employeeId?: string }) {
   const { t } = useRegional();
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,16 +54,18 @@ export default function LeaveApprovalsView() {
     setError(null);
     setRequests([]);
     try {
-      const res = await cloudFetch(`/api/leave?scope=all&status=${filter}`);
+      const query = new URLSearchParams({ scope: "all", status: filter });
+      if (employeeId) query.set("employee_id", employeeId);
+      const res = await cloudFetch(`/api/leave?${query}`);
       const data = await readJsonBody(res);
       if (data?.ok) setRequests(data.requests ?? []);
-      else setError((data?.error as string | undefined) || t('salesman.leave.loadFailed'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('tracking.networkError'));
+      else setError(t('salesman.leave.loadFailed'));
+    } catch {
+      setError(t('tracking.networkError'));
     } finally {
       setLoading(false);
     }
-  }, [filter, t]);
+  }, [employeeId, filter, t]);
 
   useEffect(() => {
     load();
@@ -80,8 +82,8 @@ export default function LeaveApprovalsView() {
       const data = await readJsonBody(res);
       if (!data?.ok) throw new Error((data?.error as string | undefined) || t('manager.leaves.updateFailed'));
       await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('manager.leaves.updateRequestFailed'));
+    } catch {
+      setError(t('manager.leaves.updateRequestFailed'));
     } finally {
       setActingId(null);
     }
@@ -165,14 +167,14 @@ export default function LeaveApprovalsView() {
                         <button
                           onClick={() => review(r.id, "approved")}
                           disabled={actingId === r.id}
-                          className="inline-flex items-center gap-1 rounded-lg bg-success px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+                          className="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg bg-success px-3 py-1.5 text-xs font-medium text-success-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                         >
                           <Check className="size-3.5" /> {t('manager.collections.approve')}
                         </button>
                         <button
                           onClick={() => review(r.id, "rejected")}
                           disabled={actingId === r.id}
-                          className="inline-flex items-center gap-1 rounded-lg bg-destructive px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+                          className="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                         >
                           <X className="size-3.5" /> {t('sell.reject')}
                         </button>

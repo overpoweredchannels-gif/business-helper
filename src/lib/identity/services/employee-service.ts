@@ -14,11 +14,11 @@ function toNullableString(value: unknown): string | null {
 export class EmployeeService {
   constructor(private readonly repository = new EmployeeRepository()) {}
 
-  async listEmployees(actor: ActorContext): Promise<Employee[]> {
+  async listEmployees(actor: ActorContext, archived = false): Promise<Employee[]> {
     if (!actor.organizationId) {
       throw new Error("Organization context required");
     }
-    return this.repository.findByOrganization(actor.organizationId);
+    return this.repository.findByOrganization(actor.organizationId, archived);
   }
 
   async getEmployee(actor: ActorContext, employeeId: string): Promise<Employee | null> {

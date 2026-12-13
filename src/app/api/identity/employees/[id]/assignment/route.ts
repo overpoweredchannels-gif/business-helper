@@ -30,6 +30,7 @@ async function runPATCH(request: NextRequest, { params }: { params: Promise<{ id
     .select("id, full_name, assigned_route_id")
     .eq("id", employeeId)
     .eq("organization_id", organizationId)
+    .neq("status", "archived")
     .maybeSingle();
   if (employeeError) return NextResponse.json({ ok: false, error: employeeError.message }, { status: 500 });
   if (!employee) return NextResponse.json({ ok: false, error: "Employee not found." }, { status: 404 });

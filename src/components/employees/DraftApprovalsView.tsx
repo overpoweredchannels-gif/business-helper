@@ -36,7 +36,7 @@ interface Draft {
   sales_order_items?: DraftItem[];
 }
 
-export default function DraftApprovalsView() {
+export default function DraftApprovalsView({ profileId }: { profileId?: string }) {
   const { t } = useRegional();
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,16 +51,18 @@ export default function DraftApprovalsView() {
     setLoading(true);
     setError(null);
     try {
-      const res = await cloudFetch("/api/sales/drafts?status=pending_approval&limit=50");
+      const query = new URLSearchParams({ status: "pending_approval", limit: "50" });
+      if (profileId) query.set("createdBy", profileId);
+      const res = await cloudFetch(`/api/sales/drafts?${query}`);
       const data = await readJsonBody(res);
       if (data?.ok) setDrafts(data.drafts ?? []);
-      else setError((data?.error as string | undefined) || t('manager.drafts.loadFailed'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('tracking.networkError'));
+      else setError(t('manager.drafts.loadFailed'));
+    } catch {
+      setError(t('tracking.networkError'));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, profileId]);
 
   useEffect(() => {
     load();
@@ -91,8 +93,8 @@ export default function DraftApprovalsView() {
       setRejecting(null);
       setExpanded(null);
       await load();
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('manager.drafts.actionFailed') });
+    } catch {
+      setMessage({ type: "error", text: t('manager.drafts.actionFailed') });
     } finally {
       setActing(null);
     }

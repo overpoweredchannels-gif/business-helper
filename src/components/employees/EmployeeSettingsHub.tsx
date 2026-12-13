@@ -1,133 +1,269 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import EmployeeManagement from "@/components/fsm/EmployeeManagement";
-import EmployeeProfileView from "@/components/employees/EmployeeProfileView";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Banknote, CalendarDays, ChevronRight, ClipboardCheck, Clock3, Download, KeyRound, MapPin, Pencil, Radar, Route, Shield, ShoppingBag, UserRoundX, Users } from "lucide-react";
+import EmployeeManagement, { EmployeeDetailsForm, type EmployeeCardRecord } from "@/components/fsm/EmployeeManagement";
+import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import DraftApprovalsView from "@/components/employees/DraftApprovalsView";
 import LeaveApprovalsView from "@/components/employees/LeaveApprovalsView";
+import { ResetPasswordCard } from "@/components/employees/EmployeeProfileView";
+import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
-import type { Employee } from "@/lib/tradeos/types";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
+import { buildWhatsAppInviteMessage, buildWhatsAppUrl } from "@/lib/identity/staff-invitation";
+import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "./CardControls";
+import { cardPath, EmployeeAccess, EmployeeActivity, EmployeeArea, EmployeeCalendar, EmployeeDuty } from "./EmployeeCardViews";
 
-// Employee Settings hub — the single home for everything about employees
-// in the main app (Employee Settings consolidation, 30 Nov 2026). Tabs:
-// Employees (the existing Team list, with a Profile button per employee) /
-// Profile (the employee detail view, moved from /manager/team) / Approvals
-// (draft + leave approvals, moved from /manager/drafts + /manager/leaves in
-// slice 2 — owner-only, enforced server-side with requireOwner) /
-// Collections (employee cash collections — slice 3). Collections is an
-// honest placeholder until its slice lands; it says so rather than
-// rendering an empty list. The standalone /manager section is deprecated,
-// not deleted yet — deletion is slice 7.
-type HubTab = "employees" | "profile" | "approvals" | "collections";
+const features = [
+  { id: "approvals", label: "Pending approvals", icon: ClipboardCheck },
+  { id: "sales", label: "Sales", icon: ShoppingBag },
+  { id: "collections", label: "Collections", icon: Banknote },
+  { id: "tracking", label: "Live tracking", icon: Radar },
+  { id: "attendance", label: "Attendance", icon: CalendarDays },
+  { id: "area", label: "Area & routes", icon: Route },
+  { id: "customers", label: "Assign customers", icon: Users },
+  { id: "access", label: "Access", icon: Shield },
+  { id: "duty", label: "Duty hours", icon: Clock3 },
+  { id: "details", label: "Edit details", icon: Pencil },
+  { id: "password", label: "Reset password", icon: KeyRound },
+  { id: "lifecycle", label: "Manage record", icon: UserRoundX },
+] as const;
+type FeatureId = (typeof features)[number]["id"];
+const archiveFeatures = new Set<FeatureId>(["sales", "collections", "attendance", "lifecycle"]);
 
 export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boolean }) {
-  const { t } = useRegional();
-  const [tab, setTab] = useState<HubTab>("employees");
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [employee, setEmployee] = useState<EmployeeCardRecord | null>(null);
+  const [view, setView] = useState<FeatureId | null>(null);
+  const [notice, setNotice] = useState<SaveFeedback | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, [employee?.id, view]);
+  if (!isOwner) return null;
+  if (!employee) return <>
+    <EmployeeManagement onOpen={(item) => { setNotice(null); setEmployee(item); setView(null); }} />
+    <SaveFeedbackToast feedback={notice} onDismiss={() => setNotice(null)} />
+  </>;
 
-  const openProfile = (employeeId: string) => {
-    setSelectedEmployeeId(employeeId);
-    setTab("profile");
+  const archived = employee.status === "archived";
+  const feature = features.find(({ id }) => id === view);
+  const updateAssignment = (territory: { id: string; name: string } | undefined, routeId: string | null) => {
+    setEmployee((current) => current && ({ ...current, territoryName: territory?.name, assigned_territory_id: territory?.id ?? null, assigned_route_id: routeId }));
   };
-
-  const tabs: Array<{ id: HubTab; label: string }> = [
-    { id: "employees", label: t('employees.hub.employeesTab') },
-    { id: "profile", label: t('employees.hub.profileTab') },
-    ...(isOwner ? [{ id: "approvals" as HubTab, label: t('employees.hub.approvalsTab') }] : []),
-    { id: "collections", label: t('employees.hub.collectionsTab') },
-  ];
-
   return (
-    <div className="grid gap-6">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t('sections.employeeSettings')}>
-        {tabs.map((tabItem) => (
-          <button
-            key={tabItem.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === tabItem.id}
-            onClick={() => setTab(tabItem.id)}
-            className={
-              tab === tabItem.id
-                ? "min-h-11 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                : "min-h-11 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            }
-          >
-            {tabItem.label}
-          </button>
-        ))}
+    <div className="mx-auto max-w-5xl space-y-4">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={control} onClick={() => { setEmployee(null); setView(null); }}>
+          <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" /> Employees
+        </button>
+        {feature && <button type="button" className={control} onClick={() => setView(null)}>Profile</button>}
       </div>
-
-      {tab === "employees" && <EmployeeManagement onViewProfile={openProfile} isOwner={isOwner} />}
-
-      {tab === "profile" && (selectedEmployeeId ? (
-        <EmployeeProfileView
-          employeeId={selectedEmployeeId}
-          onBack={() => {
-            setSelectedEmployeeId(null);
-            setTab("employees");
-          }}
-        />
-      ) : <EmployeeProfilePicker onSelect={openProfile} />)}
-
-      {tab === "approvals" && isOwner && (
-        <div className="grid gap-8">
-          <DraftApprovalsView />
-          <LeaveApprovalsView />
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <EmployeeAvatar name={employee.full_name} image={employee.photo_url} />
+          <div className="min-w-0">
+            <h1 ref={view ? undefined : heading} tabIndex={-1} className="break-words font-heading text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-3xl"><bdi>{employee.full_name}</bdi></h1>
+            <p className="flex flex-wrap items-center gap-1.5 text-sm capitalize text-body">
+              {employee.designation.replaceAll("_", " ")}
+              {employee.territoryName && <><MapPin className="size-3.5" aria-hidden /><bdi>{employee.territoryName}</bdi></>}
+            </p>
+          </div>
         </div>
-      )}
+        <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold capitalize">{employee.status === "active" && !employee.is_active ? "inactive" : employee.status}</span>
+      </header>
 
-      {tab === "collections" && (
-        <div className="rounded-2xl border border-border bg-card p-6 text-sm text-body">
-          {t('employees.hub.collectionsSoon')}
-        </div>
+      {!feature ? (
+        <>
+          <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-border bg-card p-4 text-sm sm:grid-cols-4 sm:p-5">
+            {[
+              ["Joining date", employee.joining_date], ["CNIC", employee.cnic], ["Phone", employee.phone], ["Profile ID", employee.login_id],
+            ].map(([label, value]) => <div className="min-w-0" key={label}><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
+          </dl>
+          {!archived && employee.invite_status !== "accepted" &&
+            (!employee.profile_id || employee.invite_status === "pending" || employee.invite_status === "expired") &&
+            <EmployeeInvite employee={employee} onIssued={() => setEmployee((current) => current && ({ ...current, invite_status: "pending" }))} />}
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {features.filter(({ id }) => archived ? archiveFeatures.has(id) : id !== "password" || (
+              employee.profile_id && employee.is_active && employee.status === "active"
+            )).map(({ id, label, icon: Icon }) => (
+              <li key={id}>
+                <button type="button" onClick={() => setView(id)} className="group flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-primary"><Icon aria-hidden className="size-4" /></span>
+                  <span className="flex-1">{label}</span>
+                  <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <section key={feature.id} className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-6">
+          <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{feature.label}</h2>
+          {view === "approvals" && <EmployeeApprovals employee={employee} />}
+          {view === "sales" && <EmployeeActivity id={employee.id} kind="sales" />}
+          {view === "collections" && <EmployeeActivity id={employee.id} kind="collections" />}
+          {view === "tracking" && (employee.profile_id ? <LiveTrackingView compact profileId={employee.profile_id} /> : <p className="text-sm text-body">Location becomes available after the employee joins and starts duty.</p>)}
+          {view === "attendance" && <EmployeeCalendar id={employee.id} />}
+          {view === "area" && <EmployeeArea employee={employee} onAssigned={updateAssignment} />}
+          {view === "customers" && <EmployeeArea employee={employee} customersOnly onAssigned={updateAssignment} />}
+          {view === "access" && <EmployeeAccess employee={employee} />}
+          {view === "duty" && <EmployeeDuty id={employee.id} />}
+          {view === "details" && <EmployeeDetailsForm employee={employee} onSaved={(updated) => setEmployee({ ...updated, territoryName: employee.territoryName, organizationName: employee.organizationName })} />}
+          {view === "password" && <ResetPasswordCard employeeId={employee.id} employeeName={employee.full_name} />}
+          {view === "lifecycle" && <EmployeeLifecycle employee={employee} onStatus={(status) => setEmployee({ ...employee, status, is_active: status === "active" })}
+            onArchived={() => { setEmployee(null); setView(null); setNotice({ id: Date.now(), kind: "success", message: "Employee moved to the archive" }); }} />}
+        </section>
       )}
     </div>
   );
 }
 
-function EmployeeProfilePicker({ onSelect }: { onSelect: (employeeId: string) => void }) {
-  const { t } = useRegional();
-  const [employees, setEmployees] = useState<Pick<Employee, "id" | "full_name">[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      const fallback = t('fsm.employees.loadEmployeesFailed');
-      try {
-        const response = await cloudFetch("/api/identity/employees");
-        const data = await readApiResponse(response, fallback);
-        if (!Array.isArray(data.employees)) throw new Error(fallback);
-        if (!cancelled) setEmployees(data.employees);
-      } catch (error) {
-        if (!cancelled) setError(error instanceof Error ? error.message : fallback);
-      }
-    };
-    void load();
-    return () => { cancelled = true; };
-  }, [t]);
-
+function EmployeeApprovals({ employee }: { employee: EmployeeCardRecord }) {
+  const [kind, setKind] = useState<"Sales" | "Leave" | "Collections">("Sales");
   return (
-    <div className="grid max-w-sm gap-2 rounded-2xl border border-border bg-card p-4">
-      <label htmlFor="employee-profile-picker" className="text-sm font-medium text-foreground">
-        {t('fsm.employees.colEmployee')}
-      </label>
-      <select
-        id="employee-profile-picker"
-        value=""
-        disabled={!employees?.length}
-        onChange={(event) => { if (event.target.value) onSelect(event.target.value); }}
-        className="min-h-11 rounded-lg border border-input bg-background px-3 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
-      >
-        <option value="">{t('employees.hub.selectEmployee')}</option>
-        {employees?.map((employee) => <option key={employee.id} value={employee.id}>{employee.full_name}</option>)}
-      </select>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {!error && !employees && <p role="status" className="text-sm text-body">{t('fsm.employees.loadingEmployees')}</p>}
-      {employees?.length === 0 && <p role="status" className="text-sm text-body">{t('fsm.employees.noProfilesFound')}</p>}
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2" aria-label="Approval type">
+        {(["Sales", "Leave", "Collections"] as const).map((item) => (
+          <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)} className={kind === item ? primary : control}>{item}</button>
+        ))}
+      </div>
+      {kind === "Sales" && (employee.profile_id ? <DraftApprovalsView profileId={employee.profile_id} /> : <p className="text-sm text-body">No sales approvals for this employee.</p>)}
+      {kind === "Leave" && <LeaveApprovalsView employeeId={employee.id} />}
+      {kind === "Collections" && <EmployeeActivity id={employee.id} kind="collections" pendingOnly />}
+    </div>
+  );
+}
+
+function EmployeeInvite({ employee, onIssued }: { employee: EmployeeCardRecord; onIssued: () => void }) {
+  const { language, t } = useRegional();
+  const [confirm, setConfirm] = useState(false);
+  const [share, setShare] = useState<{ inviteLink: string; loginId: string } | null>(null);
+  const [error, setError] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const replace = employee.invite_status === "pending" || employee.invite_status === "expired";
+  async function issue() {
+    if (lock.current) return;
+    lock.current = true;
+    setConfirm(false);
+    setBusy(true);
+    setError(false);
+    setCopied(false);
+    setCopyError(false);
+    try {
+      const response = await cloudFetch("/api/identity/staff/invite", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employeeId: employee.id }),
+      });
+      const result = await readApiResponse(response, "Could not create an invite.");
+      if (!result.inviteLink || !result.loginId) throw new Error();
+      setShare({ inviteLink: result.inviteLink, loginId: result.loginId });
+      onIssued();
+    } catch {
+      setError(true);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  const whatsApp = share && buildWhatsAppUrl(employee.phone ?? "", buildWhatsAppInviteMessage({
+    organizationName: employee.organizationName || "your organization",
+    employeeName: employee.full_name, designationLabel: employee.designation, loginId: share.loginId,
+    inviteLink: share.inviteLink, language,
+  }));
+  return (
+    <div className="space-y-2">
+      <button type="button" className={primary} disabled={busy} onClick={() => replace ? setConfirm(true) : void issue()}>
+        {t(replace ? 'fsm.employees.replaceInvite' : 'fsm.employees.createInvite')}
+      </button>
+      {error && <CardError text={t('fsm.employees.inviteGenFailed')} onRetry={issue} />}
+      {confirm && <CardDialog title={t('fsm.employees.replaceInvite')} onClose={() => setConfirm(false)}>
+        <p className="mb-4 text-sm text-body">{t('fsm.employees.replaceInviteWarning')}</p>
+        <div className="flex flex-wrap justify-end gap-2"><button type="button" className={control} onClick={() => setConfirm(false)}>Cancel</button><button type="button" className={primary} onClick={issue}>Resend</button></div>
+      </CardDialog>}
+      {share && <CardDialog title={t('fsm.employees.shareInvite')} onClose={() => setShare(null)}>
+        <p className="mb-3 text-sm text-body">{t('fsm.employees.inviteLinkExpiry')}</p>
+        <input className={input} aria-label="Invitation link" value={share.inviteLink} readOnly onFocus={(event) => event.target.select()} />
+        {copyError && <div className="mt-2"><CardError text={t('fsm.employees.inviteCopyFailed')} /></div>}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" className={control} onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(share.inviteLink);
+              setCopied(true);
+              setCopyError(false);
+            } catch {
+              setCopyError(true);
+            }
+          }}>{t(copied ? 'fsm.employees.inviteCopied' : 'fsm.employees.copyLink')}</button>
+          {whatsApp && <a className={primary} href={whatsApp} target="_blank" rel="noreferrer">{t('fsm.employees.whatsappInvite')}</a>}
+          <button type="button" className={control} onClick={() => setShare(null)}>Close</button>
+        </div>
+      </CardDialog>}
+    </div>
+  );
+}
+
+function EmployeeLifecycle({ employee, onStatus, onArchived }: {
+  employee: EmployeeCardRecord; onStatus: (status: EmployeeCardRecord["status"]) => void; onArchived: () => void;
+}) {
+  const [confirm, setConfirm] = useState<"archive" | "inactive" | null>(null);
+  const [feedback, setFeedback] = useState<(SaveFeedback & { retry?: () => void }) | null>(null);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const active = employee.status === "active" && employee.is_active !== false;
+  const run = async (action: "archive" | "active" | "inactive" | "pdf") => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setConfirm(null);
+    setFeedback(null);
+    try {
+      if (action === "pdf") {
+        const [response, pdf] = await Promise.all([
+          cloudFetch(`${cardPath(employee.id)}?view=record`),
+          import("@/lib/identity/employee-record-pdf"),
+        ]);
+        const record = await readApiResponse(response, "Could not download the employee record.");
+        await pdf.downloadEmployeeRecord({ employee: record.employee, sections: record.sections });
+      } else if (action === "archive") {
+        await readApiResponse(await cloudFetch(`/api/identity/employees/${employee.id}`, { method: "DELETE" }), "Could not archive the employee.");
+        onArchived();
+      } else {
+        await readApiResponse(await cloudFetch(cardPath(employee.id), {
+          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view: "status", status: action }),
+        }), "Could not update employee status.");
+        onStatus(action);
+        setFeedback({ id: Date.now(), kind: "success", message: action === "active" ? "Employee reactivated" : "Employee deactivated" });
+      }
+    } catch {
+      setFeedback({ id: Date.now(), kind: "error", message: action === "pdf" ? "Could not download the employee record." : "Could not update the employee record.", retry: () => void run(action) });
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-4">
+      <SaveFeedbackToast feedback={feedback} onDismiss={() => setFeedback(null)} onRetry={feedback?.retry} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={control} disabled={busy} onClick={() => void run("pdf")}><Download aria-hidden className="size-4" />Download record PDF</button>
+        {employee.status !== "archived" && <>
+          {active && <button type="button" className={control} disabled={busy} onClick={() => setConfirm("inactive")}>Deactivate</button>}
+          {!active && employee.profile_id && ["accepted", "none"].includes(employee.invite_status ?? "") &&
+            <button type="button" className={control} disabled={busy} onClick={() => void run("active")}>Reactivate</button>}
+          <button type="button" className={`${control} text-destructive`} disabled={busy} onClick={() => setConfirm("archive")}>Delete employee</button>
+        </>}
+      </div>
+      <p className="text-sm text-body">Archived records remain available for download. Sales, collections, and actions keep the employee’s name.</p>
+      {confirm && <CardDialog title={confirm === "archive" ? "Delete employee?" : "Deactivate employee?"} onClose={() => setConfirm(null)}>
+        <p className="mb-4 text-sm text-body">{confirm === "archive"
+          ? "This removes the employee from the active list and disables sign-in. The archive keeps their profile and business history. This action is final."
+          : "This disables sign-in and stops any active duty session. You can reactivate the employee later."}</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={control} onClick={() => setConfirm(null)}>Cancel</button>
+          <button type="button" className={`${control} border-destructive/40 text-destructive`} onClick={() => void run(confirm)}>{confirm === "archive" ? "Delete employee" : "Deactivate"}</button>
+        </div>
+      </CardDialog>}
     </div>
   );
 }

@@ -22,12 +22,13 @@ export class EmployeeRepository {
     return data as Employee | null;
   }
 
-  async findByOrganization(organizationId: string): Promise<Employee[]> {
+  async findByOrganization(organizationId: string, archived = false): Promise<Employee[]> {
     const supabase = createSupabaseService();
     const { data, error } = await supabase
       .from("employees")
       .select(EMPLOYEE_COLUMNS)
       .eq("organization_id", organizationId)
+      .filter("status", archived ? "eq" : "neq", "archived")
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -67,12 +68,13 @@ export class EmployeeRepository {
     return data as Employee;
   }
 
-async update(id: string, updates: EmployeeInput, organizationId?: string): Promise<Employee> {
+  async update(id: string, updates: EmployeeInput, organizationId?: string): Promise<Employee> {
     const supabase = createSupabaseService();
     let query = supabase
       .from("employees")
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq("id", id)
+      .neq("status", "archived")
       .select(EMPLOYEE_COLUMNS);
     if (organizationId) {
       query = query.eq("organization_id", organizationId);
@@ -86,16 +88,11 @@ async update(id: string, updates: EmployeeInput, organizationId?: string): Promi
     return data as Employee;
   }
 
-async remove(id: string, organizationId?: string): Promise<void> {
-    const supabase = createSupabaseService();
-    let query = supabase.from("employees").delete().eq("id", id);
-    if (organizationId) {
-      query = query.eq("organization_id", organizationId);
-    }
-    const { error } = await query;
-    if (error) {
-      throw error;
-    }
+  async remove(id: string, organizationId: string): Promise<void> {
+    const { data, error } = await createSupabaseService().rpc("set_employee_card_status", {
+      p_employee: id, p_org: organizationId, p_status: "archived",
+    });
+    if (error || !data) throw new Error("Employee could not be archived.");
   }
 }
 

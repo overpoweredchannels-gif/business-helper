@@ -212,6 +212,7 @@ import {
   mobileReadinessItems,
   mobileRoadmapItems,
   navigationItems,
+  legacyEmployeeSections,
   sectionPermissionGroups,
   sectionPermissionMap,
   isOwnerOnlySection,
@@ -863,10 +864,6 @@ export default function Home() {
   // Live mirror of booksCurrency for callbacks with [] deps (onBrainChat):
   // reading the state there would capture the initial "PKR" forever.
   const booksCurrencyRef = useRef<Currency>("PKR");
-  const [businessSettingsDutyStart, setBusinessSettingsDutyStart] = useState("08:00");
-  const [businessSettingsDutyEnd, setBusinessSettingsDutyEnd] = useState("16:00");
-  const [dutyScheduleLoading, setDutyScheduleLoading] = useState(false);
-  const [dutyScheduleError, setDutyScheduleError] = useState<string | null>(null);
   const [businessSettingsLoading, setBusinessSettingsLoading] = useState(false);
   const [businessSettingsError, setBusinessSettingsError] = useState<string | null>(null);
   // Save feedback toast (animated tick) — replaces the small green line
@@ -1343,7 +1340,7 @@ export default function Home() {
         handleSectionChange("business-settings", settingsTarget);
         return;
       }
-      if (navigationItems.some((item) => item.id === hash)) {
+      if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
         handleSectionChange(hash as SectionId);
       }
     };
@@ -2245,8 +2242,6 @@ export default function Home() {
       setCurrency(resolvedBooksCurrency);
     }
     if (!preserveEdits) {
-      setBusinessSettingsDutyStart(organization?.working_hours?.duty_start ?? "08:00");
-      setBusinessSettingsDutyEnd(organization?.working_hours?.duty_end ?? "16:00");
     }
     if (organization?.id) {
       setSettingsBaseline({
@@ -2267,8 +2262,6 @@ export default function Home() {
         oversellingPolicy: organization?.overselling_policy ?? "allow",
         staffSalesMode: parseStaffSalesMode(organization?.staff_sales_mode),
         drawerNoSaleStaffAllowed: parseDrawerNoSaleStaffAllowed(organization?.drawer_no_sale_staff_allowed),
-        dutyStart: organization?.working_hours?.duty_start ?? "08:00",
-        dutyEnd: organization?.working_hours?.duty_end ?? "16:00",
       });
       setSettingsLoadState("ready");
     } else {
@@ -20877,15 +20870,12 @@ export default function Home() {
     oversellingPolicy: businessSettingsOversellingPolicy,
     staffSalesMode: businessSettingsStaffSalesMode,
     drawerNoSaleStaffAllowed: businessSettingsDrawerNoSaleStaffAllowed,
-    dutyStart: businessSettingsDutyStart,
-    dutyEnd: businessSettingsDutyEnd,
   };
-  const settingsPageDirty = (page: SettingsPage | "duty"): boolean => {
+  const settingsPageDirty = (page: SettingsPage): boolean => {
     const keys: Record<string, string[]> = {
       profile: ["name", "phone", "address", "city", "logoUrl", "whatsappNumber", "email", "googleMapsUrl", "latitude", "longitude", "ntn", "strn"],
       "business-rules": ["invoiceFooterNote", "defaultPaymentTerms", "oversellingPolicy", "staffSalesMode"],
       drawer: ["drawerNoSaleStaffAllowed"],
-      duty: ["dutyStart", "dutyEnd"],
     };
     const pick = (keys[page] ?? []).reduce<Record<string, unknown>>((acc, key) => {
       acc[key] = settingsCurrentSnapshot[key];
@@ -20900,8 +20890,7 @@ export default function Home() {
   settingsDirtyRef.current =
     settingsPageDirty("profile") ||
     settingsPageDirty("business-rules") ||
-    settingsPageDirty("drawer") ||
-    settingsPageDirty("duty");
+    settingsPageDirty("drawer");
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (settingsDirtyRef.current) {
@@ -20947,8 +20936,6 @@ export default function Home() {
     discardSettingsPage("business-rules");
     discardSettingsPage("drawer");
     if (settingsBaseline) {
-      setBusinessSettingsDutyStart(String(settingsBaseline.dutyStart ?? "08:00"));
-      setBusinessSettingsDutyEnd(String(settingsBaseline.dutyEnd ?? "16:00"));
     }
   };
 
@@ -21134,41 +21121,6 @@ export default function Home() {
       document.getElementById("tradeos-main-content")?.scrollTo({ top: 0, behavior: "smooth" });
       window.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
-  };
-
-  const handleSaveDutySchedule = async () => {
-    if (dutyScheduleLoading || !settingsReady || !settingsPageDirty("duty")) return;
-    if (!businessSettingsDutyStart || !businessSettingsDutyEnd) return;
-    setDutyScheduleError(null);
-    setDutyScheduleLoading(true);
-    try {
-      const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
-      const response = await fetchImpl("/api/identity/organization/working-hours", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dutyStart: businessSettingsDutyStart,
-          dutyEnd: businessSettingsDutyEnd,
-          expectedDutyStart: settingsBaseline?.dutyStart ?? undefined,
-          expectedDutyEnd: settingsBaseline?.dutyEnd ?? undefined,
-        }),
-      });
-      const result = await response.json();
-      if (response.status === 409) {
-        await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: true });
-        throw new Error(t('settings.conflict'));
-      }
-      if (!response.ok || !result.ok) {
-        throw new Error(result.error ?? t('page.failedSaveDutySchedule'));
-      }
-      await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: false });
-      showSettingsToast("success", result.message ?? t('page.dutyScheduleSaved'));
-    } catch (err) {
-      setDutyScheduleError(err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
-      showSettingsToast("error", err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
-    } finally {
-      setDutyScheduleLoading(false);
-    }
   };
 
   const updateStaffProfileDraft = (
@@ -31980,7 +31932,7 @@ export default function Home() {
         {activeSectionAllowed && activeSection === "employees" && (
         <section className="workspace-section operations-screen">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-2xl font-semibold text-foreground">{t('sections.employeeSettings')}</h2>
+            <h2 className="sr-only">{t('sections.employees')}</h2>
             {canImportExport && (
               <ImportExportSection
                 entityKey="employees"
@@ -33185,26 +33137,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       <span className="text-xs text-muted-foreground/80">{t('settings.staffSalesHint')}</span>
                     </label>
                   )}
-                  {isOwner() && (
-                    <div className="rounded-xl border border-border bg-background p-4">
-                      <h4 className="text-base font-bold text-foreground">{t('settings.dutySchedule')}</h4>
-                      <p className="mt-1 text-xs text-muted-foreground">{t('settings.dutyScheduleHint')}</p>
-                      <div className="mt-4 grid max-w-md grid-cols-2 gap-3 sm:gap-4">
-                        <label className="flex min-w-0 flex-col gap-2 text-sm text-foreground/80">
-                          <span className="font-medium text-foreground">{t('settings.startDutyTime')}</span>
-                          <input type="time" value={businessSettingsDutyStart} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDutyStart(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        </label>
-                        <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                          <span className="font-medium text-foreground">{t('settings.endDutyTime')}</span>
-                          <input type="time" value={businessSettingsDutyEnd} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDutyEnd(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        </label>
-                      </div>
-                      <button type="button" onClick={handleSaveDutySchedule} disabled={!settingsReady || dutyScheduleLoading || !settingsPageDirty("duty")} className="mt-4 min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
-                        {dutyScheduleLoading ? t('settings.savingSchedule') : t('settings.saveDutySchedule')}
-                      </button>
-                      {dutyScheduleError && <p role="alert" className="mt-3 break-words rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{dutyScheduleError}</p>}
-                    </div>
-                  )}
+
                 </div>
               )}
 

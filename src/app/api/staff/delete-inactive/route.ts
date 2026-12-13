@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
+import { allPages } from "@/lib/supabase/all-pages";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, deletedCount: 0 });
     }
 
-    const profileIds = inactiveProfiles.map((p) => p.id);
+    const linked = await allPages((from, to) => supabase.from("employees").select("profile_id")
+      .eq("organization_id", orgId).not("profile_id", "is", null).order("id").range(from, to));
+    if (linked.error) throw linked.error;
+    const employeeProfiles = new Set(linked.data.map(({ profile_id }) => profile_id));
+    const profileIds = inactiveProfiles.map(({ id }) => id).filter((id) => !employeeProfiles.has(id));
+    if (!profileIds.length) return NextResponse.json({ ok: true, deletedCount: 0 });
 
     // Delete staff_permissions for those profiles
     const { error: permError } = await supabase
@@ -39,9 +45,10 @@ export async function POST(request: NextRequest) {
     // Delete the inactive profiles
     const { error: profileError, count } = await supabase
       .from("profiles")
-      .delete()
+      .delete({ count: "exact" })
       .eq("organization_id", orgId)
-      .eq("is_active", false);
+      .eq("is_active", false)
+      .in("id", profileIds);
     if (profileError) throw profileError;
 
     return NextResponse.json({ ok: true, deletedCount: count ?? profileIds.length });
