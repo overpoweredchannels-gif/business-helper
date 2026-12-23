@@ -256,8 +256,6 @@ async function runLocal(): Promise<void> {
         pendingLabel: "Pending sync",
         provisionalNumber: "L-000123",
         customerName: customers[0].name,
-        footerNote: "",
-        paymentTerms: "Due on receipt",
         productById: (id) => {
           const p = productById.get(id);
           return p ? { name: p.name, unit_type: p.unit_type, subunit_type: p.subunit_type ?? null } : undefined;

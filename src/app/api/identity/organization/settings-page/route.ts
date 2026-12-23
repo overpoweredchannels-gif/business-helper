@@ -1,5 +1,6 @@
-/** Slice 02 — Business Settings page saves (profile / business-rules /
- * drawer) behind a narrow server boundary.
+/** Slice 02 — Business Settings page saves (profile / drawer)
+ * behind a narrow server boundary. Slice 05 removed the Business
+ * Rules page: a stale PATCH for it is rejected with 400.
  *
  * Before: the client updated `organizations` directly via PostgREST.
  * RLS (organizations_update_owner_admin) was the only boundary, there

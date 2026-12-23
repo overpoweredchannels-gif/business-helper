@@ -97,7 +97,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, type Chan
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { salesTools, hasSalesTool, configureSalesTools, type SalesTool } from "@/lib/sales/access";
-import { parseStaffSalesMode, staffSaleOutcome } from "@/lib/sales/staff-sale-gate";
+import { staffSaleOutcome } from "@/lib/sales/staff-sale-gate";
 import { noSaleOutcome, parseDrawerNoSaleStaffAllowed, type NoSaleReasonCode } from "@/lib/sales/drawer-gate";
 import { drawerEventTypeForReturn, drawerEventTypeForSale, kickDrawer, type DrawerEventType } from "@/lib/print/drawer";
 import { readDrawerSettings } from "@/lib/print/drawer-settings";
@@ -117,9 +117,9 @@ import type { SuggestionStatus } from "@/components/search/SuggestionPopover";
 import { MyPendingSales } from "@/components/salesman/MyPendingSales";
 import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
-import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, SlidersHorizontal, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
+import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
-import { buildBusinessRulesPayload, buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
+import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
 import { readJsonBody } from "@/lib/tradeos/safe-json";
@@ -845,10 +845,6 @@ export default function Home() {
   const [businessSettingsStrn, setBusinessSettingsStrn] = useState("");
   const [profileExtrasAvailable, setProfileExtrasAvailable] = useState(true);
   const [logoUploading, setLogoUploading] = useState(false);
-  const [businessSettingsInvoiceFooterNote, setBusinessSettingsInvoiceFooterNote] = useState("");
-  const [businessSettingsDefaultPaymentTerms, setBusinessSettingsDefaultPaymentTerms] = useState("");
-  const [businessSettingsOversellingPolicy, setBusinessSettingsOversellingPolicy] = useState("allow");
-  const [businessSettingsStaffSalesMode, setBusinessSettingsStaffSalesMode] = useState("approval");
   const [businessSettingsDrawerNoSaleStaffAllowed, setBusinessSettingsDrawerNoSaleStaffAllowed] = useState(false);
   const [drawerEvents, setDrawerEvents] = useState<DrawerEventRow[]>([]);
   const [drawerEventsLoading, setDrawerEventsLoading] = useState(false);
@@ -863,10 +859,6 @@ export default function Home() {
   // Live mirror of booksCurrency for callbacks with [] deps (onBrainChat):
   // reading the state there would capture the initial "PKR" forever.
   const booksCurrencyRef = useRef<Currency>("PKR");
-  const [businessSettingsDutyStart, setBusinessSettingsDutyStart] = useState("08:00");
-  const [businessSettingsDutyEnd, setBusinessSettingsDutyEnd] = useState("16:00");
-  const [dutyScheduleLoading, setDutyScheduleLoading] = useState(false);
-  const [dutyScheduleError, setDutyScheduleError] = useState<string | null>(null);
   const [businessSettingsLoading, setBusinessSettingsLoading] = useState(false);
   const [businessSettingsError, setBusinessSettingsError] = useState<string | null>(null);
   // Save feedback toast (animated tick) — replaces the small green line
@@ -2200,10 +2192,6 @@ export default function Home() {
     setBusinessSettingsLongitude(organization?.longitude == null ? "" : String(organization.longitude));
     setBusinessSettingsNtn(organization?.ntn ?? "");
     setBusinessSettingsStrn(organization?.strn ?? "");
-    setBusinessSettingsInvoiceFooterNote(organization?.invoice_footer_note ?? "");
-    setBusinessSettingsDefaultPaymentTerms(organization?.default_payment_terms ?? "");
-    setBusinessSettingsOversellingPolicy(organization?.overselling_policy ?? "allow");
-    setBusinessSettingsStaffSalesMode(parseStaffSalesMode(organization?.staff_sales_mode));
     setBusinessSettingsDrawerNoSaleStaffAllowed(parseDrawerNoSaleStaffAllowed(organization?.drawer_no_sale_staff_allowed));
     }
     // Books currency: the column when the migration has run, else the
@@ -2244,10 +2232,6 @@ export default function Home() {
     if (liveDisplayCurrency !== resolvedBooksCurrency) {
       setCurrency(resolvedBooksCurrency);
     }
-    if (!preserveEdits) {
-      setBusinessSettingsDutyStart(organization?.working_hours?.duty_start ?? "08:00");
-      setBusinessSettingsDutyEnd(organization?.working_hours?.duty_end ?? "16:00");
-    }
     if (organization?.id) {
       setSettingsBaseline({
         name: organization?.name ?? "",
@@ -2262,13 +2246,7 @@ export default function Home() {
         longitude: organization?.longitude == null ? "" : String(organization.longitude),
         ntn: organization?.ntn ?? "",
         strn: organization?.strn ?? "",
-        invoiceFooterNote: organization?.invoice_footer_note ?? "",
-        defaultPaymentTerms: organization?.default_payment_terms ?? "",
-        oversellingPolicy: organization?.overselling_policy ?? "allow",
-        staffSalesMode: parseStaffSalesMode(organization?.staff_sales_mode),
         drawerNoSaleStaffAllowed: parseDrawerNoSaleStaffAllowed(organization?.drawer_no_sale_staff_allowed),
-        dutyStart: organization?.working_hours?.duty_start ?? "08:00",
-        dutyEnd: organization?.working_hours?.duty_end ?? "16:00",
       });
       setSettingsLoadState("ready");
     } else {
@@ -2289,9 +2267,9 @@ export default function Home() {
     const fetchSeq = ++settingsOrgFetchSeqRef.current;
     setSettingsLoadState("loading");
 
-    // All six columns the old tolerant read dropped one by one
+    // All four columns the old tolerant read dropped one by one
     // (staff_sales_mode, drawer_no_sale_staff_allowed, books_currency,
-    // regional_preferences, invoice_footer_note, default_payment_terms)
+    // regional_preferences)
     // are guaranteed by migration phase 21, so this is a direct select:
     // a missing column is a real schema error and must surface through
     // the error path below, never silently drop a setting. Do NOT
@@ -2302,7 +2280,7 @@ export default function Home() {
     const { data, error } = await supabase
       .from("organizations")
       .select(
-        "id, name, phone, address, city, invoice_footer_note, default_payment_terms, overselling_policy, staff_sales_mode, drawer_no_sale_staff_allowed, books_currency, regional_preferences, working_hours",
+        "id, name, phone, address, city, overselling_policy, staff_sales_mode, drawer_no_sale_staff_allowed, books_currency, regional_preferences",
       )
       .eq("id", orgId)
       .maybeSingle();
@@ -5220,8 +5198,6 @@ export default function Home() {
               fallbackPayment: salesPaymentType,
               customerWhatsapp: recoveredCustomer?.whatsapp ?? null,
               customerPhone: recoveredCustomer?.phone ?? null,
-              footerNote: String(currentOrganization?.invoice_footer_note ?? "").trim(),
-              paymentTerms: String(currentOrganization?.default_payment_terms ?? "").trim(),
             }));
           }
           setSalesError(null);
@@ -5601,8 +5577,6 @@ export default function Home() {
           customerName: queuedCustomer?.customer_name ?? SEEDED_WALK_IN_CUSTOMER_NAME,
           customerWhatsapp: queuedCustomer?.whatsapp ?? null,
           customerPhone: queuedCustomer?.phone ?? null,
-          footerNote: String(currentOrganization?.invoice_footer_note ?? "").trim(),
-          paymentTerms: String(currentOrganization?.default_payment_terms ?? "").trim(),
           productById: (id) => products.find((p) => String(p.id) === id),
         }));
         if (saved.confirmedCount > 0) {
@@ -5660,8 +5634,6 @@ export default function Home() {
         fallbackPayment: salesPaymentType,
         customerWhatsapp: saleCustomer?.whatsapp ?? null,
         customerPhone: saleCustomer?.phone ?? null,
-        footerNote: String(currentOrganization?.invoice_footer_note ?? "").trim(),
-        paymentTerms: String(currentOrganization?.default_payment_terms ?? "").trim(),
       }));
       if (previousPendingConfirmed) {
         setSalesMessage(t('page.earlierSaleConfirmed').replace('{number}', invoiceNumber));
@@ -16812,17 +16784,13 @@ export default function Home() {
   const businessPhone = String(currentOrganization?.phone ?? "").trim();
   const businessAddress = String(currentOrganization?.address ?? "").trim();
   const businessCity = String(currentOrganization?.city ?? "").trim();
-  const businessFooterNote = String(currentOrganization?.invoice_footer_note ?? "").trim();
-  const businessDefaultPaymentTerms = String(currentOrganization?.default_payment_terms ?? "").trim();
   const businessAddressLine = [businessAddress, businessCity].filter(Boolean).join(", ");
   const businessBrandingHtml = () =>
     `<h1>${escapeHtml(organizationDisplayName)}</h1>
       ${businessPhone ? `<p class="muted">${t('customers.phonePrefix')} ${escapeHtml(businessPhone)}</p>` : ""}
       ${businessAddressLine ? `<p class="muted">${escapeHtml(businessAddressLine)}</p>` : ""}`;
   const businessPrintFooterHtml = () =>
-    `${businessDefaultPaymentTerms ? `<p><strong>${t('print.paymentTerms')}:</strong> ${escapeHtml(businessDefaultPaymentTerms)}</p>` : ""}
-      ${businessFooterNote ? `<p>${escapeHtml(businessFooterNote)}</p>` : ""}
-      <p class="footer">${t('print.generatedBy')}</p>`;
+    `<p class="footer">${t('print.generatedBy')}</p>`;
 
   const renderRows = (rows: string[][]) =>
     rows
@@ -20854,7 +20822,7 @@ export default function Home() {
   };
 
   // Slice 01 — page-specific saves. Each settings subpage writes ONLY
-  // its own fields; profile can never carry rules/duty/currency, etc.
+  // its own fields; profile can never carry drawer/currency, etc.
   const settingsReady =
     settingsLoadState === "ready" &&
     Boolean(currentOrganizationId) &&
@@ -20872,20 +20840,12 @@ export default function Home() {
     longitude: businessSettingsLongitude,
     ntn: businessSettingsNtn,
     strn: businessSettingsStrn,
-    invoiceFooterNote: businessSettingsInvoiceFooterNote,
-    defaultPaymentTerms: businessSettingsDefaultPaymentTerms,
-    oversellingPolicy: businessSettingsOversellingPolicy,
-    staffSalesMode: businessSettingsStaffSalesMode,
     drawerNoSaleStaffAllowed: businessSettingsDrawerNoSaleStaffAllowed,
-    dutyStart: businessSettingsDutyStart,
-    dutyEnd: businessSettingsDutyEnd,
   };
-  const settingsPageDirty = (page: SettingsPage | "duty"): boolean => {
+  const settingsPageDirty = (page: SettingsPage): boolean => {
     const keys: Record<string, string[]> = {
       profile: ["name", "phone", "address", "city", "logoUrl", "whatsappNumber", "email", "googleMapsUrl", "latitude", "longitude", "ntn", "strn"],
-      "business-rules": ["invoiceFooterNote", "defaultPaymentTerms", "oversellingPolicy", "staffSalesMode"],
       drawer: ["drawerNoSaleStaffAllowed"],
-      duty: ["dutyStart", "dutyEnd"],
     };
     const pick = (keys[page] ?? []).reduce<Record<string, unknown>>((acc, key) => {
       acc[key] = settingsCurrentSnapshot[key];
@@ -20899,9 +20859,7 @@ export default function Home() {
   settingsPageRef.current = settingsPage;
   settingsDirtyRef.current =
     settingsPageDirty("profile") ||
-    settingsPageDirty("business-rules") ||
-    settingsPageDirty("drawer") ||
-    settingsPageDirty("duty");
+    settingsPageDirty("drawer");
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (settingsDirtyRef.current) {
@@ -20915,7 +20873,7 @@ export default function Home() {
 
   // Polish pass 2 (references: Shopify contextual save bar) — Discard
   // restores the last-saved baseline for that page only.
-  const discardSettingsPage = (page: "profile" | "business-rules" | "drawer") => {
+  const discardSettingsPage = (page: "profile" | "drawer") => {
     if (!settingsBaseline) return;
     const base = settingsBaseline as Record<string, string | boolean>;
     if (page === "profile") {
@@ -20931,11 +20889,6 @@ export default function Home() {
       setBusinessSettingsLongitude(String(base.longitude ?? ""));
       setBusinessSettingsNtn(String(base.ntn ?? ""));
       setBusinessSettingsStrn(String(base.strn ?? ""));
-    } else if (page === "business-rules") {
-      setBusinessSettingsInvoiceFooterNote(String(base.invoiceFooterNote ?? ""));
-      setBusinessSettingsDefaultPaymentTerms(String(base.defaultPaymentTerms ?? ""));
-      setBusinessSettingsOversellingPolicy(String(base.oversellingPolicy ?? "allow"));
-      setBusinessSettingsStaffSalesMode(String(base.staffSalesMode ?? "direct"));
     } else {
       setBusinessSettingsDrawerNoSaleStaffAllowed(Boolean(base.drawerNoSaleStaffAllowed));
     }
@@ -20944,19 +20897,14 @@ export default function Home() {
   };
   settingsDiscardRef.current = () => {
     discardSettingsPage("profile");
-    discardSettingsPage("business-rules");
     discardSettingsPage("drawer");
-    if (settingsBaseline) {
-      setBusinessSettingsDutyStart(String(settingsBaseline.dutyStart ?? "08:00"));
-      setBusinessSettingsDutyEnd(String(settingsBaseline.dutyEnd ?? "16:00"));
-    }
   };
 
   // Sticky dirty save bar (Shopify Polaris pattern, bottom for thumb
   // reach): appears only with unsaved changes, always reachable while
   // scrolling; clean forms show no bar. Save keeps every Slice 01
   // guard (ready/loading/dirty) and page-specific payload.
-  const renderSettingsSaveBar = (page: "profile" | "business-rules" | "drawer") =>
+  const renderSettingsSaveBar = (page: "profile" | "drawer") =>
     settingsReady && isOwner() && settingsPageDirty(page) ? (
       <div
         data-testid="settings-save-bar"
@@ -20986,7 +20934,7 @@ export default function Home() {
       </div>
     ) : null;
 
-  const handleSaveSettingsPage = async (page: "profile" | "business-rules" | "drawer") => {
+  const handleSaveSettingsPage = async (page: "profile" | "drawer") => {
     if (businessSettingsLoading || settingsSaveInFlightRef.current || !settingsReady || !settingsPageDirty(page)) return;
     setBusinessSettingsError(null);
     setSettingsFieldErrors({});
@@ -21015,21 +20963,7 @@ export default function Home() {
             ntn: profileExtrasAvailable ? businessSettingsNtn : "",
             strn: profileExtrasAvailable ? businessSettingsStrn : "",
           })
-        : page === "business-rules"
-          ? buildBusinessRulesPayload(
-              {
-                invoiceFooterNote: businessSettingsInvoiceFooterNote,
-                defaultPaymentTerms: businessSettingsDefaultPaymentTerms,
-                oversellingPolicy: businessSettingsOversellingPolicy,
-                staffSalesMode: businessSettingsStaffSalesMode,
-              },
-              // Slice 02: the server route is owner-only, so the full
-              // allowlisted field set is always sent (staff never reach
-              // a save; their form is read-only).
-              true,
-              parseStaffSalesMode,
-            )
-          : buildDrawerPayload(businessSettingsDrawerNoSaleStaffAllowed);
+        : buildDrawerPayload(businessSettingsDrawerNoSaleStaffAllowed);
     // Expected = the raw stored values this form loaded with. The server
     // writes only if they still match (stale-tab protection); raw values
     // (not trimmed form values) so legacy stored text compares exactly.
@@ -21134,41 +21068,6 @@ export default function Home() {
       document.getElementById("tradeos-main-content")?.scrollTo({ top: 0, behavior: "smooth" });
       window.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
-  };
-
-  const handleSaveDutySchedule = async () => {
-    if (dutyScheduleLoading || !settingsReady || !settingsPageDirty("duty")) return;
-    if (!businessSettingsDutyStart || !businessSettingsDutyEnd) return;
-    setDutyScheduleError(null);
-    setDutyScheduleLoading(true);
-    try {
-      const fetchImpl = isDesktopApp() ? cloudFetch : authorizedFetch;
-      const response = await fetchImpl("/api/identity/organization/working-hours", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dutyStart: businessSettingsDutyStart,
-          dutyEnd: businessSettingsDutyEnd,
-          expectedDutyStart: settingsBaseline?.dutyStart ?? undefined,
-          expectedDutyEnd: settingsBaseline?.dutyEnd ?? undefined,
-        }),
-      });
-      const result = await response.json();
-      if (response.status === 409) {
-        await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: true });
-        throw new Error(t('settings.conflict'));
-      }
-      if (!response.ok || !result.ok) {
-        throw new Error(result.error ?? t('page.failedSaveDutySchedule'));
-      }
-      await fetchCurrentOrganization(currentOrganizationId, { preserveEdits: false });
-      showSettingsToast("success", result.message ?? t('page.dutyScheduleSaved'));
-    } catch (err) {
-      setDutyScheduleError(err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
-      showSettingsToast("error", err instanceof Error ? err.message : t('page.failedSaveDutySchedule'));
-    } finally {
-      setDutyScheduleLoading(false);
-    }
   };
 
   const updateStaffProfileDraft = (
@@ -32895,7 +32794,6 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 ]],
                 [t('settings.operations'), [
                   ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote, ""],
-                  ["business-rules", t('settings.businessRules'), t('settings.businessRulesHint'), SlidersHorizontal, ""],
                 ]],
               ] as Array<[string, Array<[SettingsPage, string, string, typeof Building2, string]>]>).map(([group, rows]) => (
                 <div key={group}>
@@ -32979,8 +32877,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   {settingsPage === "profile" ? t('settings.profile')
                     : settingsPage === "regional" ? t('settings.regional')
                     : settingsPage === "currency" ? t('settings.currency')
-                    : settingsPage === "drawer" ? t('settings.drawer')
-                    : t('settings.businessRules')}
+                    : t('settings.drawer')}
                 </h3>
                 {businessSettingsName && (
                   <p className="mt-0.5 truncate text-sm text-muted-foreground">{businessSettingsName}</p>
@@ -33156,59 +33053,6 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               )}
 
               {settingsPage === "profile" && renderSettingsSaveBar("profile")}
-
-              {settingsPage === "business-rules" && (
-                <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                    <span>{t('settings.invoiceFooterNote')}</span>
-                    <textarea value={businessSettingsInvoiceFooterNote} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsInvoiceFooterNote(e.target.value)} rows={3} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                  </label>
-                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                    <span>{t('settings.defaultPaymentTerms')}</span>
-                    <textarea value={businessSettingsDefaultPaymentTerms} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDefaultPaymentTerms(e.target.value)} rows={2} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                  </label>
-                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                    <span>{t('categories.oversellingPolicy')}</span>
-                    <select value={businessSettingsOversellingPolicy} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsOversellingPolicy(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
-                      <option value="allow">{t('settings.allowOversellingOption')}</option>
-                      <option value="block">{t('settings.blockOversellingOption')}</option>
-                    </select>
-                    <span className="text-xs text-muted-foreground/80">{t('settings.oversellingHint')}</span>
-                  </label>
-                  {isOwner() && (
-                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                      <span>{t('settings.staffSales')}</span>
-                      <select value={businessSettingsStaffSalesMode} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsStaffSalesMode(e.target.value)} className="min-h-11 w-full max-w-md rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
-                        <option value="direct">{t('settings.staffSalesDirectOption')}</option>
-                        <option value="approval">{t('settings.staffSalesApprovalOption')}</option>
-                      </select>
-                      <span className="text-xs text-muted-foreground/80">{t('settings.staffSalesHint')}</span>
-                    </label>
-                  )}
-                  {isOwner() && (
-                    <div className="rounded-xl border border-border bg-background p-4">
-                      <h4 className="text-base font-bold text-foreground">{t('settings.dutySchedule')}</h4>
-                      <p className="mt-1 text-xs text-muted-foreground">{t('settings.dutyScheduleHint')}</p>
-                      <div className="mt-4 grid max-w-md grid-cols-2 gap-3 sm:gap-4">
-                        <label className="flex min-w-0 flex-col gap-2 text-sm text-foreground/80">
-                          <span className="font-medium text-foreground">{t('settings.startDutyTime')}</span>
-                          <input type="time" value={businessSettingsDutyStart} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDutyStart(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        </label>
-                        <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                          <span className="font-medium text-foreground">{t('settings.endDutyTime')}</span>
-                          <input type="time" value={businessSettingsDutyEnd} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsDutyEnd(e.target.value)} className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        </label>
-                      </div>
-                      <button type="button" onClick={handleSaveDutySchedule} disabled={!settingsReady || dutyScheduleLoading || !settingsPageDirty("duty")} className="mt-4 min-h-11 w-full rounded-lg bg-primary px-6 py-2 font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:w-auto">
-                        {dutyScheduleLoading ? t('settings.savingSchedule') : t('settings.saveDutySchedule')}
-                      </button>
-                      {dutyScheduleError && <p role="alert" className="mt-3 break-words rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{dutyScheduleError}</p>}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {settingsPage === "business-rules" && renderSettingsSaveBar("business-rules")}
 
               {settingsPage === "drawer" && (
                 <div className="space-y-4">

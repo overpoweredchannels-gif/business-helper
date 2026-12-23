@@ -66,31 +66,27 @@ assert.equal(
 );
 
 // Cross-page / sensitive columns rejected on every page.
-for (const page of ["profile", "business-rules", "drawer"] as const) {
+for (const page of ["profile", "drawer"] as const) {
   const fields = Object.fromEntries(
     Object.keys(SETTINGS_PAGE_FIELDS[page]).map((key) => [
       key,
       key === "drawer_no_sale_staff_allowed"
         ? true
-        : key === "overselling_policy"
-          ? "allow"
-          : key === "staff_sales_mode"
-            ? "direct"
-            : key === "latitude"
-              ? 31.5
-              : key === "longitude"
-                ? 74.3
-                : key === "email"
-                  ? "shop@example.com"
-                  : key === "whatsapp_number"
-                    ? "+923001234567"
-                    : key === "logo_url"
-                      ? "https://example.com/logo.png"
-                      : key === "google_maps_url"
-                        ? "https://maps.app.goo.gl/abc"
-                        : key === "ntn" || key === "strn"
-                          ? "1234567-8"
-                          : "x",
+        : key === "latitude"
+          ? 31.5
+          : key === "longitude"
+            ? 74.3
+            : key === "email"
+              ? "shop@example.com"
+              : key === "whatsapp_number"
+                ? "+923001234567"
+                : key === "logo_url"
+                  ? "https://example.com/logo.png"
+                  : key === "google_maps_url"
+                    ? "https://maps.app.goo.gl/abc"
+                    : key === "ntn" || key === "strn"
+                      ? "1234567-8"
+                      : "x",
     ]),
   );
   for (const forbidden of [
@@ -99,6 +95,11 @@ for (const page of ["profile", "business-rules", "drawer"] as const) {
     "regional_preferences",
     "id",
     "settings",
+    // Slice 05 legacy columns: rejected on every remaining page.
+    "invoice_footer_note",
+    "default_payment_terms",
+    "overselling_policy",
+    "staff_sales_mode",
   ]) {
     assert.equal(
       validateSettingsSave({
@@ -130,24 +131,6 @@ if (!blankName.ok) assert.ok(blankName.rejection.fieldErrors.name);
 
 assert.equal(
   validateSettingsSave({
-    page: "business-rules",
-    fields: {
-      invoice_footer_note: null,
-      default_payment_terms: null,
-      overselling_policy: "sometimes",
-      staff_sales_mode: "direct",
-    },
-    expected: {
-      invoice_footer_note: null,
-      default_payment_terms: null,
-      overselling_policy: "allow",
-      staff_sales_mode: "direct",
-    },
-  }).ok,
-  false,
-);
-assert.equal(
-  validateSettingsSave({
     page: "drawer",
     fields: { drawer_no_sale_staff_allowed: "yes" },
     expected: { drawer_no_sale_staff_allowed: false },
@@ -165,7 +148,8 @@ assert.equal(
 assert.equal(validateSettingsSave(null).ok, false);
 assert.equal(validateSettingsSave({ page: "currency", fields: {}, expected: {} }).ok, false);
 
-// Legacy null stored values are valid `expected` snapshots.
+// Slice 05: a stale client PATCHing the removed Business Rules page
+// is rejected (unknown page -> 400 at the route), whatever it carries.
 assert.equal(
   validateSettingsSave({
     page: "business-rules",
@@ -181,6 +165,17 @@ assert.equal(
       overselling_policy: null,
       staff_sales_mode: null,
     },
+  }).ok,
+  false,
+);
+assert.deepEqual(Object.keys(SETTINGS_PAGE_FIELDS).sort(), ["drawer", "profile"]);
+
+// Legacy null stored values are valid `expected` snapshots.
+assert.equal(
+  validateSettingsSave({
+    page: "drawer",
+    fields: { drawer_no_sale_staff_allowed: true },
+    expected: { drawer_no_sale_staff_allowed: null },
   }).ok,
   true,
 );
