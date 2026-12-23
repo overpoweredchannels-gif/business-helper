@@ -99,6 +99,31 @@ html { zoom: var(--app-zoom, 1); }
   --color-primary: var(--color-primary-on-dark);
   --color-primary-hover: var(--color-foreground);
 }
+/* The app's @theme inline utilities resolve to light literals at build time.
+   Resolve these at the auth boundary so the rest of the app is unaffected. */
+.aankh-auth-frame {
+  & .text-foreground { color: var(--color-foreground); }
+  & .text-body { color: var(--color-body); }
+  & .text-muted-foreground, & input::placeholder { color: var(--color-muted-foreground); }
+  & .text-light-text { color: var(--color-light-text); }
+  & .text-primary { color: var(--color-primary); }
+  & button.text-primary:hover { color: var(--color-primary-hover); text-decoration: underline; }
+  & .text-destructive { color: var(--color-destructive); }
+  & .text-success { color: var(--color-success); }
+  & .text-warning-text { color: var(--color-warning-text); }
+  & .bg-destructive-bg { background: var(--color-destructive-bg); }
+  & .bg-primary-light { background: var(--color-primary-light); }
+  & .bg-card { background: var(--color-card); }
+  & .bg-muted { background: var(--color-muted); }
+  & .bg-background { background: var(--color-background); }
+  & button.bg-background:hover { background: var(--color-muted); }
+  & .border-border { border-color: var(--color-border); }
+  & .border-input { border-color: var(--color-input); }
+  & .border-destructive { border-color: var(--color-destructive); }
+  & input:focus-visible { --tw-ring-color: var(--color-ring); }
+  & label:has(input:focus-visible) { outline-color: var(--color-ring); }
+}
+body:has(.auth-language[open]) { overflow: hidden; }
 .auth-contact { background: var(--color-auth-navy); color: var(--color-auth-white); }
 .auth-brand {
   display: grid;

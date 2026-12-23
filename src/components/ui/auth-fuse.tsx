@@ -194,7 +194,7 @@ function Checkbox({ label, checked, onChange }: {
   return (
     <label htmlFor={id} className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-md has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring">
       <div className={cn(
-        "size-5 rounded border-2 flex items-center justify-center transition-colors shrink-0",
+        "size-5 rounded-sm border-2 flex items-center justify-center transition-colors shrink-0",
         checked ? "bg-primary border-primary" : "border-input group-hover:border-muted-foreground"
       )}>
         {checked && <CheckCircle2 className="size-3 text-primary-foreground" />}
@@ -308,7 +308,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     }
   }, [method, email, loginId, password, rememberMe, router, t, online]);
 
-  const message = error && /invalid (login credentials|profile id)|incorrect password/i.test(error) ? copy.invalid : error;
+  const message = error && /invalid (login credentials|profile id)|incorrect password|^Profile ID ya password/i.test(error) ? copy.invalid : error;
   const routed = routeAuthError(message, method, { email: t('auth.email'), profileId: t('auth.profileId') });
 
   return (
@@ -375,8 +375,13 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           onChange={e => setPassword(e.target.value)}
         />
 
-        {method === "email" && <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <Checkbox label={t('auth.keepSignedIn')} checked={rememberMe} onChange={setRememberMe} />
+        {method === "email" && <div className="flex flex-wrap items-start justify-between gap-x-3">
+          <div>
+            <Checkbox label={t('auth.keepSignedIn')} checked={rememberMe} onChange={setRememberMe} />
+            <p role="status" className="text-xs text-muted-foreground">
+              {rememberMe ? copy.remembered : copy.standard}
+            </p>
+          </div>
           {/* Sunday small fix — password recovery does not work from
               the desktop (Slice 1b is not on production): hide the
               link there. The web sign-in keeps it. */}
@@ -685,7 +690,7 @@ function ResetSent({ email, onNavigate }: { email?: string; onNavigate: (view: A
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('auth.checkInbox')}</h1>
         {email && (
           <p className="text-body text-sm mt-2">
-            {t("auth.checkInboxInstructions")}  <span className="font-medium text-foreground" dir="ltr">{email}</span>.
+            {t("auth.checkInboxInstructions")} <span className="font-medium text-foreground" dir="ltr">{email}</span>.
             {t('auth.checkInboxInstructions')}
           </p>
         )}
