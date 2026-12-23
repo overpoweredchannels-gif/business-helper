@@ -131,7 +131,9 @@ export function EmployeeCalendar({ id }: { id: string }) {
   const { data, error, reload } = useCardData(load);
   if (error) return <CardError text="Could not load attendance." onRetry={reload} />;
   if (!data) return <p role="status" className="text-sm text-body">Loading attendance…</p>;
-  const [year, mon] = data.month.split("-").map(Number);
+  const displayedMonth = month || data.month;
+  const loadingMonth = displayedMonth !== data.month;
+  const [year, mon] = displayedMonth.split("-").map(Number);
   const first = new Date(Date.UTC(year, mon - 1, 1));
   const dayCount = new Date(Date.UTC(year, mon, 0)).getUTCDate();
   const records = new Map(data.attendance.map((record) => [record.date, record]));
@@ -142,7 +144,10 @@ export function EmployeeCalendar({ id }: { id: string }) {
     const leave = record?.status === "leave" || data.leave.some((item) => item.start_date <= date && date <= item.end_date);
     return { day, date, leave, status: record ? dayDutyStatus(record) : undefined, present: record?.status === "present" || record?.status === "late" };
   });
-  const move = (delta: number) => setMonth(new Date(Date.UTC(year, mon - 1 + delta, 1)).toISOString().slice(0, 7));
+  const move = (delta: number) => setMonth((selected) => {
+    const [selectedYear, selectedMonth] = (selected || data.month).split("-").map(Number);
+    return new Date(Date.UTC(selectedYear, selectedMonth - 1 + delta, 1)).toISOString().slice(0, 7);
+  });
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -150,6 +155,7 @@ export function EmployeeCalendar({ id }: { id: string }) {
         <h3 className="text-center text-base font-semibold" aria-live="polite">{new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" }).format(first)}</h3>
         <button type="button" className={control} aria-label="Next month" onClick={() => move(1)}><ChevronRight className="size-4" /></button>
       </div>
+      {loadingMonth ? <p role="status" className="text-sm text-body">Loading attendance…</p> : <>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
           ["Present", statuses.filter((item) => item.present).length], ["Complete", statuses.filter((item) => item.status === "complete").length],
@@ -168,6 +174,7 @@ export function EmployeeCalendar({ id }: { id: string }) {
           </div>;
         })}
       </div>
+      </>}
     </div>
   );
 }
@@ -176,13 +183,7 @@ type AssignmentOptions = { territories: Territory[]; routes: SalesRoute[]; route
 export function EmployeeArea({ employee, customersOnly, onAssigned }: {
   employee: Employee; customersOnly?: boolean; onAssigned: (territory: Territory | undefined, routeId: string | null) => void;
 }) {
-  const load = useCallback(async () => {
-    const [options, customers] = await Promise.all([
-      cardRequest<Omit<AssignmentOptions, "customers">>("/api/customers/assignment-options"),
-      cardRequest<{ customers: Customer[] }>("/api/customers"),
-    ]);
-    return { ...options, customers: customers.customers };
-  }, []);
+  const load = useCallback(() => cardRequest<AssignmentOptions>(`${cardPath(employee.id)}?view=assignment`), [employee.id]);
   const { data, error, reload } = useCardData(load);
   if (error) return <CardError text="Could not load assignment options." onRetry={reload} />;
   if (!data) return <p role="status" className="text-sm text-body">Loading assignment options…</p>;
@@ -249,8 +250,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned }: {
       setStops((current) => [...current, stop]);
     } else {
       const path = `/api/territories/${territoryId}/customers`;
-      const { customers: existing } = await cardRequest<{ customers: Customer[] }>(path);
-      await cardRequest(path, "PATCH", { customer_ids: [...new Set([...existing.map(({ id }) => id), member])] });
+      await cardRequest(path, "PATCH", { add_customer_id: member });
       setCustomers((current) => current.map((customer) => customer.id === member ? { ...customer, assigned_territory_id: territoryId } : customer));
     }
     setMember("");
@@ -264,13 +264,13 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned }: {
           <label className="grid gap-1 text-sm font-medium">Territory
             <select className={input} value={territoryId} onChange={(event) => { clear(); setTerritory(event.target.value); setRoute(""); setMember(""); }}>
               <option value="">Unassigned</option>
-              {territories.map((territory) => <option value={territory.id} key={territory.id}>{territory.name}</option>)}
+              {territories.filter((territory) => territory.is_active !== false || territory.id === territoryId).map((territory) => <option value={territory.id} key={territory.id}>{territory.name}</option>)}
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">Route
             <select className={input} disabled={!territoryId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
               <option value="">Unassigned</option>
-              {routes.filter((route) => route.territory_id === territoryId).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
+              {routes.filter((route) => route.territory_id === territoryId && (route.is_active !== false || route.id === routeId)).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
             </select>
           </label>
         </div>
@@ -302,6 +302,8 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned }: {
           <input className={input} type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
         </label>
         {!eligible.length && <p className="text-sm text-body">No eligible customers. Assign an area or add customers to the selected route.</p>}
+        {!!eligible.length && !eligible.some((customer) => [customer.customer_name, customer.shop_name].join(" ").toLowerCase().includes(search.toLowerCase())) &&
+          <p role="status" className="text-sm text-body">No customers match this search.</p>}
         <ul className="max-h-80 divide-y divide-border overflow-y-auto">
           {eligible.filter((customer) => [customer.customer_name, customer.shop_name].join(" ").toLowerCase().includes(search.toLowerCase())).map((customer) => (
             <li key={customer.id}><label className="flex min-h-11 items-center gap-3 px-2 text-sm">
@@ -353,6 +355,7 @@ function AccessForm({ employeeId, initial, initialPayments }: { employeeId: stri
   );
   const visiblePaymentActions = Object.entries(employeePaymentActions).filter(([id]) => id.includes("_customer_")
     ? sections.includes("customer-payments") : sections.includes("supplier-payments") || sections.includes("supplier-ledger"));
+  const salesWithoutTools = sections.includes("sales") && !salesTools.some(({ id }) => sections.includes(`sales:${id}`));
   return (
     <div className="space-y-4">
       {toast}
@@ -376,7 +379,8 @@ function AccessForm({ employeeId, initial, initialPayments }: { employeeId: stri
           </label>)}
         </fieldset>}
       </div>
-      <button type="button" className={primary} disabled={busy} onClick={() => void save(async () => {
+      {salesWithoutTools && <p role="status" className="text-sm text-body">Choose a sales tool or untick Sales.</p>}
+      <button type="button" className={primary} disabled={busy || salesWithoutTools} onClick={() => void save(async () => {
         const effectivePayments = Object.fromEntries(visiblePaymentActions.map(([id]) => [id, paymentTicks[id] === true]));
         await cardRequest(cardPath(employeeId), "PATCH", { view: "access", sections, paymentTicks: effectivePayments });
         setPaymentTicks(effectivePayments);

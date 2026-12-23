@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, Banknote, CalendarDays, ChevronRight, ClipboardCheck, Clock3, Download, KeyRound, MapPin, Pencil, Radar, Route, Shield, ShoppingBag, UserRoundX, Users } from "lucide-react";
 import EmployeeManagement, { EmployeeDetailsForm, type EmployeeCardRecord } from "@/components/fsm/EmployeeManagement";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
@@ -38,27 +38,60 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
   const [view, setView] = useState<FeatureId | null>(null);
   const [notice, setNotice] = useState<SaveFeedback | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, [employee?.id, view]);
+  const workspace = useId();
+  const opened = useRef(new Map<string, EmployeeCardRecord>());
+  const directory = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<string | null>(null);
+  useEffect(() => {
+    if (employee) opened.current.set(employee.id, employee);
+  }, [employee]);
+  useEffect(() => {
+    const restore = () => {
+      const entry = window.history.state?.employeeWorkspace;
+      const record = entry?.workspace === workspace ? opened.current.get(entry.id) : undefined;
+      setEmployee(record ?? null);
+      setView(record ? entry.view : null);
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [workspace]);
+  const employeeId = employee?.id;
+  useEffect(() => {
+    if (employeeId) heading.current?.focus();
+    else if (returnTo.current) {
+      const target = directory.current?.querySelector<HTMLButtonElement>(`[data-employee-id="${CSS.escape(returnTo.current)}"]`)
+        ?? directory.current?.querySelector<HTMLElement>("h1");
+      target?.focus();
+    }
+  }, [employeeId, view]);
   if (!isOwner) return null;
   const showSaved = () => setNotice({ id: Date.now(), kind: "success", message: t('fsm.employees.savedSuccessfully') });
   const saveNotice = <SaveFeedbackToast feedback={notice} onDismiss={() => setNotice(null)} />;
-  if (!employee) return <>
-    <EmployeeManagement onOpen={(item) => { setEmployee(item); setView(null); }} onSaved={showSaved} />
-    {saveNotice}
-  </>;
+  const navigate = (item: EmployeeCardRecord, nextView: FeatureId | null) => {
+    opened.current.set(item.id, item);
+    returnTo.current = item.id;
+    window.history.pushState({ ...window.history.state, employeeWorkspace: { workspace, id: item.id, view: nextView } }, "");
+    setEmployee(item);
+    setView(nextView);
+  };
+  const directoryView = <div ref={directory} hidden={Boolean(employee)}>
+    <EmployeeManagement onOpen={(item) => navigate(item, null)} onSaved={showSaved} visible={!employee} />
+  </div>;
+  if (!employee) return <>{directoryView}{null}{saveNotice}</>;
 
   const archived = employee.status === "archived";
   const feature = features.find(({ id }) => id === view);
   const updateAssignment = (territory: { id: string; name: string } | undefined, routeId: string | null) => {
     setEmployee((current) => current && ({ ...current, territoryName: territory?.name, assigned_territory_id: territory?.id ?? null, assigned_route_id: routeId }));
   };
-  return (
+  return <>
+    {directoryView}
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={control} onClick={() => { setEmployee(null); setView(null); }}>
+        <button type="button" className={control} onClick={() => window.history.go(feature ? -2 : -1)}>
           <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" /> {t('sections.employees')}
         </button>
-        {feature && <button type="button" className={control} onClick={() => setView(null)}>Profile</button>}
+        {feature && <button type="button" className={control} onClick={() => window.history.back()}>Profile</button>}
       </div>
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-6">
         <div className="flex min-w-0 items-center gap-3">
@@ -89,7 +122,7 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
               employee.profile_id && employee.is_active && employee.status === "active"
             )).map(({ id, label, icon: Icon }) => (
               <li key={id}>
-                <button type="button" onClick={() => setView(id)} className="group flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
+                <button type="button" onClick={() => navigate(employee, id)} className="group flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2 text-start text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
                   <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-primary"><Icon aria-hidden className="size-4" /></span>
                   <span className="flex-1">{label}</span>
                   <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
@@ -104,7 +137,9 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
           {view === "approvals" && <EmployeeApprovals employee={employee} />}
           {view === "sales" && <EmployeeActivity id={employee.id} kind="sales" />}
           {view === "collections" && <EmployeeActivity id={employee.id} kind="collections" />}
-          {view === "tracking" && (employee.profile_id ? <LiveTrackingView compact profileId={employee.profile_id} /> : <p className="text-sm text-body">Location becomes available after the employee joins and starts duty.</p>)}
+          {view === "tracking" && (employee.profile_id && employee.status === "active" && employee.is_active !== false
+            ? <LiveTrackingView compact profileId={employee.profile_id} />
+            : <p className="text-sm text-body">Live tracking is available after the employee joins and starts duty. A deactivated employee must be reactivated first.</p>)}
           {view === "attendance" && <EmployeeCalendar id={employee.id} />}
           {view === "area" && <EmployeeArea employee={employee} onAssigned={updateAssignment} />}
           {view === "customers" && <EmployeeArea employee={employee} customersOnly onAssigned={updateAssignment} />}
@@ -116,12 +151,16 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
           }} />}
           {view === "password" && <ResetPasswordCard employeeId={employee.id} employeeName={employee.full_name} />}
           {view === "lifecycle" && <EmployeeLifecycle employee={employee} onStatus={(status) => setEmployee({ ...employee, status, is_active: status === "active" })}
-            onArchived={() => { setEmployee(null); setView(null); setNotice({ id: Date.now(), kind: "success", message: "Employee moved to the archive" }); }} />}
+            onArchived={() => {
+              opened.current.delete(employee.id);
+              window.history.go(-2);
+              setNotice({ id: Date.now(), kind: "success", message: "Employee moved to the archive" });
+            }} />}
         </section>
       )}
-      {saveNotice}
     </div>
-  );
+    {saveNotice}
+  </>;
 }
 
 function EmployeeApprovals({ employee }: { employee: EmployeeCardRecord }) {

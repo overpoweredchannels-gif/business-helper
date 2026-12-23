@@ -1,4 +1,4 @@
-import { sectionPermissionGroups, sectionPermissionMap } from "@/lib/tradeos/constants";
+import { navigationItems, sectionPermissionGroups, sectionPermissionMap } from "@/lib/tradeos/constants";
 import { configureSalesTools, salesTools } from "@/lib/sales/access";
 import type { SectionId } from "@/lib/tradeos/types";
 
@@ -6,6 +6,18 @@ export const employeeAccessGroups = sectionPermissionGroups.map(({ group, sectio
   group,
   sections: sections.filter(({ id }) => sectionPermissionMap[id] && sectionPermissionMap[id] !== "owner_only"),
 })).filter(({ sections }) => sections.length > 0);
+
+export type EmployeeSectionPermissions = Record<string, unknown> & { granted_sections?: string[] | null };
+
+/** Match the main workspace's explicit sections and legacy boolean fallback. */
+export function employeeSectionGrants(permissions: EmployeeSectionPermissions = {}): string[] {
+  const explicit = permissions.granted_sections ?? [];
+  if (explicit.length) return explicit;
+  return navigationItems.filter(({ id }) => {
+    const key = sectionPermissionMap[id];
+    return key && key !== "owner_only" && permissions[key] === true;
+  }).map(({ id }) => id);
+}
 
 export const employeePaymentActions = {
   can_create_customer_payments: "Record customer payments",
@@ -23,7 +35,7 @@ export function employeePaymentTicks(row: Record<string, unknown>) {
   return Object.fromEntries(paymentKeys.map((key) => [key, row[key] === true || row.can_manage_payments === true])) as PaymentTicks;
 }
 
-export function employeeAccessPayload(values: unknown[], paymentTicks: Record<string, unknown>) {
+export function employeeAccessPayload(values: unknown[], paymentTicks: Record<string, unknown>, previous: EmployeeSectionPermissions = {}) {
   const supported = new Set<string>([
     ...employeeAccessGroups.flatMap(({ sections }) => sections.map(({ id }) => id)),
     ...salesTools.map(({ id }) => `sales:${id}`),
@@ -42,7 +54,7 @@ export function employeeAccessPayload(values: unknown[], paymentTicks: Record<st
     ...mapped,
     ...paymentActions,
     can_manage_payments: paymentKeys.every((key) => paymentActions[key]),
-    can_manage_inventory: false,
+    can_manage_inventory: granted.includes("inventory") && previous.can_manage_inventory === true,
     granted_sections: granted,
     updated_at: new Date().toISOString(),
   };

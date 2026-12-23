@@ -37,13 +37,15 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
 
   // Personal field-work tools are always available. Organization-wide ledgers
   // remain visible only when explicitly granted by the owner.
+  const invoiceAllowed = hasSalesTool({ granted_sections: grantedSections }, "invoice");
   const grantedNavItems = navigationItems
     .filter((item) => grantedSections.includes(item.id) && !isOwnerOnlySection(item.id))
+    .filter((item) => item.id !== "sales" || !invoiceAllowed)
     .map((item) => ({ href: `/#${item.id}`, label: navigationLabel(item.id, item.label, language), icon: Settings2 }));
 
   const navItems = [
     { href: "/salesman", label: ui('salesman.nav.dashboard'), icon: LayoutDashboard },
-    ...(hasSalesTool({ granted_sections: grantedSections }, "invoice") ? [{ href: "/#sales", label: ui('salesman.nav.newInvoice'), icon: PlusCircle }] : []),
+    ...(invoiceAllowed ? [{ href: "/#sales", label: ui('salesman.nav.newInvoice'), icon: PlusCircle }] : []),
     { href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 },
     { href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users },
     { href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon },
@@ -76,14 +78,15 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         {navItems.map((item) => {
           const Icon = item.icon;
           const itemPath = item.href.split(/[?#]/)[0];
-          const active = pathname === itemPath || (itemPath !== "/salesman" && pathname.startsWith(itemPath));
+          const active = !item.href.includes("#") && (pathname === itemPath || (itemPath !== "/salesman" && pathname.startsWith(`${itemPath}/`)));
           return (
             <Link
               key={item.href}
               href={item.href}
+              aria-current={active ? "page" : undefined}
               onClick={() => setMobileOpen(false)}
               className={cn(
-                "w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all duration-150",
+                "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 active ? "bg-primary text-primary-foreground font-medium" : "text-foreground/70 hover:text-foreground hover:bg-muted",
               )}
             >

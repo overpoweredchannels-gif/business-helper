@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { fetchStaffMe } from "@/lib/desktop/cloud-endpoint";
 import { MapPin, Loader2, CheckCircle2, Clock as ClockIcon, XCircle, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -46,7 +46,7 @@ export default function VisitsPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authorizedFetch(`/api/visits/today?employeeId=${empId}`);
+      const res = await cloudFetch(`/api/visits/today?employeeId=${empId}`);
       const data = await res.json();
       if (data.ok) {
         setVisits(data.visits ?? []);

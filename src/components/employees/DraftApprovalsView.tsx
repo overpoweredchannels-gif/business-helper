@@ -110,7 +110,7 @@ export default function DraftApprovalsView({ profileId }: { profileId?: string }
       </div>
 
       {message && (
-        <div className={cn(
+        <div role={message.type === "ok" ? "status" : "alert"} className={cn(
           "flex items-start gap-2 rounded-2xl border p-4 text-sm",
           message.type === "ok" ? "border-success/30 bg-success/10 text-success" : "border-destructive/30 bg-destructive-bg text-destructive",
         )}>
@@ -120,8 +120,9 @@ export default function DraftApprovalsView({ profileId }: { profileId?: string }
       )}
 
       {error && (
-        <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
           <AlertCircle className="size-4 mt-0.5 shrink-0" /> {error}
+          <button type="button" className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button>
         </div>
       )}
 
@@ -130,7 +131,7 @@ export default function DraftApprovalsView({ profileId }: { profileId?: string }
           <Loader2 className="size-8 text-primary animate-spin" />
           <p className="text-sm text-body">{t('manager.drafts.loading')}</p>
         </div>
-      ) : drafts.length === 0 ? (
+      ) : error ? null : drafts.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center">
           <ClipboardList className="size-8 text-light-text mx-auto mb-3" />
           <p className="text-sm text-body">{t('manager.drafts.noDrafts')}</p>

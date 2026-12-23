@@ -84,3 +84,8 @@ export function dutyToday(timezone: string, now: Date = new Date()): string {
   }
   return now.toISOString().slice(0, 10);
 }
+
+export function isScheduledDutyDay(date: string, workingHours: unknown): boolean {
+  const days = (workingHours as { working_days?: unknown } | null)?.working_days;
+  return !Array.isArray(days) || days.some((day) => Number(day) === new Date(`${date}T00:00:00Z`).getUTCDay());
+}

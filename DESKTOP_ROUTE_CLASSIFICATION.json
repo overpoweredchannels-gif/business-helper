@@ -3,9 +3,9 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 58,
+    "CLOUD": 63,
     "LOCAL": 16,
-    "USER-JWT": 52
+    "USER-JWT": 47
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 4,
@@ -463,30 +463,33 @@
     },
     "/api/identity/staff/overview": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes",
       "access_today": "resolveActor + salesman-workspace-service (service)",
       "purpose": "Staff overview (salesman workspace)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped staff read; RLS verification needed."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS",
+      "notes": "Employee workspace reads use the cloud endpoint and existing actor scope."
     },
     "/api/identity/staff/performance": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct) + resolveActor",
       "purpose": "Staff performance stats",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS",
+      "notes": "Employee workspace reads use the cloud endpoint and existing actor scope."
     },
     "/api/identity/staff/sales-options": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes",
       "access_today": "createSupabaseService (direct) + resolveActor + salesman-workspace-service",
       "purpose": "Staff sales options (what a salesman may sell)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS",
+      "notes": "Employee workspace reads use the cloud endpoint and existing actor scope."
     },
     "/api/identity/staff/unlock": {
       "methods": "GET, POST",
@@ -639,12 +642,13 @@
     },
     "/api/sales/drafts/mine": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes (3 files)",
       "access_today": "resolveActor + draft-sale-service (service)",
       "purpose": "My sale drafts",
-      "desktop_today": "500s",
-      "notes": "Deferred: same as /api/sales/drafts."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS",
+      "notes": "Employee workspace reads use the cloud endpoint and existing actor scope."
     },
     "/api/sales/drafts/[id]": {
       "shadow_actions": {"POST": ["approvals.sales_review"]},
@@ -895,12 +899,13 @@
     },
     "/api/visits/today": {
       "methods": "GET",
-      "classification": "USER-JWT",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes",
       "access_today": "customer-visit-service (service)",
       "purpose": "Today's visits for the signed-in salesman",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped visit reads."
+      "desktop_today": "Authenticated cloudFetch with loopback CORS",
+      "notes": "Employee workspace reads use the cloud endpoint and existing actor scope."
     },
     "/api/visits/start": {
       "methods": "POST",

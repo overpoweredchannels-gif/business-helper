@@ -9100,6 +9100,13 @@ export default function Home() {
   // wrongly render "Permission Required" for a staff member who is actually
   // granted the section.
   const staffPermissionsResolved = staffPermissionsLoaded && selfStaffPermissionLoaded;
+  const firstAllowedSalesTool = salesTools.find(({ id }) => canUseSalesTool(id))?.id;
+  const selectedSalesToolAllowed = canUseSalesTool(salesTab);
+  useEffect(() => {
+    if (activeSection === "sales" && staffPermissionsResolved && firstAllowedSalesTool && !selectedSalesToolAllowed) {
+      setSalesTab(firstAllowedSalesTool);
+    }
+  }, [activeSection, firstAllowedSalesTool, selectedSalesToolAllowed, staffPermissionsResolved]);
   const filteredAiActionDrafts = aiActionDrafts.filter((draft) => {
     const evaluation = evaluateAiDraftData(draft.action_type, draft.parsed_data ?? {});
     const isReady = Boolean(draft.ready_to_execute || evaluation.readyToExecute);

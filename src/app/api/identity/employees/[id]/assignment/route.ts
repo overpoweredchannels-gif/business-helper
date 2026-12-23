@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { logAuditEvent } from "@/lib/identity/audit";
+import { allPages } from "@/lib/supabase/all-pages";
 
 export const runtime = "nodejs";
 
@@ -13,7 +14,10 @@ async function runPATCH(request: NextRequest, { params }: { params: Promise<{ id
   }
 
   const { id: employeeId } = await params;
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
+  if (!body || !["territory_id", "route_id", "assignment_scope"].some((key) => Object.hasOwn(body, key))) {
+    return NextResponse.json({ ok: false, error: "Choose an assignment to save." }, { status: 400 });
+  }
   const territoryId = typeof body.territory_id === "string" && body.territory_id ? body.territory_id : null;
   const routeId = typeof body.route_id === "string" && body.route_id ? body.route_id : null;
   const scope = ["route_only", "route_all", "selected"].includes(body.assignment_scope)
@@ -64,20 +68,20 @@ async function runPATCH(request: NextRequest, { params }: { params: Promise<{ id
 
   let eligibleCustomerIds: string[] = [];
   if (route) {
-    const { data, error } = await supabase
+    const { data, error } = await allPages((from, to) => supabase
       .from("sales_route_stops")
       .select("customer_id")
       .eq("organization_id", organizationId)
       .eq("route_id", route.id)
-      .not("customer_id", "is", null);
+      .not("customer_id", "is", null).order("id").range(from, to));
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     eligibleCustomerIds = [...new Set((data ?? []).map((row) => String(row.customer_id)))];
   } else if (territoryId) {
-    const { data, error } = await supabase
+    const { data, error } = await allPages((from, to) => supabase
       .from("customers")
       .select("id")
       .eq("organization_id", organizationId)
-      .eq("assigned_territory_id", territoryId);
+      .eq("assigned_territory_id", territoryId).order("id").range(from, to));
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     eligibleCustomerIds = (data ?? []).map((row) => String(row.id));
   }
@@ -89,12 +93,13 @@ async function runPATCH(request: NextRequest, { params }: { params: Promise<{ id
   const customerIds = scope === "route_all" ? eligibleCustomerIds : scope === "selected" ? requestedCustomerIds : [];
 
   if (employee.assigned_route_id && employee.assigned_route_id !== routeId) {
-    await supabase
+    const { error } = await supabase
       .from("sales_routes")
       .update({ assigned_salesman_id: null, updated_at: new Date().toISOString() })
       .eq("id", employee.assigned_route_id)
       .eq("organization_id", organizationId)
       .eq("assigned_salesman_id", employeeId);
+    if (error) return NextResponse.json({ ok: false, error: "Could not release the previous route." }, { status: 500 });
   }
   if (routeId) {
     if (route?.assigned_salesman_id && route.assigned_salesman_id !== employeeId) {
@@ -134,20 +139,24 @@ async function runPATCH(request: NextRequest, { params }: { params: Promise<{ id
     .eq("organization_id", organizationId);
   if (assignmentError) return NextResponse.json({ ok: false, error: assignmentError.message }, { status: 500 });
 
-  const { error: clearCustomersError } = await supabase
-    .from("customers")
-    .update({ assigned_salesman_id: null, updated_at: new Date().toISOString() })
-    .eq("organization_id", organizationId)
-    .eq("assigned_salesman_id", employeeId);
-  if (clearCustomersError) return NextResponse.json({ ok: false, error: clearCustomersError.message }, { status: 500 });
-
-  if (customerIds.length) {
+  const assigned = await allPages((from, to) => supabase.from("customers").select("id")
+    .eq("organization_id", organizationId).eq("assigned_salesman_id", employeeId).order("id").range(from, to));
+  if (assigned.error) return NextResponse.json({ ok: false, error: "Could not read current customers." }, { status: 500 });
+  const keep = new Set(customerIds);
+  const remove = assigned.data.filter(({ id }) => !keep.has(id)).map(({ id }) => id);
+  for (let offset = 0; offset < customerIds.length; offset += 100) {
     const { error } = await supabase
       .from("customers")
       .update({ assigned_salesman_id: employeeId, updated_at: new Date().toISOString() })
       .eq("organization_id", organizationId)
-      .in("id", customerIds);
+      .in("id", customerIds.slice(offset, offset + 100));
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+  }
+  for (let offset = 0; offset < remove.length; offset += 100) {
+    const { error } = await supabase.from("customers")
+      .update({ assigned_salesman_id: null, updated_at: new Date().toISOString() })
+      .eq("organization_id", organizationId).eq("assigned_salesman_id", employeeId).in("id", remove.slice(offset, offset + 100));
+    if (error) return NextResponse.json({ ok: false, error: "Could not remove previous customers." }, { status: 500 });
   }
 
   await logAuditEvent({

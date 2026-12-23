@@ -3,7 +3,9 @@ import { hasSalesTool, type SalesAccess } from "@/lib/sales/access";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { EmployeeLiveTracking } from "@/components/dashboard";
 import { useRegional } from "@/components/regional/RegionalProvider";
@@ -56,37 +58,31 @@ export default function SalesmanDashboard() {
   const [dateRange, setDateRange] = useState<7 | 30>(7);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | DeferredMessage | null>(null);
+  const [activityUnavailable, setActivityUnavailable] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const overviewResponse = await authorizedFetch("/api/identity/staff/overview");
-      const overview = await overviewResponse.json();
-      if (!overviewResponse.ok || !overview.ok) {
-        setError(overview.error || { key: 'salesman.dash.loadError' });
-        return;
-      }
+      const overview = await readApiResponse(await cloudFetch("/api/identity/staff/overview"), t('salesman.dash.loadError'));
       const nextWorkspace = overview.workspace as Workspace;
       setWorkspace(nextWorkspace);
 
-      const [visitsResponse, draftsResponse, notificationsResponse] = await Promise.all([
-        authorizedFetch(`/api/visits/today?employeeId=${nextWorkspace.employee.id}`),
-        authorizedFetch("/api/sales/drafts/mine"),
-        authorizedFetch("/api/notifications?unread_only=true&limit=5"),
+      const [visitData, draftData, notificationData] = await Promise.allSettled([
+        cloudFetch(`/api/visits/today?employeeId=${nextWorkspace.employee.id}`).then((response) => readApiResponse(response, "Visits are unavailable.")),
+        cloudFetch("/api/sales/drafts/mine").then((response) => readApiResponse(response, "Drafts are unavailable.")),
+        authorizedFetch("/api/notifications?unread_only=true&limit=5").then((response) => readApiResponse(response, "Notifications are unavailable.")),
       ]);
-      const [visitData, draftData, notificationData] = await Promise.all([
-        visitsResponse.json(), draftsResponse.json(), notificationsResponse.json(),
-      ]);
-      if (visitData.ok) setVisits(visitData.visits ?? []);
-      if (draftData.ok) setDrafts(draftData.drafts ?? []);
-      if (notificationData.ok) setNotifications(notificationData.notifications ?? []);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : { key: 'salesman.dash.loadError' });
+      if (visitData.status === "fulfilled") setVisits(visitData.value.visits ?? []);
+      if (draftData.status === "fulfilled") setDrafts(draftData.value.drafts ?? []);
+      if (notificationData.status === "fulfilled") setNotifications(notificationData.value.notifications ?? []);
+      setActivityUnavailable([visitData, draftData, notificationData].some((result) => result.status === "rejected"));
+    } catch {
+      setError({ key: 'salesman.dash.loadError' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -103,16 +99,21 @@ export default function SalesmanDashboard() {
     const errorText = error
       ? (typeof error === "string" ? error : renderDeferred(t, error))
       : t('salesman.dash.unavailable');
-    return <div className="rounded-2xl border border-destructive/30 bg-destructive-bg p-5 text-sm text-destructive flex gap-2"><AlertCircle className="size-4 mt-0.5" />{errorText}</div>;
+    return <div role="alert" className="rounded-2xl border border-destructive/30 bg-destructive-bg p-5 text-sm text-destructive flex flex-wrap items-center gap-2"><AlertCircle className="size-4" />{errorText}<button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button></div>;
   }
 
   const employee = workspace.employee;
   const sales = workspace.sales;
   const completedVisits = visits.filter((visit) => visit.visit_status === "completed").length;
   const pendingDrafts = drafts.filter((draft) => draft.status === "pending_approval").length;
+  const canCreateDraft = hasSalesTool(workspace.salesAccess ?? {}, "invoice") || hasSalesTool(workspace.salesAccess ?? {}, "orders");
 
   return (
     <div className="grid gap-6">
+      {activityUnavailable && <p role="status" className="rounded-xl border border-border bg-card px-4 text-sm text-body">
+        Some activity could not be refreshed.
+        <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button>
+      </p>}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div><p className="text-sm text-body">{t('salesman.dash.welcome')}</p><h1 className="font-heading font-bold text-2xl text-foreground"><bdi>{employee.full_name}</bdi></h1><p className="text-xs text-light-text mt-1">{t('salesman.dash.subtitle')}</p></div>
         {hasSalesTool(workspace.salesAccess ?? {}, "invoice") && <Link href="/#sales" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-90"><Plus className="size-5" /> {t('salesman.dash.newInvoice')}</Link>}
@@ -158,8 +159,8 @@ export default function SalesmanDashboard() {
       </section>
 
       <section id="customers" className="rounded-2xl border border-border bg-card p-5 scroll-mt-20">
-        <div className="flex items-center justify-between mb-4"><div><h2 className="font-semibold text-foreground">{t('salesman.dash.myCustomers')}</h2><p className="text-xs text-body mt-0.5">{t('salesman.dash.customersSub')}</p></div><Link href="/salesman/drafts?new=1" className="inline-flex items-center gap-1 text-xs font-medium text-primary">{t('salesman.dash.newSale')} <ArrowUpRight className="size-3 rtl:rotate-180" /></Link></div>
-        {workspace.customers.length === 0 ? <Empty text={t('salesman.dash.noCustomers')} /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{workspace.customers.map((customer) => <div key={customer.id} className="rounded-xl border border-border p-4"><div className="font-medium text-sm text-foreground"><bdi>{customer.shop_name ?? customer.customer_name}</bdi></div>{customer.shop_name && <div className="text-xs text-body"><bdi>{customer.customer_name}</bdi></div>}<div className="text-xs text-light-text mt-2"><bdi>{[customer.area, customer.city].filter(Boolean).join(", ") || customer.address || t('salesman.dash.noAddress')}</bdi></div>{customer.phone && <div className="text-xs text-light-text mt-1"><bdi>{customer.phone}</bdi></div>}<Link href={`/salesman/drafts?new=1&customer=${customer.id}`} className="mt-3 inline-flex items-center gap-1 text-xs text-primary">{t('salesman.dash.createSale')} <ChevronRight className="size-3 rtl:rotate-180" /></Link></div>)}</div>}
+        <div className="flex items-center justify-between mb-4"><div><h2 className="font-semibold text-foreground">{t('salesman.dash.myCustomers')}</h2><p className="text-xs text-body mt-0.5">{t('salesman.dash.customersSub')}</p></div>{canCreateDraft && <Link href="/salesman/drafts?new=1" className="inline-flex items-center gap-1 text-xs font-medium text-primary">{t('salesman.dash.newSale')} <ArrowUpRight className="size-3 rtl:rotate-180" /></Link>}</div>
+        {workspace.customers.length === 0 ? <Empty text={t('salesman.dash.noCustomers')} /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{workspace.customers.map((customer) => <div key={customer.id} className="rounded-xl border border-border p-4"><div className="font-medium text-sm text-foreground"><bdi>{customer.shop_name ?? customer.customer_name}</bdi></div>{customer.shop_name && <div className="text-xs text-body"><bdi>{customer.customer_name}</bdi></div>}<div className="text-xs text-light-text mt-2"><bdi>{[customer.area, customer.city].filter(Boolean).join(", ") || customer.address || t('salesman.dash.noAddress')}</bdi></div>{customer.phone && <div className="text-xs text-light-text mt-1"><bdi>{customer.phone}</bdi></div>}{canCreateDraft && <Link href={`/salesman/drafts?new=1&customer=${customer.id}`} className="mt-3 inline-flex items-center gap-1 text-xs text-primary">{t('salesman.dash.createSale')} <ChevronRight className="size-3 rtl:rotate-180" /></Link>}</div>)}</div>}
       </section>
 
       <section className="grid gap-4 md:grid-cols-3">

@@ -69,7 +69,26 @@ async function handlePatch(request: NextRequest, { params }: { params: Promise<{
   const territory = await getTerritory(id, permission.actor.organizationId);
   if (!territory) return NextResponse.json({ ok: false, error: "Territory not found." }, { status: 404 });
 
-  const body = await request.json().catch(() => ({}));
+  const body = await request.json().catch(() => null);
+  if (!body || (typeof body.add_customer_id !== "string" && !Array.isArray(body.customer_ids))) {
+    return NextResponse.json({ ok: false, error: "Choose customers for this territory." }, { status: 400 });
+  }
+  if (typeof body.add_customer_id === "string") {
+    const supabase = createSupabaseService();
+    const { data, error } = await supabase.from("customers")
+      .update({ assigned_territory_id: id, updated_at: new Date().toISOString() })
+      .eq("organization_id", permission.actor.organizationId)
+      .eq("id", body.add_customer_id)
+      .or(`assigned_territory_id.is.null,assigned_territory_id.eq.${id}`)
+      .select("id").maybeSingle();
+    if (error) return NextResponse.json({ ok: false, error: "Could not add the customer." }, { status: 500 });
+    if (!data) return NextResponse.json({ ok: false, error: "The customer is unavailable or belongs to another territory." }, { status: 409 });
+    await logAuditEvent({
+      organizationId: permission.actor.organizationId, actorProfileId: permission.actor.profileId,
+      action: "territory_customer_added", entityType: "territory", entityId: id, success: true,
+    });
+    return NextResponse.json({ ok: true, customer_id: data.id });
+  }
   const requestedIds: string[] = Array.isArray(body.customer_ids)
     ? [...new Set<string>(body.customer_ids.filter((value: unknown): value is string => typeof value === "string" && value.length > 0))]
     : [];

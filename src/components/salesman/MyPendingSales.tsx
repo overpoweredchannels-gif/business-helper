@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
@@ -11,11 +12,10 @@ export function MyPendingSales() {
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let active = true;
-    authorizedFetch("/api/sales/drafts/mine").then(async response => {
-      const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error || t('salesman.pending.loadFailed'));
+    cloudFetch("/api/sales/drafts/mine").then(async response => {
+      const data = await readApiResponse(response, t('salesman.pending.loadFailed'));
       if (active) setRows((data.drafts ?? []).filter((row: { status: string }) => ["pending_approval", "rejected", "draft"].includes(row.status)));
-    }).catch(reason => { if (active) setError(reason.message); }).finally(() => { if (active) setLoading(false); });
+    }).catch(() => { if (active) setError(t('salesman.pending.loadFailed')); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [t]);
   return <section className="mt-4 rounded-xl border border-border p-4"><h2 className="font-semibold">{t('salesman.pending.title')}</h2>

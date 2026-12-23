@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { dayDutyStatus, employeeAccessPayload, monthAfter } from "../src/lib/identity/employee-card";
+import { dayDutyStatus, employeeAccessPayload, employeeSectionGrants, monthAfter } from "../src/lib/identity/employee-card";
+import { isScheduledDutyDay } from "../src/lib/attendance/duty-state";
 
 const org = "00000000-0000-4000-8000-000000000001";
 const otherOrg = "00000000-0000-4000-8000-000000000002";
@@ -96,6 +97,13 @@ async function main() {
     scheduled_start: "2026-12-14T09:00:00Z", scheduled_end: "2026-12-14T13:00:00Z" };
   assert.equal(dayDutyStatus({ ...workday, total_hours: 4 }), "complete");
   assert.equal(dayDutyStatus({ ...workday, total_hours: 3.5 }), "short");
+  assert.equal(isScheduledDutyDay("2026-12-20", { working_days: [1, 2, 3, 4, 5] }), false);
+  assert.equal(isScheduledDutyDay("2026-12-21", { working_days: [1, 2, 3, 4, 5] }), true);
+  assert.equal(isScheduledDutyDay("2026-12-20", null), true);
+  assert.deepEqual(employeeSectionGrants({ can_create_sales: true, can_manage_customers: true }), ["customers", "sales", "customer-credit"]);
+  assert.deepEqual(employeeSectionGrants({ granted_sections: ["inventory"], can_create_sales: true }), ["inventory"]);
+  assert.equal(employeeAccessPayload(["inventory"], {}, { can_manage_inventory: true }).can_manage_inventory, true);
+  assert.equal(employeeAccessPayload([], {}, { can_manage_inventory: true }).can_manage_inventory, false);
   const grants = employeeAccessPayload(["employees", "sales", "customer-payments"], { can_create_customer_payments: true });
   assert.ok(grants.granted_sections.includes("sales"));
   assert.ok(!grants.granted_sections.includes("employees"));

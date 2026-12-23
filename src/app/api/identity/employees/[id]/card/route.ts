@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
-import { employeeAccessPayload, employeePaymentTicks, monthAfter } from "@/lib/identity/employee-card";
+import { employeeAccessPayload, employeePaymentTicks, employeeSectionGrants, monthAfter } from "@/lib/identity/employee-card";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { allPages } from "@/lib/supabase/all-pages";
 import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
@@ -40,11 +40,21 @@ export function GET(request: NextRequest, context: Context) {
     if (card.error) return card.error;
     const { db, org, employee } = card;
     const view = request.nextUrl.searchParams.get("view");
+    if (view === "assignment") {
+      const [territories, routes, routeStops, customers] = await Promise.all([
+        allPages((from, to) => db.from("territories").select("id,name,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
+        allPages((from, to) => db.from("sales_routes").select("id,name,territory_id,assigned_salesman_id,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
+        allPages((from, to) => db.from("sales_route_stops").select("route_id,customer_id").eq("organization_id", org).not("customer_id", "is", null).order("id").range(from, to)),
+        allPages((from, to) => db.from("customers").select("id,customer_name,shop_name,assigned_territory_id,assigned_salesman_id,is_active,address,latitude,longitude").eq("organization_id", org).order("customer_name").order("id").range(from, to)),
+      ]);
+      if (territories.error || routes.error || routeStops.error || customers.error) throw new Error("Assignment options are unavailable.");
+      return json({ territories: territories.data, routes: routes.data, routeStops: routeStops.data, customers: customers.data });
+    }
     if (view === "access") {
       if (!employee.profile_id) return json({ sections: [] });
       const result = await db.from("staff_permissions").select("*").eq("organization_id", org).eq("profile_id", employee.profile_id).maybeSingle();
       if (result.error) throw result.error;
-      return json({ sections: result.data?.granted_sections ?? [], paymentTicks: employeePaymentTicks(result.data ?? {}) });
+      return json({ sections: employeeSectionGrants(result.data ?? {}), paymentTicks: employeePaymentTicks(result.data ?? {}) });
     }
     if (view === "duty") {
       const result = await db.from("organizations").select("working_hours").eq("id", org).single();
@@ -132,7 +142,7 @@ export function PATCH(request: NextRequest, context: Context) {
       }
       const result = await db.from("staff_permissions").upsert({
         organization_id: org, profile_id: employee.profile_id,
-        ...employeeAccessPayload(body.sections, { ...employeePaymentTicks(previous.data ?? {}), ...body.paymentTicks }),
+        ...employeeAccessPayload(body.sections, { ...employeePaymentTicks(previous.data ?? {}), ...body.paymentTicks }, previous.data ?? {}),
       }, { onConflict: "organization_id,profile_id" });
       if (result.error) throw result.error;
     } else if (body?.view === "status" && ["active", "inactive"].includes(body.status)) {

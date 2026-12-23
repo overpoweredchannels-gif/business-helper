@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { MyPendingSales } from "./MyPendingSales";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { filterPerformance, performanceAmount, type PerformanceSale } from "@/lib/sales/performance";
 import { useRegional } from "@/components/regional/RegionalProvider";
@@ -17,16 +18,12 @@ export function MySalesPerformance() {
   const [filters, setFilters] = useState({ from: "", to: "", customer: "", brand: "" });
   useEffect(() => {
     let active = true;
-    authorizedFetch("/api/identity/staff/performance").then(async response => {
-      const data = await response.json();
-      if (!response.ok || !data.ok) {
-        if (active) setError(data.error || { key: 'salesman.perf.loadError' });
-        return;
-      }
+    cloudFetch("/api/identity/staff/performance").then(async response => {
+      const data = await readApiResponse(response, t('salesman.perf.loadError'));
       if (active) setSales(data.sales ?? []);
-    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : { key: 'salesman.perf.loadError' }); }).finally(() => { if (active) setLoading(false); });
+    }).catch(() => { if (active) setError({ key: 'salesman.perf.loadError' }); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [t]);
   const customers = new Map(sales.map(sale => [sale.customer_id ?? "", sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.perf.customerFallback')]));
   const brands = new Map(sales.flatMap(sale => sale.sales_items.map(item => [item.products?.brand_id ?? "", item.products?.brands?.name ?? t('salesman.perf.brandFallback')] as const)));
   const rows = filterPerformance(sales, filters);

@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import type { PerformanceSale } from "@/lib/sales/performance";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const { actor, error, status } = await resolveActor(request);
   if (!actor) return NextResponse.json({ ok: false, error }, { status: status ?? 401 });
   try {

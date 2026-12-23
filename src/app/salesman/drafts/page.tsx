@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
+import { hasSalesTool } from "@/lib/sales/access";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import {
   ClipboardList, Loader2, Search, Plus, Trash2, AlertCircle, CheckCircle2, X, ChevronDown,
@@ -60,6 +63,7 @@ export default function DraftsPage() {
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
   const [showNew, setShowNew] = useState(searchParams.get("new") === "1");
+  const [canCreate, setCanCreate] = useState(false);
 
   // New draft form
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -81,15 +85,12 @@ export default function DraftsPage() {
       // permanent "Missing authorization token" error.
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          const res = await authorizedFetch("/api/sales/drafts/mine");
-          const data = await res.json();
-          if (data.ok) {
-            setDrafts(data.drafts ?? []);
-            return;
-          }
-          if (attempt === 1) setError(data.error || t('salesman.drafts.loadFailed'));
-        } catch (err) {
-          if (attempt === 1) setError(err instanceof Error ? err.message : t('tracking.networkError'));
+          const data = await readApiResponse(await cloudFetch("/api/sales/drafts/mine"), t('salesman.drafts.loadFailed'));
+          setDrafts(data.drafts ?? []);
+          setCanCreate(hasSalesTool(data.salesAccess ?? {}, "invoice") || hasSalesTool(data.salesAccess ?? {}, "orders"));
+          return;
+        } catch {
+          if (attempt === 1) setError(t('salesman.drafts.loadFailed'));
         }
         if (attempt === 0) {
           await new Promise((resolve) => setTimeout(resolve, 400));
@@ -105,15 +106,13 @@ export default function DraftsPage() {
     // the form with "0 eligible customers" and no products.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const response = await authorizedFetch("/api/identity/staff/sales-options");
-        const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.error ?? t('salesman.drafts.loadOptionsFailed'));
+        const data = await readApiResponse(await cloudFetch("/api/identity/staff/sales-options"), t('salesman.drafts.loadOptionsFailed'));
         setCustomers(Array.isArray(data.customers) ? data.customers : []);
         setProducts(Array.isArray(data.products) ? data.products : []);
         setAssignment(data.assignment ?? null);
         return;
-      } catch (reason) {
-        if (attempt === 1) setError(reason instanceof Error ? reason.message : t('salesman.drafts.loadOptionsFailed'));
+      } catch {
+        if (attempt === 1) setError(t('salesman.drafts.loadOptionsFailed'));
         if (attempt === 0) {
           await new Promise((resolve) => setTimeout(resolve, 400));
         }
@@ -122,9 +121,12 @@ export default function DraftsPage() {
   }, [t]);
 
   useEffect(() => {
-    loadDrafts();
-    loadFormData();
-  }, [loadDrafts, loadFormData]);
+    void loadDrafts();
+  }, [loadDrafts]);
+
+  useEffect(() => {
+    if (canCreate && showNew) void loadFormData();
+  }, [canCreate, showNew, loadFormData]);
 
   useEffect(() => {
     if (searchParams.get("new") === "1") setShowNew(true);
@@ -153,12 +155,15 @@ export default function DraftsPage() {
   }, [customerId, customers, searchParams, selectCustomer]);
 
   const submitDraft = async () => {
+    if (!canCreate || saving) return;
+    if (!customerId || items.length === 0) {
+      setMessage({ type: "error", text: t(!customerId ? 'salesman.drafts.selectCustomer' : 'salesman.drafts.addProduct') });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {
-      if (!customerId) throw new Error(t('salesman.drafts.selectCustomer'));
-      if (items.length === 0) throw new Error(t('salesman.drafts.addProduct'));
-      const res = await authorizedFetch("/api/sales/drafts", {
+      const res = await cloudFetch("/api/sales/drafts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -168,16 +173,15 @@ export default function DraftsPage() {
           notes: notes || undefined,
         }),
       });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || t('salesman.drafts.createFailed'));
+      const data = await readApiResponse(res, t('salesman.drafts.createFailed'));
       setMessage({ type: "ok", text: t('salesman.drafts.createdMessage').replace('{number}', data.draft?.so_number ?? "") });
       setItems([]);
       setCustomerId("");
       setNotes("");
       setShowNew(false);
       await loadDrafts();
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('salesman.drafts.createFailed') });
+    } catch {
+      setMessage({ type: "error", text: t('salesman.drafts.createFailed') });
     } finally {
       setSaving(false);
     }
@@ -213,13 +217,13 @@ export default function DraftsPage() {
           <h1 className="font-heading font-bold text-2xl text-foreground">{t('salesman.drafts.title')}</h1>
           <p className="text-sm text-body mt-1">{t('salesman.drafts.subtitle')}</p>
         </div>
-        <button
+        {canCreate && <button
           onClick={() => setShowNew(!showNew)}
           className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
         >
           {showNew ? <X className="size-4" /> : <Plus className="size-4" />}
           {showNew ? t('salesman.drafts.close') : t('salesman.drafts.newSale')}
-        </button>
+        </button>}
       </div>
 
       {message && (
@@ -238,7 +242,7 @@ export default function DraftsPage() {
         </div>
       )}
 
-      {showNew && (
+      {canCreate && showNew && (
         <div className="rounded-2xl border border-border bg-card p-6 grid gap-5">
           <div>
             <h2 className="font-semibold text-foreground mb-1">{t('salesman.drafts.newSale')}</h2>

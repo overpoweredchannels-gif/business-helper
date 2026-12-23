@@ -1,5 +1,6 @@
 import { allPages } from "@/lib/supabase/all-pages";
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
@@ -7,7 +8,15 @@ import { hasSalesTool } from "@/lib/sales/access";
 
 export const runtime = "nodejs";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const context = await resolveActor(request);
   if (!context.actor?.organizationId || !context.actor.profileId) {
     return NextResponse.json({ ok: false, error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
@@ -37,10 +46,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
 
-    const { data: customers, error: customerError } = await allPages((from, to) => supabase.from("customers")
+    const canUseOrganizationCustomers = actor.isOwner || actor.permissions?.includes("sales_manage") || actor.permissions?.includes("administration");
+    const { data: customers, error: customerError } = canUseOrganizationCustomers ? await allPages((from, to) => supabase.from("customers")
       .select("id, customer_name, shop_name, phone, area, city, address")
       .eq("organization_id", actor.organizationId).eq("is_active", true)
-      .order("customer_name", { ascending: true }).order("id", { ascending: true }).range(from, to));
+      .order("customer_name", { ascending: true }).order("id", { ascending: true }).range(from, to)) : { data: scope.customers, error: null };
     if (customerError) throw new Error(customerError.message);
 
     return NextResponse.json({

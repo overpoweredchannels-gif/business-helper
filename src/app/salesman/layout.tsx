@@ -9,6 +9,7 @@ import { setActiveBooksCurrency, setActiveTimeZone } from "@/lib/tradeos/formatt
 import { parseTimeZone } from "@/lib/regional/settings";
 import { Loader2 } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
+import { employeeSectionGrants, type EmployeeSectionPermissions } from "@/lib/identity/employee-card";
 
 interface MeResponse {
   ok: boolean;
@@ -16,7 +17,7 @@ interface MeResponse {
     profile: any;
     employee: any;
     organization: { name?: string | null; working_hours?: any; regional_preferences?: unknown; books_currency?: unknown };
-    permissions?: { granted_sections?: string[] | null; can_create_sales?: boolean | null } | null;
+    permissions?: EmployeeSectionPermissions | null;
   };
   error?: string;
 }
@@ -25,7 +26,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [me, setMe] = useState<MeResponse["me"] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [notStaff, setNotStaff] = useState(false);
   const { t } = useRegional();
 
   useEffect(() => {
@@ -62,7 +62,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           await new Promise((resolve) => setTimeout(resolve, 500));
         }
       }
-      setNotStaff(true);
     })().finally(() => setLoading(false));
   }, []);
 
@@ -77,7 +76,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (notStaff) {
+  if (!me?.employee || me.employee.status !== "active" || me.employee.is_active === false) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center p-4">
         <div className="w-full max-w-sm bg-card rounded-2xl border border-border p-8 text-center">
@@ -86,7 +85,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {t('salesman.gate.noProfileHint')}
           </p>
           <button
-            onClick={() => router.push("/")}
+            onClick={() => router.push("/?workspace=main")}
             className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-primary text-primary-foreground font-medium"
           >
             {t('salesman.gate.goMain')}
@@ -102,7 +101,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     <SalesmanLayout
       organizationName={me?.organization?.name}
       userName={name}
-      grantedSections={me?.permissions?.granted_sections?.length ? me.permissions.granted_sections : me?.permissions?.can_create_sales ? ["sales"] : []}
+      grantedSections={employeeSectionGrants(me?.permissions ?? {})}
     >
       {children}
     </SalesmanLayout>

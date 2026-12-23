@@ -48,6 +48,7 @@ export default function LeaveApprovalsView({ employeeId }: { employeeId?: string
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>("pending");
   const [actingId, setActingId] = useState<string | null>(null);
+  const [reviewed, setReviewed] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,6 +74,7 @@ export default function LeaveApprovalsView({ employeeId }: { employeeId?: string
 
   const review = async (id: string, status: "approved" | "rejected") => {
     setActingId(id);
+    setReviewed(null);
     try {
       const res = await cloudFetch(`/api/leave?id=${id}`, {
         method: "PATCH",
@@ -82,6 +84,7 @@ export default function LeaveApprovalsView({ employeeId }: { employeeId?: string
       const data = await readJsonBody(res);
       if (!data?.ok) throw new Error((data?.error as string | undefined) || t('manager.leaves.updateFailed'));
       await load();
+      setReviewed(t(status === "approved" ? 'salesman.collections.status.approved' : 'salesman.collections.status.rejected'));
     } catch {
       setError(t('manager.leaves.updateRequestFailed'));
     } finally {
@@ -99,13 +102,13 @@ export default function LeaveApprovalsView({ employeeId }: { employeeId?: string
           <h2 className="font-heading font-bold text-2xl text-foreground">{t('salesman.leave.title')}</h2>
           <p className="text-sm text-body mt-1">{t('manager.leaves.subtitle')}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {filterOptions.map(([v, l]) => (
             <button
               key={v}
               onClick={() => setFilter(v)}
               className={cn(
-                "px-3 py-1.5 rounded-lg text-sm transition-colors",
+                "min-h-11 rounded-lg px-3 py-1.5 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                 filter === v ? "bg-primary text-primary-foreground" : "bg-card border border-border text-body hover:bg-muted"
               )}
             >
@@ -116,11 +119,13 @@ export default function LeaveApprovalsView({ employeeId }: { employeeId?: string
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
           <AlertCircle className="size-4 shrink-0" /> {error}
+          <button type="button" className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button>
         </div>
       )}
 
+      {reviewed && <p role="status" className="rounded-xl border border-border bg-card p-3 text-sm text-foreground">{reviewed}</p>}
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 gap-3">
           <Loader2 className="size-8 text-primary animate-spin" />

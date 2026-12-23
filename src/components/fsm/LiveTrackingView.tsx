@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { formatTime } from "@/lib/tradeos/formatters";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
@@ -35,6 +35,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
   const [history, setHistory] = useState<Record<string, TracePoint[]>>({});
   const [historyErrors, setHistoryErrors] = useState<Record<string, string | undefined>>({});
   const [booting, setBooting] = useState<string | null>(null);
+  const loadingHistory = useRef(new Set<string>());
   const [liveLabel, setLiveLabel] = useState<Record<string, string>>({});
   const [traceModal, setTraceModal] = useState<string | null>(null);
   const [navModal, setNavModal] = useState<string | null>(null);
@@ -99,26 +100,31 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
     stale: stale.length,
   };
 
-  const toggleDetails = async (emp: CurrentLocationView) => {
-    setExpanded((prev) => (prev === emp.profileId ? null : emp.profileId));
-    if (emp.profileId !== expanded) {
-      setBooting(emp.profileId);
-      setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: undefined }));
-      try {
-        const res = await cloudFetch(
-          `/api/location/history?profile_id=${encodeURIComponent(emp.profileId)}&minutes=15`
-        );
-        const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
-        setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
-      } catch (error) {
-        setHistoryErrors((prev) => ({
-          ...prev,
-          [emp.profileId]: !profileId && error instanceof Error ? error.message : t('fsm.tracking.loadFailed'),
-        }));
-      } finally {
-        setBooting((pending) => (pending === emp.profileId ? null : pending));
-      }
+  const loadHistory = async (emp: CurrentLocationView) => {
+    if (loadingHistory.current.has(emp.profileId)) return;
+    loadingHistory.current.add(emp.profileId);
+    setBooting(emp.profileId);
+    setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: undefined }));
+    try {
+      const res = await cloudFetch(
+        `/api/location/history?profile_id=${encodeURIComponent(emp.profileId)}&minutes=15`
+      );
+      const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
+      setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
+    } catch {
+      setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: t('fsm.tracking.loadFailed') }));
+    } finally {
+      loadingHistory.current.delete(emp.profileId);
+      setBooting((pending) => (pending === emp.profileId ? null : pending));
     }
+  };
+  const toggleDetails = (emp: CurrentLocationView) => {
+    setExpanded((prev) => (prev === emp.profileId ? null : emp.profileId));
+    if (emp.profileId !== expanded) void loadHistory(emp);
+  };
+  const openTrace = (emp: CurrentLocationView) => {
+    setTraceModal(emp.profileId);
+    if (!history[emp.profileId] || historyErrors[emp.profileId]) void loadHistory(emp);
   };
 
   /**
@@ -202,7 +208,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center text-sm text-light-text">
-          No employees match the current filter.
+          {profileId && employees.length === 0 ? "Live tracking is unavailable for this employee." : "No employees match the current filter."}
         </div>
       ) : (
         <div className={profileId ? "grid gap-4" : "grid gap-4 md:grid-cols-2 xl:grid-cols-3"}>
@@ -248,7 +254,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
                         </div>
                       </>
                     ) : (
-                      emp.isOnDuty && <div className="text-xs text-warning-text mt-0.5">{emp.trackingError || t('fsm.tracking.noLocationData')}</div>
+                      emp.isOnDuty && <div className="text-xs text-warning-text mt-0.5">{t('fsm.tracking.noLocationData')}</div>
                     )}
                     {emp.scheduledEndAt && emp.isOnDuty && (
                       <div className="mt-0.5 text-[11px] text-light-text">
@@ -291,6 +297,12 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
 
                 {/* Actions */}
                 <div className="px-4 py-3 flex flex-wrap gap-2">
+                  {embedUrl && (
+                    <a href={provider.buildMapUrl({ latitude: emp.latitude!, longitude: emp.longitude! })} target="_blank" rel="noreferrer"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-input px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring">
+                      <ExternalLink aria-hidden className="size-4" /> Open in Google Maps
+                    </a>
+                  )}
                   {emp.hasLocation && (
                     <button
                       onClick={() => handleNavigate(emp)}
@@ -307,7 +319,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
                   )}
                   {emp.hasLocation && (
                     <button
-                      onClick={() => setTraceModal(emp.profileId)}
+                      onClick={() => openTrace(emp)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40"
                     >
                       <Maximize2 className="size-3.5" /> {t('fsm.tracking.viewMoments')}
@@ -359,12 +371,19 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
         </div>
       )}
 
-      {traceEmployee && (
+      {traceEmployee && history[traceEmployee.profileId] && !historyErrors[traceEmployee.profileId] && (
         <TraceModal
           employee={traceEmployee}
           points={history[traceEmployee.profileId] ?? []}
           onClose={() => setTraceModal(null)}
         />
+      )}
+      {traceEmployee && (!history[traceEmployee.profileId] || historyErrors[traceEmployee.profileId]) && (
+        <div className="space-y-2 rounded-xl border border-border bg-card p-4" role="status">
+          <p>{historyErrors[traceEmployee.profileId] || t('fsm.tracking.loadingTrail')}</p>
+          {historyErrors[traceEmployee.profileId] && <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void loadHistory(traceEmployee)}>{t('dashboard.retry')}</button>}
+          <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setTraceModal(null)}>{t('common.cancel')}</button>
+        </div>
       )}
 
       {navModalEmployee && (

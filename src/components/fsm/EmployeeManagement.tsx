@@ -12,10 +12,10 @@ import type { Employee } from "@/lib/tradeos/types";
 
 type Attendance = Parameters<typeof dayDutyStatus>[0] & { employee_id: string; status: string };
 type Session = { profile_id: string; status: string; scheduled_end_at: string | null; ended_at: string | null; ended_reason: string | null };
-type Directory = { employees: Employee[]; territories: { id: string; name: string }[]; attendance: Attendance[]; sessions: Session[]; leaveEmployeeIds: string[]; organizationName?: string };
+type Directory = { employees: Employee[]; territories: { id: string; name: string }[]; attendance: Attendance[]; sessions: Session[]; leaveEmployeeIds: string[]; organizationName?: string; workingToday?: boolean };
 export type EmployeeCardRecord = Employee & { territoryName?: string; organizationName?: string };
 
-function dutyBadge(employee: Employee, attendance: Attendance | undefined, session: Session | undefined, onLeave: boolean, now: number) {
+function dutyBadge(employee: Employee, attendance: Attendance | undefined, session: Session | undefined, onLeave: boolean, workingToday: boolean, now: number) {
   if (employee.status !== "active" || employee.is_active === false) return null;
   if (session?.status === "on_duty") {
     return session.scheduled_end_at && Date.parse(session.scheduled_end_at) <= now
@@ -23,6 +23,7 @@ function dutyBadge(employee: Employee, attendance: Attendance | undefined, sessi
       : { label: "On duty", tone: "text-success bg-success/10" };
   }
   if (onLeave || attendance?.status === "leave") return { label: "On leave", tone: "text-body bg-muted" };
+  if (!workingToday && !attendance?.duty_start) return { label: "Day off", tone: "text-body bg-muted" };
   if (!attendance?.duty_start) return { label: "Duty not started", tone: "text-destructive bg-destructive-bg" };
   if (session?.ended_reason === "automatic_cutoff" && session.ended_at === attendance.duty_end) {
     return { label: "Duty auto-stopped", tone: "text-warning-text bg-warning/10" };
@@ -32,9 +33,10 @@ function dutyBadge(employee: Employee, attendance: Attendance | undefined, sessi
   return { label, tone: result === "short" ? "text-warning-text bg-warning/10" : "text-body bg-muted" };
 }
 
-export default function EmployeeManagement({ onOpen, onSaved }: {
+export default function EmployeeManagement({ onOpen, onSaved, visible }: {
   onOpen: (employee: EmployeeCardRecord) => void;
   onSaved: () => void;
+  visible: boolean;
 }) {
   const { t } = useRegional();
   const [data, setData] = useState<Directory | null>(null);
@@ -57,10 +59,11 @@ export default function EmployeeManagement({ onOpen, onSaved }: {
     }
   }, [archived]);
   useEffect(() => {
+    if (!visible) return;
     void load();
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 30_000);
     return () => { ++version.current; window.clearInterval(timer); };
-  }, [load]);
+  }, [load, visible]);
 
   const employees = data?.employees ?? [];
   const pending = employees.filter(({ invite_status, invite_expires_at }) => invite_status === "pending" && Date.parse(invite_expires_at ?? "") > now).length;
@@ -74,7 +77,7 @@ export default function EmployeeManagement({ onOpen, onSaved }: {
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-heading text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">{archived ? "Archived employees" : t('sections.employees')}</h1>
+          <h1 tabIndex={-1} className="font-heading text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">{archived ? "Archived employees" : t('sections.employees')}</h1>
           {data && <p className="mt-1 text-sm text-body">{employees.length} {employees.length === 1 ? "profile" : "profiles"}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -97,11 +100,11 @@ export default function EmployeeManagement({ onOpen, onSaved }: {
       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {employees.map((employee) => {
           const area = territoryById.get(employee.assigned_territory_id ?? "");
-          const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), onLeave.has(employee.id), now);
+          const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), onLeave.has(employee.id), data?.workingToday !== false, now);
           const status = employee.status === "active" && employee.is_active === false ? "inactive" : employee.status;
           return (
             <li key={employee.id}>
-              <button type="button" onClick={() => onOpen({ ...employee, territoryName: area, organizationName: data?.organizationName })}
+              <button type="button" data-employee-id={employee.id} onClick={() => onOpen({ ...employee, territoryName: area, organizationName: data?.organizationName })}
                 className="group flex h-full min-h-11 w-full flex-col gap-4 rounded-2xl border border-border bg-card p-4 text-start text-foreground shadow-workspace-card transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-workspace-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none sm:p-5">
                 <div className="flex w-full items-start gap-3">
                   <EmployeeAvatar name={employee.full_name} image={employee.photo_url} />

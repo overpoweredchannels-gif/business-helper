@@ -56,7 +56,7 @@ assert.doesNotMatch(lucideImport, /Target|MessageSquareText|Radar/, "10b. Profil
 assert.match(profile, /ResetPasswordCard/, "11. Profile view keeps the Reset Password card");
 
 assert.match(management, /onOpen: \(employee: EmployeeCardRecord\) => void/);
-assert.match(management, /<button type="button" onClick=\{\(\) => onOpen\(\{ \.\.\.employee/);
+assert.match(management, /<button type="button"[^\n]*onClick=\{\(\) => onOpen\(\{ \.\.\.employee/);
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");

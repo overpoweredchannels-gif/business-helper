@@ -46,7 +46,11 @@ async function handleGet(request: NextRequest) {
   return NextResponse.json({ ok: true, drafts: result.drafts ?? [], total: result.total ?? 0 });
 }
 
-export async function POST(request: NextRequest) {
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
+}
+
+async function handlePost(request: NextRequest) {
   const context = await resolveActor(request);
   if (!context.actor) {
     return NextResponse.json({ ok: false, error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
