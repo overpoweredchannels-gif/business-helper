@@ -1,44 +1,49 @@
 "use client";
 
-import { useRef, type PointerEvent, type ReactNode } from "react";
-import authIllustration from "../../../public/auth-illustration.png";
+import { useEffect, useState, type ReactNode } from "react";
+import { Moon, Sun } from "lucide-react";
+import { useRegional } from "@/components/regional/RegionalProvider";
+import { AuthLanguage } from "@/components/regional/AuthLanguage";
+import { authCopy } from "@/lib/regional/auth-copy";
 
 export function AuthFrame({ children }: { children: ReactNode }) {
-  const eye = useRef<HTMLDivElement>(null);
+  const { language } = useRegional();
+  const copy = authCopy[language];
+  const [dark, setDark] = useState(false);
 
-  function moveEye(event: PointerEvent<HTMLDivElement>) {
-    const frame = eye.current;
-    if (!frame || event.pointerType === "touch"
-      || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const box = frame.getBoundingClientRect();
-    const x = Math.max(-8, Math.min(8, (event.clientX - box.left - box.width / 2) / 24));
-    const y = Math.max(-5, Math.min(5, (event.clientY - box.top - box.height / 2) / 24));
-    frame.style.setProperty("--auth-gaze-x", `${x}px`);
-    frame.style.setProperty("--auth-gaze-y", `${y}px`);
-  }
+  useEffect(() => {
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setDark(system.matches);
+    sync();
+    system.addEventListener("change", sync);
+    return () => system.removeEventListener("change", sync);
+  }, []);
 
   return (
-    <div className="aankh-auth-frame min-h-dvh bg-card" onPointerMove={moveEye}>
-      <header className="mx-auto flex min-h-16 max-w-6xl items-center gap-2 px-5 sm:px-8">
-        <img src="/aankh-app-eye.png" alt="" width={32} height={32} className="size-8" />
-        <span className="font-brand text-xl font-bold">Aankh</span>
-      </header>
-      <div className="mx-auto grid w-full max-w-6xl lg:grid-cols-2 lg:px-8">
-        <aside className="relative hidden min-h-[42rem] overflow-hidden rounded-2xl bg-foreground lg:block">
-          <img src={authIllustration.src} alt="" width={authIllustration.width} height={authIllustration.height} className="absolute inset-0 h-full w-full object-cover" />
-          <p className="absolute inset-x-6 bottom-6 rounded-xl border border-border bg-card/90 p-4 text-sm font-semibold text-foreground backdrop-blur">
-            Aankh · The eye of your business
-          </p>
-        </aside>
-        <main className="min-w-0 px-4 pb-8 pt-2 sm:px-8 lg:flex lg:flex-col lg:justify-center lg:border-s lg:border-border lg:ps-12 lg:pt-8">
-          <div className="mx-auto w-full max-w-[380px]">
-            <div ref={eye} className="aankh-auth-eye relative mx-auto mb-4 grid h-12 w-28 place-items-center overflow-hidden" aria-hidden="true">
-              <img src="/aankh-app-eye.png" alt="" width={84} height={84} className="absolute size-[84px] max-w-none" />
-            </div>
-            {children}
+    <div className={dark ? "aankh-auth-frame dark" : "aankh-auth-frame"}>
+      <header className="auth-brand">
+        <div className="relative flex flex-col items-center gap-2 lg:gap-6">
+          <div className="flex items-center gap-3">
+            <img src="/aankh-app-eye.png" alt="" width="56" height="56" className="size-10 lg:size-16" />
+            <span className="font-brand text-[28px] font-bold lg:text-[34px]">Aankh</span>
           </div>
-        </main>
-      </div>
+          <span aria-hidden className="hidden h-1 w-12 rounded-full bg-gold lg:block" />
+          <p className="text-center text-sm lg:text-2xl">{copy.tagline}</p>
+        </div>
+      </header>
+      <main className="flex min-w-0 flex-col items-center justify-center px-5 py-4 lg:p-8">
+        <div className="w-full max-w-[420px]">
+          <div className="mb-3 flex items-center justify-end gap-2">
+            <AuthLanguage />
+            <button type="button" className="auth-tool" onClick={() => setDark(!dark)}
+              aria-label={dark ? copy.light : copy.dark}>
+              {dark ? <Sun size={20} /> : <Moon size={20} />}
+            </button>
+          </div>
+          {children}
+          <p className="mt-4 text-center text-xs text-muted-foreground">{copy.footer}</p>
+        </div>
+      </main>
     </div>
   );
 }

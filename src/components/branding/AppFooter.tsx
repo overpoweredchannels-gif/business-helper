@@ -1,3 +1,8 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { useRegional } from "@/components/regional/RegionalProvider";
+import { authCopy } from "@/lib/regional/auth-copy";
 import { DesktopUpdates } from "./DesktopUpdates";
 
 const FOOTER_LINKS = [
@@ -13,6 +18,24 @@ const FOOTER_LINKS = [
  * It is hidden in print so it never lands on invoices or receipts.
  */
 export function AppFooter() {
+  const path = usePathname();
+  const { language } = useRegional();
+  const copy = authCopy[language];
+  if (path === "/login" || path === "/signup") {
+    return (
+      <footer className="auth-contact print:hidden">
+        <nav aria-label={copy.contact} className="flex flex-wrap items-center justify-center gap-2">
+          {FOOTER_LINKS.map(({ label, href }) => (
+            <a key={href} href={href} target="_blank" rel="noreferrer"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-xs hover:underline">
+              {label === "Website" ? copy.website : label === "Email" ? copy.email : label}
+            </a>
+          ))}
+        </nav>
+        <DesktopUpdates surface="footer" />
+      </footer>
+    );
+  }
   return (
     <footer className="border-t border-border bg-card print:hidden">
       <div className="mx-auto flex w-full max-w-[1440px] flex-col items-center justify-between gap-2 px-4 py-3 sm:flex-row sm:px-6">

@@ -20,7 +20,7 @@ import {
   desktopAuthBridge,
 } from "@/lib/offline/desktop-auth-callback";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { LanguageSwitcher } from "@/components/regional/LanguageSwitcher";
+import { authCopy } from "@/lib/regional/auth-copy";
 import { routeAuthError } from "@/lib/auth/auth-error-routing";
 
 type LoginMethod = "email" | "staff";
@@ -80,7 +80,7 @@ export function Button({ className, variant = "primary", size = "md", ...props }
     <button
       className={cn(
         "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 w-full",
-        variant === "primary" && "bg-primary text-primary-foreground hover:bg-primary-hover shadow-sm hover:shadow-md",
+        variant === "primary" && "auth-submit bg-primary text-primary-foreground hover:bg-primary-hover shadow-sm hover:shadow-md",
         variant === "outline" && "border border-input bg-background text-foreground hover:bg-muted",
         variant === "ghost" && "text-foreground hover:bg-muted",
         variant === "link" && "text-primary underline-offset-4 hover:underline w-auto",
@@ -101,21 +101,23 @@ function Field({ label, icon, error, className, id, ...props }: {
   const generatedId = React.useId();
   const inputId = id || generatedId;
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-2">
       <label htmlFor={inputId} className="text-sm font-medium text-foreground">{label}</label>
       <div className="relative">
         {icon && (
-          <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none">
+          <div className="absolute start-4 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none">
             {icon}
           </div>
         )}
         <input
           id={inputId}
+          aria-invalid={!!error}
+          aria-describedby={error ? inputId + "-error" : undefined}
           className={cn(
-            "flex h-11 w-full rounded-lg border bg-card px-3.5 py-2.5 text-sm text-foreground transition-all placeholder:text-muted-foreground",
+            "flex h-12 w-full rounded-lg border bg-card px-4 py-2 text-base text-foreground transition-all placeholder:text-muted-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-ring",
             "disabled:cursor-not-allowed disabled:opacity-50",
-            icon && "pl-10",
+            icon && "ps-10",
             error && "border-destructive focus-visible:ring-destructive",
             !error && "border-input",
             className
@@ -124,7 +126,7 @@ function Field({ label, icon, error, className, id, ...props }: {
         />
       </div>
       {error && (
-        <p className="text-xs text-destructive flex items-center gap-1">
+        <p role="alert" id={inputId + "-error"} className="text-xs text-destructive flex items-center gap-1">
           <AlertCircle className="size-3" />
           {error}
         </p>
@@ -137,21 +139,24 @@ function PasswordField({ label, error, ...props }: {
   label: string;
   error?: string | null;
 } & React.InputHTMLAttributes<HTMLInputElement>) {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
+  const [caps, setCaps] = useState(false);
   const [show, setShow] = useState(false);
   const generatedId = React.useId();
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-2">
       <label htmlFor={generatedId} className="text-sm font-medium text-foreground">{label}</label>
       <div className="relative" data-auth-private>
-        <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none">
+        <div className="absolute start-4 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none">
           <Lock className="size-4" />
         </div>
         <input
           id={generatedId}
+          onKeyUp={event => setCaps(event.getModifierState("CapsLock"))}
+          onBlur={() => setCaps(false)}
           type={show ? "text" : "password"}
           className={cn(
-            "flex h-11 w-full rounded-lg border bg-card px-3.5 py-2.5 pl-10 pr-12 text-sm text-foreground transition-all placeholder:text-muted-foreground",
+            "flex h-12 w-full rounded-lg border bg-card px-4 py-2 ps-10 pe-12 text-base text-foreground transition-all placeholder:text-muted-foreground",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-ring",
             "disabled:cursor-not-allowed disabled:opacity-50",
             error && "border-destructive focus-visible:ring-destructive",
@@ -163,11 +168,13 @@ function PasswordField({ label, error, ...props }: {
           type="button"
           onClick={() => setShow(s => !s)}
           className="absolute inset-y-0 end-0 grid min-h-11 min-w-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground"
+          aria-pressed={show}
           aria-label={show ? t('auth.hidePassword') : t('auth.showPassword')}
         >
           {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
         </button>
       </div>
+      {caps && <p role="status" className="text-sm text-body">{authCopy[language].caps}</p>}
       {error && (
         <p className="text-xs text-destructive flex items-center gap-1">
           <AlertCircle className="size-3" />
@@ -187,7 +194,7 @@ function Checkbox({ label, checked, onChange }: {
   return (
     <label htmlFor={id} className="group flex min-h-11 cursor-pointer items-center gap-2 rounded-md has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring">
       <div className={cn(
-        "size-4 rounded border-2 flex items-center justify-center transition-colors shrink-0",
+        "size-5 rounded-sm border-2 flex items-center justify-center transition-colors shrink-0",
         checked ? "bg-primary border-primary" : "border-input group-hover:border-muted-foreground"
       )}>
         {checked && <CheckCircle2 className="size-3 text-primary-foreground" />}
@@ -206,7 +213,7 @@ function Checkbox({ label, checked, onChange }: {
 
 function Alert({ variant = "error", children }: { variant?: "error" | "success" | "warning"; children: ReactNode }) {
   return (
-    <div className={cn(
+    <div role={variant === "error" ? "alert" : "status"} className={cn(
       "flex items-start gap-2 rounded-lg p-3 text-sm",
       variant === "error" && "bg-destructive-bg text-destructive",
       variant === "success" && "bg-success/10 text-success",
@@ -218,21 +225,9 @@ function Alert({ variant = "error", children }: { variant?: "error" | "success" 
   );
 }
 
-function TrustBadges() {
-  const { t } = useRegional();
-  return (
-    <div className="flex items-center justify-center gap-2 mt-6 text-xs text-light-text">
-      <span>256-bit encryption</span>
-      <span className="text-muted-light">·</span>
-      <span>{t('auth.socBadge')}</span>
-      <span className="text-muted-light">·</span>
-      <span>99.9% uptime</span>
-    </div>
-  );
-}
-
 function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { email?: string }) => void }) {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
+  const copy = authCopy[language];
   const router = useRouter();
   const [method, setMethod] = useState<LoginMethod>("email");
   const [email, setEmail] = useState("");
@@ -313,19 +308,17 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     }
   }, [method, email, loginId, password, rememberMe, router, t, online]);
 
-  const routed = routeAuthError(error, method, { email: t('auth.email'), profileId: t('auth.profileId') });
+  const message = error && /invalid (login credentials|profile id)|incorrect password|^Profile ID ya password/i.test(error) ? copy.invalid : error;
+  const routed = routeAuthError(message, method, { email: t('auth.email'), profileId: t('auth.profileId') });
 
   return (
     <form onSubmit={handleSubmit} autoComplete="on" className="animate-slideUp">
-      <div className="text-center mb-6">
-        <h1 className="font-heading font-bold text-2xl text-foreground">{t('auth.signin.title')}</h1>
-        <p className="text-body text-sm mt-1.5">{t('auth.welcomeBack')}</p>
-      </div>
+      <h1 className="mb-5 text-2xl font-semibold text-foreground">{t('auth.signInToTradeOs')}</h1>
 
-      <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/30 p-1 mb-4">
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-1 mb-4">
         {([
-          { key: "email", label: t('auth.email') },
-          { key: "staff", label: t('auth.profileId') },
+          { key: "email", label: copy.owner },
+          { key: "staff", label: copy.employee },
         ] as const).map((tab) => (
           <button
             key={tab.key}
@@ -335,7 +328,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             className={cn(
               "rounded-md px-3 py-2 text-sm font-medium transition-colors",
               method === tab.key
-                ? "bg-card text-foreground shadow-sm"
+                ? "bg-card text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -351,7 +344,8 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             type="email"
             placeholder="m@example.com"
             required
-            autoComplete="email"
+            name="email"
+            autoComplete="username"
             value={email}
             onChange={e => setEmail(e.target.value)}
             icon={<Mail className="size-4" />}
@@ -361,7 +355,8 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           <Field
             label={t('auth.profileId')}
             type="text"
-            placeholder="e.g. ALI01"
+            placeholder="ALI01"
+            name="profileId"
             required
             autoComplete="username"
             value={loginId}
@@ -373,14 +368,20 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
         <PasswordField
           label={t('auth.signin.password')}
           required
+          name="password"
           autoComplete="current-password"
           placeholder={t('auth.enterPassword')}
           value={password}
           onChange={e => setPassword(e.target.value)}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <Checkbox label={t('auth.keepSignedIn')} checked={rememberMe} onChange={setRememberMe} />
+        {method === "email" && <div className="flex flex-wrap items-start justify-between gap-x-3">
+          <div>
+            <Checkbox label={t('auth.keepSignedIn')} checked={rememberMe} onChange={setRememberMe} />
+            <p role="status" className="text-xs text-muted-foreground">
+              {rememberMe ? copy.remembered : copy.standard}
+            </p>
+          </div>
           {/* Sunday small fix — password recovery does not work from
               the desktop (Slice 1b is not on production): hide the
               link there. The web sign-in keeps it. */}
@@ -389,39 +390,37 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
               {t('auth.forgotPassword')}
             </button>
           )}
-        </div>
+        </div>}
 
-        {method === "staff" && (
-          <Alert variant="warning">
-            Staff sign in with the Profile ID and password your manager gave you.
-          </Alert>
-        )}
+        {method === "staff" && <p className="text-sm text-body">{copy.help}</p>}
 
         {routed.banner && <Alert>{routed.banner}</Alert>}
 
         <Button type="submit" disabled={loading} size="lg">
           {loading ? <Loader2 className="size-4 animate-spin" /> : null}
-          {loading ? t('auth.signingIn') : t('auth.signInToTradeOs')}
+          {loading ? t('auth.signingIn') : t('auth.signin.submit')}
         </Button>
       </div>
 
-      <div className="relative my-6">
+      {method === "email" && <>
+      <div className="relative my-4">
         <div className="absolute inset-0 flex items-center">
           <div className="w-full border-t border-border" />
         </div>
         <div className="relative flex justify-center">
-          <span className="bg-card px-3 text-xs text-light-text">{t('auth.orContinueWith')}</span>
+          <span className="bg-card px-3 text-xs text-light-text">{copy.or}</span>
         </div>
       </div>
 
       <GoogleButton />
 
-      <p className="text-center text-sm text-body mt-6">
+      <p className="text-center text-sm text-body mt-3">
         {t('auth.signin.noAccount')}{" "}
         <button type="button" onClick={() => onNavigate("signup")} className="text-primary hover:text-primary-hover font-medium transition-colors">
           {t('auth.signUp')}
         </button>
       </p>
+      </>}
     </form>
   );
 }
@@ -480,14 +479,14 @@ function SignUpForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     <form onSubmit={handleSubmit} autoComplete="on" className="animate-slideUp">
       <div className="text-center mb-6">
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('auth.signup.title')}</h1>
-        <p className="text-body text-sm mt-1.5">{t('auth.getStartedFree')}</p>
+        <p className="text-body text-sm mt-2">{t('auth.getStartedFree')}</p>
       </div>
 
       <div className="grid gap-4">
         <Field
           label={t('auth.fullName')}
           type="text"
-          placeholder="John Doe"
+          placeholder={t("auth.fullName")}
           required
           autoComplete="name"
           value={fullName}
@@ -589,7 +588,7 @@ function ForgotPasswordForm({ onNavigate, initialEmail }: { onNavigate: (view: A
           <Lock className="size-6 text-primary" />
         </div>
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('auth.forgotPassword')}</h1>
-        <p className="text-body text-sm mt-1.5">{t('auth.forgotSubtitle')}</p>
+        <p className="text-body text-sm mt-2">{t('auth.forgotSubtitle')}</p>
       </div>
 
       <div className="grid gap-4">
@@ -611,8 +610,8 @@ function ForgotPasswordForm({ onNavigate, initialEmail }: { onNavigate: (view: A
         </Button>
       </div>
 
-      <button type="button" onClick={() => onNavigate("signin")} className="flex items-center justify-center gap-1.5 text-sm text-body hover:text-foreground transition-colors mt-6 mx-auto">
-        <ArrowLeft className="size-4" />
+      <button type="button" onClick={() => onNavigate("signin")} className="flex items-center justify-center gap-2 text-sm text-body hover:text-foreground transition-colors mt-6 mx-auto">
+        <ArrowLeft className="rtl:rotate-180 size-4" />
         {t('auth.backToSignIn')}
       </button>
     </form>
@@ -655,8 +654,8 @@ function VerifyEmail({ email, onNavigate }: { email?: string; onNavigate: (view:
         </div>
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('auth.verifyEmail')}</h1>
         {email && (
-          <p className="text-body text-sm mt-1.5">
-            We&apos;ve sent a verification link to <span className="font-medium text-foreground">{email}</span>
+          <p className="text-body text-sm mt-2">
+            {t("auth.verificationSent")} · <span className="font-medium text-foreground" dir="ltr">{email}</span>
           </p>
         )}
       </div>
@@ -672,8 +671,8 @@ function VerifyEmail({ email, onNavigate }: { email?: string; onNavigate: (view:
         </Button>
       </div>
 
-      <button type="button" onClick={() => onNavigate("signin")} className="flex items-center justify-center gap-1.5 text-sm text-body hover:text-foreground transition-colors mt-6 mx-auto">
-        <ArrowLeft className="size-4" />
+      <button type="button" onClick={() => onNavigate("signin")} className="flex items-center justify-center gap-2 text-sm text-body hover:text-foreground transition-colors mt-6 mx-auto">
+        <ArrowLeft className="rtl:rotate-180 size-4" />
         {t('auth.backToSignIn')}
       </button>
     </div>
@@ -690,8 +689,8 @@ function ResetSent({ email, onNavigate }: { email?: string; onNavigate: (view: A
         </div>
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('auth.checkInbox')}</h1>
         {email && (
-          <p className="text-body text-sm mt-1.5">
-            We&apos;ve sent a password reset link to <span className="font-medium text-foreground">{email}</span>.
+          <p className="text-body text-sm mt-2">
+            {t("auth.checkInboxInstructions")} <span className="font-medium text-foreground" dir="ltr">{email}</span>.
             {t('auth.checkInboxInstructions')}
           </p>
         )}
@@ -801,7 +800,7 @@ export function AuthUI({ defaultMode = "signin" }: AuthUIProps) {
         input[type="password"]::-ms-clear { display: none; }
       `}</style>
 
-      <div className="flex justify-end"><LanguageSwitcher /></div>
+
       <div key={view} className="aankh-auth-card">
         {/* Slice S1 (desktop only): a cold start with no prior sign-in
             shows this instead of a sign-in form that cannot work —
@@ -818,7 +817,7 @@ export function AuthUI({ defaultMode = "signin" }: AuthUIProps) {
         {view === "verify" && <VerifyEmail email={email} onNavigate={handleNavigate} />}
         {view === "reset-sent" && <ResetSent email={email} onNavigate={handleNavigate} />}
       </div>
-      <TrustBadges />
+
     </div>
   );
 }
