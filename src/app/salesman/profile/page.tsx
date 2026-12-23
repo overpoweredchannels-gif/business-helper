@@ -1,7 +1,7 @@
 "use client";
 
 import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { fetchStaffMe } from "@/lib/desktop/cloud-endpoint";
 import { formatDate } from "@/lib/tradeos/formatters";
 import { EmployeeLiveTracking } from "@/components/dashboard";
@@ -9,6 +9,8 @@ import { User, Briefcase, Phone, Calendar, Hash, Building2, Loader2, AlertCircle
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
 import { EmployeeAnchor } from "@/components/salesman/EmployeeAnchor";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
+import { timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 
 export default function ProfilePage() {
   const { t } = useRegional();
@@ -16,20 +18,20 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | DeferredMessage | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetchStaffMe();
-        const data = await res.json();
-        if (data.ok && data.me) setMe(data.me);
-        else setError(data.error || { key: 'salesman.profile.loadError' });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : { key: 'salesman.att.networkError' });
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+  const load = useCallback(async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const data = await readApiResponse(await fetchStaffMe(), t('salesman.profile.loadError'));
+      if (!data.me) throw new Error();
+      setMe(data.me);
+    } catch {
+      setError({ key: 'salesman.profile.loadError' });
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+  useEffect(() => { void load(); }, [load]);
 
   if (loading) {
     return (
@@ -41,11 +43,14 @@ export default function ProfilePage() {
   }
 
   if (error) {
-    return <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive"><AlertCircle className="size-4 mt-0.5 shrink-0" /> {typeof error === "string" ? error : renderDeferred(t, error)}</div>;
+    return <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive"><AlertCircle className="size-4 shrink-0" /> {typeof error === "string" ? error : renderDeferred(t, error)}<button type="button" className="min-h-11 px-2 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button></div>;
   }
 
   const profile = me?.profile ?? {};
   const employee = me?.employee ?? {};
+  const workingHours = me?.organization?.working_hours;
+  const dutyStart = employee.duty_hours?.duty_start || workingHours?.duty_start || "08:00";
+  const dutyEnd = employee.duty_hours?.duty_end || workingHours?.duty_end || "16:00";
 
   const row = (label: string, value: string | undefined | null, Icon: React.ComponentType<{ className?: string }>) => (
     <div className="flex items-center justify-between py-3 border-b border-border last:border-0">
@@ -85,20 +90,17 @@ export default function ProfilePage() {
 
       <div className="rounded-2xl border border-border bg-card p-6">
         <h2 className="font-semibold text-foreground mb-3">{t('salesman.profile.dutyHours')}</h2>
-        {me?.organization?.working_hours ? (
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div className="rounded-lg bg-muted/30 p-3">
               <div className="text-xs text-light-text">{t('salesman.profile.dutyStart')}</div>
-              <div className="font-medium text-foreground"><bdi>{me.organization.working_hours.duty_start ?? "08:00"}</bdi></div>
+              <div className="font-medium text-foreground"><bdi>{dutyStart}</bdi></div>
             </div>
             <div className="rounded-lg bg-muted/30 p-3">
               <div className="text-xs text-light-text">{t('salesman.profile.dutyEnd')}</div>
-              <div className="font-medium text-foreground"><bdi>{me.organization.working_hours.duty_end ?? "16:00"}</bdi></div>
+              <div className="font-medium text-foreground"><bdi>{dutyEnd}</bdi></div>
             </div>
           </div>
-        ) : (
-          <p className="text-sm text-body">{t('salesman.profile.noDutyHours')}</p>
-        )}
+        <p className="mt-2 text-xs text-body"><bdi>{timezoneFromWorkingHours(workingHours)}</bdi></p>
       </div>
 
       <div id="my-sales" tabIndex={-1} className="scroll-mt-20 focus-visible:outline-ring"><EmployeeAnchor /><MySalesPerformance /></div>

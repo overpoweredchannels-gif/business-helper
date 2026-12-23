@@ -17,8 +17,9 @@ async function runGET(request: NextRequest) {
     const cards = request.nextUrl.searchParams.has("cards");
     if (cards && !permission.actor.isOwner) return NextResponse.json({ error: "Owner access required." }, { status: 403 });
     const employees = await service.listEmployees(permission.actor, cards && request.nextUrl.searchParams.has("archived"));
+    const directory = employees.map(({ cnic, ...employee }) => ({ ...employee, cnic: permission.actor?.isOwner ? maskEmployeeCnic(cnic) : null }));
     if (!cards) return NextResponse.json({
-      employees: permission.actor.isOwner ? employees : employees.map((employee) => ({ ...employee, cnic: null })),
+      employees: directory,
     }, { headers: { "Cache-Control": "no-store" } });
 
     const orgId = permission.actor.organizationId;
@@ -36,7 +37,7 @@ async function runGET(request: NextRequest) {
         .lte("start_date", today).gte("end_date", today),
     ]);
     if (territories.error || attendance.error || sessions.error || leave.error) throw new Error("Could not load employee status.");
-    return NextResponse.json({ employees: employees.map(({ cnic, ...employee }) => ({ ...employee, cnic: maskEmployeeCnic(cnic) })), organizationName: org.data.name, territories: territories.data, attendance: attendance.data,
+    return NextResponse.json({ employees: directory, organizationName: org.data.name, territories: territories.data, attendance: attendance.data,
       sessions: sessions.data, leaveEmployeeIds: leave.data.map(({ employee_id }) => employee_id), workingToday: isScheduledDutyDay(today, org.data.working_hours) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

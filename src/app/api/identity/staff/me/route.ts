@@ -33,14 +33,12 @@ async function runMe(request: NextRequest) {
     .eq("organization_id", context.actor.organizationId)
     .maybeSingle();
 
-  const { data: employee, error: employeeError } = await supabase
-    .from("employees")
-    .select(
-      "id, organization_id, profile_id, employee_id, full_name, phone, email, designation, department, joining_date, status, assigned_supervisor_id, assigned_territory_id, assigned_route_id, photo_url, is_active"
-    )
-    .eq("profile_id", context.actor.profileId)
-    .eq("organization_id", context.actor.organizationId)
-    .maybeSingle();
+  const employeeColumns = ["id", "organization_id", "profile_id", "employee_id", "full_name", "phone", "email", "designation", "department", "joining_date", "status", "assigned_supervisor_id", "assigned_territory_id", "assigned_route_id", "photo_url", "is_active"];
+  const { data: employee, error: employeeError } = await selectWithColumnFallback<{ status: string; is_active: boolean }>({
+    columns: [...employeeColumns, "duty_hours"], floor: employeeColumns,
+    run: columns => supabase.from("employees").select(columns.join(","))
+      .eq("profile_id", context.actor!.profileId).eq("organization_id", context.actor!.organizationId).maybeSingle(),
+  });
 
   // books_currency and regional_preferences arrive with additive
   // migrations that may not have run yet; until a column exists the
