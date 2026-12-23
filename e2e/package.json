@@ -9,6 +9,7 @@
     "test:ui": "playwright test --ui",
     "test:list": "playwright test --list",
     "test:responsive": "node responsive-check.cjs",
+    "test:employees-batch3": "node employees-batch3.cjs",
     "test:retail-pos": "node retail-pos-visual.cjs after",
     "test:pos-receipt": "node pos-receipt-browser.cjs"
   },

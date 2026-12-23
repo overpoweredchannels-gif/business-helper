@@ -1,17 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
-import { employeeAccessPayload, employeePaymentTicks, employeeSectionGrants, monthAfter } from "@/lib/identity/employee-card";
+import { employeeAccessPayload, employeePaymentTicks, employeeSectionGrants } from "@/lib/identity/employee-card";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { allPages } from "@/lib/supabase/all-pages";
-import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
+import { employeeAttendanceColumns, readEmployeeCalendar } from "@/lib/attendance/employee-calendar";
 import { logAuditEvent } from "@/lib/identity/audit";
 
 type Context = { params: Promise<{ id: string }> };
 const profileColumns = "id, profile_id, full_name, employee_id, designation, status, is_active, invite_status, phone, cnic, email, department, joining_date, duty_hours, assigned_territory_id, assigned_route_id, emergency_contact";
-const attendanceColumns = "id,date,status,duty_start,duty_end,scheduled_start,scheduled_end,total_hours";
 const leaveColumns = "id,start_date,end_date,leave_type,status";
-const salesColumns = "id,invoice_number,sale_date,total_amount,status,customers(customer_name,shop_name)";
+const salesColumns = "id,invoice_number,sale_date,created_at,total_amount,status,customers(customer_name,shop_name)";
 const collectionColumns = "id,amount,status,method,created_at,customers(customer_name,shop_name)";
 
 function json(value: object, status = 200) {
@@ -62,19 +61,8 @@ export function GET(request: NextRequest, context: Context) {
       return json({ override: employee.duty_hours, defaults: result.data.working_hours });
     }
     if (view === "attendance") {
-      const result = await db.from("organizations").select("working_hours").eq("id", org).single();
-      if (result.error) throw result.error;
-      const today = dutyToday(timezoneFromWorkingHours(result.data.working_hours));
-      const month = request.nextUrl.searchParams.get("month") || today.slice(0, 7);
-      if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "Choose a valid month." }, 400);
-      const start = `${month}-01`;
-      const end = monthAfter(month);
-      const [attendance, leave] = await Promise.all([
-        db.from("attendance_records").select(attendanceColumns).eq("organization_id", org).eq("employee_id", employee.id).gte("date", start).lt("date", end).order("date"),
-        db.from("leave_requests").select(leaveColumns).eq("organization_id", org).eq("employee_id", employee.id).eq("status", "approved").gte("end_date", start).lt("start_date", end),
-      ]);
-      if (attendance.error || leave.error) throw new Error("Attendance is unavailable.");
-      return json({ month, today, attendance: attendance.data, leave: leave.data });
+      const calendar = await readEmployeeCalendar(db, org, employee.id, request.nextUrl.searchParams.get("month") ?? "");
+      return calendar ? json(calendar) : json({ error: "Choose a valid month." }, 400);
     }
 
     const sales = () => employee.profile_id
@@ -91,7 +79,7 @@ export function GET(request: NextRequest, context: Context) {
     if (view === "record") {
       const [salesRows, collectionRows, attendance, leave, visits, actions, duty, territory, route] = await Promise.all([
         sales(), collections(),
-        allPages((from, to) => db.from("attendance_records").select(attendanceColumns).eq("organization_id", org).eq("employee_id", employee.id).order("date").order("id").range(from, to)),
+        allPages((from, to) => db.from("attendance_records").select(employeeAttendanceColumns).eq("organization_id", org).eq("employee_id", employee.id).order("date").order("id").range(from, to)),
         allPages((from, to) => db.from("leave_requests").select(leaveColumns).eq("organization_id", org).eq("employee_id", employee.id).order("start_date").order("id").range(from, to)),
         allPages((from, to) => db.from("customer_visits").select("id,created_at,visit_status,customers(customer_name)").eq("organization_id", org).eq("employee_id", employee.id).order("created_at").order("id").range(from, to)),
         employee.profile_id ? allPages((from, to) => db.from("audit_logs").select("id,created_at,action,entity_type,entity_label").eq("organization_id", org).eq("actor_profile_id", employee.profile_id).order("created_at").order("id").range(from, to)) : { data: [], error: null },

@@ -1,7 +1,6 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import Link from "next/link";
 import { PanelLeftClose, PanelLeftOpen, Eye, EyeOff, ArrowDown, ArrowUp, Pencil, RotateCcw, X, GripVertical, Search, ChevronDown, CalendarClock, Clock } from "lucide-react";
 import { navIconMap } from "./navigation-icons";
 import { useEffect, useRef, useState } from "react";
@@ -236,7 +235,7 @@ export function Sidebar({
           { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), Icon: Clock },
           { href: "/salesman/leave", label: ui('salesman.nav.leave'), Icon: CalendarClock },
         ].map(({ href, label, Icon }) => (
-          <Link
+          <a
             key={href}
             href={href}
             aria-label={label}
@@ -249,7 +248,7 @@ export function Sidebar({
           >
             <Icon aria-hidden="true" className="size-4 shrink-0" />
             {!collapsed && <span>{label}</span>}
-          </Link>
+          </a>
         ))}
         {customizing || collapsed ? displayItems.map(renderItem) : groups.map(group => (
           <div key={group.label} className="aankh-nav-group border-b border-nav-border py-2 last:border-0">

@@ -152,7 +152,7 @@
     "test:cash-vs-credit-payables": "tsx scripts/test-cash-vs-credit-payables.ts",
     "test:employees-desktop-cloud-routes": "tsx scripts/test-employees-desktop-cloud-routes.ts",
     "test:employees-json-guard": "tsx scripts/test-employees-json-guard.ts",
-    "test:employees-settings-hub": "tsx scripts/test-employees-settings-hub.ts && tsx scripts/test-employee-cards.ts",
+    "test:employees-settings-hub": "tsx scripts/test-employees-settings-hub.ts && tsx scripts/test-employee-cards.ts && tsx scripts/test-employees-batch3.ts",
     "test:employees-settings-approvals": "tsx scripts/test-employees-settings-approvals.ts",
     "test:require-employee": "tsx scripts/test-require-employee.ts",
     "test:leave-route": "tsx scripts/test-leave-route.ts",

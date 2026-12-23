@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+const revision = process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.AANKH_BUILD_REVISION ?? process.env.GITHUB_SHA;
+
 const nextConfig: NextConfig = {
   // Standalone output ONLY for desktop builds (slice S0): `next build`
   // produces .next/standalone/server.js, a self-contained Node server the
@@ -32,6 +34,7 @@ const nextConfig: NextConfig = {
           },
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          ...(revision && /^[a-f0-9]{7,40}$/i.test(revision) ? [{ key: "X-Aankh-Revision", value: revision }] : []),
         ],
       },
     ];

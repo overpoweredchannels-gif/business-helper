@@ -190,6 +190,7 @@ import SetupImportHub from "@/components/import-export/SetupImportHub";
 import LoadFormGenerator from "@/components/sales/LoadFormGenerator";
 import SalesInvoiceGenerator from "@/components/sales/SalesInvoiceGenerator";
 import EmployeeSettingsHub from "@/components/employees/EmployeeSettingsHub";
+import { employeeDisplayName } from "@/lib/identity/employee-card";
 import NotificationCenter from "@/components/fsm/NotificationCenter";
 import { BELL_NOTIFICATION_LIMIT, getVisibleNotifications, type VisibleNotification } from "@/lib/notifications/visible-notifications";
 import TerritoriesManager from "@/components/fsm/TerritoriesManager";
@@ -1329,6 +1330,7 @@ export default function Home() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const nextUserId = session?.user?.id ?? null;
       if (!signingOut.current && nextUserId !== lastResolvedAuthUserIdRef.current) {
+        setAuthResolving(true);
         // Supabase still holds its auth lock while notifying subscribers.
         setTimeout(() => { if (!signingOut.current) void checkAuthUser(); }, 0);
       }
@@ -2020,7 +2022,7 @@ export default function Home() {
     );
   };
 
-  const fetchSelfStaffPermission = async () => {
+  const fetchSelfStaffPermission = async (profileRequestId: number) => {
     try {
       // One retry: the first attempt can race the session being restored
       // right after sign-in/navigation, and a single 401 here leaves the
@@ -2031,10 +2033,9 @@ export default function Home() {
         try {
           const response = await fetchStaffMe();
           const data = await response.json();
-          if (response.ok && data?.me?.permissions) {
-            setSelfStaffPermission(data.me.permissions);
-          }
+          if (profileRequestId !== profileLoadRequestRef.current) return;
           if (response.ok) {
+            setSelfStaffPermission(data?.me?.permissions ?? null);
             setSelfEmployee(data?.me?.employee ?? null);
             return;
           }
@@ -2046,7 +2047,7 @@ export default function Home() {
         }
       }
     } finally {
-      setSelfStaffPermissionLoaded(true);
+      if (profileRequestId === profileLoadRequestRef.current) setSelfStaffPermissionLoaded(true);
     }
   };
 
@@ -2530,7 +2531,10 @@ export default function Home() {
     fetchMarketImportQueueItems(resolvedProfile.organization_id);
     fetchMarketAiAnalyses(resolvedProfile.organization_id);
     fetchStaffProfilesAndPermissions(resolvedProfile.organization_id);
-    fetchSelfStaffPermission();
+    setSelfEmployee(null);
+    setSelfStaffPermission(null);
+    setSelfStaffPermissionLoaded(false);
+    fetchSelfStaffPermission(profileRequestId);
     fetchSecurityChecks(resolvedProfile.organization_id);
     fetchDutySessions(resolvedProfile.organization_id, resolvedProfile.id);
     fetchLocationPoints(resolvedProfile.organization_id);
@@ -3101,6 +3105,7 @@ export default function Home() {
   // local list and is selected in this sale with the matching payment
   // type, so the cashier keeps scanning without leaving the sale.
   const handleQuickAddCustomer = async (fields: QuickAddCustomerFields) => {
+    if (currentProfile?.role !== "owner") return;
     setQuickAddCustomerBusy(true);
     setQuickAddCustomerError(null);
     const creditPolicy = fields.paymentMode === "credit" ? "unrestricted" : "cash_only";
@@ -8979,8 +8984,8 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, currentOrganizationId]);
   const currentStaffPermission = staffPermissions.find(
-    (permission) => permission.profile_id === currentProfile?.id
-  ) ?? selfStaffPermission;
+    (permission) => permission.profile_id === currentProfile?.id && permission.organization_id === currentOrganizationId
+  ) ?? (selfStaffPermission?.profile_id === currentProfile?.id && selfStaffPermission?.organization_id === currentOrganizationId ? selfStaffPermission : null);
   const hasPermission = (permissionKey: StaffPermissionKey) => {
     if (isOwner()) return true;
     return Boolean(currentStaffPermission?.[permissionKey]);
@@ -9095,6 +9100,7 @@ export default function Home() {
   const canAccessSection = (sectionId: SectionId) => {
     if (sectionId === "dashboard") return true;
     if (isOwner()) return true;
+    if (sectionId === "customers") return false;
     const requiredPermission = sectionPermissionMap[sectionId];
     if (requiredPermission === "owner_only") return false;
     const granted = currentStaffPermission?.granted_sections ?? [];
@@ -9105,7 +9111,7 @@ export default function Home() {
     if (!requiredPermission) return false;
     return hasPermission(requiredPermission);
   };
-  const canManageCustomers = canAccessSection("customers");
+  const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
     () => navigationItems.filter((item) => canAccessSection(item.id)),
     // canAccessSection reads currentProfile.role, currentStaffPermission, and
@@ -9128,6 +9134,11 @@ export default function Home() {
   // wrongly render "Permission Required" for a staff member who is actually
   // granted the section.
   const staffPermissionsResolved = staffPermissionsLoaded && selfStaffPermissionLoaded;
+  const redirectToAssignedCustomers = activeSection === "customers" && Boolean(currentProfile?.role) && !isOwner() &&
+    (!selfStaffPermissionLoaded || (selfEmployee?.profile_id === currentProfile?.id && selfEmployee?.status === "active" && selfEmployee.is_active !== false));
+  useEffect(() => {
+    if (redirectToAssignedCustomers && selfStaffPermissionLoaded) window.location.replace("/salesman#customers");
+  }, [redirectToAssignedCustomers, selfStaffPermissionLoaded]);
   const firstAllowedSalesTool = salesTools.find(({ id }) => canUseSalesTool(id))?.id;
   const selectedSalesToolAllowed = canUseSalesTool(salesTab);
   useEffect(() => {
@@ -20043,7 +20054,7 @@ export default function Home() {
       (sectionId !== "business-settings" || settingsTarget !== settingsPageRef.current)
     ) {
       if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", settingsHash(settingsPageRef.current));
+        window.history.replaceState(window.history.state, "", settingsHash(settingsPageRef.current));
       }
       guardSettingsLeave(() => handleSectionChange(sectionId, settingsTarget));
       return;
@@ -20073,7 +20084,7 @@ export default function Home() {
     setMobileMenuOpen(false);
     if (typeof window !== "undefined") {
       window.history.replaceState(
-        null,
+        window.history.state,
         "",
         sectionId === "business-settings" ? settingsHash(settingsTarget) : `#${sectionId}`,
       );
@@ -21727,7 +21738,7 @@ export default function Home() {
     );
   }
 
-  if (authResolving || authLoading || !currentProfile || !currentOrganizationId) {
+  if (authResolving || authLoading || !currentProfile?.role || !currentOrganizationId || redirectToAssignedCustomers) {
     return <main className="grid min-h-dvh place-content-center gap-3 bg-background p-6 text-foreground">
       <p role={authError ? "alert" : "status"}>{authError || t('salesman.gate.loading')}</p>
       {authError && <button type="button" onClick={() => void checkAuthUser()} className="min-h-11 rounded-lg border border-input px-4 focus-visible:ring-2 focus-visible:ring-ring">{t('dashboard.retry')}</button>}
@@ -21990,7 +22001,7 @@ export default function Home() {
       }
     }
   };
-  const workspaceUserName = currentProfile?.display_name || currentProfile?.full_name || currentProfile?.login_id || (isOwner() ? currentUser.email : "Employee");
+  const workspaceUserName = employeeDisplayName(currentProfile?.display_name, currentProfile?.full_name, currentProfile?.login_id) ?? (isOwner() ? currentUser.email : "Employee");
 
   // Profit Trend data for the dashboard (last 14 days): daily profit net
   // of line discounts, unknown-cost lines excluded and disclosed — the
@@ -21999,6 +22010,7 @@ export default function Home() {
 
   return (
     <DashboardLayout
+        key={currentProfile.id}
         navigationItems={orderedNavItems}
         showPersonalEmployeeLinks={Boolean(
           selfEmployee && currentProfile?.is_active !== false && selfEmployee.profile_id === currentProfile?.id &&
@@ -24083,8 +24095,8 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={() => setQuickAddCustomerOpen(true)} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} />}
-            <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} />}
+            {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             <div className={quickSaleMode ? "hidden" : "document-composer space-y-4"}>
             <div className="trading-entry">
               <button type="button" onClick={() => setQuickSaleMode(true)} className="trading-pos-entry min-h-11 rounded-lg px-4">{t('sell.openRetailPos')}</button>
@@ -24142,7 +24154,7 @@ export default function Home() {
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
                 <span>{t('sell.customer')}</span>
                 <ProductSearchSelect label={t('sell.customer')} searchPlaceholder={t('sell.searchCustomer')} value={selectedCustomerIdForSale ?? ""} onChange={handleSalesCustomerChange} rankedFields={pickerSuggestionData.rankFields} products={invoiceCustomerOptions} focusSignal={saleCustomerFocus} inputRef={saleCustomerInputRef} />
-                <button type="button" onClick={() => setQuickAddCustomerOpen(true)} className="min-h-11 self-start rounded border border-primary px-3 py-2 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">+ {t('pos.newCustomer')}</button>
+                {canManageCustomers && <button type="button" onClick={() => setQuickAddCustomerOpen(true)} className="min-h-11 self-start rounded border border-primary px-3 py-2 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">+ {t('pos.newCustomer')}</button>}
               </label>
 
               <label className="flex flex-col gap-2 text-sm text-foreground/80">

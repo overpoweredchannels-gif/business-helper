@@ -35,11 +35,6 @@ export async function requirePermission(request: Request, action: PermissionActi
     if (context.actor.role === "owner") {
       return asAuthorizationResult(true, undefined, context.actor);
     }
-    if (action === "customers_manage") {
-      return context.actor.customerDirectoryWrite === true
-        ? asAuthorizationResult(true, undefined, context.actor)
-        : asAuthorizationResult(false, "Customers access required", context.actor);
-    }
     if (context.actor.permissions?.includes(action)) {
       return asAuthorizationResult(true, undefined, context.actor);
     }

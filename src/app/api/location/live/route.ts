@@ -28,10 +28,7 @@ async function handleGet(request: NextRequest) {
     p_now: new Date().toISOString(),
   });
   if (cutoffError) {
-    return NextResponse.json(
-      { ok: false, error: `Duty cutoff failed: ${cutoffError.message}` },
-      { status: 500 }
-    );
+    console.warn("Live locations loaded without duty cutoff refresh", cutoffError.code);
   }
 
   const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
@@ -90,7 +87,8 @@ async function handleGet(request: NextRequest) {
     .map((e) => {
       const pid = e.profile_id;
       const latest = pid ? latestMap.get(pid) : undefined;
-      const activeSession = pid ? sessionMap.get(pid) : undefined;
+      const session = pid ? sessionMap.get(pid) : undefined;
+      const activeSession = session && (!session.scheduled_end_at || Date.parse(session.scheduled_end_at) > serverNow) ? session : undefined;
       const health = deriveTrackingStatus({
         isOnDuty: Boolean(activeSession),
         capturedAt: latest?.captured_at,

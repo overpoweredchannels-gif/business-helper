@@ -20,6 +20,7 @@ export type AssignedCustomer = {
 export type SalesmanAssignmentScope = {
   employee: Record<string, unknown>;
   territory: Record<string, unknown> | null;
+  routeTerritory: { id: string; name: string } | null;
   route: Record<string, unknown> | null;
   stops: Array<Record<string, unknown>>;
   customers: AssignedCustomer[];
@@ -76,7 +77,12 @@ export async function loadSalesmanAssignmentScope(input: {
           .eq("organization_id", input.organizationId)
           .eq("id", employee.assigned_route_id)
           .maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
+      : supabase.from("sales_routes")
+          .select("id, name, description, territory_id, route_frequency, is_active, assigned_salesman_id")
+          .eq("organization_id", input.organizationId).eq("assigned_salesman_id", employee.id)
+          .eq("is_active", true).order("id").limit(2).then(result => ({
+            data: result.data?.length === 1 ? result.data[0] : null, error: result.error,
+          })),
     allPages((from, to) => supabase
       .from("customers")
       .select("id, customer_name, shop_name, contact_person, phone, whatsapp, area, city, address, assigned_territory_id")
@@ -89,6 +95,10 @@ export async function loadSalesmanAssignmentScope(input: {
   if (setupError) throw new Error(`Assignment lookup failed: ${setupError.message}`);
 
   const route = routeResult.data;
+  const routeTerritory = route?.territory_id && route.territory_id !== territoryResult.data?.id
+    ? await supabase.from("territories").select("id,name").eq("organization_id", input.organizationId).eq("id", route.territory_id).maybeSingle()
+    : { data: route?.territory_id && territoryResult.data ? { id: territoryResult.data.id, name: territoryResult.data.name } : null, error: null };
+  if (routeTerritory.error) throw routeTerritory.error;
   const { data: stops, error: stopsError } = route
     ? await supabase
         .from("sales_route_stops")
@@ -134,7 +144,8 @@ export async function loadSalesmanAssignmentScope(input: {
 
   return {
     employee,
-    territory: territoryResult.data,
+    territory: territoryResult.data ?? routeTerritory.data,
+    routeTerritory: routeTerritory.data,
     route,
     stops: stops ?? [],
     customers,

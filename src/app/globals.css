@@ -19,8 +19,8 @@ html { zoom: var(--app-zoom, 1); }
   background: var(--color-card, #fff); color: inherit;
 }
 
-/* Final archive light workspace tokens. */
-@theme inline {
+/* Keep utilities bound to the tokens so the active theme can override them. */
+@theme static {
   --color-gold: #E0B070;
   --color-auth-navy: #0E1626;
   --color-auth-action: #0066D6;

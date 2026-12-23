@@ -18,6 +18,7 @@ export interface TracePoint {
 }
 
 interface TraceModalProps {
+  controls?: React.ReactNode;
   truncated?: boolean;
   employee: CurrentLocationView;
   points: TracePoint[];
@@ -167,9 +168,11 @@ function InteractiveTrace({
           title: `${employee.employeeName} (live)`,
         });
         marker.addListener("click", () => {
-          infoWindow.setContent(
-            `<div style="font-family:sans-serif;font-size:13px;line-height:1.5"><strong>${employee.employeeName}</strong><br/>${t('fsm.trace.liveLocation')}</div>`
-          );
+          const locationLabel = document.createElement("div");
+          const name = document.createElement("strong");
+          name.textContent = employee.employeeName;
+          locationLabel.append(name, document.createElement("br"), t('fsm.trace.liveLocation'));
+          infoWindow.setContent(locationLabel);
           infoWindow.open(map, marker);
         });
         bounds.extend(marker.getPosition());
@@ -184,13 +187,13 @@ function InteractiveTrace({
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [google, employee.employeeName, employee.profileId, liveLat, liveLng, t]
+    [google, employee.employeeName, employee.profileId, liveLat, liveLng, points, t]
   );
 
   return <div ref={ref} className="h-full min-h-[420px] w-full" />;
 }
 
-export default function TraceModal({ employee, points, onClose, truncated }: TraceModalProps) {
+export default function TraceModal({ employee, points, onClose, truncated, controls }: TraceModalProps) {
   const { t } = useRegional();
   const { google, loading: mapLoading, available: mapAvailable } = useInteractiveMap();
   const [placeMap, setPlaceMap] = useState<Record<string, string>>({});
@@ -268,13 +271,14 @@ export default function TraceModal({ employee, points, onClose, truncated }: Tra
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-2 text-body hover:bg-muted/60 hover:text-foreground"
+            className="grid size-11 place-items-center rounded-full text-body hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={t('common.close')}
           >
             <X className="size-5" />
           </button>
         </div>
 
+        {controls}
         {/* Big map */}
         <div className="relative min-h-[300px] flex-1 border-b border-border">
           {mapAvailable && google ? (

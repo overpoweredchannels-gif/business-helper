@@ -6,7 +6,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "@/components/employees/CardControls";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
-import { dayDutyStatus, employeeDirectoryStatus } from "@/lib/identity/employee-card";
+import { dayDutyStatus, employeeDirectoryStatus, maskEmployeeCnic } from "@/lib/identity/employee-card";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import type { Employee } from "@/lib/tradeos/types";
 
@@ -56,7 +56,8 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
       const url = archived ? "/api/identity/employees?cards=1&archived=1" : "/api/identity/employees?cards=1";
       const result = await readApiResponse(await cloudFetch(url), "Could not load employees.");
       if (request !== version.current) return;
-      setData(result as Directory);
+      if (!Array.isArray(result.employees)) throw new Error("Employee list is missing.");
+      setData({ ...result, employees: result.employees, territories: result.territories ?? [], attendance: result.attendance ?? [], sessions: result.sessions ?? [], leaveEmployeeIds: result.leaveEmployeeIds ?? [] } as Directory);
       setNow(Date.now());
       setError(false);
     } catch {
@@ -76,7 +77,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
   const query = search.trim().toLocaleLowerCase();
   const matches = employees.filter((employee) =>
     (filter === "All statuses" || employeeDirectoryStatus(employee, now) === filter) &&
-    [employee.full_name, employee.designation.replaceAll("_", " "), employee.login_id, employee.employee_id,
+    [employee.full_name, employee.designation?.replaceAll("_", " "), employee.login_id, employee.employee_id,
       employee.phone, territoryById.get(employee.assigned_territory_id ?? "")]
       .some((value) => value?.toLocaleLowerCase().includes(query)));
   async function openEmployee(employee: Employee) {
@@ -116,7 +117,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
               <button type="button" className={primary} onClick={() => setAdding(true)}>
                 <Plus aria-hidden className="size-4" /> {t('fsm.employees.addNewEmployee')}
               </button>
-              {!!pending && <button type="button" className={control} aria-pressed={filter === "Pending invite"}
+              {(pending > 0 || filter === "Pending invite") && <button type="button" className={control} aria-controls="employee-directory-results" aria-pressed={filter === "Pending invite"}
                 onClick={() => { setSearch(""); setFilter(filter === "Pending invite" ? "All statuses" : "Pending invite"); }}>
                 {pending} {pending === 1 ? "invite awaiting acceptance" : "invites awaiting acceptance"}
               </button>}
@@ -124,7 +125,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
           )}
         </div>
       </header>
-      {data && <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-end gap-3">
         <label className="grid min-w-44 flex-1 gap-1 text-sm font-medium">Search employees
           <input type="search" className={input} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, profile ID, phone or territory" />
         </label>
@@ -133,7 +134,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
             {["All statuses", "Active", "Pending invite", "Invite expired", "Not invited", "Inactive"].map((status) => <option key={status}>{status}</option>)}
           </select>
         </label>}
-      </div>}
+      </div>
       {error && <CardError text={t('fsm.employees.loadEmployeesFailed')} onRetry={load} />}
       {openError && <CardError text="Could not open the employee profile." onRetry={() => void openEmployee(openError)} />}
       {!data && !error && <div role="status" className="space-y-3">
@@ -144,7 +145,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
       </div>}
       {data && !employees.length && <p className="rounded-2xl border border-dashed border-border p-6 text-sm text-body">{archived ? "No archived employees." : t('fsm.employees.noProfilesFound')}</p>}
       {!!employees.length && !matches.length && <p role="status" className="rounded-2xl border border-dashed border-border p-6 text-sm text-body">No employees match this search and status.</p>}
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul id="employee-directory-results" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {matches.map((employee) => {
           const area = territoryById.get(employee.assigned_territory_id ?? "");
           const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), onLeave.has(employee.id), data?.workingToday !== false, now);
@@ -157,7 +158,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
                   <EmployeeAvatar name={employee.full_name} image={employee.photo_url} />
                   <div className="min-w-0 flex-1">
                     <h2 className="break-words text-base font-semibold tracking-tight sm:text-lg"><bdi>{employee.full_name}</bdi></h2>
-                    <p className="text-sm capitalize text-body">{employee.designation.replaceAll("_", " ")}</p>
+                    <p className="text-sm capitalize text-body">{employee.designation?.replaceAll("_", " ")}</p>
                     <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-medium capitalize">{status}</span>
                   </div>
                   <ArrowUpRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
@@ -165,7 +166,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
                 <dl className="grid w-full grid-cols-2 gap-x-2 gap-y-2 border-t border-border pt-3 text-sm">
                   {[
                     ["Territory", area], ["Joined", employee.joining_date],
-                    ["CNIC", employee.cnic], ["Phone", employee.phone], ["Profile ID", employee.login_id],
+                    ["CNIC", maskEmployeeCnic(employee.cnic)], ["Phone", employee.phone], ["Profile ID", employee.login_id],
                   ].map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
                 </dl>
                 {duty && <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${duty.tone}`}><Radio aria-hidden className="size-3.5" />{duty.label}</span>}

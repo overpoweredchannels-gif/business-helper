@@ -76,7 +76,6 @@ export async function resolveActor(
   // can actually exercise the API actions their granted sections allow.
   const extraPermissions: string[] = [];
   let salesAccess: import("../sales/access").SalesAccess = { role };
-  let customerDirectoryWrite = false;
   try {
     const service = createSupabaseService();
     const { data: staffPermRow } = await service
@@ -96,7 +95,6 @@ export async function resolveActor(
     const granted = Array.isArray(row?.granted_sections)
       ? (row.granted_sections as string[])
       : [];
-    customerDirectoryWrite = granted.length ? granted.includes("customers") : row?.can_manage_customers === true;
     for (const sectionId of granted) {
       const required = sectionPermissionMap[sectionId as keyof typeof sectionPermissionMap];
       if (required && required !== "owner_only") {
@@ -133,7 +131,6 @@ export async function resolveActor(
       isActive: profile.is_active !== false,
       permissions: mergedPermissions,
       salesAccess,
-      customerDirectoryWrite,
     },
   };
 }

@@ -2,7 +2,7 @@ import { observePermission } from "@/lib/identity/permission-shadow";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient, createSupabaseService } from "@/lib/supabase/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireOwner, requirePermission } from "@/lib/identity/authorization";
 import { normalizeOptionalText, normalizeOptionalNumber } from "@/lib/sales/validation";
 import { logAuditEvent } from "@/lib/identity/audit";
 import { Customer } from "@/lib/tradeos/types";
@@ -59,7 +59,7 @@ async function runGET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const permission = await requirePermission(request, "customers_manage");
+    const permission = await requireOwner(request);
     observePermission({ route: "/api/customers", method: "POST", action: "customers.create" }, permission);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(

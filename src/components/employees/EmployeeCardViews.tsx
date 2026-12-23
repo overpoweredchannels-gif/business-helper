@@ -8,7 +8,7 @@ import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { dayDutyStatus, employeeAccessGroups, employeePaymentActions } from "@/lib/identity/employee-card";
 import { configureSalesTools, salesTools } from "@/lib/sales/access";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
-import { calendarDayOfRecord, formatCalendarDate } from "@/lib/regional/dates";
+import { formatRecordedDate } from "@/lib/regional/dates";
 import { localeFor, type Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, control, input, primary } from "./CardControls";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
@@ -106,11 +106,13 @@ export function EmployeeActivity({ id, kind, pendingOnly = false, currency }: { 
         </div>
       </CardDialog>}
       {!rows.length && <p className="rounded-xl border border-dashed border-border p-4 text-sm text-body">No {pendingOnly ? "pending " : ""}{kind} for this employee.</p>}
-      {!!rows.length && <p className="rounded-xl bg-muted px-4 py-3 text-sm text-foreground">{rows.length} {kind} · <strong className="tabular-nums">{money(total)}</strong></p>}
+      <dl className="flex flex-wrap gap-4 rounded-xl bg-muted px-4 py-3 text-sm text-foreground">
+        <div><dt className="text-body">{kind === "sales" ? "Sales total" : "Collections total"}</dt><dd className="font-semibold tabular-nums">{money(total)}</dd></div>
+        <div><dt className="text-body">{kind === "sales" ? "Invoices" : "Collections"}</dt><dd className="font-semibold tabular-nums">{rows.length}</dd></div>
+      </dl>
       <ul className="space-y-2">
         {rows.map((row) => {
-          const day = calendarDayOfRecord([row.sale_date, row.created_at]);
-          const date = day ? formatCalendarDate(day, localeFor(language)) : "Date unavailable";
+          const date = formatRecordedDate([row.sale_date, row.created_at], localeFor(language));
           const customer = row.customers?.shop_name || row.customers?.customer_name;
           return <li key={row.id} className="rounded-xl border border-border bg-card">
           <details>
@@ -152,7 +154,7 @@ export function EmployeeCalendar({ id, revision = 0 }: { id?: string; revision?:
     return cardRequest<Calendar>(`${id ? cardPath(id) : "/api/attendance"}?${params}`);
   }, [id, month, revision]);
   const { data, error, reload } = useCardData(load);
-  if (error) return <CardError text="Could not load attendance." onRetry={reload} />;
+  if (error && !data) return <CardError text="Could not load attendance." onRetry={reload} />;
   if (!data) return <p role="status" className="text-sm text-body">Loading attendance…</p>;
   const displayedMonth = month || data.month;
   const loadingMonth = displayedMonth !== data.month;
@@ -175,10 +177,13 @@ export function EmployeeCalendar({ id, revision = 0 }: { id?: string; revision?:
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <button type="button" className={control} aria-label="Previous month" onClick={() => move(-1)}><ChevronLeft className="size-4" /></button>
-        <h3 className="text-center text-base font-semibold" aria-live="polite">{new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" }).format(first)}</h3>
+        <div className="grid gap-1 text-center">
+          <h3 className="text-base font-semibold" aria-live="polite">{new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" }).format(first)}</h3>
+          <input type="month" aria-label="Attendance month" className={input} value={displayedMonth} min="2000-01" max="2099-12" onChange={event => { if (/^20\d\d-(0[1-9]|1[0-2])$/.test(event.target.value)) setMonth(event.target.value); }} />
+        </div>
         <button type="button" className={control} aria-label="Next month" onClick={() => move(1)}><ChevronRight className="size-4" /></button>
       </div>
-      {loadingMonth ? <p role="status" className="text-sm text-body">Loading attendance…</p> : <>
+      {error ? <CardError text="Could not load this month." onRetry={reload} /> : loadingMonth ? <p role="status" className="text-sm text-body">Loading attendance…</p> : <>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
           ["Present", statuses.filter((item) => item.present).length], ["Complete", statuses.filter((item) => item.status === "complete").length],
@@ -227,6 +232,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const assignmentMismatch = Boolean(assignedRoute?.territory_id && employee.assigned_territory_id !== assignedRoute.territory_id);
   const [routeId, setRoute] = useState(employee.assigned_route_id ?? "");
   const [selected, setSelected] = useState(() => options.customers.filter((customer) => customer.assigned_salesman_id === employee.id).map((customer) => customer.id));
+  const [savedSelection, setSavedSelection] = useState(selected);
   const [creating, setCreating] = useState<"territory" | "route" | null>(null);
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
@@ -238,6 +244,8 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
     (routeId ? routeStops.has(customer.id) : Boolean(territoryId) && customer.assigned_territory_id === territoryId));
   const eligibleIds = new Set(eligible.map(({ id }) => id));
   const selections = selected.filter((id) => eligibleIds.has(id));
+  const customerSelectionChanged = selected.length !== savedSelection.length || selected.some(id => !savedSelection.includes(id));
+  const assignmentChanged = territoryId !== (employee.assigned_territory_id ?? "") || routeId !== (employee.assigned_route_id ?? "") || customerSelectionChanged;
   const selectedRoute = routes.find((route) => route.id === routeId);
   const candidates = customers.filter((customer) => customer.is_active !== false && (routeId
     ? customer.assigned_territory_id === territoryId && !routeStops.has(customer.id)
@@ -249,6 +257,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
       territory_id: territoryId || null, route_id: routeId || null, assignment_scope: "selected", customer_ids: selections,
     });
     setSelected(selections);
+    setSavedSelection(selections);
     onAssigned(territories.find((territory) => territory.id === territoryId), routeId || null);
   }, "Assignment saved");
   const create = () => save(async () => {
@@ -345,7 +354,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
           ))}
         </ul>
       </>}
-      <button type="button" className={primary} disabled={busy || Boolean(creating) || (customersOnly && !eligible.length)} onClick={() => {
+      <button type="button" className={primary} disabled={busy || Boolean(creating) || (customersOnly ? !eligible.length || !customerSelectionChanged : !assignmentChanged)} onClick={() => {
         if (movesCustomers || selected.length !== selections.length || selectedRoute?.assigned_salesman_id && selectedRoute.assigned_salesman_id !== employee.id) setConfirm(true);
         else void write();
       }}>Save {customersOnly ? "customers" : "assignment"}</button>

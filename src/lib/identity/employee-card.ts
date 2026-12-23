@@ -4,8 +4,13 @@ import type { SectionId } from "@/lib/tradeos/types";
 
 export function maskEmployeeCnic(value: string | null | undefined): string | null {
   if (!value) return null;
+  if (/^••••(?: \d{4})?$/.test(value)) return value;
   const digits = value.replace(/\D/g, "");
   return digits.length > 4 ? `•••• ${digits.slice(-4)}` : "••••";
+}
+
+export function employeeDisplayName(...candidates: Array<string | null | undefined>) {
+  return candidates.map(value => value?.trim()).find(value => value && !value.includes("@"));
 }
 
 export function employeeDirectoryStatus(employee: {

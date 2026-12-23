@@ -13,6 +13,7 @@ import { localeFor, type RegionalLocale } from "@/lib/regional/settings";
 import { formatCalendarDate, formatRecordedDate } from "@/lib/regional/dates";
 import { EmployeeAnchor } from "@/components/salesman/EmployeeAnchor";
 import { useEmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
+import { employeeDisplayName } from "@/lib/identity/employee-card";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
 import {
   AlertCircle, ArrowUpRight, BarChart3, Bell, Briefcase, CalendarDays, ChevronRight,
@@ -108,6 +109,7 @@ export default function SalesmanDashboard() {
   }
 
   const employee = workspace.employee;
+  const employeeName = employeeDisplayName(employee.full_name, employee.login_id, employee.employee_id) ?? "Employee";
   const sales = workspace.sales;
   const query = customerSearch.trim().toLocaleLowerCase();
   const visibleCustomers = workspace.customers.filter(customer => [customer.customer_name, customer.shop_name, customer.area, customer.city, customer.phone].some(value => value?.toLocaleLowerCase().includes(query)));
@@ -123,12 +125,12 @@ export default function SalesmanDashboard() {
         <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button>
       </p>}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div><p className="text-sm text-body">{t('salesman.dash.welcome')}</p><h1 className="font-heading font-bold text-2xl text-foreground"><bdi>{employee.full_name}</bdi></h1><p className="text-xs text-light-text mt-1">{t('salesman.dash.subtitle')}</p></div>
+        <div><p className="text-sm text-body">{t('salesman.dash.welcome')}</p><h1 className="font-heading font-bold text-2xl text-foreground"><bdi>{employeeName}</bdi></h1><p className="text-xs text-light-text mt-1">{t('salesman.dash.subtitle')}</p></div>
         {hasSalesTool(workspace.salesAccess ?? {}, "invoice") && <Link href="/#sales" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-90"><Plus className="size-5" /> {t('salesman.dash.newInvoice')}</Link>}
       </header>
 
       <section className="rounded-2xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center gap-4">
-        <div className="size-14 rounded-2xl bg-primary flex items-center justify-center font-heading font-bold text-xl text-primary-foreground">{employee.full_name.slice(0, 1).toUpperCase()}</div>
+        <div className="size-14 rounded-2xl bg-primary flex items-center justify-center font-heading font-bold text-xl text-primary-foreground">{employeeName.slice(0, 1).toUpperCase()}</div>
         <div className="flex-1 min-w-0">
           <div className="font-heading font-bold text-lg text-foreground">{t('salesman.dash.completeProfile')}</div>
           <div className="text-sm text-body capitalize">{String(employee.designation ?? "staff").replace(/_/g, " ")}</div>

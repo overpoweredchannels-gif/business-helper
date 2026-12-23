@@ -31,7 +31,7 @@ async function handleGet(request: NextRequest) {
   try {
     if (request.nextUrl.searchParams.get("scope") === "mine") {
       const scope = await loadSalesmanAssignmentScope({ organizationId: context.actor.organizationId, profileId: context.actor.profileId });
-      return NextResponse.json({ routes: scope?.route ? [scope.route] : [], territory: scope?.territory ?? null });
+      return NextResponse.json({ routes: scope?.route ? [scope.route] : [], territory: scope?.territory ?? null, routeTerritory: scope?.routeTerritory ?? null }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const repository = new SalesRouteRepository();
     let routes = await repository.findByOrganization(context.actor.organizationId);

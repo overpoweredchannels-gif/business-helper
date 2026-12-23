@@ -102,16 +102,17 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
     stale: stale.length,
   };
 
-  const loadHistory = async (emp: CurrentLocationView) => {
+  const loadHistory = async (emp: CurrentLocationView, date = historyDate) => {
     if (loadingHistory.current.has(emp.profileId)) return;
     loadingHistory.current.add(emp.profileId);
     setBooting(emp.profileId);
     setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: undefined }));
     try {
       const res = await cloudFetch(
-        `/api/location/history?${new URLSearchParams({ profile_id: emp.profileId, ...(historyDate ? { date: historyDate } : { minutes: "1440" }) })}`
+        `/api/location/history?${new URLSearchParams({ profile_id: emp.profileId, ...(date ? { date } : { minutes: "1440" }) })}`
       );
       const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
+      if (date && data.date !== date) throw new Error("The server did not return the requested history date.");
       setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
       setHistoryTruncated((prev) => ({ ...prev, [emp.profileId]: data.truncated === true }));
     } catch {
@@ -141,15 +142,26 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
   const provider = getMapProvider();
   const traceEmployee = employees.find((e) => e.profileId === traceModal);
   const navModalEmployee = employees.find((e) => e.profileId === navModal);
+  const historyDateInput = (inDialog: boolean) => (
+    <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+      History date
+      <input type="date" value={historyDate} disabled={Boolean(booting)} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring"
+        onChange={(event) => {
+          const date = event.target.value;
+          setHistoryDate(date);
+          setHistory({});
+          setHistoryErrors({});
+          setHistoryTruncated({});
+          if (inDialog && traceEmployee) void loadHistory(traceEmployee, date);
+          else setExpanded(null);
+        }} />
+      <span className="text-xs font-normal text-body">Business duty timezone · defaults to the last 24 hours</span>
+    </label>
+  );
 
   return (
     <div className="space-y-4">
-      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-        History date
-        <input type="date" value={historyDate} disabled={Boolean(booting)} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring"
-          onChange={(event) => { setHistoryDate(event.target.value); setHistory({}); setHistoryErrors({}); setTraceModal(null); setExpanded(null); }} />
-        <span className="text-xs font-normal text-body">Business duty timezone · defaults to the last 24 hours</span>
-      </label>
+      {!traceEmployee && historyDateInput(false)}
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto flex flex-wrap gap-x-4 gap-y-1 text-sm text-body">
           <span>
@@ -375,20 +387,18 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
         </div>
       )}
 
-      {traceEmployee && history[traceEmployee.profileId] && !historyErrors[traceEmployee.profileId] && (
+      {traceEmployee && (
         <TraceModal
-          employee={historyDate ? { ...traceEmployee, hasLocation: false } : traceEmployee}
+          employee={historyDate || traceEmployee.trackingStatus !== "live" ? { ...traceEmployee, hasLocation: false } : traceEmployee}
           points={history[traceEmployee.profileId] ?? []}
           truncated={historyTruncated[traceEmployee.profileId]}
+          controls={<div className="space-y-2 border-b border-border p-3">
+            {historyDateInput(true)}
+            {booting === traceEmployee.profileId && <p role="status">{t('fsm.tracking.loadingTrail')}</p>}
+            {historyErrors[traceEmployee.profileId] && <p role="alert" className="text-destructive">{historyErrors[traceEmployee.profileId]} <button type="button" className="min-h-11 px-2 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void loadHistory(traceEmployee)}>{t('dashboard.retry')}</button></p>}
+          </div>}
           onClose={() => setTraceModal(null)}
         />
-      )}
-      {traceEmployee && (!history[traceEmployee.profileId] || historyErrors[traceEmployee.profileId]) && (
-        <div className="space-y-2 rounded-xl border border-border bg-card p-4" role="status">
-          <p>{historyErrors[traceEmployee.profileId] || t('fsm.tracking.loadingTrail')}</p>
-          {historyErrors[traceEmployee.profileId] && <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void loadHistory(traceEmployee)}>{t('dashboard.retry')}</button>}
-          <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setTraceModal(null)}>{t('common.cancel')}</button>
-        </div>
       )}
 
       {navModalEmployee && (

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireEmployee } from "@/lib/identity/require-employee";
 import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
+import { readEmployeeCalendar } from "@/lib/attendance/employee-calendar";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -60,21 +61,13 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ ok: true, records: [] });
   }
 
+  if (month !== null) {
+    const calendar = await readEmployeeCalendar(supabase, actor.organizationId, emp.id, month);
+    if (!calendar) return NextResponse.json({ ok: false, error: "Choose a valid month." }, { status: 400 });
+    return NextResponse.json({ ok: true, ...calendar }, { headers: { "Cache-Control": "private, no-store" } });
+  }
   const { data: organization } = await supabase.from("organizations").select("working_hours").eq("id", actor.organizationId).maybeSingle();
   const today = dutyToday(timezoneFromWorkingHours(organization?.working_hours));
-  if (month !== null) {
-    const selected = month || today.slice(0, 7);
-    if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(selected)) return NextResponse.json({ ok: false, error: "Choose a valid month." }, { status: 400 });
-    const [year, mon] = selected.split("-").map(Number);
-    const start = `${selected}-01`;
-    const end = new Date(Date.UTC(year, mon, 1)).toISOString().slice(0, 10);
-    const [attendance, leave] = await Promise.all([
-      supabase.from("attendance_records").select("id, date, status, duty_start, duty_end, total_hours, scheduled_start, scheduled_end").eq("organization_id", actor.organizationId).eq("employee_id", emp.id).gte("date", start).lt("date", end).order("date"),
-      supabase.from("leave_requests").select("start_date, end_date").eq("organization_id", actor.organizationId).eq("employee_id", emp.id).eq("status", "approved").gte("end_date", start).lt("start_date", end),
-    ]);
-    if (attendance.error || leave.error) return NextResponse.json({ ok: false, error: "Attendance is unavailable." }, { status: 500 });
-    return NextResponse.json({ ok: true, month: selected, today, attendance: attendance.data, leave: leave.data });
-  }
 
   // Explicit whitelist, not a star select: the record's free-text column
   // holds "Duty start lat:…, lng:…" (written by start_employee_duty),

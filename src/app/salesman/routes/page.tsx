@@ -19,6 +19,7 @@ interface RouteItem {
 export default function MyRoutesPage() {
   const { t } = useRegional();
   const [territory, setTerritory] = useState<string | null>(null);
+  const [routeTerritory, setRouteTerritory] = useState<string | null>(null);
   const [routes, setRoutes] = useState<RouteItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +33,7 @@ export default function MyRoutesPage() {
       if (Array.isArray(routesData.routes)) {
         setRoutes(routesData.routes);
         setTerritory(routesData.territory?.name ?? null);
+        setRouteTerritory(routesData.routeTerritory?.name ?? null);
       } else {
         setError(t('salesman.routes.loadFailed'));
       }
@@ -63,6 +65,7 @@ export default function MyRoutesPage() {
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('salesman.routes.title')}</h1>
         <p className="text-sm text-body mt-1">{t('salesman.routes.subtitle')}</p>
         {!error && <p className="mt-2 text-sm text-foreground">Assigned territory · <bdi>{territory ?? t('salesman.dash.noTerritory')}</bdi></p>}
+        {!error && routeTerritory && routeTerritory !== territory && <p className="text-sm text-body">Route territory · <bdi>{routeTerritory}</bdi></p>}
       </div>
 
       {error && (

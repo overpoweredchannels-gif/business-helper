@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireOwner } from "@/lib/identity/authorization";
 import { normalizeOptionalText, normalizeOptionalNumber } from "@/lib/sales/validation";
 
 export const runtime = "nodejs";
@@ -14,7 +14,7 @@ const CREDIT_POLICIES = ["cash_only", "limit_only", "days_only", "limit_and_days
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const permission = await requirePermission(request, "customers_manage");
+    const permission = await requireOwner(request);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },
@@ -182,7 +182,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const permission = await requirePermission(request, "customers_manage");
+    const permission = await requireOwner(request);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },

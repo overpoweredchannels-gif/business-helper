@@ -55,12 +55,12 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
   const invoiceAllowed = hasSalesTool({ granted_sections: grantedSections }, "invoice");
   const grantedNavItems = navigationItems
     .filter((item) => grantedSections.includes(item.id) && !isOwnerOnlySection(item.id))
-    .filter((item) => item.id !== "sales" || !invoiceAllowed)
-    .map((item) => ({ href: `/#${item.id}`, label: navigationLabel(item.id, item.label, language), icon: Settings2 }));
+    .filter((item) => item.id !== "customers" && (item.id !== "sales" || !invoiceAllowed))
+    .map((item) => ({ href: `/?workspace=main#${item.id}`, label: navigationLabel(item.id, item.label, language), icon: Settings2 }));
 
   const navItems = [
     { href: "/salesman", label: ui('salesman.nav.dashboard'), icon: LayoutDashboard },
-    ...(invoiceAllowed ? [{ href: "/#sales", label: ui('salesman.nav.newInvoice'), icon: PlusCircle }] : []),
+    ...(invoiceAllowed ? [{ href: "/?workspace=main#sales", label: ui('salesman.nav.newInvoice'), icon: PlusCircle }] : []),
     { href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 },
     { href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users },
     { href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon },
@@ -87,6 +87,10 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         <Link
           href="/?workspace=main"
           onClick={closeMenu}
+          onNavigate={(event) => {
+            event.preventDefault();
+            window.location.assign("/?workspace=main");
+          }}
           className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft aria-hidden="true" className="size-4 shrink-0 rtl:rotate-180" />
@@ -95,7 +99,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = item.href === currentHref;
-          const ItemLink = item.href.includes("#") && item.href.startsWith("/salesman") ? "a" : Link;
+          const ItemLink = item.href.includes("#") ? "a" : Link;
           return (
             <ItemLink
               key={item.href}

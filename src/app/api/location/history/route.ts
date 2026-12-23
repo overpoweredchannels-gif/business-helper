@@ -47,7 +47,7 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "You can only view your own location history" }, { status: 403 });
   }
 
-  const minutes = Math.min(Math.max(Number(searchParams.get("minutes")) || 60, 5), 24 * 60);
+  const minutes = Math.min(Math.max(Number(searchParams.get("minutes")) || 1440, 5), 24 * 60);
   const since = new Date(Date.now() - minutes * 60 * 1000).toISOString();
 
   const supabase = createSupabaseService();
@@ -78,8 +78,9 @@ async function handleGet(request: NextRequest) {
   return NextResponse.json({
     ok: true,
     profile_id: profileId,
+    date: day ?? null,
     minutes,
     points: points.slice(0, limit),
     truncated: points.length > limit,
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
