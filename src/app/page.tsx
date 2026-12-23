@@ -119,6 +119,7 @@ import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
 import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
+import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
@@ -21608,7 +21609,7 @@ export default function Home() {
       const sectionResults = rankSearchResultsWithTiers(
         visibleNavigationItems.map((item) => ({
           id: `section-${item.id}`,
-          label: item.label,
+          label: navigationLabel(item.id, item.label, language),
           section: item.id,
           type: "action" as const,
         })),
@@ -21648,7 +21649,7 @@ export default function Home() {
         ...productResults,
       ]).slice(0, 8);
     },
-    [visibleNavigationItems, products, productSuggestionData, canViewProducts],
+    [visibleNavigationItems, products, productSuggestionData, canViewProducts, language],
   );
 
   if (!currentUser) {
@@ -21955,8 +21956,8 @@ export default function Home() {
   const handleGlobalSearchSubmit = (query: string, prefill?: string, recordId?: string) => {
     const q = query.toLowerCase().replace(/&/g, " and ");
     const match = visibleNavigationItems.find((item) => {
-      const label = item.label.toLowerCase().replace(/&/g, " and ");
-      return label.includes(q) || label.replace(/ and /g, " & ").includes(q) || item.id.replace(/-/g, " ").includes(q);
+      const label = navigationLabel(item.id, item.label, language).toLowerCase().replace(/&/g, " and ");
+      return label.includes(q) || item.label.toLowerCase().replace(/&/g, " and ").includes(q) || item.id.replace(/-/g, " ").includes(q);
     });
     if (match) {
       handleSectionChange(match.id);
@@ -32793,6 +32794,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 </span>
                 <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
               </button>
+              <AppearanceSetting />
               {([
                 [t('settings.general'), [
                   ["regional", t('settings.regional'), t('settings.regionalHint'), Languages, ({ en: "English", es: "Español", it: "Italiano", ur: "اردو" } as Record<string, string>)[language] ?? language],

@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Sidebar } from "../src/components/dashboard/Sidebar";
 import { groupNavigationItems } from "../src/lib/dashboard/navigation-groups";
+import { navigationLabel } from "../src/lib/regional/navigation";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
 const groups = groupNavigationItems(navigationItems);
 assert.deepEqual(groups.find(group => group.label === "Team & Field")?.items.map(item => item.id), ["employees"]);
+for (const [language, label] of [["en", "Employees"], ["es", "Empleados"], ["it", "Dipendenti"], ["ur", "ملازمین"]] as const) {
+  assert.equal(navigationLabel("employees", "Employee Settings", language), label);
+}
 for (const id of ["territories", "routes", "live-tracking", "staff-duty", "staff-permissions", "approvals", "collections", "notifications"]) {
   assert.ok(!navigationItems.some(item => item.id === id), `${id} is outside the sidebar`);
 }

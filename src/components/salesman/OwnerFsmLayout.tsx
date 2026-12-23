@@ -133,7 +133,7 @@ export default function OwnerFsmLayout({ organizationName, userName, children }:
           <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-warning/40 bg-warning-light p-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-foreground">{ui('owner.deprecatedNotice')}</p>
             <Link href="/#employees" className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {ui('owner.openEmployeeSettings')}
+              {ui('owner.openEmployees')}
             </Link>
           </div>
           {children}

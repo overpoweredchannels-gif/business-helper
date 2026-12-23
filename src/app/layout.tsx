@@ -10,6 +10,7 @@ import { RegionalProvider } from "@/components/regional/RegionalProvider";
 import { LANGUAGE_BOOTSTRAP_SCRIPT } from "@/lib/regional/settings";
 import { regionalQaEnabled } from "@/lib/regional/qa";
 import { DISPLAY_ZOOM_BOOTSTRAP_SCRIPT } from "@/lib/preferences/display-zoom";
+import { APPEARANCE_BOOTSTRAP_SCRIPT } from "@/lib/preferences/appearance";
 
 const libreBaskerville = localFont({
   src: "./fonts/libre-baskerville-700-latin.woff2",
@@ -48,6 +49,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className={`${libreBaskerville.variable} h-full antialiased`}>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOTSTRAP_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: DISPLAY_ZOOM_BOOTSTRAP_SCRIPT }} />
         {regionalQaEnabled() && <script dangerouslySetInnerHTML={{ __html: LANGUAGE_BOOTSTRAP_SCRIPT }} />}
       </head>

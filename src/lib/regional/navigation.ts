@@ -1,4 +1,5 @@
 import type { Language } from './settings';
+import { translate } from './messages';
 // Stable section IDs; record names and customer-entered values are never translated.
 const labels:Record<string,readonly [string,string,string]>={
   dashboard:['Panel','Panoramica','ڈیش بورڈ'], 'setup-import':['Configuración e importación','Configurazione e importazione','ترتیبات اور ڈیٹا درآمد'],
@@ -6,9 +7,10 @@ const labels:Record<string,readonly [string,string,string]>={
   'customer-payments':['Cobros de clientes','Incassi dai clienti','گاہکوں سے وصولیاں'],'supplier-payments':['Pagos a proveedores','Pagamenti ai fornitori','سپلائر کو ادائیگیاں'],expenses:['Gastos','Spese','اخراجات'],'profit-loss':['Pérdidas y ganancias','Profitti e perdite','منافع اور نقصان'],
   'business-intelligence':['Análisis empresarial','Analisi aziendale','کاروباری تجزیہ'],'business-records':['Exportar registros','Esporta registri','کاروباری ریکارڈ برآمد'],'ai-analytics':['Análisis con IA','Analisi IA','اے آئی تجزیہ'],'customer-credit':['Crédito de clientes','Credito clienti','گاہکوں کا ادھار'],'supplier-ledger':['Libro de proveedores','Mastro fornitori','سپلائر کھاتہ'],'business-settings':['Configuración de empresa','Impostazioni attività','کاروباری ترتیبات'],
   'task-manager':['Tareas','Attività','کام'],'activity-logs':['Registro de actividad','Registro attività','سرگرمی کا ریکارڈ'],'staff-permissions':['Personal y permisos','Personale e permessi','عملہ اور اختیارات'],'security-check':['Comprobación de seguridad','Controllo sicurezza','حفاظتی جانچ'],deployment:['Despliegue','Distribuzione','تعیناتی'],'staff-duty':['Turnos del personal','Turni del personale','عملے کی ڈیوٹی'],
-  'ai-assistant':['Asistente de IA','Assistente IA','اے آئی معاون'],'ai-business-query':['Consulta empresarial con IA','Domande aziendali IA','اے آئی کاروباری سوال'],'ai-voice-operator':['Operador de voz IA','Operatore vocale IA','اے آئی صوتی آپریٹر'],'market-intelligence':['Información de mercado','Analisi di mercato','مارکیٹ کی معلومات'],'live-tracking':['Seguimiento en directo','Tracciamento in tempo reale','براہ راست ٹریکنگ'],'mobile-app':['Aplicación móvil','App mobile','موبائل ایپ'],employees:['Empleados','Dipendenti','ملازمین'],territories:['Territorios','Territori','علاقے'],routes:['Rutas','Percorsi','روٹس'],notifications:['Notificaciones','Notifiche','اطلاعات'],
+  'ai-assistant':['Asistente de IA','Assistente IA','اے آئی معاون'],'ai-business-query':['Consulta empresarial con IA','Domande aziendali IA','اے آئی کاروباری سوال'],'ai-voice-operator':['Operador de voz IA','Operatore vocale IA','اے آئی صوتی آپریٹر'],'market-intelligence':['Información de mercado','Analisi di mercato','مارکیٹ کی معلومات'],'live-tracking':['Seguimiento en directo','Tracciamento in tempo reale','براہ راست ٹریکنگ'],'mobile-app':['Aplicación móvil','App mobile','موبائل ایپ'],territories:['Territorios','Territori','علاقے'],routes:['Rutas','Percorsi','روٹس'],notifications:['Notificaciones','Notifiche','اطلاعات'],
 };
 export function navigationLabel(id:string,fallback:string,language:Language){
+  if (id === 'employees') return translate(language, 'sections.employees');
   return language==='en'?fallback:(labels[id]?.[language==='es'?0:language==='it'?1:2]??fallback);
 }
 const chrome:Record<string,readonly [string,string,string]>={

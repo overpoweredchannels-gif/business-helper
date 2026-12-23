@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 export type SaveFeedback = {
@@ -22,11 +23,13 @@ export function SaveFeedbackToast({
   onDismiss,
   onRetry,
   retryLabel = "Retry",
+  placement = "viewport",
 }: {
   feedback: SaveFeedback | null;
   onDismiss: () => void;
   onRetry?: () => void;
   retryLabel?: string;
+  placement?: "viewport" | "inline";
 }) {
   useEffect(() => {
     if (!feedback || onRetry) return;
@@ -39,14 +42,18 @@ export function SaveFeedbackToast({
 
   if (!feedback) return null;
   const success = feedback.kind === "success";
-  return (
+  const toast = (
     <div
       key={feedback.id}
       data-testid="settings-save-toast"
       data-kind={feedback.kind}
       role={success ? "status" : "alert"}
       aria-live={success ? "polite" : "assertive"}
-      className="animate-settingsToast fixed inset-x-4 bottom-4 z-[120] mx-auto flex w-auto max-w-sm items-center gap-3 overflow-hidden rounded-2xl border border-border bg-card p-3 pe-1 shadow-workspace-card-hover sm:inset-x-auto sm:bottom-6 sm:end-6 sm:mx-0 sm:w-[22rem]"
+      className={`animate-settingsToast flex items-center gap-3 overflow-hidden rounded-2xl border border-border bg-card p-3 pe-1 shadow-workspace-card-hover ${
+        placement === "inline"
+          ? "relative mt-4"
+          : "fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-[120] mx-auto w-auto max-w-sm sm:inset-x-auto sm:bottom-6 sm:end-6 sm:mx-0 sm:w-[22rem]"
+      }`}
     >
       <span
         aria-hidden
@@ -104,4 +111,7 @@ export function SaveFeedbackToast({
       />}
     </div>
   );
+  // A native dialog's top layer sits above the page, so dialog callers keep
+  // their error and Retry control inside the dialog.
+  return placement === "inline" || typeof document === "undefined" ? toast : createPortal(toast, document.body);
 }

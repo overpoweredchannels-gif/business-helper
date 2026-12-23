@@ -195,6 +195,7 @@ html { zoom: var(--app-zoom, 1); }
 }
 
 .dark {
+  color-scheme: dark;
   --color-workspace-canvas: var(--color-background);
   --color-forest: #0D3125;
   --color-background: #0E1626;
