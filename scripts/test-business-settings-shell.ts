@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  buildBusinessRulesPayload,
   buildDrawerPayload,
   buildProfilePayload,
   parseSettingsHash,
@@ -15,7 +14,8 @@ assert.equal(parseSettingsHash("#settings/profile"), "profile");
 assert.equal(parseSettingsHash("#settings/regional"), "regional");
 assert.equal(parseSettingsHash("#settings/currency"), "currency");
 assert.equal(parseSettingsHash("#settings/drawer"), "drawer");
-assert.equal(parseSettingsHash("#settings/business-rules"), "business-rules");
+// Slice 05: the legacy Business Rules hash falls back to the hub.
+assert.equal(parseSettingsHash("#settings/business-rules"), "home");
 assert.equal(parseSettingsHash("#settings/nonsense"), "home");
 assert.equal(parseSettingsHash("#sales"), null);
 assert.equal(parseSettingsHash(""), null);
@@ -62,41 +62,6 @@ for (const forbidden of [
 ]) {
   assert.ok(!(forbidden in profile), `profile payload leaked ${forbidden}`);
 }
-
-// Business rules payload: no profile/duty/drawer fields; staff mode owner-only.
-const parse = (v: unknown) => (v === "direct" ? "direct" : "approval");
-const rulesOwner = buildBusinessRulesPayload(
-  {
-    invoiceFooterNote: " thanks ",
-    defaultPaymentTerms: "",
-    oversellingPolicy: "block",
-    staffSalesMode: "direct",
-  },
-  true,
-  parse,
-);
-assert.deepEqual(rulesOwner, {
-  invoice_footer_note: "thanks",
-  default_payment_terms: null,
-  overselling_policy: "block",
-  staff_sales_mode: "direct",
-});
-const rulesStaff = buildBusinessRulesPayload(
-  {
-    invoiceFooterNote: "",
-    defaultPaymentTerms: "",
-    oversellingPolicy: "anything",
-    staffSalesMode: "direct",
-  },
-  false,
-  parse,
-);
-assert.deepEqual(rulesStaff, {
-  invoice_footer_note: null,
-  default_payment_terms: null,
-  overselling_policy: "allow",
-});
-assert.ok(!("staff_sales_mode" in rulesStaff));
 
 // Drawer payload: permission only.
 assert.deepEqual(buildDrawerPayload(true), {

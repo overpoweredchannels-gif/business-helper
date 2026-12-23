@@ -1,7 +1,7 @@
 /** Slice 02 — Business Settings safety: explicit per-page field
  * allowlists + server-side validation + optimistic-concurrency shape.
  *
- * The profile / business-rules / drawer saves used to be direct client
+ * The profile / drawer saves used to be direct client
  * Supabase updates on `organizations` (RLS was the only boundary, and an
  * RLS-blocked update returns zero rows with NO error, so a non-owner
  * save looked successful while writing nothing). They now go through
@@ -12,7 +12,9 @@
  *
  * Pure module: shared by the route and the unit tests. */
 
-export type SettingsSavePage = "profile" | "business-rules" | "drawer";
+// Slice 05: the Business Rules page is gone — a stale client PATCHing
+// page "business-rules" is rejected as an unknown page (400).
+export type SettingsSavePage = "profile" | "drawer";
 
 export type SettingsFieldValue = string | boolean | number | null;
 
@@ -101,12 +103,6 @@ export const SETTINGS_PAGE_FIELDS: Record<SettingsSavePage, Record<string, Field
       validate: (value) =>
         TAX_ID_RE.test(value) ? null : "Enter a valid STRN/GST number (letters, digits, hyphens).",
     },
-  },
-  "business-rules": {
-    invoice_footer_note: { kind: "string", maxLength: 1000 },
-    default_payment_terms: { kind: "string", maxLength: 1000 },
-    overselling_policy: { kind: "enum", values: ["allow", "block"] },
-    staff_sales_mode: { kind: "enum", values: ["direct", "approval"] },
   },
   drawer: {
     drawer_no_sale_staff_allowed: { kind: "boolean" },
@@ -199,7 +195,7 @@ export function validateSettingsSave(
     return reject(`Unexpected field(s): ${unknownTop.join(", ")}.`);
   }
   const page = record.page;
-  if (page !== "profile" && page !== "business-rules" && page !== "drawer") {
+  if (page !== "profile" && page !== "drawer") {
     return reject("Unknown settings page.");
   }
   const specs = SETTINGS_PAGE_FIELDS[page];

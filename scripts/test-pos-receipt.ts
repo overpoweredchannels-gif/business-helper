@@ -104,35 +104,29 @@ assert.match(longHtml, /Rs 9,877,404,197\.54|Rs 9,877,404,197\.54/);
 const creditRows = getReceiptSummaryRows({ ...shortReceipt, payment: "credit" });
 assert.equal(creditRows.some(row => row.label === "Tendered" || row.label === "Change due"), false);
 
-// --- Organization footer note + payment terms (2026-11-12): the
-// receipt renderers printed only the template's footnote — what the
-// owner set in Business Settings never appeared. The receipt now
-// carries both, rendered after the template footnote in the same
-// footer zone and style; each renders only when set.
-const orgReceipt: Receipt = {
-  ...shortReceipt,
+// --- Slice 05: organization footer note + payment terms are removed
+// from Business Settings and stop rendering everywhere. Even a stale
+// receipt object still carrying the old fields must not print them;
+// the template's own footnote is preserved.
+const orgReceipt = Object.assign({ ...shortReceipt }, {
   footerNote: "Thank you, please visit again.",
   paymentTerms: "Due on receipt",
-};
+}) as Receipt;
 const orgHtml = buildPrintableReceiptHtml(orgReceipt, smallTemplate);
-assert.ok(orgHtml.includes("Thank you for your business."), "template footnote still renders first");
-assert.ok(orgHtml.includes("Payment Terms:"), "payment terms label renders");
-assert.ok(orgHtml.includes("Due on receipt"), "payment terms render exactly as set");
-assert.ok(orgHtml.includes("Thank you, please visit again."), "footer note renders exactly as set");
-assert.ok(orgHtml.indexOf("Thank you for your business.") < orgHtml.indexOf("Payment Terms:"), "template footnote precedes the org lines");
-// Unset: the receipt renders exactly as before — no empty block, no
-// "Payment Terms:" line.
+assert.ok(orgHtml.includes("Thank you for your business."), "template footnote still renders");
+assert.ok(!orgHtml.includes("Payment Terms:"), "payment terms label no longer renders");
+assert.ok(!orgHtml.includes("Due on receipt"), "stored payment terms no longer render");
+assert.ok(!orgHtml.includes("Thank you, please visit again."), "stored footer note no longer renders");
 assert.ok(!smallHtml.includes("Payment Terms:"), "unset terms render nothing");
 assert.ok(!smallHtml.includes("Thank you, please visit again."), "unset footer note renders nothing");
-// Org lines are org settings, not template content: turning the
-// template footnote off must not silently drop what the owner set.
 const noFootnoteReceiptTemplate = cloneDefaultTemplate("retail_receipt");
 noFootnoteReceiptTemplate.footer.showFootnote = false;
 const noFootnoteReceiptHtml = buildPrintableReceiptHtml(orgReceipt, noFootnoteReceiptTemplate);
 assert.ok(!noFootnoteReceiptHtml.includes("Thank you for your business."), "template footnote off hides the template text");
-assert.ok(noFootnoteReceiptHtml.includes("Due on receipt"), "org terms still render with the template footnote off");
-assert.ok(noFootnoteReceiptHtml.includes("Thank you, please visit again."), "org footer note still renders with the template footnote off");
-// Both receipt builders carry the fields through.
+assert.ok(!noFootnoteReceiptHtml.includes("Due on receipt"), "org terms stay gone with the template footnote off");
+assert.ok(!noFootnoteReceiptHtml.includes("Thank you, please visit again."), "org footer note stays gone with the template footnote off");
+// Neither receipt builder carries the removed fields through, even if
+// a stale caller still passes them.
 const orgConfirmed = buildAtomicSaleReceipt({
   customer_name: "Walk-in",
   transaction: {
@@ -141,14 +135,14 @@ const orgConfirmed = buildAtomicSaleReceipt({
     total_amount: "131.99", cash_received: "135.00", change_due: "3.01",
   },
   items: [{ product_name: "Small Pack", quantity: "0.125", selling_price: "1000.00", discount: "0.01", bonus: "0.000", unit_mode: "main", unit_type: "Case" }],
-}, { scope: "org:owner", business: "Corner Shop", fallbackDate: "today", fallbackPayment: "credit", footerNote: "Thank you, please visit again.", paymentTerms: "Due on receipt" });
-assert.equal(orgConfirmed.footerNote, "Thank you, please visit again.");
-assert.equal(orgConfirmed.paymentTerms, "Due on receipt");
+}, Object.assign({ scope: "org:owner", business: "Corner Shop", fallbackDate: "today", fallbackPayment: "credit" }, { footerNote: "Thank you, please visit again.", paymentTerms: "Due on receipt" }));
+assert.ok(!("footerNote" in orgConfirmed), "confirmed builder drops the footer note");
+assert.ok(!("paymentTerms" in orgConfirmed), "confirmed builder drops the payment terms");
 const orgOffline = buildOfflineSaleReceipt(
   { customer_id: "c1", sale_date: "2026-09-26", payment_type: "cash", invoice_discount: 0, invoice_discount_type: "flat", tax_rate: 0, cash_received: 200, credit_override_confirmed: false, lines: [{ product_id: "p1", quantity: 1, selling_price: 100, discount: 0, bonus: 0, unit_mode: "main" }] },
-  { scope: "org:owner", business: "Corner Shop", pendingLabel: "Pending sync", customerName: "Walk-in", footerNote: "Thank you, please visit again.", paymentTerms: "Due on receipt", productById: () => ({ name: "Sample", unit_type: "Pcs" }) },
+  Object.assign({ scope: "org:owner", business: "Corner Shop", pendingLabel: "Pending sync", customerName: "Walk-in", productById: () => ({ name: "Sample", unit_type: "Pcs" }) }, { footerNote: "Thank you, please visit again.", paymentTerms: "Due on receipt" }),
 );
-assert.equal(orgOffline.footerNote, "Thank you, please visit again.");
-assert.equal(orgOffline.paymentTerms, "Due on receipt");
+assert.ok(!("footerNote" in orgOffline), "offline builder drops the footer note");
+assert.ok(!("paymentTerms" in orgOffline), "offline builder drops the payment terms");
 
-console.log("POS receipt tests passed: confirmed amounts, 58mm/80mm layouts, wrapping, short/long content, tender/change, and org footer note + payment terms.");
+console.log("POS receipt tests passed: confirmed amounts, 58mm/80mm layouts, wrapping, short/long content, tender/change, and Slice 05 footer/terms removal.");
