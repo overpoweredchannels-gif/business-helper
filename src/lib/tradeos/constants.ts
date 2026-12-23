@@ -21,17 +21,16 @@ export const navigationItems: Array<{ id: SectionId; label: string }> = [
   { id: "customer-credit", label: "Customer Credit" },
   { id: "supplier-ledger", label: "Supplier Ledger" },
   { id: "business-settings", label: "Settings" },
-  { id: "staff-permissions", label: "Staff & Permissions" },
-  { id: "staff-duty", label: "Staff Duty" },
   { id: "ai-assistant", label: "AI Assistant" },
   { id: "ai-business-query", label: "AI Business Query" },
   { id: "ai-voice-operator", label: "AI Voice Operator" },
   { id: "market-intelligence", label: "Market Intelligence" },
-  { id: "live-tracking", label: "Live Tracking" },
-  { id: "employees", label: "Employee Settings" },
-  { id: "territories", label: "Territories" },
-  { id: "routes", label: "Routes" },
-  { id: "notifications", label: "Notifications" },
+  { id: "employees", label: "Employees" },
+];
+
+// Previous owner URLs still resolve while the card workspace is rolled out.
+export const legacyEmployeeSections: readonly SectionId[] = [
+  "staff-permissions", "staff-duty", "live-tracking", "territories", "routes", "notifications",
 ];
 
 // Which owner sidebar section maps to which legacy permission key (or is

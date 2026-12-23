@@ -344,7 +344,7 @@ function formatDate(d: string) {
   return new Date(d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
-function ResetPasswordCard({ employeeId, employeeName }: { employeeId: string; employeeName: string }) {
+export function ResetPasswordCard({ employeeId, employeeName }: { employeeId: string; employeeName: string }) {
   const { t } = useRegional();
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
@@ -367,8 +367,8 @@ function ResetPasswordCard({ employeeId, employeeName }: { employeeId: string; e
       if (!data?.ok) throw new Error(data?.error || t('team.resetFailed'));
       setMessage({ type: "ok", text: t('team.resetSuccess').replace('{name}', employeeName) });
       setPassword("");
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('team.resetFailed') });
+    } catch {
+      setMessage({ type: "error", text: t('team.resetFailed') });
     } finally {
       setSaving(false);
     }
@@ -380,6 +380,8 @@ function ResetPasswordCard({ employeeId, employeeName }: { employeeId: string; e
       <p className="text-sm text-body mb-3">{t('team.resetIntro').replace('{name}', employeeName)}</p>
       <input
         type="password"
+        aria-label={t('team.resetPlaceholder')}
+        autoComplete="new-password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
         placeholder={t('team.resetPlaceholder')}

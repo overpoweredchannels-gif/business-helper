@@ -13,7 +13,7 @@ async function runGET(request: NextRequest) {
   const organizationId = permission.actor.organizationId;
   const supabase = createSupabaseService();
   const [employeesResult, customersResult, transactionsResult, allocationsResult, routesResult, territoriesResult] = await Promise.all([
-    supabase.from("employees").select("id, profile_id, full_name, designation, phone, status, employee_id, assigned_territory_id, assigned_route_id").eq("organization_id", organizationId).order("full_name"),
+    supabase.from("employees").select("id, profile_id, full_name, designation, phone, status, employee_id, assigned_territory_id, assigned_route_id").eq("organization_id", organizationId).neq("status", "archived").order("full_name"),
     supabase.from("customers").select("id, customer_name, shop_name, assigned_salesman_id, assigned_territory_id").eq("organization_id", organizationId),
     supabase.from("sales_transactions").select("id, customer_id, invoice_number, total_amount, status, created_by_profile_id, sale_date, created_at").eq("organization_id", organizationId),
     supabase.from("customer_payment_allocations").select("sales_transaction_id, amount").eq("organization_id", organizationId),

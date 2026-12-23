@@ -31,19 +31,13 @@ const manifest = JSON.parse(read("DESKTOP_ROUTE_CLASSIFICATION.json")) as {
   routes: Record<string, Record<string, unknown>>;
 };
 
-// 1. Hub shell: four tabs, list + profile wired, approvals live (slice 2),
-//    collections an honest placeholder.
-assert.match(hub, /EmployeeManagement onViewProfile=/, "1. Hub passes onViewProfile into the employee list");
-assert.match(hub, /<EmployeeProfileView/, "2. Hub renders the profile view");
-assert.match(hub, /<DraftApprovalsView/, "3. Hub renders the draft approvals view (slice 2)");
-assert.match(hub, /<LeaveApprovalsView/, "3b. Hub renders the leave approvals view (slice 2)");
-assert.doesNotMatch(hub, /employees\.hub\.approvalsSoon/, "3c. Approvals tab is no longer a placeholder");
-assert.match(hub, /employees\.hub\.collectionsSoon/, "4. Collections tab is an honest coming-next placeholder");
-for (const key of ["employeesTab", "profileTab", "approvalsTab", "collectionsTab"]) {
-  assert.match(hub, new RegExp(`employees\\.hub\\.${key}`), `5. Hub uses employees.hub.${key}`);
-}
-assert.match(hub, /: <EmployeeProfilePicker onSelect=\{openProfile\}/, "Profile offers the picker before an employee is selected");
-assert.doesNotMatch(hub, /disabled: !selectedEmployeeId/, "Profile opens before an employee is selected");
+assert.match(hub, /if \(!isOwner\) return null/);
+assert.match(hub, /EmployeeManagement onOpen=/);
+assert.match(hub, /<section key=\{feature.id\}/, "Each feature mounts its own view");
+assert.match(hub, /<DraftApprovalsView profileId=\{employee.profile_id\}/);
+assert.match(hub, /<LeaveApprovalsView employeeId=\{employee.id\}/);
+assert.match(hub, /<EmployeeActivity id=\{employee.id\} kind="collections"/);
+assert.match(hub, /<LiveTrackingView compact profileId=\{employee.profile_id\}/);
 
 // 2. Profile view: ledger over cloudFetch + readJsonBody, never a raw fetch that
 //    can throw the empty-body JSON error on desktop.
@@ -61,15 +55,13 @@ const lucideImport = profile.match(/import \{[^}]*\} from "lucide-react"/)?.[0] 
 assert.doesNotMatch(lucideImport, /Target|MessageSquareText|Radar/, "10b. Profile view imports no target/feedback/live-tracking icons");
 assert.match(profile, /ResetPasswordCard/, "11. Profile view keeps the Reset Password card");
 
-// 3. Employee list: Profile buttons call back into the hub (both list surfaces).
-assert.match(management, /onViewProfile\?: \(employeeId: string\) => void/, "12. EmployeeManagement takes an optional onViewProfile");
-assert.equal(count(management, "onViewProfile(emp.id)"), 1, "13. Management rows get a Profile button");
-assert.equal(count(management, "onViewProfile(employee.id)"), 1, "14. Profiles table gets a Profile button");
+assert.match(management, /onOpen: \(employee: EmployeeCardRecord\) => void/);
+assert.match(management, /<button type="button" onClick=\{\(\) => onOpen\(\{ \.\.\.employee/);
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");
 assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "16. Employees section renders the hub with the owner flag (slice 2)");
-assert.match(page, /t\('sections\.employeeSettings'\)/, "17. Employees section heading is Employee Settings");
+assert.match(management, /t\('sections\.employees'\)/, "The directory heading is Employees");
 assert.doesNotMatch(page, /<EmployeeManagement key=/, "18. page.tsx no longer renders bare EmployeeManagement");
 
 // 5. Navigation: the five developer-only / killed sections lose their buttons.
@@ -77,10 +69,10 @@ const navItems = constants.slice(
   constants.indexOf("export const navigationItems"),
   constants.indexOf("];", constants.indexOf("export const navigationItems")),
 );
-for (const id of ["task-manager", "activity-logs", "security-check", "deployment", "mobile-app"]) {
+for (const id of ["task-manager", "activity-logs", "security-check", "deployment", "mobile-app", "territories", "routes", "live-tracking", "staff-permissions", "approvals", "collections", "staff-duty"]) {
   assert.doesNotMatch(navItems, new RegExp(`id: "${id}"`), `19. navigationItems drops ${id}`);
 }
-assert.match(navItems, /id: "employees", label: "Employee Settings"/, "20. Nav label is Employee Settings");
+assert.match(navItems, /id: "employees", label: "Employees"/);
 const pickerGroup = constants.slice(
   constants.indexOf('group: "Staff & Field Ops"'),
   constants.indexOf("];", constants.indexOf('group: "Staff & Field Ops"')),
@@ -128,7 +120,8 @@ assert.match(
 assert.match(ledgerRoute, /Failed to connect to the database/, "32. Ledger route returns a JSON 500, never an empty body");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].classification, "CLOUD", "33. Ledger is classified CLOUD");
 assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, true, "34. Ledger is marked migrated");
-assert.deepEqual(manifest.counts, { CLOUD: 56, LOCAL: 16, "USER-JWT": 53 }, "35. Manifest counts include the Slice 1 cloud migrations");
+assert.equal(manifest.routes["/api/identity/employees/[id]/card"].classification, "CLOUD");
+assert.equal(manifest.routes["/api/identity/employees/[id]/card"].migrated, true);
 
 // 9. Live check: with the service key missing the ledger GET returns a
 //    non-empty JSON 500 (same fixture shape as test-employees-desktop-cloud-routes).
