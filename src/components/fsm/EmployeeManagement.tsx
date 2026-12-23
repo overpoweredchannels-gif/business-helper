@@ -32,14 +32,16 @@ function dutyBadge(employee: Employee, attendance: Attendance | undefined, sessi
   return { label, tone: result === "short" ? "text-warning-text bg-warning/10" : "text-body bg-muted" };
 }
 
-export default function EmployeeManagement({ onOpen }: { onOpen: (employee: EmployeeCardRecord) => void }) {
+export default function EmployeeManagement({ onOpen, onSaved }: {
+  onOpen: (employee: EmployeeCardRecord) => void;
+  onSaved: () => void;
+}) {
   const { t } = useRegional();
   const [data, setData] = useState<Directory | null>(null);
   const [error, setError] = useState(false);
   const [archived, setArchived] = useState(false);
   const [adding, setAdding] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
   const version = useRef(0);
   const load = useCallback(async () => {
     const request = ++version.current;
@@ -122,12 +124,11 @@ export default function EmployeeManagement({ onOpen }: { onOpen: (employee: Empl
           );
         })}
       </ul>
-      <SaveFeedbackToast feedback={feedback} onDismiss={() => setFeedback(null)} />
       {adding && (
         <CardDialog title={t('fsm.employees.addNewEmployee')} onClose={() => setAdding(false)}>
           <EmployeeDetailsForm onCancel={() => setAdding(false)} onSaved={() => {
             setAdding(false);
-            setFeedback({ id: Date.now(), kind: "success", message: t('fsm.employees.savedSuccessfully') });
+            onSaved();
             void load();
           }} />
         </CardDialog>
@@ -148,16 +149,17 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
   const [fields, setFields] = useState(() => Object.fromEntries(Object.keys(editableFields).map((key) => [key, employee?.[key as keyof typeof editableFields] ?? ""])));
   const [designation, setDesignation] = useState<Employee["designation"]>(employee?.designation ?? "salesman");
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
+  const [errorFeedback, setErrorFeedback] = useState<SaveFeedback | null>(null);
   const operation = useRef<string | null>(null);
   const busy = useRef(false);
   async function save() {
     if (busy.current || !fields.full_name.trim()) return;
     busy.current = true;
     setSaving(true);
-    setFeedback(null);
+    setErrorFeedback(null);
+    let savedEmployee: Employee;
     try {
-      operation.current ??= crypto.randomUUID();
+      if (!employee) operation.current ??= crypto.randomUUID();
       const response = await cloudFetch(employee ? `/api/identity/employees/${employee.id}` : "/api/identity/employees", {
         method: employee ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -165,14 +167,15 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
       });
       const result = await readApiResponse(response, t('fsm.employees.saveFailed'));
       if (!result.employee) throw new Error();
-      onSaved(result.employee);
-      setFeedback({ id: Date.now(), kind: "success", message: t('fsm.employees.savedSuccessfully') });
+      savedEmployee = result.employee;
     } catch {
-      setFeedback({ id: Date.now(), kind: "error", message: t('fsm.employees.saveFailed') });
+      setErrorFeedback({ id: Date.now(), kind: "error", message: t('fsm.employees.saveFailed') });
+      return;
     } finally {
       busy.current = false;
       setSaving(false);
     }
+    onSaved(savedEmployee);
   }
   return (
     <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -181,7 +184,7 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
           <label key={key} className={`grid gap-1 text-sm font-medium ${key === "full_name" ? "sm:col-span-2" : ""}`}>
             {label}
             <input className={input} required={key === "full_name"} type={key === "joining_date" ? "date" : key === "email" ? "email" : key === "phone" ? "tel" : "text"}
-              value={fields[key]} onChange={(event) => { setFeedback(null); setFields({ ...fields, [key]: event.target.value }); }} />
+              value={fields[key]} onChange={(event) => setFields({ ...fields, [key]: event.target.value })} />
           </label>
         ))}
         <label className="grid gap-1 text-sm font-medium">
@@ -197,8 +200,13 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
           <button className={primary} type="submit">{t(saving ? 'common.saving' : 'common.save')}</button>
         </div>
       </fieldset>
-      {onCancel && feedback?.kind === "error" && <div className="mt-3"><CardError text={feedback.message} onRetry={save} /></div>}
-      <SaveFeedbackToast feedback={feedback} onDismiss={() => setFeedback(null)} onRetry={feedback?.kind === "error" ? save : undefined} />
+      <SaveFeedbackToast
+        feedback={errorFeedback}
+        onDismiss={() => setErrorFeedback(null)}
+        onRetry={save}
+        retryLabel={t('dashboard.retry')}
+        placement={onCancel ? "inline" : "viewport"}
+      />
     </form>
   );
 }

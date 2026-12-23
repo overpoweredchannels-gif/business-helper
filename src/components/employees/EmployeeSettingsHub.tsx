@@ -33,15 +33,18 @@ type FeatureId = (typeof features)[number]["id"];
 const archiveFeatures = new Set<FeatureId>(["sales", "collections", "attendance", "lifecycle"]);
 
 export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boolean }) {
+  const { t } = useRegional();
   const [employee, setEmployee] = useState<EmployeeCardRecord | null>(null);
   const [view, setView] = useState<FeatureId | null>(null);
   const [notice, setNotice] = useState<SaveFeedback | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus(); }, [employee?.id, view]);
   if (!isOwner) return null;
+  const showSaved = () => setNotice({ id: Date.now(), kind: "success", message: t('fsm.employees.savedSuccessfully') });
+  const saveNotice = <SaveFeedbackToast feedback={notice} onDismiss={() => setNotice(null)} />;
   if (!employee) return <>
-    <EmployeeManagement onOpen={(item) => { setNotice(null); setEmployee(item); setView(null); }} />
-    <SaveFeedbackToast feedback={notice} onDismiss={() => setNotice(null)} />
+    <EmployeeManagement onOpen={(item) => { setEmployee(item); setView(null); }} onSaved={showSaved} />
+    {saveNotice}
   </>;
 
   const archived = employee.status === "archived";
@@ -53,7 +56,7 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap gap-2">
         <button type="button" className={control} onClick={() => { setEmployee(null); setView(null); }}>
-          <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" /> Employees
+          <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" /> {t('sections.employees')}
         </button>
         {feature && <button type="button" className={control} onClick={() => setView(null)}>Profile</button>}
       </div>
@@ -107,12 +110,16 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
           {view === "customers" && <EmployeeArea employee={employee} customersOnly onAssigned={updateAssignment} />}
           {view === "access" && <EmployeeAccess employee={employee} />}
           {view === "duty" && <EmployeeDuty id={employee.id} />}
-          {view === "details" && <EmployeeDetailsForm employee={employee} onSaved={(updated) => setEmployee({ ...updated, territoryName: employee.territoryName, organizationName: employee.organizationName })} />}
+          {view === "details" && <EmployeeDetailsForm employee={employee} onSaved={(updated) => {
+            setEmployee({ ...updated, territoryName: employee.territoryName, organizationName: employee.organizationName });
+            showSaved();
+          }} />}
           {view === "password" && <ResetPasswordCard employeeId={employee.id} employeeName={employee.full_name} />}
           {view === "lifecycle" && <EmployeeLifecycle employee={employee} onStatus={(status) => setEmployee({ ...employee, status, is_active: status === "active" })}
             onArchived={() => { setEmployee(null); setView(null); setNotice({ id: Date.now(), kind: "success", message: "Employee moved to the archive" }); }} />}
         </section>
       )}
+      {saveNotice}
     </div>
   );
 }

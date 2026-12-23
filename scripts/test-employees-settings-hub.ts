@@ -92,11 +92,11 @@ assert.deepEqual(
 // 6. /manager deprecation banner: notice + button into the main app hub.
 assert.match(ownerLayout, /ui\('owner\.deprecatedNotice'\)/, "26. Owner layout shows the deprecation notice");
 assert.match(ownerLayout, /href="\/#employees"/, "27. Deprecation banner links to the main-app Employee Settings section");
-assert.match(ownerLayout, /ui\('owner\.openEmployeeSettings'\)/, "28. Deprecation banner has an Open Employee Settings button");
+assert.match(ownerLayout, /ui\('owner\.openEmployees'\)/, "28. Deprecation banner has an Open Employees button");
 
 // 7. i18n: every new key exists in all four locales (en/es/it/ur).
 for (const key of [
-  "sections.employeeSettings",
+  "sections.employees",
   "employees.hub.employeesTab",
   "employees.hub.profileTab",
   "employees.hub.approvalsTab",
@@ -107,7 +107,7 @@ for (const key of [
 ]) {
   assert.equal(count(messages, `'${key}'`), 4, `29. messages.ts has ${key} in all 4 locales`);
 }
-for (const key of ["owner.deprecatedNotice", "owner.openEmployeeSettings"]) {
+for (const key of ["owner.deprecatedNotice", "owner.openEmployees"]) {
   assert.equal(count(uiMessages, `'${key}'`), 4, `30. ui-messages.ts has ${key} in all 4 locales`);
 }
 
