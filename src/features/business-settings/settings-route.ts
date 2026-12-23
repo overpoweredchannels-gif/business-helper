@@ -7,8 +7,7 @@ export type SettingsPage =
   | "profile"
   | "regional"
   | "currency"
-  | "drawer"
-  | "business-rules";
+  | "drawer";
 
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
   "home",
@@ -16,7 +15,6 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   "regional",
   "currency",
   "drawer",
-  "business-rules",
 ];
 
 /** Parse a location hash into a settings page.
@@ -85,31 +83,6 @@ export function buildProfilePayload(fields: ProfileFields) {
     longitude: optionalNumber(fields.longitude),
     ntn: optional(fields.ntn),
     strn: optional(fields.strn),
-  };
-}
-
-export interface BusinessRulesFields {
-  invoiceFooterNote: string;
-  defaultPaymentTerms: string;
-  oversellingPolicy: string;
-  staffSalesMode: string;
-}
-
-/** Temporary Business Rules payload (awaiting relocation slices).
- * staff_sales_mode is owner-only: omitted for non-owners so a granted
- * settings editor can never overwrite it. */
-export function buildBusinessRulesPayload(
-  fields: BusinessRulesFields,
-  isOwner: boolean,
-  parseStaffSalesMode: (value: unknown) => string,
-) {
-  return {
-    invoice_footer_note: optional(fields.invoiceFooterNote),
-    default_payment_terms: optional(fields.defaultPaymentTerms),
-    overselling_policy: fields.oversellingPolicy === "block" ? "block" : "allow",
-    ...(isOwner
-      ? { staff_sales_mode: parseStaffSalesMode(fields.staffSalesMode) }
-      : {}),
   };
 }
 
