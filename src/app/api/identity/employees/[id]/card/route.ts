@@ -11,8 +11,8 @@ type Context = { params: Promise<{ id: string }> };
 const profileColumns = "id, profile_id, full_name, employee_id, designation, status, is_active, invite_status, phone, cnic, email, department, joining_date, duty_hours, assigned_territory_id, assigned_route_id, emergency_contact";
 const attendanceColumns = "id,date,status,duty_start,duty_end,scheduled_start,scheduled_end,total_hours";
 const leaveColumns = "id,start_date,end_date,leave_type,status";
-const salesColumns = "id,invoice_number,sale_date,total_amount,status,customers(customer_name)";
-const collectionColumns = "id,amount,status,method,created_at,customers(customer_name)";
+const salesColumns = "id,invoice_number,sale_date,total_amount,status,customers(customer_name,shop_name)";
+const collectionColumns = "id,amount,status,method,created_at,customers(customer_name,shop_name)";
 
 function json(value: object, status = 200) {
   return NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -45,7 +45,7 @@ export function GET(request: NextRequest, context: Context) {
         allPages((from, to) => db.from("territories").select("id,name,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
         allPages((from, to) => db.from("sales_routes").select("id,name,territory_id,assigned_salesman_id,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
         allPages((from, to) => db.from("sales_route_stops").select("route_id,customer_id").eq("organization_id", org).not("customer_id", "is", null).order("id").range(from, to)),
-        allPages((from, to) => db.from("customers").select("id,customer_name,shop_name,assigned_territory_id,assigned_salesman_id,is_active,address,latitude,longitude").eq("organization_id", org).order("customer_name").order("id").range(from, to)),
+        allPages((from, to) => db.from("customers").select("id,customer_name,shop_name,assigned_territory_id,assigned_salesman_id,is_active,address,area,phone,latitude,longitude").eq("organization_id", org).order("customer_name").order("id").range(from, to)),
       ]);
       if (territories.error || routes.error || routeStops.error || customers.error) throw new Error("Assignment options are unavailable.");
       return json({ territories: territories.data, routes: routes.data, routeStops: routeStops.data, customers: customers.data });

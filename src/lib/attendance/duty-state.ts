@@ -89,3 +89,22 @@ export function isScheduledDutyDay(date: string, workingHours: unknown): boolean
   const days = (workingHours as { working_days?: unknown } | null)?.working_days;
   return !Array.isArray(days) || days.some((day) => Number(day) === new Date(`${date}T00:00:00Z`).getUTCDay());
 }
+
+/** Bounds a local calendar day, including days when the UTC offset changes. */
+export function dutyDayBounds(date: string, timezone: string): { start: string; end: string } | null {
+  const midnight = new Date(`${date}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date) return null;
+  const midnightMinute = midnight.getTime() / 60_000;
+  const firstMinuteOf = (day: string, approximate: number) => {
+    let lower = approximate - 1440;
+    let upper = approximate + 1440;
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2);
+      if (dutyToday(timezone, new Date(middle * 60_000)) < day) lower = middle + 1;
+      else upper = middle;
+    }
+    return new Date(lower * 60_000).toISOString();
+  };
+  const nextDay = new Date((midnightMinute + 1440) * 60_000).toISOString().slice(0, 10);
+  return { start: firstMinuteOf(date, midnightMinute), end: firstMinuteOf(nextDay, midnightMinute + 1440) };
+}

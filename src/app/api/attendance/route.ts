@@ -50,6 +50,7 @@ async function handleGet(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
   const date = searchParams.get("date") ?? undefined;
+  const month = searchParams.get("month");
   const limit = Math.min(Number(searchParams.get("limit") ?? 30), 120);
 
   // The owner without an employee row still loads the page: no rows of
@@ -57,6 +58,22 @@ async function handleGet(request: NextRequest) {
   // The null check stays on GET — only POST loses its (dead) one.
   if (!emp) {
     return NextResponse.json({ ok: true, records: [] });
+  }
+
+  const { data: organization } = await supabase.from("organizations").select("working_hours").eq("id", actor.organizationId).maybeSingle();
+  const today = dutyToday(timezoneFromWorkingHours(organization?.working_hours));
+  if (month !== null) {
+    const selected = month || today.slice(0, 7);
+    if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(selected)) return NextResponse.json({ ok: false, error: "Choose a valid month." }, { status: 400 });
+    const [year, mon] = selected.split("-").map(Number);
+    const start = `${selected}-01`;
+    const end = new Date(Date.UTC(year, mon, 1)).toISOString().slice(0, 10);
+    const [attendance, leave] = await Promise.all([
+      supabase.from("attendance_records").select("id, date, status, duty_start, duty_end, total_hours, scheduled_start, scheduled_end").eq("organization_id", actor.organizationId).eq("employee_id", emp.id).gte("date", start).lt("date", end).order("date"),
+      supabase.from("leave_requests").select("start_date, end_date").eq("organization_id", actor.organizationId).eq("employee_id", emp.id).eq("status", "approved").gte("end_date", start).lt("start_date", end),
+    ]);
+    if (attendance.error || leave.error) return NextResponse.json({ ok: false, error: "Attendance is unavailable." }, { status: 500 });
+    return NextResponse.json({ ok: true, month: selected, today, attendance: attendance.data, leave: leave.data });
   }
 
   // Explicit whitelist, not a star select: the record's free-text column
@@ -86,13 +103,6 @@ async function handleGet(request: NextRequest) {
   // guess the timezone, and an old open row blocked Clock In in the UI
   // (stale-session slice, 11 Dec 2026). A failed org read must not fail
   // the page: fall back to the RPC default timezone.
-  const { data: organization } = await supabase
-    .from("organizations")
-    .select("working_hours")
-    .eq("id", actor.organizationId)
-    .maybeSingle();
-  const today = dutyToday(timezoneFromWorkingHours(organization?.working_hours));
-
   return NextResponse.json({ ok: true, records: data ?? [], today });
 }
 

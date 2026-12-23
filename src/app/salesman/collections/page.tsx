@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import {
   Banknote, Loader2, ChevronDown, AlertCircle, CheckCircle2, Plus, X,
@@ -9,6 +11,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import type { MessageKey } from "@/lib/regional/messages";
+import { useEmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
 
 interface Collection {
   id: string;
@@ -19,7 +22,6 @@ interface Collection {
   reference_number?: string | null;
   customers?: { customer_name?: string; shop_name?: string };
 }
-
 interface Customer {
   id: string;
   customer_name: string;
@@ -28,6 +30,8 @@ interface Customer {
 
 export default function CollectionsPage() {
   const { t } = useRegional();
+  const currency = useEmployeeBooksCurrency();
+  const fmt = (amount: number) => formatBooksMoney(amount || 0, currency);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,10 +52,10 @@ export default function CollectionsPage() {
     try {
       const [colRes, custRes] = await Promise.all([
         authorizedFetch("/api/collections"),
-        authorizedFetch("/api/customers"),
+        cloudFetch("/api/identity/staff/overview?view=customers"),
       ]);
-      const colData = await colRes.json();
-      const custData = await custRes.json();
+      const colData = await readApiResponse(colRes, t('salesman.collections.loading'));
+      const custData = await readApiResponse(custRes, t('salesman.collections.selectCustomerError'));
       if (colData.ok) setCollections(colData.collections ?? []);
       if (Array.isArray(custData.customers)) setCustomers(custData.customers);
     } catch (err) {
@@ -80,7 +84,7 @@ export default function CollectionsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res, t('salesman.collections.recordFailed'));
       if (!data.ok) throw new Error(data.error || t('salesman.collections.recordFailed'));
       setMessage({ type: "ok", text: t('salesman.collections.recorded') });
       setCustomerId(""); setAmount(""); setReferenceNumber(""); setNotes("");
@@ -267,8 +271,4 @@ function CollectionStatus({ status }: { status: string }) {
       {labels[status] ?? status}
     </span>
   );
-}
-
-function fmt(n: number) {
-  return formatBooksMoney(n || 0);
 }

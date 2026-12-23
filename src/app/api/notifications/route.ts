@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireAuthenticatedOrg } from "@/lib/identity/authorization";
 
 export const runtime = "nodejs";
 
@@ -10,16 +10,17 @@ const getAccessToken = (request: NextRequest): string => {
 };
 
 export async function GET(request: NextRequest) {
-  const permission = await requirePermission(request, "location_view");
-  if (!permission.allowed || !permission.actor) {
+  const permission = await requireAuthenticatedOrg(request);
+  if (!permission.ok) {
     return NextResponse.json(
-      { ok: false, error: permission.reason ?? "Forbidden" },
-      { status: 403 }
+      { ok: false, error: permission.error },
+      { status: permission.status }
     );
   }
 
   const { searchParams } = new URL(request.url);
-  const limit = Math.min(Number(searchParams.get("limit") ?? 50), 200);
+  const requested = Number(searchParams.get("limit") ?? 50);
+  const limit = Number.isInteger(requested) ? Math.min(Math.max(1, requested), 200) : 50;
   const unreadOnly = searchParams.get("unread_only") === "true";
 
   const supabase = createSupabaseUserClient(getAccessToken(request));
@@ -28,7 +29,10 @@ export async function GET(request: NextRequest) {
     .select("id, recipient_profile_id, category, title, body, entity_type, entity_id, channel, is_read, read_at, created_at, payload")
     .eq("organization_id", permission.actor.organizationId)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit);
+
+  if (!permission.actor.isOwner) query = query.eq("recipient_profile_id", permission.actor.profileId);
 
   if (unreadOnly) {
     query = query.eq("is_read", false);
@@ -43,11 +47,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const permission = await requirePermission(request, "location_view");
-  if (!permission.allowed || !permission.actor) {
+  const permission = await requireAuthenticatedOrg(request);
+  if (!permission.ok) {
     return NextResponse.json(
-      { ok: false, error: permission.reason ?? "Forbidden" },
-      { status: 403 }
+      { ok: false, error: permission.error },
+      { status: permission.status }
     );
   }
 
@@ -59,6 +63,8 @@ export async function PATCH(request: NextRequest) {
     .from("notifications")
     .update({ is_read: true, read_at: new Date().toISOString() })
     .eq("organization_id", permission.actor.organizationId);
+
+  if (!permission.actor.isOwner) query = query.eq("recipient_profile_id", permission.actor.profileId);
 
   if (!markAll && body?.id) {
     query = query.eq("id", body.id);
@@ -75,11 +81,11 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const permission = await requirePermission(request, "location_view");
-  if (!permission.allowed || !permission.actor) {
+  const permission = await requireAuthenticatedOrg(request);
+  if (!permission.ok) {
     return NextResponse.json(
-      { ok: false, error: permission.reason ?? "Forbidden" },
-      { status: 403 }
+      { ok: false, error: permission.error },
+      { status: permission.status }
     );
   }
 
@@ -91,6 +97,8 @@ export async function DELETE(request: NextRequest) {
     .from("notifications")
     .delete()
     .eq("organization_id", permission.actor.organizationId);
+
+  if (!permission.actor.isOwner) query = query.eq("recipient_profile_id", permission.actor.profileId);
 
   if (!clearAll && body?.id) {
     query = query.eq("id", body.id);

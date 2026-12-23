@@ -3,15 +3,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
+import { dutyDayBounds, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 
 export const runtime = "nodejs";
 
 /**
- * GET /api/location/history?profile_id=...&minutes=60
+ * GET /api/location/history?profile_id=...&minutes=60 or &date=YYYY-MM-DD
  *
  * Returns the location history (movement trail) for one employee within the
- * last `minutes` (default 60, max 24h). Points are ordered oldest first so a
- * polyline can trace the salesman's movement.
+ * last `minutes` (default 60, max 24h) or on a day in the duty schedule's
+ * timezone. Points are ordered oldest first for the map polyline.
  *
  * Response: { ok, points: [{ latitude, longitude, speed, heading, captured_at }] }
  */
@@ -50,22 +51,35 @@ async function handleGet(request: NextRequest) {
   const since = new Date(Date.now() - minutes * 60 * 1000).toISOString();
 
   const supabase = createSupabaseService();
-  const { data, error } = await supabase
+  const day = searchParams.get("date");
+  let bounds: ReturnType<typeof dutyDayBounds> = null;
+  if (day) {
+    const organization = await supabase.from("organizations").select("working_hours").eq("id", permission.actor.organizationId).single();
+    if (organization.error) return NextResponse.json({ ok: false, error: "Could not load the history timezone." }, { status: 500 });
+    bounds = dutyDayBounds(day, timezoneFromWorkingHours(organization.data?.working_hours));
+    if (!bounds) return NextResponse.json({ ok: false, error: "Choose a valid date." }, { status: 400 });
+  }
+  let query = supabase
     .from("staff_location_points")
     .select("latitude, longitude, speed, heading, captured_at")
     .eq("organization_id", permission.actor.organizationId)
     .eq("profile_id", profileId)
-    .gte("captured_at", since)
-    .order("captured_at", { ascending: true });
-
-  if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    .gte("captured_at", bounds?.start ?? since)
+    .order("captured_at", { ascending: true }).order("id");
+  if (bounds) query = query.lt("captured_at", bounds.end);
+  const points = [];
+  const limit = 5000;
+  for (let offset = 0; offset < limit + 1; offset += 500) {
+    const { data, error } = await query.range(offset, Math.min(offset + 499, limit));
+    if (error) return NextResponse.json({ ok: false, error: "Could not load movement history." }, { status: 500 });
+    points.push(...(data ?? []));
+    if (!data || data.length < 500) break;
   }
-
   return NextResponse.json({
     ok: true,
     profile_id: profileId,
     minutes,
-    points: data ?? [],
+    points: points.slice(0, limit),
+    truncated: points.length > limit,
   });
 }

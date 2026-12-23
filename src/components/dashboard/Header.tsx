@@ -450,7 +450,7 @@ export function Header({
             >
               <Bell className="size-4.5" />
               {notificationCount > 0 && (
-                <span className="absolute top-1 end-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-semibold tabular-nums text-white">
+                <span className="absolute top-1 end-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-semibold tabular-nums text-destructive-foreground">
                   {notificationCount > 99 ? "99+" : notificationCount}
                 </span>
               )}

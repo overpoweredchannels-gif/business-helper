@@ -245,6 +245,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     // with a plain message — it cannot succeed without the server.
     if (!authSubmitAllowed(online, setError, t('offline.internetRequired'))) return;
     setLoading(true);
+    let navigating = false;
     try {
       if (method === "staff") {
         if (!loginId.trim() || !password) throw new Error(t('auth.enterProfileIdPassword'));
@@ -281,7 +282,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             deviceName: typeof navigator === "undefined" ? "Web browser" : navigator.userAgent.slice(0, 120),
             rememberDevice: rememberMe,
           }),
-        });
+        }).catch(() => undefined);
       }
 
       const { data: sessionData } = await supabase.auth.getSession();
@@ -295,16 +296,12 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
         });
       }
 
-      const staffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "warehouse_staff"];
-      if (role && staffRoles.includes(role)) {
-        router.push("/salesman");
-      } else {
-        router.push("/");
-      }
+      navigating = true;
+      router.replace(method === "staff" && role !== "owner" ? "/salesman" : "/");
     } catch (err) {
       setError(err instanceof Error ? err.message : t('auth.signInFailed'));
     } finally {
-      setLoading(false);
+      if (!navigating) setLoading(false);
     }
   }, [method, email, loginId, password, rememberMe, router, t, online]);
 
@@ -326,7 +323,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             aria-pressed={method === tab.key}
             onClick={() => { setMethod(tab.key); setError(null); }}
             className={cn(
-              "rounded-md px-3 py-2 text-sm font-medium transition-colors",
+              "min-h-11 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
               method === tab.key
                 ? "bg-card text-primary shadow-sm"
                 : "text-muted-foreground hover:text-foreground",
@@ -352,7 +349,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             error={routed.emailFieldError}
           />
         ) : (
-          <Field
+          <div className="space-y-1"><Field
             label={t('auth.profileId')}
             type="text"
             placeholder="ALI01"
@@ -364,6 +361,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
             icon={<User className="size-4" />}
             error={routed.profileFieldError}
           />
+          <p className="text-xs text-body">Use the Profile ID from your employee invitation.</p></div>
         )}
         <PasswordField
           label={t('auth.signin.password')}

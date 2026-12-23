@@ -56,11 +56,12 @@ assert.doesNotMatch(lucideImport, /Target|MessageSquareText|Radar/, "10b. Profil
 assert.match(profile, /ResetPasswordCard/, "11. Profile view keeps the Reset Password card");
 
 assert.match(management, /onOpen: \(employee: EmployeeCardRecord\) => void/);
-assert.match(management, /<button type="button"[^\n]*onClick=\{\(\) => onOpen\(\{ \.\.\.employee/);
+assert.match(management, /<button type="button"[^\n]*onClick=\{\(\) => void openEmployee\(employee\)/);
+assert.match(management, /cloudFetch\(`\/api\/identity\/employees\/\$\{encodeURIComponent\(employee.id\)\}`\)/);
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "16. Employees section renders the hub with the owner flag (slice 2)");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\} \/>/, "16. Employees section renders the hub with the owner flag and books currency");
 assert.match(management, /t\('sections\.employees'\)/, "The directory heading is Employees");
 assert.doesNotMatch(page, /<EmployeeManagement key=/, "18. page.tsx no longer renders bare EmployeeManagement");
 

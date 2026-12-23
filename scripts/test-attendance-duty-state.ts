@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   deriveDutyState,
+  dutyDayBounds,
   dutyToday,
   isStaleOpenRecord,
   timezoneFromWorkingHours,
@@ -86,6 +87,13 @@ async function main(): Promise<void> {
   assert.equal(dutyToday("Asia/Karachi", moment), "2026-12-12");
   assert.equal(dutyToday("UTC", moment), "2026-12-11");
   assert.equal(dutyToday("Not/AZone", moment), "2026-12-12", "invalid tz falls back, never throws");
+  assert.deepEqual(dutyDayBounds("2026-03-08", "America/New_York"), {
+    start: "2026-03-08T05:00:00.000Z", end: "2026-03-09T04:00:00.000Z",
+  });
+  assert.deepEqual(dutyDayBounds("2026-11-01", "America/New_York"), {
+    start: "2026-11-01T04:00:00.000Z", end: "2026-11-02T05:00:00.000Z",
+  });
+  assert.equal(dutyDayBounds("2026-02-30", "Asia/Karachi"), null);
 
   // --- timezoneFromWorkingHours mirrors the SQL coalesce. ---
   assert.equal(timezoneFromWorkingHours({ timezone: "Europe/Rome" }), "Europe/Rome");

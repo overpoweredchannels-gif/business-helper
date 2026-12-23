@@ -6,7 +6,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "@/components/employees/CardControls";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
-import { dayDutyStatus } from "@/lib/identity/employee-card";
+import { dayDutyStatus, employeeDirectoryStatus } from "@/lib/identity/employee-card";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import type { Employee } from "@/lib/tradeos/types";
 
@@ -43,6 +43,11 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
   const [error, setError] = useState(false);
   const [archived, setArchived] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("All statuses");
+  const [opening, setOpening] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<Employee | null>(null);
+  const openRequest = useRef(false);
   const [now, setNow] = useState(() => Date.now());
   const version = useRef(0);
   const load = useCallback(async () => {
@@ -66,8 +71,30 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
   }, [load, visible]);
 
   const employees = data?.employees ?? [];
-  const pending = employees.filter(({ invite_status, invite_expires_at }) => invite_status === "pending" && Date.parse(invite_expires_at ?? "") > now).length;
+  const pending = employees.filter((employee) => employeeDirectoryStatus(employee, now) === "Pending invite").length;
   const territoryById = new Map(data?.territories.map(({ id, name }) => [id, name]));
+  const query = search.trim().toLocaleLowerCase();
+  const matches = employees.filter((employee) =>
+    (filter === "All statuses" || employeeDirectoryStatus(employee, now) === filter) &&
+    [employee.full_name, employee.designation.replaceAll("_", " "), employee.login_id, employee.employee_id,
+      employee.phone, territoryById.get(employee.assigned_territory_id ?? "")]
+      .some((value) => value?.toLocaleLowerCase().includes(query)));
+  async function openEmployee(employee: Employee) {
+    if (openRequest.current) return;
+    openRequest.current = true;
+    setOpening(employee.id);
+    setOpenError(null);
+    try {
+      const result = await readApiResponse(await cloudFetch(`/api/identity/employees/${encodeURIComponent(employee.id)}`), "Could not open the employee profile.");
+      if (result.employee?.id !== employee.id) throw new Error();
+      onOpen({ ...result.employee, territoryName: territoryById.get(result.employee.assigned_territory_id ?? ""), organizationName: data?.organizationName });
+    } catch {
+      setOpenError(employee);
+    } finally {
+      openRequest.current = false;
+      setOpening(null);
+    }
+  }
   const attendanceByEmployee = new Map(data?.attendance.map((record) => [record.employee_id, record]));
   const onLeave = new Set(data?.leaveEmployeeIds);
   const sessionByProfile = new Map<string, Session>();
@@ -78,10 +105,10 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 tabIndex={-1} className="font-heading text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">{archived ? "Archived employees" : t('sections.employees')}</h1>
-          {data && <p className="mt-1 text-sm text-body">{employees.length} {employees.length === 1 ? "profile" : "profiles"}</p>}
+          {data && <p className="mt-1 text-sm text-body">{matches.length === employees.length ? employees.length : `${matches.length} of ${employees.length}`} {employees.length === 1 ? "profile" : "profiles"}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={control} onClick={() => { ++version.current; setData(null); setError(false); setArchived(!archived); }}>
+          <button type="button" className={control} disabled={Boolean(opening)} onClick={() => { ++version.current; setData(null); setError(false); setOpenError(null); setSearch(""); setFilter("All statuses"); setArchived(!archived); }}>
             <Archive aria-hidden className="size-4" /> {archived ? "Employees" : "Archive"}
           </button>
           {!archived && (
@@ -89,22 +116,42 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
               <button type="button" className={primary} onClick={() => setAdding(true)}>
                 <Plus aria-hidden className="size-4" /> {t('fsm.employees.addNewEmployee')}
               </button>
-              {!!pending && <span role="status" className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold">{t('fsm.employees.pendingInviteCount').replace('{count}', String(pending))}</span>}
+              {!!pending && <button type="button" className={control} aria-pressed={filter === "Pending invite"}
+                onClick={() => { setSearch(""); setFilter(filter === "Pending invite" ? "All statuses" : "Pending invite"); }}>
+                {pending} {pending === 1 ? "invite awaiting acceptance" : "invites awaiting acceptance"}
+              </button>}
             </div>
           )}
         </div>
       </header>
+      {data && <div className="flex flex-wrap items-end gap-3">
+        <label className="grid min-w-44 flex-1 gap-1 text-sm font-medium">Search employees
+          <input type="search" className={input} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, profile ID, phone or territory" />
+        </label>
+        {!archived && <label className="grid min-w-40 gap-1 text-sm font-medium">Status
+          <select className={input} value={filter} onChange={(event) => setFilter(event.target.value)}>
+            {["All statuses", "Active", "Pending invite", "Invite expired", "Not invited", "Inactive"].map((status) => <option key={status}>{status}</option>)}
+          </select>
+        </label>}
+      </div>}
       {error && <CardError text={t('fsm.employees.loadEmployeesFailed')} onRetry={load} />}
-      {!data && !error && <p role="status" className="rounded-2xl border border-border bg-card p-6 text-body">{t('fsm.employees.loadingEmployees')}</p>}
+      {openError && <CardError text="Could not open the employee profile." onRetry={() => void openEmployee(openError)} />}
+      {!data && !error && <div role="status" className="space-y-3">
+        <p className="text-sm text-body">{t('fsm.employees.loadingEmployees')}</p>
+        <div aria-hidden className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {[1, 2, 3].map((slot) => <div key={slot} className="h-36 rounded-2xl border border-border bg-muted motion-safe:animate-pulse" />)}
+        </div>
+      </div>}
       {data && !employees.length && <p className="rounded-2xl border border-dashed border-border p-6 text-sm text-body">{archived ? "No archived employees." : t('fsm.employees.noProfilesFound')}</p>}
+      {!!employees.length && !matches.length && <p role="status" className="rounded-2xl border border-dashed border-border p-6 text-sm text-body">No employees match this search and status.</p>}
       <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {employees.map((employee) => {
+        {matches.map((employee) => {
           const area = territoryById.get(employee.assigned_territory_id ?? "");
           const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), onLeave.has(employee.id), data?.workingToday !== false, now);
-          const status = employee.status === "active" && employee.is_active === false ? "inactive" : employee.status;
+          const status = employeeDirectoryStatus(employee, now);
           return (
             <li key={employee.id}>
-              <button type="button" data-employee-id={employee.id} onClick={() => onOpen({ ...employee, territoryName: area, organizationName: data?.organizationName })}
+              <button type="button" data-employee-id={employee.id} disabled={Boolean(opening)} aria-busy={opening === employee.id} onClick={() => void openEmployee(employee)}
                 className="group flex h-full min-h-11 w-full flex-col gap-4 rounded-2xl border border-border bg-card p-4 text-start text-foreground shadow-workspace-card transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-workspace-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none sm:p-5">
                 <div className="flex w-full items-start gap-3">
                   <EmployeeAvatar name={employee.full_name} image={employee.photo_url} />
@@ -118,7 +165,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
                 <dl className="grid w-full grid-cols-2 gap-x-2 gap-y-2 border-t border-border pt-3 text-sm">
                   {[
                     ["Territory", area], ["Joined", employee.joining_date],
-                    ["CNIC", employee.cnic], ["Phone", employee.phone],
+                    ["CNIC", employee.cnic], ["Phone", employee.phone], ["Profile ID", employee.login_id],
                   ].map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
                 </dl>
                 {duty && <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${duty.tone}`}><Radio aria-hidden className="size-3.5" />{duty.label}</span>}
@@ -129,6 +176,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
       </ul>
       {adding && (
         <CardDialog title={t('fsm.employees.addNewEmployee')} onClose={() => setAdding(false)}>
+          <p className="mb-4 text-sm text-body">The employee becomes active after they accept their invitation. The invitation includes their Profile ID.</p>
           <EmployeeDetailsForm onCancel={() => setAdding(false)} onSaved={() => {
             setAdding(false);
             onSaved();
@@ -155,8 +203,9 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
   const [errorFeedback, setErrorFeedback] = useState<SaveFeedback | null>(null);
   const operation = useRef<string | null>(null);
   const busy = useRef(false);
+  const hasChanges = !employee || designation !== employee.designation || Object.entries(fields).some(([key, value]) => value !== (employee[key as keyof typeof editableFields] ?? ""));
   async function save() {
-    if (busy.current || !fields.full_name.trim()) return;
+    if (busy.current || !hasChanges || !fields.full_name.trim()) return;
     busy.current = true;
     setSaving(true);
     setErrorFeedback(null);
@@ -200,7 +249,7 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
         </label>
         <div className="mt-2 flex flex-wrap justify-end gap-2 sm:col-span-2">
           {onCancel && <button className={control} type="button" onClick={onCancel}>{t('common.cancel')}</button>}
-          <button className={primary} type="submit">{t(saving ? 'common.saving' : 'common.save')}</button>
+          <button className={primary} type="submit" disabled={!hasChanges || !fields.full_name.trim()}>{t(saving ? 'common.saving' : 'common.save')}</button>
         </div>
       </fieldset>
       <SaveFeedbackToast

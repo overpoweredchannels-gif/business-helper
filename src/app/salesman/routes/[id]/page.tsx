@@ -34,6 +34,7 @@ export default function RouteDetailPage() {
   const { t } = useRegional();
   const freqLabels: Record<string, string> = { daily: t('fsm.routes.freqDaily'), weekly: t('fsm.routes.freqWeekly'), monthly: t('fsm.routes.freqMonthly'), none: t('common.none') };
   const [route, setRoute] = useState<RouteDetail | null>(null);
+  const [territory, setTerritory] = useState<string | null>(null);
   const [stops, setStops] = useState<Stop[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export default function RouteDetailPage() {
         const data = await readApiResponse(res, t('salesman.routes.detailNotFound'));
         if (data.route) {
           setRoute(data.route);
+          setTerritory(data.territory?.name ?? null);
           setStops(data.stops ?? []);
         } else {
           setError(data.error || t('salesman.routes.detailNotFound'));
@@ -92,6 +94,7 @@ export default function RouteDetailPage() {
 
       <div className="rounded-2xl border border-border bg-card p-6">
         <h1 className="font-heading font-bold text-2xl text-foreground">{route.name}</h1>
+        <p className="mt-1 text-sm text-body">Route territory · <bdi>{territory ?? t('salesman.dash.noTerritory')}</bdi></p>
         {route.description && <p className="text-sm text-body mt-1">{route.description}</p>}
         <div className="flex items-center gap-2 mt-3">
           <span className="px-2.5 py-1 rounded-full bg-muted text-xs font-medium text-muted-foreground capitalize">

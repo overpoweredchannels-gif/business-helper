@@ -1,5 +1,6 @@
 import { createSupabaseService } from "@/lib/supabase/server";
 import { Employee, EmployeeDesignation } from "@/lib/tradeos/types";
+import { allPages } from "@/lib/supabase/all-pages";
 
 export type EmployeeInput = Partial<Employee>;
 
@@ -24,12 +25,12 @@ export class EmployeeRepository {
 
   async findByOrganization(organizationId: string, archived = false): Promise<Employee[]> {
     const supabase = createSupabaseService();
-    const { data, error } = await supabase
+    const { data, error } = await allPages((from, to) => supabase
       .from("employees")
       .select(EMPLOYEE_COLUMNS)
       .eq("organization_id", organizationId)
       .filter("status", archived ? "eq" : "neq", "archived")
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false }).order("id").range(from, to));
 
     if (error) {
       throw error;

@@ -11,6 +11,8 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { localeFor } from "@/lib/regional/settings";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
 import type { MessageKey } from "@/lib/regional/messages";
+import { formatCalendarDate } from "@/lib/regional/dates";
+import { EmployeeCalendar } from "@/components/employees/EmployeeCardViews";
 
 interface AttendanceRecord {
   id: string;
@@ -29,6 +31,7 @@ export default function AttendancePage() {
   const { t, language } = useRegional();
   const locale = localeFor(language);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [calendarRevision, refreshCalendar] = useState(0);
   // Duty-timezone date from GET /api/attendance (additive `today`).
   // Null until the first load settles; the card derives from it so an
   // old open row can never pose as today's session.
@@ -96,6 +99,7 @@ export default function AttendancePage() {
           ? { key: 'salesman.att.clockedIn' }
           : { key: 'salesman.att.clockedOut', values: { hours: String(data.record?.total_hours ?? "—") } },
       });
+      refreshCalendar(revision => revision + 1);
       await load();
     } catch (err) {
       // Location denial (code 1) gets a re-enable hint + retry. Codes 2/3
@@ -203,6 +207,11 @@ export default function AttendancePage() {
         )}
       </div>
 
+      <section className="space-y-3 rounded-2xl border border-border bg-card p-4">
+        <h2 className="font-semibold text-foreground">Attendance calendar</h2>
+        <EmployeeCalendar revision={calendarRevision} />
+      </section>
+
       <div>
         <h2 className="font-semibold text-foreground mb-2 flex items-center gap-2"><Clock className="size-4 text-primary" /> {t('salesman.att.history')}</h2>
         {loading ? (
@@ -216,7 +225,7 @@ export default function AttendancePage() {
             {records.map((r) => (
               <div key={r.id} className="flex items-center justify-between px-5 py-3">
                 <div>
-                  <div className="font-medium text-foreground">{new Date(r.date + "T00:00:00").toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" })}</div>
+                  <div className="font-medium text-foreground">{formatCalendarDate(r.date, locale)}</div>
                   <div className="text-xs text-body">
                     {r.duty_start ? renderDeferred(t, { key: 'salesman.att.in', values: { time: new Date(r.duty_start).toLocaleTimeString(locale) } }) : t('salesman.att.noClockInHistory')}
                     {r.duty_end ? ` · ${renderDeferred(t, { key: 'salesman.att.out', values: { time: new Date(r.duty_end).toLocaleTimeString(locale) } })}` : ""}
@@ -226,7 +235,7 @@ export default function AttendancePage() {
                   {todayDate && isStaleOpenRecord(r, todayDate) ? (
                     <span className="text-[11px] font-medium text-body">{t('salesman.att.noClockOutRecorded')}</span>
                   ) : (
-                    <span className="text-sm font-medium text-foreground">{r.total_hours ? `${r.total_hours}h` : "—"}</span>
+                    <span className="text-sm font-medium text-foreground">{r.total_hours != null ? `${r.total_hours}h` : "—"}</span>
                   )}
                   <StatusBadge status={r.status} t={t} />
                 </div>

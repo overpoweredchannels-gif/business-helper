@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { Bell, Loader2, CheckCheck, Trash2, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useRegional } from "@/components/regional/RegionalProvider";
@@ -37,6 +38,7 @@ export default function NotificationsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const CATEGORY_LABELS: Record<string, MessageKey> = {
     draft_sale: 'salesman.notif.cat.draft_sale', approval: 'salesman.notif.cat.approval', target: 'salesman.notif.cat.target', route: 'salesman.notif.cat.route', duty: 'salesman.notif.cat.duty',
@@ -44,54 +46,42 @@ export default function NotificationsPage() {
     attendance: 'salesman.notif.cat.attendance', leave: 'salesman.notif.cat.leave', collection: 'salesman.notif.cat.collection', general: 'salesman.notif.cat.general',
   };
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
       const res = await authorizedFetch("/api/notifications?limit=100");
-      const data = await res.json();
-      if (data.ok) setNotifs(data.notifications ?? []);
-      else setError(data.error || t('salesman.notif.loadFailed'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('tracking.networkError'));
+      const data = await readApiResponse(res, t('salesman.notif.loadFailed'));
+      setNotifs(data.notifications ?? []);
+    } catch {
+      setError(t('salesman.notif.loadFailed'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [t]);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
 
-  const markAllRead = async () => {
-    const res = await authorizedFetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_all_read" }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      setMessage({ type: "ok", text: t('salesman.notif.markedAllRead') });
-      setNotifs(notifs.map((n) => ({ ...n, is_read: true })));
-    } else {
-      setMessage({ type: "error", text: data.error || t('salesman.notif.updateFailed') });
+  const updateInbox = async (method: "PATCH" | "DELETE", id?: string) => {
+    setSaving(true);
+    setMessage(null);
+    const failure = t('salesman.notif.updateFailed');
+    try {
+      await readApiResponse(await authorizedFetch("/api/notifications", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(id ? { id } : { action: "mark_all_read" }),
+      }), failure);
+      setNotifs(previous => method === "DELETE" ? previous.filter(item => item.id !== id)
+        : previous.map(item => !id || item.id === id ? { ...item, is_read: true } : item));
+      if (!id) setMessage({ type: "ok", text: t('salesman.notif.markedAllRead') });
+    } catch {
+      setMessage({ type: "error", text: failure });
+    } finally {
+      setSaving(false);
     }
-  };
-
-  const markRead = async (id: string) => {
-    await authorizedFetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
-    setNotifs(notifs.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-  };
-
-  const deleteOne = async (id: string) => {
-    await authorizedFetch("/api/notifications", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
-    setNotifs(notifs.filter((n) => n.id !== id));
   };
 
   const unread = notifs.filter((n) => !n.is_read).length;
@@ -104,9 +94,9 @@ export default function NotificationsPage() {
           <p className="text-sm text-body mt-1">{unread > 0 ? t('salesman.notif.unread').replace('{count}', String(unread)) : t('salesman.notif.allCaughtUp')}</p>
         </div>
         <button
-          onClick={markAllRead}
-          disabled={unread === 0}
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50"
+          onClick={() => void updateInbox("PATCH")}
+          disabled={saving || unread === 0}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
           <CheckCheck className="size-4" /> {t('salesman.notif.markAllRead')}
         </button>
@@ -114,11 +104,11 @@ export default function NotificationsPage() {
 
       {error && (
         <div className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive-bg p-4 text-sm text-destructive">
-          <AlertCircle className="size-4 mt-0.5 shrink-0" /> {error}
+          <AlertCircle className="size-4 mt-0.5 shrink-0" /> {error}<button type="button" onClick={load} className="min-h-11 px-2 underline focus-visible:ring-2 focus-visible:ring-ring">{t('dashboard.retry')}</button>
         </div>
       )}
       {message && (
-        <div className={cn(
+        <div role={message.type === "error" ? "alert" : "status"} className={cn(
           "rounded-2xl border p-4 text-sm",
           message.type === "ok" ? "border-success/30 bg-success/10 text-success" : "border-destructive/30 bg-destructive-bg text-destructive",
         )}>
@@ -127,9 +117,9 @@ export default function NotificationsPage() {
       )}
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center py-20 gap-3">
-          <Loader2 className="size-8 text-primary animate-spin" />
-          <p className="text-sm text-body">{t('salesman.notif.loading')}</p>
+        <div role="status" className="grid gap-2">
+          <p className="flex items-center gap-2 text-sm text-body"><Loader2 className="size-4 text-primary motion-safe:animate-spin" />{t('salesman.notif.loading')}</p>
+          {[1, 2, 3].map(item => <div key={item} aria-hidden="true" className="h-16 rounded-xl bg-muted motion-safe:animate-pulse" />)}
         </div>
       ) : notifs.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center">
@@ -156,9 +146,9 @@ export default function NotificationsPage() {
               </div>
               <div className="flex flex-col gap-2 shrink-0">
                 {!n.is_read && (
-                  <button onClick={() => markRead(n.id)} className="text-xs text-primary hover:underline">{t('salesman.notif.markRead')}</button>
+                  <button disabled={saving} onClick={() => void updateInbox("PATCH", n.id)} className="min-h-11 px-2 text-xs text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring">{t('salesman.notif.markRead')}</button>
                 )}
-                <button onClick={() => deleteOne(n.id)} className="text-xs text-destructive hover:underline flex items-center gap-1">
+                <button disabled={saving} onClick={() => void updateInbox("DELETE", n.id)} className="flex min-h-11 items-center gap-1 px-2 text-xs text-destructive hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                   <Trash2 className="size-3" /> {t('salesman.notif.remove')}
                 </button>
               </div>

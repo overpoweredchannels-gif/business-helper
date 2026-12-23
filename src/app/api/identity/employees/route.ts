@@ -2,6 +2,7 @@ import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/deskt
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner, requirePermission } from "@/lib/identity/authorization";
 import { EmployeeService } from "@/lib/identity/services/employee-service";
+import { maskEmployeeCnic } from "@/lib/identity/employee-card";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { dutyToday, isScheduledDutyDay, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 
@@ -35,7 +36,7 @@ async function runGET(request: NextRequest) {
         .lte("start_date", today).gte("end_date", today),
     ]);
     if (territories.error || attendance.error || sessions.error || leave.error) throw new Error("Could not load employee status.");
-    return NextResponse.json({ employees, organizationName: org.data.name, territories: territories.data, attendance: attendance.data,
+    return NextResponse.json({ employees: employees.map(({ cnic, ...employee }) => ({ ...employee, cnic: maskEmployeeCnic(cnic) })), organizationName: org.data.name, territories: territories.data, attendance: attendance.data,
       sessions: sessions.data, leaveEmployeeIds: leave.data.map(({ employee_id }) => employee_id), workingToday: isScheduledDutyDay(today, org.data.working_hours) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

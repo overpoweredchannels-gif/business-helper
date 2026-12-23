@@ -12,6 +12,8 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { buildWhatsAppInviteMessage, buildWhatsAppUrl } from "@/lib/identity/staff-invitation";
+import { employeeDirectoryStatus } from "@/lib/identity/employee-card";
+import type { Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "./CardControls";
 import { cardPath, EmployeeAccess, EmployeeActivity, EmployeeArea, EmployeeCalendar, EmployeeDuty } from "./EmployeeCardViews";
 
@@ -32,7 +34,7 @@ const features = [
 type FeatureId = (typeof features)[number]["id"];
 const archiveFeatures = new Set<FeatureId>(["sales", "collections", "attendance", "lifecycle"]);
 
-export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boolean }) {
+export default function EmployeeSettingsHub({ isOwner = false, currency }: { isOwner?: boolean; currency?: Currency }) {
   const { t } = useRegional();
   const [employee, setEmployee] = useState<EmployeeCardRecord | null>(null);
   const [view, setView] = useState<FeatureId | null>(null);
@@ -104,19 +106,19 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
             </p>
           </div>
         </div>
-        <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold capitalize">{employee.status === "active" && !employee.is_active ? "inactive" : employee.status}</span>
+        <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold">{employeeDirectoryStatus(employee, Date.now())}</span>
       </header>
 
       {!feature ? (
         <>
           <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-border bg-card p-4 text-sm sm:grid-cols-4 sm:p-5">
             {[
-              ["Joining date", employee.joining_date], ["CNIC", employee.cnic], ["Phone", employee.phone], ["Profile ID", employee.login_id],
+              ["Joining date", employee.joining_date], ["CNIC", employee.cnic], ["Phone", employee.phone], ["Profile ID", employee.login_id ?? "Assigned when invited"],
             ].map(([label, value]) => <div className="min-w-0" key={label}><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
           </dl>
           {!archived && employee.invite_status !== "accepted" &&
             (!employee.profile_id || employee.invite_status === "pending" || employee.invite_status === "expired") &&
-            <EmployeeInvite employee={employee} onIssued={() => setEmployee((current) => current && ({ ...current, invite_status: "pending" }))} />}
+            <EmployeeInvite employee={employee} onIssued={(loginId, expiresAt) => setEmployee((current) => current && ({ ...current, login_id: loginId, invite_expires_at: expiresAt, invite_status: "pending" }))} />}
           <ul className="grid gap-2 sm:grid-cols-2">
             {features.filter(({ id }) => archived ? archiveFeatures.has(id) : id !== "password" || (
               employee.profile_id && employee.is_active && employee.status === "active"
@@ -134,15 +136,18 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
       ) : (
         <section key={feature.id} className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-6">
           <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{feature.label}</h2>
-          {view === "approvals" && <EmployeeApprovals employee={employee} />}
-          {view === "sales" && <EmployeeActivity id={employee.id} kind="sales" />}
-          {view === "collections" && <EmployeeActivity id={employee.id} kind="collections" />}
+          {view === "approvals" && <EmployeeApprovals employee={employee} currency={currency} />}
+          {view === "sales" && <EmployeeActivity id={employee.id} kind="sales" currency={currency} />}
+          {view === "collections" && <EmployeeActivity id={employee.id} kind="collections" currency={currency} />}
           {view === "tracking" && (employee.profile_id && employee.status === "active" && employee.is_active !== false
             ? <LiveTrackingView compact profileId={employee.profile_id} />
             : <p className="text-sm text-body">Live tracking is available after the employee joins and starts duty. A deactivated employee must be reactivated first.</p>)}
           {view === "attendance" && <EmployeeCalendar id={employee.id} />}
           {view === "area" && <EmployeeArea employee={employee} onAssigned={updateAssignment} />}
-          {view === "customers" && <EmployeeArea employee={employee} customersOnly onAssigned={updateAssignment} />}
+          {view === "customers" && <EmployeeArea employee={employee} customersOnly onAssigned={updateAssignment} onOpenArea={() => {
+            window.history.replaceState({ ...window.history.state, employeeWorkspace: { workspace, id: employee.id, view: "area" } }, "");
+            setView("area");
+          }} />}
           {view === "access" && <EmployeeAccess employee={employee} />}
           {view === "duty" && <EmployeeDuty id={employee.id} />}
           {view === "details" && <EmployeeDetailsForm employee={employee} onSaved={(updated) => {
@@ -163,23 +168,24 @@ export default function EmployeeSettingsHub({ isOwner = false }: { isOwner?: boo
   </>;
 }
 
-function EmployeeApprovals({ employee }: { employee: EmployeeCardRecord }) {
+function EmployeeApprovals({ employee, currency }: { employee: EmployeeCardRecord; currency?: Currency }) {
   const [kind, setKind] = useState<"Sales" | "Leave" | "Collections">("Sales");
   return (
     <div className="space-y-4">
+      <p className="text-sm text-body">Approvals for <bdi className="font-semibold text-foreground">{employee.full_name}</bdi></p>
       <div className="flex flex-wrap gap-2" aria-label="Approval type">
         {(["Sales", "Leave", "Collections"] as const).map((item) => (
           <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)} className={kind === item ? primary : control}>{item}</button>
         ))}
       </div>
-      {kind === "Sales" && (employee.profile_id ? <DraftApprovalsView profileId={employee.profile_id} /> : <p className="text-sm text-body">No sales approvals for this employee.</p>)}
+      {kind === "Sales" && (employee.profile_id ? <DraftApprovalsView profileId={employee.profile_id} currency={currency} /> : <p className="text-sm text-body">No sales approvals for this employee.</p>)}
       {kind === "Leave" && <LeaveApprovalsView employeeId={employee.id} />}
-      {kind === "Collections" && <EmployeeActivity id={employee.id} kind="collections" pendingOnly />}
+      {kind === "Collections" && <EmployeeActivity id={employee.id} kind="collections" pendingOnly currency={currency} />}
     </div>
   );
 }
 
-function EmployeeInvite({ employee, onIssued }: { employee: EmployeeCardRecord; onIssued: () => void }) {
+function EmployeeInvite({ employee, onIssued }: { employee: EmployeeCardRecord; onIssued: (loginId: string, expiresAt: string | null) => void }) {
   const { language, t } = useRegional();
   const [confirm, setConfirm] = useState(false);
   const [share, setShare] = useState<{ inviteLink: string; loginId: string } | null>(null);
@@ -204,7 +210,7 @@ function EmployeeInvite({ employee, onIssued }: { employee: EmployeeCardRecord; 
       const result = await readApiResponse(response, "Could not create an invite.");
       if (!result.inviteLink || !result.loginId) throw new Error();
       setShare({ inviteLink: result.inviteLink, loginId: result.loginId });
-      onIssued();
+      onIssued(result.loginId, result.expiresAt ?? null);
     } catch {
       setError(true);
     } finally {
@@ -229,6 +235,7 @@ function EmployeeInvite({ employee, onIssued }: { employee: EmployeeCardRecord; 
       </CardDialog>}
       {share && <CardDialog title={t('fsm.employees.shareInvite')} onClose={() => setShare(null)}>
         <p className="mb-3 text-sm text-body">{t('fsm.employees.inviteLinkExpiry')}</p>
+        <p className="mb-3 text-sm font-medium">{t('auth.profileId')} <bdi>{share.loginId}</bdi></p>
         <input className={input} aria-label="Invitation link" value={share.inviteLink} readOnly onFocus={(event) => event.target.select()} />
         {copyError && <div className="mt-2"><CardError text={t('fsm.employees.inviteCopyFailed')} /></div>}
         <div className="mt-4 flex flex-wrap gap-2">

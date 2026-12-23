@@ -7,12 +7,16 @@ import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { filterPerformance, performanceAmount, type PerformanceSale } from "@/lib/sales/performance";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
-
-const money = (amount: number) => formatBooksMoney(amount);
+import { formatRecordedDate } from "@/lib/regional/dates";
+import { localeFor } from "@/lib/regional/settings";
+import { useEmployeeBooksCurrency } from "./EmployeeBooksCurrency";
 
 export function MySalesPerformance() {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
+  const currency = useEmployeeBooksCurrency();
+  const money = (amount: number) => formatBooksMoney(amount, currency);
   const [sales, setSales] = useState<PerformanceSale[]>([]);
+  const [customers, setCustomers] = useState<Array<{ id: string; name: string }>>([]);
   const [error, setError] = useState<string | DeferredMessage>("");
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ from: "", to: "", customer: "", brand: "" });
@@ -20,11 +24,13 @@ export function MySalesPerformance() {
     let active = true;
     cloudFetch("/api/identity/staff/performance").then(async response => {
       const data = await readApiResponse(response, t('salesman.perf.loadError'));
-      if (active) setSales(data.sales ?? []);
+      if (active) {
+        setSales(data.sales ?? []);
+        setCustomers(data.customers ?? []);
+      }
     }).catch(() => { if (active) setError({ key: 'salesman.perf.loadError' }); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [t]);
-  const customers = new Map(sales.map(sale => [sale.customer_id ?? "", sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.perf.customerFallback')]));
   const brands = new Map(sales.flatMap(sale => sale.sales_items.map(item => [item.products?.brand_id ?? "", item.products?.brands?.name ?? t('salesman.perf.brandFallback')] as const)));
   const rows = filterPerformance(sales, filters);
   const update = (key: keyof typeof filters, value: string) => setFilters(current => ({ ...current, [key]: value }));
@@ -34,7 +40,7 @@ export function MySalesPerformance() {
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <label className="grid gap-1 text-sm">{t('salesman.perf.fromDate')}<input type="date" value={filters.from} onInput={e => update("from", e.currentTarget.value)} onChange={e => update("from", e.target.value)} className="min-w-0 rounded border p-2" /></label>
       <label className="grid gap-1 text-sm">{t('salesman.perf.toDate')}<input type="date" value={filters.to} onInput={e => update("to", e.currentTarget.value)} onChange={e => update("to", e.target.value)} className="min-w-0 rounded border p-2" /></label>
-      <label className="grid gap-1 text-sm">{t('salesman.perf.customer')}<select value={filters.customer} onChange={e => update("customer", e.target.value)} className="min-w-0 rounded border p-2"><option value="">{t('salesman.perf.allCustomers')}</option>{[...customers].filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+      <label className="grid gap-1 text-sm">{t('salesman.perf.customer')}<select value={filters.customer} onChange={e => update("customer", e.target.value)} className="min-h-11 min-w-0 rounded border border-input bg-card p-2 focus-visible:ring-2 focus-visible:ring-ring"><option value="">{t('salesman.perf.allCustomers')}</option>{customers.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select></label>
       <label className="grid gap-1 text-sm">{t('salesman.perf.brand')}<select value={filters.brand} onChange={e => update("brand", e.target.value)} className="min-w-0 rounded border p-2"><option value="">{t('salesman.perf.allBrands')}</option>{[...brands].filter(([id]) => id).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
     </div>
     <button type="button" className="my-3 text-sm text-primary underline" onClick={() => setFilters({ from: "", to: "", customer: "", brand: "" })}>{t('salesman.perf.clearFilters')}</button>
@@ -45,7 +51,7 @@ export function MySalesPerformance() {
       {!rows.length && <p>{t('salesman.perf.noMatch')}</p>}
       <ul className="grid gap-2">{rows.map(sale => <li key={sale.id} className="rounded border border-border p-3 text-sm">
         <div className="flex flex-wrap justify-between gap-2 font-medium"><span><bdi>{sale.invoice_number}</bdi></span><span><bdi>{money(performanceAmount(sale, filters.brand))}</bdi></span></div>
-        <p><bdi>{sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.perf.customerFallback')}</bdi> · {(sale.sale_date || sale.created_at).slice(0, 10)}</p>
+        <p><bdi>{sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.perf.customerFallback')}</bdi> · {formatRecordedDate([sale.sale_date, sale.created_at], localeFor(language))}</p>
         <p className="text-muted-foreground"><bdi>{sale.sales_items.filter(item => !filters.brand || item.products?.brand_id === filters.brand).map(item => item.products?.name || t('salesman.perf.productFallback')).join(", ")}</bdi></p>
       </li>)}</ul>
     </>}

@@ -3,6 +3,7 @@ import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import type { PerformanceSale } from "@/lib/sales/performance";
+import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 
 export function OPTIONS(request: NextRequest) {
   return desktopPreflightResponse(request, "GET");
@@ -29,7 +30,9 @@ async function handleGet(request: NextRequest) {
       sales.push(...(result.data as unknown as PerformanceSale[]));
       if (result.data.length < 500) break;
     }
-    return NextResponse.json({ ok: true, sales }, { headers: { "Cache-Control": "private, no-store" } });
+    const scope = await loadSalesmanAssignmentScope({ organizationId: actor.organizationId, profileId: actor.profileId });
+    const customers = (scope?.customers ?? []).map(customer => ({ id: customer.id, name: customer.shop_name || customer.customer_name }));
+    return NextResponse.json({ ok: true, sales, customers }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (reason) {
     return NextResponse.json({ ok: false, error: reason instanceof Error ? reason.message : "Could not load your sales." }, { status: 500 });
   }

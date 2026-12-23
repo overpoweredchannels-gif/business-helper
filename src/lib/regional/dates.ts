@@ -8,6 +8,11 @@ export function formatCalendarDate(value: string, locale: RegionalLocale): strin
   return new Intl.DateTimeFormat(locale, {year:'numeric',month:'short',day:'2-digit',timeZone:'UTC'}).format(date);
 }
 
+export function formatRecordedDate(values: Array<string | null | undefined>, locale: RegionalLocale): string {
+  const day = calendarDayOfRecord(values);
+  return day ? formatCalendarDate(day, locale) : "—";
+}
+
 const CALENDAR_DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})/;
 
 /**

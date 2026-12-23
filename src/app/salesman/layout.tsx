@@ -10,6 +10,7 @@ import { parseTimeZone } from "@/lib/regional/settings";
 import { Loader2 } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { employeeSectionGrants, type EmployeeSectionPermissions } from "@/lib/identity/employee-card";
+import { EmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
 
 interface MeResponse {
   ok: boolean;
@@ -95,7 +96,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const name = me?.employee?.full_name || me?.profile?.display_name || me?.profile?.full_name || null;
+  const name = me.employee.full_name || me.profile?.display_name || me.profile?.full_name || me.profile?.login_id || null;
+  const currency = resolveBooksCurrency(me.organization?.books_currency, me.organization?.regional_preferences);
 
   return (
     <SalesmanLayout
@@ -103,7 +105,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       userName={name}
       grantedSections={employeeSectionGrants(me?.permissions ?? {})}
     >
-      {children}
+      <EmployeeBooksCurrency.Provider value={currency}>{children}</EmployeeBooksCurrency.Provider>
     </SalesmanLayout>
   );
 }

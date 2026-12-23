@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
-import { buildSalesmanWorkspace } from "@/lib/sales/salesman-workspace-service";
+import { buildSalesmanWorkspace, loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 
 export const runtime = "nodejs";
 
@@ -20,6 +20,11 @@ async function handleGet(request: NextRequest) {
   }
 
   try {
+    if (request.nextUrl.searchParams.get("view") === "customers") {
+      const scope = await loadSalesmanAssignmentScope({ organizationId: context.actor.organizationId, profileId: context.actor.profileId });
+      const customers = (scope?.customers ?? []).map(({ id, customer_name, shop_name }) => ({ id, customer_name, shop_name }));
+      return NextResponse.json({ ok: true, customers }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const workspace = await buildSalesmanWorkspace({
       organizationId: context.actor.organizationId,
       profileId: context.actor.profileId,

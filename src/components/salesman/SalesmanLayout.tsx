@@ -15,6 +15,8 @@ import { hasSalesTool } from "@/lib/sales/access";
 import { useRegional, LanguageSwitcher } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
 import { DesktopUpdates } from "@/components/branding/DesktopUpdates";
+import { useEmployeeAnchor } from "./EmployeeAnchor";
+import { clearIdentityCache } from "@/lib/offline/identity-cache";
 
 interface SalesmanLayoutProps {
   organizationName?: string | null;
@@ -25,14 +27,27 @@ interface SalesmanLayoutProps {
 
 export default function SalesmanLayout({ organizationName, userName, grantedSections = [], children }: SalesmanLayoutProps) {
   const pathname = usePathname();
+  const hash = useEmployeeAnchor();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
   const closeMenu = useCallback(() => setMobileOpen(false), []);
   const { ui, language } = useRegional();
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
-    router.push("/login");
+    if (signingOut) return;
+    setSignOutError(false);
+    setSigningOut(true);
+    try {
+      const { error } = await supabase.auth.signOut({ scope: "local" });
+      if (error) throw error;
+      clearIdentityCache();
+      router.replace("/login");
+    } catch {
+      setSigningOut(false);
+      setSignOutError(true);
+    }
   };
 
   // Personal field-work tools are always available. Organization-wide ledgers
@@ -55,9 +70,11 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
     { href: "/salesman/profile", label: ui('salesman.nav.myProfile'), icon: UserRound },
     ...grantedNavItems,
   ];
+  const currentHref = navItems.some((item) => item.href === pathname + hash) ? pathname + hash
+    : pathname.startsWith("/salesman/routes/") ? "/salesman/routes" : pathname;
 
   const content = (
-    <aside className="flex flex-col bg-card border-e border-border transition-all duration-300 h-full w-64">
+    <aside className="flex h-full min-h-0 w-64 flex-col border-e border-border bg-card text-foreground">
       <div className="border-b border-border flex items-center gap-3 px-5 py-5">
         <img src="/aankh-app-eye.png" alt="Aankh logo" width={32} height={32} className="size-8 shrink-0 rounded-lg" />
         <div className="min-w-0">
@@ -66,7 +83,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-2 space-y-0.5">
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
         <Link
           href="/?workspace=main"
           onClick={closeMenu}
@@ -77,10 +94,10 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         </Link>
         {navItems.map((item) => {
           const Icon = item.icon;
-          const itemPath = item.href.split(/[?#]/)[0];
-          const active = !item.href.includes("#") && (pathname === itemPath || (itemPath !== "/salesman" && pathname.startsWith(`${itemPath}/`)));
+          const active = item.href === currentHref;
+          const ItemLink = item.href.includes("#") && item.href.startsWith("/salesman") ? "a" : Link;
           return (
-            <Link
+            <ItemLink
               key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
@@ -92,12 +109,12 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
             >
               <Icon className="size-4.5 shrink-0" />
               <span>{item.label}</span>
-            </Link>
+            </ItemLink>
           );
         })}
       </nav>
 
-      <div className="border-t border-border p-2 space-y-1">
+      <div className="max-h-[45dvh] shrink-0 space-y-1 overflow-y-auto border-t border-border p-2">
         <div className="flex items-center gap-3 px-3 py-2">
           <div className="size-8 rounded-full bg-secondary flex items-center justify-center text-sm font-medium text-foreground">
             {(userName ?? "S").slice(0, 1).toUpperCase()}
@@ -111,12 +128,15 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
           <LanguageSwitcher />
         </div>
         <button
+          type="button"
+          disabled={signingOut}
           onClick={handleLogout}
-          className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-foreground/70 hover:text-foreground hover:bg-muted transition-all duration-150"
+          className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-body transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
         >
           <LogOut className="size-4.5 shrink-0" />
           <span>{ui('salesman.logOut')}</span>
         </button>
+        {signOutError && <p role="alert" className="px-3 text-sm text-destructive">Could not sign out. Try again.</p>}
         <DesktopUpdates surface="sidebar" />
       </div>
     </aside>

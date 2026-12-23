@@ -10,7 +10,9 @@ import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { EmployeeLiveTracking } from "@/components/dashboard";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { localeFor, type RegionalLocale } from "@/lib/regional/settings";
-import { formatCalendarDate } from "@/lib/regional/dates";
+import { formatCalendarDate, formatRecordedDate } from "@/lib/regional/dates";
+import { EmployeeAnchor } from "@/components/salesman/EmployeeAnchor";
+import { useEmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
 import {
   AlertCircle, ArrowUpRight, BarChart3, Bell, Briefcase, CalendarDays, ChevronRight,
@@ -21,7 +23,7 @@ import {
 type Workspace = {
   salesAccess?: SalesAccess;
   employee: {
-    id: string; employee_id?: string | null; full_name: string; phone?: string | null;
+    id: string; employee_id?: string | null; login_id?: string | null; full_name: string; phone?: string | null;
     designation?: string | null; department?: string | null; joining_date?: string | null;
   };
   territory: { id?: string; name?: string; description?: string | null } | null;
@@ -51,6 +53,8 @@ type NotificationItem = { id: string; title: string; body: string };
 export default function SalesmanDashboard() {
   const { t, language } = useRegional();
   const locale = localeFor(language);
+  const currency = useEmployeeBooksCurrency();
+  const money = (value: number) => formatBooksMoney(Number(value || 0), currency);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [visits, setVisits] = useState<Visit[]>([]);
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -59,6 +63,7 @@ export default function SalesmanDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | DeferredMessage | null>(null);
   const [activityUnavailable, setActivityUnavailable] = useState(false);
+  const [customerSearch, setCustomerSearch] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,7 +98,7 @@ export default function SalesmanDashboard() {
   const maxDay = Math.max(1, ...visibleDates.map((row) => row.total));
 
   if (loading) {
-    return <div className="flex flex-col items-center justify-center py-24 gap-3"><Loader2 className="size-8 text-primary animate-spin" /><p className="text-sm text-body">{t('salesman.dash.loading')}</p></div>;
+    return <div role="status" className="grid gap-4"><p className="inline-flex items-center gap-2 text-sm text-body"><Loader2 className="size-4 text-primary motion-safe:animate-spin" />{t('salesman.dash.loading')}</p><div aria-hidden="true" className="grid gap-4 sm:grid-cols-3">{[1, 2, 3].map(item => <div key={item} className="h-28 rounded-2xl border border-border bg-muted motion-safe:animate-pulse" />)}</div></div>;
   }
   if (error || !workspace) {
     const errorText = error
@@ -104,12 +109,15 @@ export default function SalesmanDashboard() {
 
   const employee = workspace.employee;
   const sales = workspace.sales;
+  const query = customerSearch.trim().toLocaleLowerCase();
+  const visibleCustomers = workspace.customers.filter(customer => [customer.customer_name, customer.shop_name, customer.area, customer.city, customer.phone].some(value => value?.toLocaleLowerCase().includes(query)));
   const completedVisits = visits.filter((visit) => visit.visit_status === "completed").length;
   const pendingDrafts = drafts.filter((draft) => draft.status === "pending_approval").length;
   const canCreateDraft = hasSalesTool(workspace.salesAccess ?? {}, "invoice") || hasSalesTool(workspace.salesAccess ?? {}, "orders");
 
   return (
     <div className="grid gap-6">
+      <EmployeeAnchor />
       {activityUnavailable && <p role="status" className="rounded-xl border border-border bg-card px-4 text-sm text-body">
         Some activity could not be refreshed.
         <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button>
@@ -125,7 +133,7 @@ export default function SalesmanDashboard() {
           <div className="font-heading font-bold text-lg text-foreground">{t('salesman.dash.completeProfile')}</div>
           <div className="text-sm text-body capitalize">{String(employee.designation ?? "staff").replace(/_/g, " ")}</div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-light-text">
-            {employee.employee_id && <span className="inline-flex items-center gap-1"><Hash className="size-3" /><bdi>{employee.employee_id}</bdi></span>}
+            {(employee.login_id || employee.employee_id) && <span className="inline-flex items-center gap-1"><Hash className="size-3" />{t('salesman.profile.profileId')} <bdi>{employee.login_id || employee.employee_id}</bdi></span>}
             {employee.department && <span className="inline-flex items-center gap-1"><Briefcase className="size-3" /><bdi>{employee.department}</bdi></span>}
             {employee.phone && <span className="inline-flex items-center gap-1"><User className="size-3" /><bdi>{employee.phone}</bdi></span>}
             {employee.joining_date && <span className="inline-flex items-center gap-1"><CalendarDays className="size-3" />{t('salesman.dash.joined').replace('{date}', formatDate(employee.joining_date, locale))}</span>}
@@ -151,16 +159,17 @@ export default function SalesmanDashboard() {
         <Panel title={t('salesman.dash.salesByDate')} icon={CalendarDays} action={<div className="flex rounded-lg border border-border p-0.5">{([7, 30] as const).map((range) => <button key={range} onClick={() => setDateRange(range)} className={`rounded-md px-2.5 py-1 text-xs ${dateRange === range ? "bg-primary text-primary-foreground" : "text-body"}`}>{t('salesman.dash.days').replace('{count}', String(range))}</button>)}</div>}>
           {visibleDates.length === 0 ? <Empty text={t('salesman.dash.noSales')} /> : <div className="grid gap-3">{visibleDates.map((row) => <div key={row.date} className="grid grid-cols-[74px_1fr_auto] items-center gap-3 text-xs"><span className="text-body">{shortDate(row.date, locale)}</span><div className="h-2 rounded-full bg-muted overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(3, row.total / maxDay * 100)}%` }} /></div><span className="font-medium text-foreground"><bdi>{money(row.total)}</bdi></span></div>)}</div>}
         </Panel>
-        <Panel title={t('salesman.dash.byProducts')} icon={Package}><Ranking rows={sales.byProduct.slice(0, 8).map((row) => ({ id: row.product_id, name: row.name, value: money(row.total), detail: t('salesman.dash.units').replace('{count}', String(row.quantity)) }))} empty={t('salesman.dash.noProductSales')} /></Panel>
-        <Panel title={t('salesman.dash.byCustomer')} icon={Store}><Ranking rows={sales.byCustomer.slice(0, 8).map((row) => ({ id: row.customer_id, name: row.name, value: money(row.total), detail: t('salesman.dash.invoices').replace('{count}', String(row.count)) }))} empty={t('salesman.dash.noCustomerSales')} /></Panel>
+        <Panel title={t('salesman.dash.byProducts')} icon={Package}><Ranking rows={sales.byProduct.slice(0, 6).map((row) => ({ id: row.product_id, name: row.name, value: money(row.total), detail: t('salesman.dash.units').replace('{count}', String(row.quantity)) }))} empty={t('salesman.dash.noProductSales')} /></Panel>
+        <Panel title={t('salesman.dash.byCustomer')} icon={Store}><Ranking rows={sales.byCustomer.slice(0, 6).map((row) => ({ id: row.customer_id, name: row.name, value: money(row.total), detail: t('salesman.dash.invoices').replace('{count}', String(row.count)) }))} empty={t('salesman.dash.noCustomerSales')} /></Panel>
         <Panel title={t('salesman.dash.recentSales')} icon={ShoppingBag} action={<Link href="/salesman/drafts" className="text-xs text-primary hover:underline">{t('salesman.dash.myDrafts')}</Link>}>
-          {sales.recent.length === 0 ? <Empty text={t('salesman.dash.noSales')} /> : <div className="divide-y divide-border">{sales.recent.slice(0, 8).map((sale) => <div key={sale.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><div className="text-sm font-medium text-foreground truncate"><bdi>{sale.invoice_number}</bdi></div><div className="text-xs text-body truncate"><bdi>{sale.customers?.shop_name ?? sale.customers?.customer_name ?? t('salesman.dash.customerFallback')}</bdi> · {formatDate(sale.sale_date ?? sale.created_at, locale)}</div></div><span className="text-sm font-semibold text-foreground"><bdi>{money(sale.total_amount)}</bdi></span></div>)}</div>}
+          {sales.recent.length === 0 ? <Empty text={t('salesman.dash.noSales')} /> : <div className="divide-y divide-border">{sales.recent.slice(0, 8).map((sale) => <div key={sale.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><div className="text-sm font-medium text-foreground truncate"><bdi>{sale.invoice_number}</bdi></div><div className="text-xs text-body truncate"><bdi>{sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.dash.customerFallback')}</bdi> · {formatRecordedDate([sale.sale_date, sale.created_at], locale)}</div></div><span className="text-sm font-semibold text-foreground"><bdi>{money(sale.total_amount)}</bdi></span></div>)}</div>}
         </Panel>
       </section>
 
-      <section id="customers" className="rounded-2xl border border-border bg-card p-5 scroll-mt-20">
+      <section id="customers" tabIndex={-1} className="rounded-2xl border border-border bg-card p-5 scroll-mt-20 focus-visible:outline-ring">
         <div className="flex items-center justify-between mb-4"><div><h2 className="font-semibold text-foreground">{t('salesman.dash.myCustomers')}</h2><p className="text-xs text-body mt-0.5">{t('salesman.dash.customersSub')}</p></div>{canCreateDraft && <Link href="/salesman/drafts?new=1" className="inline-flex items-center gap-1 text-xs font-medium text-primary">{t('salesman.dash.newSale')} <ArrowUpRight className="size-3 rtl:rotate-180" /></Link>}</div>
-        {workspace.customers.length === 0 ? <Empty text={t('salesman.dash.noCustomers')} /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{workspace.customers.map((customer) => <div key={customer.id} className="rounded-xl border border-border p-4"><div className="font-medium text-sm text-foreground"><bdi>{customer.shop_name ?? customer.customer_name}</bdi></div>{customer.shop_name && <div className="text-xs text-body"><bdi>{customer.customer_name}</bdi></div>}<div className="text-xs text-light-text mt-2"><bdi>{[customer.area, customer.city].filter(Boolean).join(", ") || customer.address || t('salesman.dash.noAddress')}</bdi></div>{customer.phone && <div className="text-xs text-light-text mt-1"><bdi>{customer.phone}</bdi></div>}{canCreateDraft && <Link href={`/salesman/drafts?new=1&customer=${customer.id}`} className="mt-3 inline-flex items-center gap-1 text-xs text-primary">{t('salesman.dash.createSale')} <ChevronRight className="size-3 rtl:rotate-180" /></Link>}</div>)}</div>}
+        {!!workspace.customers.length && <label className="mb-3 grid gap-1 text-sm">Search assigned customers<input type="search" value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring" /><span role="status" className="text-xs text-muted-foreground">{visibleCustomers.length} of {workspace.customers.length} assigned customers</span></label>}
+        {visibleCustomers.length === 0 ? <Empty text={workspace.customers.length ? "No assigned customers match your search." : t('salesman.dash.noCustomers')} /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{visibleCustomers.map((customer) => <div key={customer.id} className="rounded-xl border border-border p-4"><div className="font-medium text-sm text-foreground"><bdi>{customer.shop_name ?? customer.customer_name}</bdi></div>{customer.shop_name && <div className="text-xs text-body"><bdi>{customer.customer_name}</bdi></div>}<div className="text-xs text-light-text mt-2"><bdi>{[customer.area, customer.city].filter(Boolean).join(", ") || customer.address || t('salesman.dash.noAddress')}</bdi></div>{customer.phone && <div className="text-xs text-light-text mt-1"><bdi>{customer.phone}</bdi></div>}{canCreateDraft && <Link href={`/salesman/drafts?new=1&customer=${customer.id}`} className="mt-3 inline-flex items-center gap-1 text-xs text-primary">{t('salesman.dash.createSale')} <ChevronRight className="size-3 rtl:rotate-180" /></Link>}</div>)}</div>}
       </section>
 
       <section className="grid gap-4 md:grid-cols-3">
@@ -169,7 +178,7 @@ export default function SalesmanDashboard() {
         <MiniAction href="/salesman/notifications" icon={Bell} title={t('salesman.dash.recentAlerts')} detail={t('salesman.dash.unread').replace('{count}', String(notifications.length))} />
       </section>
 
-      <section id="tracking" className="scroll-mt-20"><div className="mb-3"><h2 className="font-heading font-bold text-lg text-foreground">{t('salesman.dash.liveTracking')}</h2><p className="text-xs text-body">{t('salesman.dash.trackingHint')}</p></div><EmployeeLiveTracking /></section>
+      <section id="tracking" tabIndex={-1} className="scroll-mt-20 focus-visible:outline-ring"><div className="mb-3"><h2 className="font-heading font-bold text-lg text-foreground">{t('salesman.dash.liveTracking')}</h2><p className="text-xs text-body">{t('salesman.dash.trackingHint')}</p></div><EmployeeLiveTracking /></section>
     </div>
   );
 }
@@ -192,7 +201,6 @@ function MiniAction({ href, icon: Icon, title, detail }: { href: string; icon: R
   return <Link href={href} className="rounded-2xl border border-border bg-card p-4 flex items-center gap-3 hover:border-primary/40"><div className="size-10 rounded-xl bg-primary/10 flex items-center justify-center"><Icon className="size-5 text-primary" /></div><div className="flex-1"><div className="text-sm font-medium text-foreground">{title}</div><div className="text-xs text-body">{detail}</div></div><ChevronRight className="size-4 text-light-text rtl:rotate-180" /></Link>;
 }
 function Empty({ text }: { text: string }) { return <p className="py-5 text-center text-sm text-body">{text}</p>; }
-function money(value: number) { return formatBooksMoney(Number(value || 0)); }
 function formatDate(value: string, locale: string) {
   // Date-only values are stored calendar dates: render the exact day via
   // the shared pinned calendar formatter instead of `new Date`, which

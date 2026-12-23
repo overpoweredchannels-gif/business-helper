@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { PanelLeftClose, PanelLeftOpen, Eye, EyeOff, ArrowDown, ArrowUp, Pencil, RotateCcw, X, GripVertical, Search, ChevronDown, CalendarClock, Clock } from "lucide-react";
 import { navIconMap } from "./navigation-icons";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SectionId } from "@/lib/tradeos/types";
 import { DisplayZoomControl } from "./DisplayZoomControl";
 import { DASHBOARD_SECTION_DRAG_TYPE, isDashboardSectionCard } from "@/lib/dashboard/section-cards";
@@ -60,6 +60,7 @@ export function Sidebar({
   const { language, ui } = useRegional();
   const [collapsed, setCollapsed] = useState(false);
   const [menuSearch, setMenuSearch] = useState("");
+  useEffect(() => setMenuSearch(""), [activeSection]);
   const hiddenSet = new Set(hiddenIds || []);
   const customizing = Boolean(customizeMode) && Boolean(canCustomize);
   const displayItems = customizing ? items : items.filter((item) => !hiddenSet.has(item.id));
@@ -143,7 +144,7 @@ export function Sidebar({
                 type="button"
                 aria-label={item.label}
                 aria-current={activeSection === item.id ? "page" : undefined}
-                onClick={() => onSectionChange(item.id)}
+                onClick={() => { setMenuSearch(""); onSectionChange(item.id); }}
                 draggable={canDropOnDashboard(item.id)}
                 onDragStart={(event) => {
                   if (!canDropOnDashboard(item.id)) return;
@@ -256,14 +257,14 @@ export function Sidebar({
             {group.items.map(renderItem)}
           </div>
         ))}
-        {!customizing && !collapsed && groups.length === 0 && <p role="status" className="px-3 py-2 text-sm text-panel-foreground/70">{navigationText('No matching pages. Try another name.',language)}</p>}
+        {!customizing && !collapsed && groups.length === 0 && <p role="status" className="px-3 py-2 text-sm text-nav-muted">{navigationText(query ? 'No matching pages. Try another name.' : 'No menu sections to show.',language)}</p>}
         {customizing && displayItems.length === 0 && (
           <p className="px-3 py-2 text-xs text-panel-foreground/70">{navigationText('No menu sections to show.',language)}</p>
         )}
       </nav>
 
       {/* Footer: workspace utilities and desktop updater */}
-      <div className="shrink-0 space-y-1 border-t border-nav-border p-2">
+      <div className="max-h-[45dvh] shrink-0 space-y-1 overflow-y-auto border-t border-nav-border p-2">
         {!collapsed && userName && onOpenAccount && (
           <button type="button" onClick={onOpenAccount} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-start text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
             <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-light text-primary">{Array.from(userName.trim())[0]?.toLocaleUpperCase()}</span>

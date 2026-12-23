@@ -4,6 +4,7 @@ import { requireOwner } from "@/lib/identity/authorization";
 import { requireEmployee } from "@/lib/identity/require-employee";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
+import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 
 export const runtime = "nodejs";
 
@@ -69,7 +70,8 @@ async function handleGet(request: NextRequest) {
   const { data, error } = await query;
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
 
-  return NextResponse.json({ ok: true, requests: data ?? [] });
+  const { data: organization } = await supabase.from("organizations").select("working_hours").eq("id", actor.organizationId).maybeSingle();
+  return NextResponse.json({ ok: true, requests: data ?? [], today: dutyToday(timezoneFromWorkingHours(organization?.working_hours)) });
 }
 
 async function handlePost(request: NextRequest) {

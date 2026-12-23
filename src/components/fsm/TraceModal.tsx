@@ -18,6 +18,7 @@ export interface TracePoint {
 }
 
 interface TraceModalProps {
+  truncated?: boolean;
   employee: CurrentLocationView;
   points: TracePoint[];
   onClose: () => void;
@@ -189,7 +190,7 @@ function InteractiveTrace({
   return <div ref={ref} className="h-full min-h-[420px] w-full" />;
 }
 
-export default function TraceModal({ employee, points, onClose }: TraceModalProps) {
+export default function TraceModal({ employee, points, onClose, truncated }: TraceModalProps) {
   const { t } = useRegional();
   const { google, loading: mapLoading, available: mapAvailable } = useInteractiveMap();
   const [placeMap, setPlaceMap] = useState<Record<string, string>>({});
@@ -217,7 +218,7 @@ export default function TraceModal({ employee, points, onClose }: TraceModalProp
     if (points.length === 0) return;
     let alive = true;
     (async () => {
-      for (const p of points) {
+      for (const p of points.slice(-12)) {
         const key = `${p.latitude.toFixed(4)},${p.longitude.toFixed(4)}`;
         if (placeMap[key]) continue;
         const place = await getPlaceName(p.latitude, p.longitude);
@@ -262,7 +263,7 @@ export default function TraceModal({ employee, points, onClose }: TraceModalProp
                   <Crosshair className="size-3" /> {t('fsm.trace.live')}
                 </span>
               )}
-              <span className="text-light-text">· {t('fsm.tracking.recordedPoints').replace('{count}', String(points.length))}</span>
+              <span className="text-light-text">· {t('fsm.tracking.recordedPoints').replace('{count}', String(points.length))}{truncated ? " shown" : ""}</span>
             </div>
           </div>
           <button

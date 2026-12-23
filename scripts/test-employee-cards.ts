@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { dayDutyStatus, employeeAccessPayload, employeeSectionGrants, monthAfter } from "../src/lib/identity/employee-card";
+import { dayDutyStatus, employeeAccessPayload, employeeDirectoryStatus, employeeSectionGrants, maskEmployeeCnic, monthAfter } from "../src/lib/identity/employee-card";
 import { isScheduledDutyDay } from "../src/lib/attendance/duty-state";
 
 const org = "00000000-0000-4000-8000-000000000001";
@@ -92,6 +92,14 @@ async function checkMigration() {
 }
 
 async function main() {
+  assert.equal(maskEmployeeCnic("12345-1234567-1"), "•••• 5671");
+  assert.equal(maskEmployeeCnic(null), null);
+  assert.equal(maskEmployeeCnic("1234"), "••••");
+  const expiry = "2026-12-24T12:00:00Z";
+  const invited = { status: "inactive", invite_status: "pending", invite_expires_at: expiry };
+  assert.equal(employeeDirectoryStatus(invited, Date.parse(expiry) - 1), "Pending invite");
+  assert.equal(employeeDirectoryStatus(invited, Date.parse(expiry)), "Invite expired");
+  assert.equal(employeeDirectoryStatus({ ...invited, status: "active" }, Date.parse(expiry)), "Active");
   assert.equal(monthAfter("2026-12"), "2027-01-01");
   const workday = { duty_start: "2026-12-14T09:00:00Z", duty_end: "2026-12-14T13:00:00Z",
     scheduled_start: "2026-12-14T09:00:00Z", scheduled_end: "2026-12-14T13:00:00Z" };

@@ -2,6 +2,23 @@ import { navigationItems, sectionPermissionGroups, sectionPermissionMap } from "
 import { configureSalesTools, salesTools } from "@/lib/sales/access";
 import type { SectionId } from "@/lib/tradeos/types";
 
+export function maskEmployeeCnic(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const digits = value.replace(/\D/g, "");
+  return digits.length > 4 ? `•••• ${digits.slice(-4)}` : "••••";
+}
+
+export function employeeDirectoryStatus(employee: {
+  status: string; is_active?: boolean | null; profile_id?: string | null;
+  invite_status?: string | null; invite_expires_at?: string | null;
+}, now: number) {
+  if (employee.status === "archived") return "Archived";
+  if (employee.status === "active" && employee.is_active !== false) return "Active";
+  if (employee.invite_status === "pending" && Date.parse(employee.invite_expires_at ?? "") > now) return "Pending invite";
+  if (employee.invite_status === "expired" || employee.invite_status === "pending") return "Invite expired";
+  return employee.profile_id ? "Inactive" : "Not invited";
+}
+
 export const employeeAccessGroups = sectionPermissionGroups.map(({ group, sections }) => ({
   group,
   sections: sections.filter(({ id }) => sectionPermissionMap[id] && sectionPermissionMap[id] !== "owner_only"),

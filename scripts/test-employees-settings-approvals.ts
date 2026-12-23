@@ -39,7 +39,7 @@ const manifest = JSON.parse(read("DESKTOP_ROUTE_CLASSIFICATION.json")) as {
   routes: Record<string, Record<string, unknown>>;
 };
 
-assert.match(hub, /<DraftApprovalsView profileId=\{employee.profile_id\} \/>/);
+assert.match(hub, /<DraftApprovalsView profileId=\{employee.profile_id\} currency=\{currency\} \/>/);
 assert.match(hub, /<LeaveApprovalsView employeeId=\{employee.id\} \/>/);
 assert.match(hub, /if \(!isOwner\) return null/);
 assert.match(hub, /view === "approvals" && <EmployeeApprovals employee=\{employee\}/);
@@ -114,7 +114,7 @@ assert.doesNotMatch(managerOverview, /\/manager\/drafts/, "38. Manager overview 
 const draftCloudCalls = page.match(/cloudFetch\(\s*`\/api\/sales\/drafts\/\$\{/g) ?? [];
 assert.equal(draftCloudCalls.length, 2, "39. page.tsx approves drafts through cloudFetch (both review flows)");
 assert.doesNotMatch(page, /authorizedFetch\(`\/api\/sales\/drafts\/\$\{/, "40. page.tsx has no direct draft-approval fetch left");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} \/>/, "41. page.tsx passes isOwner into the hub");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\} \/>/, "41. page.tsx passes isOwner and the workspace books currency into the hub");
 
 // 10. Live checks: with the service key missing every touched route answers
 //     a non-empty JSON 500 for the owner, and a JSON 403 for a salesman

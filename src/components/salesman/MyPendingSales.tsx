@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import { useEmployeeBooksCurrency } from "./EmployeeBooksCurrency";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 export function MyPendingSales() {
   const { t } = useRegional();
+  const currency = useEmployeeBooksCurrency();
   const [rows, setRows] = useState<Array<{ id: string; so_number: string; status: string; total_amount: number }>>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -23,6 +25,6 @@ export function MyPendingSales() {
     {error && <p role="alert">{error}</p>}
     {loading && <p className="text-sm" role="status">{t('salesman.pending.loading')}</p>}
     {!loading && !error && !rows.length && <p className="text-sm">{t('salesman.pending.empty')}</p>}
-    <ul className="grid gap-2">{rows.map(row => <li key={row.id} className="rounded border p-3 text-sm">{row.so_number} · {row.status === "pending_approval" ? t('salesman.pending.statusWaiting') : row.status === "rejected" ? t('salesman.pending.statusRejected') : t('salesman.drafts.status.draft')} · {formatBooksMoney(row.total_amount)}</li>)}</ul>
+    <ul className="grid gap-2">{rows.map(row => <li key={row.id} className="rounded border p-3 text-sm">{row.so_number} · {row.status === "pending_approval" ? t('salesman.pending.statusWaiting') : row.status === "rejected" ? t('salesman.pending.statusRejected') : t('salesman.drafts.status.draft')} · {formatBooksMoney(row.total_amount, currency)}</li>)}</ul>
   </section>;
 }

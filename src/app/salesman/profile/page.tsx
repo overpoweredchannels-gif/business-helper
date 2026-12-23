@@ -8,6 +8,7 @@ import { EmployeeLiveTracking } from "@/components/dashboard";
 import { User, Briefcase, Phone, Calendar, Hash, Building2, Loader2, AlertCircle } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
+import { EmployeeAnchor } from "@/components/salesman/EmployeeAnchor";
 
 export default function ProfilePage() {
   const { t } = useRegional();
@@ -100,7 +101,7 @@ export default function ProfilePage() {
         )}
       </div>
 
-      <div id="my-sales"><MySalesPerformance /></div>
+      <div id="my-sales" tabIndex={-1} className="scroll-mt-20 focus-visible:outline-ring"><EmployeeAnchor /><MySalesPerformance /></div>
       <EmployeeLiveTracking />
     </div>
   );

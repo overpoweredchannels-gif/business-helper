@@ -5,6 +5,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import type { Currency } from "@/lib/regional/settings";
 import {
   ClipboardList, Loader2, AlertCircle, CheckCircle2, XCircle, ChevronDown, FileText, ThumbsUp, ThumbsDown,
 } from "lucide-react";
@@ -23,7 +24,6 @@ interface DraftItem {
   discount?: number;
   products?: { name?: string };
 }
-
 interface Draft {
   id: string;
   so_number: string;
@@ -36,8 +36,9 @@ interface Draft {
   sales_order_items?: DraftItem[];
 }
 
-export default function DraftApprovalsView({ profileId }: { profileId?: string }) {
+export default function DraftApprovalsView({ profileId, currency }: { profileId?: string; currency?: Currency }) {
   const { t } = useRegional();
+  const fmt = (value: number) => formatBooksMoney(value || 0, currency);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -229,8 +230,4 @@ export default function DraftApprovalsView({ profileId }: { profileId?: string }
       )}
     </div>
   );
-}
-
-function fmt(n: number) {
-  return formatBooksMoney(n || 0);
 }

@@ -65,8 +65,12 @@ async function handleGet(request: NextRequest, context: RouteContext) {
         return NextResponse.json({ error: "This route is not assigned to you." }, { status: 403 });
       }
     }
-    const stops = await repository.listStops(routeId);
-    return NextResponse.json({ route, stops });
+    const [stops, territory] = await Promise.all([
+      repository.listStops(routeId),
+      route.territory_id ? createSupabaseService().from("territories").select("id,name").eq("organization_id", actorContext.actor.organizationId).eq("id", route.territory_id).maybeSingle() : null,
+    ]);
+    if (territory?.error) throw territory.error;
+    return NextResponse.json({ route, stops, territory: territory?.data ?? null });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load route";
     return NextResponse.json({ error: message }, { status: 500 });

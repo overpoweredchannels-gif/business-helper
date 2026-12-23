@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { formatTime } from "@/lib/tradeos/formatters";
+import { formatDateTime, formatTime } from "@/lib/tradeos/formatters";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { getMapProvider } from "@/lib/maps/map-provider";
@@ -35,6 +35,8 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
   const [history, setHistory] = useState<Record<string, TracePoint[]>>({});
   const [historyErrors, setHistoryErrors] = useState<Record<string, string | undefined>>({});
   const [booting, setBooting] = useState<string | null>(null);
+  const [historyDate, setHistoryDate] = useState("");
+  const [historyTruncated, setHistoryTruncated] = useState<Record<string, boolean>>({});
   const loadingHistory = useRef(new Set<string>());
   const [liveLabel, setLiveLabel] = useState<Record<string, string>>({});
   const [traceModal, setTraceModal] = useState<string | null>(null);
@@ -107,10 +109,11 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
     setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: undefined }));
     try {
       const res = await cloudFetch(
-        `/api/location/history?profile_id=${encodeURIComponent(emp.profileId)}&minutes=15`
+        `/api/location/history?${new URLSearchParams({ profile_id: emp.profileId, ...(historyDate ? { date: historyDate } : { minutes: "1440" }) })}`
       );
       const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
       setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
+      setHistoryTruncated((prev) => ({ ...prev, [emp.profileId]: data.truncated === true }));
     } catch {
       setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: t('fsm.tracking.loadFailed') }));
     } finally {
@@ -141,6 +144,12 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
 
   return (
     <div className="space-y-4">
+      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+        History date
+        <input type="date" value={historyDate} disabled={Boolean(booting)} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring"
+          onChange={(event) => { setHistoryDate(event.target.value); setHistory({}); setHistoryErrors({}); setTraceModal(null); setExpanded(null); }} />
+        <span className="text-xs font-normal text-body">Business duty timezone · defaults to the last 24 hours</span>
+      </label>
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto flex flex-wrap gap-x-4 gap-y-1 text-sm text-body">
           <span>
@@ -248,10 +257,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
                             </span>
                           </div>
                         )}
-                        <div className="text-[11px] text-light-text">
-                          {(emp.speed ?? 0) > 1 ? t('fsm.tracking.movingSpeed').replace('{speed}', String(Math.round((emp.speed ?? 0) * 3.6))) : t('fsm.tracking.stationary')}
-                          {emp.lastUpdateAge < 60000 ? ` · ${t('fsm.tracking.now')}` : ` · ${t('fsm.tracking.minutesAgo').replace('{minutes}', String(Math.round(emp.lastUpdateAge / 60000)))}`}
-                        </div>
+                        <div className="text-xs text-body">Last recorded · {formatDateTime(emp.capturedAt)}</div>
                       </>
                     ) : (
                       emp.isOnDuty && <div className="text-xs text-warning-text mt-0.5">{t('fsm.tracking.noLocationData')}</div>
@@ -306,7 +312,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
                   {emp.hasLocation && (
                     <button
                       onClick={() => handleNavigate(emp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Navigation className="size-3.5" /> {t('fsm.routes.navigate')}
                     </button>
@@ -317,14 +323,12 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
                       {t('fsm.tracking.recordedPoints').replace('{count}', String(points.length))}
                     </span>
                   )}
-                  {emp.hasLocation && (
-                    <button
-                      onClick={() => openTrace(emp)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40"
-                    >
-                      <Maximize2 className="size-3.5" /> {t('fsm.tracking.viewMoments')}
-                    </button>
-                  )}
+                  <button type="button"
+                    onClick={() => openTrace(emp)}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-input px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Maximize2 className="size-3.5" /> {t('fsm.tracking.viewMoments')}
+                  </button>
                   <button
                     onClick={() => toggleDetails(emp)}
                     className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -373,8 +377,9 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
 
       {traceEmployee && history[traceEmployee.profileId] && !historyErrors[traceEmployee.profileId] && (
         <TraceModal
-          employee={traceEmployee}
+          employee={historyDate ? { ...traceEmployee, hasLocation: false } : traceEmployee}
           points={history[traceEmployee.profileId] ?? []}
+          truncated={historyTruncated[traceEmployee.profileId]}
           onClose={() => setTraceModal(null)}
         />
       )}

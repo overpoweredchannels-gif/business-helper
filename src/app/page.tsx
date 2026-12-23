@@ -903,6 +903,8 @@ export default function Home() {
   // restore: the warning is shown and the user confirms explicitly.
   const [backupLegacyPending, setBackupLegacyPending] = useState(false);
   const [currentUser, setCurrentUser] = useState<any | null>(null);
+  const [authResolving, setAuthResolving] = useState(true);
+  const signingOut = useRef(false);
   const [currentProfile, setCurrentProfile] = useState<any | null>(null);
   const [currentOrganizationId, setCurrentOrganizationId] = useState<string | null>(null);
   // Business Brain bootstrap: the brain singleton is only created by
@@ -984,7 +986,6 @@ export default function Home() {
   const lastResolvedAuthUserIdRef = useRef<string | null>(null);
   const dashboardAccountIdRef = useRef<string | null>(null);
   const paymentVoidAlertSyncQueue = useRef(Promise.resolve());
-  const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   // HYBRID must-have 2 (Slice 1): provision succeeded but the org claim is
   // missing — the dashboard must not render with zero data.
@@ -1327,13 +1328,18 @@ export default function Home() {
     // Routine token refreshes keep the same user id and do not re-trigger.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const nextUserId = session?.user?.id ?? null;
-      if (nextUserId !== lastResolvedAuthUserIdRef.current) {
-        void checkAuthUser();
+      if (!signingOut.current && nextUserId !== lastResolvedAuthUserIdRef.current) {
+        // Supabase still holds its auth lock while notifying subscribers.
+        setTimeout(() => { if (!signingOut.current) void checkAuthUser(); }, 0);
       }
     });
     return () => subscription.unsubscribe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!authResolving && !currentUser) router.replace("/login");
+  }, [authResolving, currentUser, router]);
 
   // Deep-link routing: "/#section-id" opens that section directly. Used by the
   // salesman sidebar links that point staff into the main business app, e.g.
@@ -2551,7 +2557,20 @@ export default function Home() {
   }, [saleAlert]);
 
   const checkAuthUser = async () => {
+    if (signingOut.current) return;
     const authRequestId = ++authCheckRequestRef.current;
+    setAuthResolving(true);
+    try {
+      await resolveWorkspaceUser(authRequestId);
+    } catch {
+      if (authRequestId !== authCheckRequestRef.current) return;
+      setAuthError(t('page.workspaceProvisionFailed'));
+    } finally {
+      if (authRequestId === authCheckRequestRef.current) setAuthResolving(false);
+    }
+  };
+
+  const resolveWorkspaceUser = async (authRequestId: number) => {
     const logTag = `[CHECK_AUTH ${Date.now()}]`;
     console.log(`${logTag} ===== checkAuthUser invoked =====`);
     console.log(`${logTag} URL=${typeof window !== "undefined" ? window.location.href : "server"}`);
@@ -2641,6 +2660,11 @@ export default function Home() {
     const user = data.user ?? null;
     console.log(`${logTag} user loaded: id=${user?.id ?? "null"}, email=${user?.email ?? "null"}, email_confirmed_at=${user?.email_confirmed_at ?? "null"}, confirmed_at=${user?.confirmed_at ?? "null"}`);
     invalidateDashboardSession();
+    if (lastResolvedAuthUserIdRef.current !== user?.id) {
+      setCurrentProfile(null);
+      setCurrentOrganizationId(null);
+      setWorkspaceBlocked(false);
+    }
     setCurrentUser(user);
     lastResolvedAuthUserIdRef.current = user?.id ?? null;
     // Slice S1: live auth succeeded — we are no longer running on a
@@ -2736,26 +2760,29 @@ export default function Home() {
   };
 
   const handleLogout = async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
     authCheckRequestRef.current += 1;
     setAuthError(null);
-    setAuthMessage(null);
     setAuthLoading(true);
     invalidateDashboardSession();
 
     try {
-      const { error } = await supabase.auth.signOut();
+      const { error } = await supabase.auth.signOut({ scope: "local" });
       if (error) {
         throw error;
       }
       setCurrentUser(null);
       setCurrentProfile(null);
       setCurrentOrganizationId(null);
+      setAuthResolving(false);
+      lastResolvedAuthUserIdRef.current = null;
       // Slice S1: a signed-out device must never restore the previous
       // user from the identity cache on an offline cold start.
       clearIdentityCache();
-      setAuthMessage(t('page.loggedOut'));
-      router.push("/login");
+      router.replace("/login");
     } catch (err) {
+      signingOut.current = false;
       setAuthError(err instanceof Error ? err.message : t('page.failedLogout'));
       console.error("Logout error:", err);
     } finally {
@@ -9078,6 +9105,7 @@ export default function Home() {
     if (!requiredPermission) return false;
     return hasPermission(requiredPermission);
   };
+  const canManageCustomers = canAccessSection("customers");
   const visibleNavigationItems = useMemo(
     () => navigationItems.filter((item) => canAccessSection(item.id)),
     // canAccessSection reads currentProfile.role, currentStaffPermission, and
@@ -10532,6 +10560,7 @@ export default function Home() {
   };
 
   const handleAddCustomer = async () => {
+    if (!canManageCustomers) return;
     if (!customerName.trim()) {
       setCustomerError(t('page.customerNameRequired'));
       setCustomerMessage(null);
@@ -10762,6 +10791,7 @@ export default function Home() {
   };
 
   const handleStartCustomerEdit = (customerId: string) => {
+    if (!canManageCustomers) return;
     const customer = customers.find((c) => c.id === customerId);
     if (!customer) return;
 
@@ -10816,6 +10846,7 @@ export default function Home() {
   };
 
   const handleArchiveCustomer = async (customerId: string) => {
+    if (!canManageCustomers) return;
     setCustomerError(null);
     setCustomerMessage(null);
     if (!requireOrganization("archive customer")) {
@@ -10859,6 +10890,7 @@ export default function Home() {
   };
 
   const handleRestoreCustomer = async (customerId: string) => {
+    if (!canManageCustomers) return;
     setCustomerError(null);
     setCustomerMessage(null);
     if (!requireOrganization("restore customer")) {
@@ -21661,36 +21693,10 @@ export default function Home() {
 
   if (!currentUser) {
     return (
-    <main className="min-h-screen bg-muted">
-      <div className="mx-auto flex min-h-screen max-w-5xl items-center px-4 py-8">
-        <div className="w-full rounded-xl bg-card p-6 shadow-sm">
-          <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-foreground">Aankh</h1>
-            <p className="text-sm text-muted-foreground/80">{t('page.jsxBusinessManagement')}</p>
-          </div>
-
-          <section className="rounded border border-border bg-muted/30 p-5">
-          <h2 className="mb-4 text-xl font-medium text-foreground">{t('sections.account')}</h2>
-          <div className="space-y-3 text-sm text-foreground/80">
-            <div>{t('account.loggedInAs')}: <span className="font-medium text-foreground">{currentUser?.email}</span></div>
-            {currentProfile?.organization_id && (
-              <div>{t('account.organization')}: <span className="font-medium text-foreground">{currentOrganizationId}</span></div>
-            )}
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={authLoading}
-              className="rounded bg-destructive px-4 py-2 text-white transition hover:bg-destructive/90 disabled:bg-destructive/30"
-            >
-              {authLoading ? "Processing..." : "Logout"}
-            </button>
-            {authMessage && <p className="text-sm text-success">{authMessage}</p>}
-            {authError && <p className="text-sm text-destructive">{authError}</p>}
-          </div>
-        </section>
-        </div>
-      </div>
-    </main>
+      <main className="grid min-h-dvh place-content-center bg-background p-6 text-foreground">
+        <p role="status">{authResolving ? t('salesman.gate.loading') : t('auth.signInToTradeOs')}</p>
+        {!authResolving && <a className="inline-flex min-h-11 items-center text-primary underline focus-visible:ring-2 focus-visible:ring-ring" href="/login">{t('auth.signin.submit')}</a>}
+      </main>
     );
   }
 
@@ -21719,6 +21725,13 @@ export default function Home() {
         </div>
       </main>
     );
+  }
+
+  if (authResolving || authLoading || !currentProfile || !currentOrganizationId) {
+    return <main className="grid min-h-dvh place-content-center gap-3 bg-background p-6 text-foreground">
+      <p role={authError ? "alert" : "status"}>{authError || t('salesman.gate.loading')}</p>
+      {authError && <button type="button" onClick={() => void checkAuthUser()} className="min-h-11 rounded-lg border border-input px-4 focus-visible:ring-2 focus-visible:ring-ring">{t('dashboard.retry')}</button>}
+    </main>;
   }
 
   // ── Home dashboard: cards the user dropped in from the sidebar ────────────
@@ -21977,6 +21990,7 @@ export default function Home() {
       }
     }
   };
+  const workspaceUserName = currentProfile?.display_name || currentProfile?.full_name || currentProfile?.login_id || (isOwner() ? currentUser.email : "Employee");
 
   // Profit Trend data for the dashboard (last 14 days): daily profit net
   // of line discounts, unknown-cost lines excluded and disclosed — the
@@ -21994,7 +22008,7 @@ export default function Home() {
         activeSection={activeSection}
         onSectionChange={handleSectionChange}
         organizationName={organizationDisplayName}
-        userName={currentProfile?.full_name ?? currentUser.email}
+        userName={workspaceUserName}
         onLogout={handleLogout}
         onOpenAiAssistant={() => handleSectionChange("ai-assistant")}
         onAiVoice={() => handleSectionChange(floatingAiDestination("voice"))}
@@ -22195,7 +22209,7 @@ export default function Home() {
         {activeSection === "dashboard" && staffDashboardData.isStaff && setupStage === "active" && !homeWidgets.isHidden("setup-import") && <div className="workspace-flow">{setupImportWidget}</div>}
         {activeSection === "dashboard" && staffDashboardData.isStaff && (
           <StaffDashboardView
-            userName={currentProfile?.full_name ?? currentUser.email}
+            userName={workspaceUserName}
             designation={selfEmployee?.designation ?? null}
             mySalesCount={staffDashboardData.mySalesCount}
             mySalesTotal={staffDashboardData.mySalesTotal}
@@ -22228,7 +22242,7 @@ export default function Home() {
         {activeSection === "dashboard" && staffDashboardData.isStaff && (dashboardSalesGrant || dashboardProfitGrant || dashboardReceivablesGrant || dashboardPayablesGrant || dashboardInventoryGrant) && (
           <DashboardView
             key={dashboardPeriodScope}
-            userName={currentProfile?.full_name ?? currentUser.email}
+            userName={workspaceUserName}
             restricted
             currencyCode={displayCurrency}
             periodToday={dashboardToday}
@@ -22268,7 +22282,7 @@ export default function Home() {
             onRemoveWidget={homeWidgets.removeWidget}
             onToggleCustomize={() => homeWidgets.setCustomizing((value) => !value)}
             droppedCards={droppedSectionCards}
-            userName={currentProfile?.full_name ?? currentUser.email}
+            userName={workspaceUserName}
             todaySales={{ value: formatDashboardMoney(displayCurrency, displayFxRate, todaySalesAmount) }}
             todayProfit={{ value: formatDashboardMoney(displayCurrency, displayFxRate, todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoney(displayCurrency, displayFxRate, todayProfitTotals.unknownCostRevenue) }}
             inventoryValue={{ value: formatDashboardMoney(displayCurrency, displayFxRate, inventoryValue) }}
@@ -31906,7 +31920,9 @@ export default function Home() {
               />
             )}
           </div>
-          <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} />
+          {currentOrganization?.id === currentOrganizationId
+            ? <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} currency={booksCurrency} />
+            : <p role="status" className="p-4 text-sm text-body">{t('fsm.employees.loadingEmployees')}</p>}
         </section>
         )}
 

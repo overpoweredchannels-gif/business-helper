@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { cloudFetch, fetchStaffMe } from "@/lib/desktop/cloud-endpoint";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { Route as RouteIcon, Loader2, MapPin, ChevronRight, AlertCircle } from "lucide-react";
-import { readApiResponse, readJsonBody } from "@/lib/tradeos/safe-json";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 interface RouteItem {
@@ -18,7 +18,7 @@ interface RouteItem {
 
 export default function MyRoutesPage() {
   const { t } = useRegional();
-  const [employeeId, setEmployeeId] = useState<string | null>(null);
+  const [territory, setTerritory] = useState<string | null>(null);
   const [routes, setRoutes] = useState<RouteItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -27,21 +27,11 @@ export default function MyRoutesPage() {
     setLoading(true);
     setError(null);
     try {
-      const meRes = await fetchStaffMe();
-      const meData = await readJsonBody(meRes);
-      if (!meData?.ok || !meData.me?.employee) {
-        setError(t('salesman.routes.noProfile'));
-        setLoading(false);
-        return;
-      }
-      const empId = meData.me.employee.id;
-      setEmployeeId(empId);
-
-      const routesRes = await cloudFetch("/api/routes");
+      const routesRes = await cloudFetch("/api/routes?scope=mine");
       const routesData = await readApiResponse(routesRes, t('salesman.routes.loadFailed'));
       if (Array.isArray(routesData.routes)) {
-        const mine = routesData.routes.filter((r: RouteItem) => r.assigned_salesman_id === empId);
-        setRoutes(mine);
+        setRoutes(routesData.routes);
+        setTerritory(routesData.territory?.name ?? null);
       } else {
         setError(t('salesman.routes.loadFailed'));
       }
@@ -72,6 +62,7 @@ export default function MyRoutesPage() {
       <div>
         <h1 className="font-heading font-bold text-2xl text-foreground">{t('salesman.routes.title')}</h1>
         <p className="text-sm text-body mt-1">{t('salesman.routes.subtitle')}</p>
+        {!error && <p className="mt-2 text-sm text-foreground">Assigned territory · <bdi>{territory ?? t('salesman.dash.noTerritory')}</bdi></p>}
       </div>
 
       {error && (

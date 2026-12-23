@@ -45,6 +45,7 @@ export default function LeavePage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [reason, setReason] = useState("");
+  const [dutyDate, setDutyDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
@@ -54,10 +55,15 @@ export default function LeavePage() {
     try {
       const res = await cloudFetch("/api/leave?scope=mine");
       const data = await readJsonBody(res);
-      if (data?.ok) setRequests(data.requests ?? []);
-      else setError((data?.error as string | undefined) || t('salesman.leave.loadFailed'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('tracking.networkError'));
+      if (data?.ok) {
+        setRequests(data.requests ?? []);
+        if (typeof data.today === "string") {
+          setDutyDate(data.today);
+          setStartDate(previous => previous || data.today);
+        }
+      } else setError(t('salesman.leave.loadFailed'));
+    } catch {
+      setError(t('tracking.networkError'));
     } finally {
       setLoading(false);
     }
@@ -72,6 +78,10 @@ export default function LeavePage() {
       setMessage({ type: "error", text: t('salesman.leave.startDateRequired') });
       return;
     }
+    if (endDate && endDate < startDate) {
+      setMessage({ type: "error", text: "Choose an end date on or after the start date." });
+      return;
+    }
     setSubmitting(true);
     setMessage(null);
     try {
@@ -81,15 +91,15 @@ export default function LeavePage() {
         body: JSON.stringify({ leave_type: leaveType, start_date: startDate, end_date: endDate || startDate, reason }),
       });
       const data = await readJsonBody(res);
-      if (!data?.ok) throw new Error((data?.error as string | undefined) || t('salesman.leave.submitFailed'));
+      if (!data?.ok) throw new Error(t('salesman.leave.submitFailed'));
       setMessage({ type: "ok", text: t('salesman.leave.submitted') });
       setLeaveType("annual");
-      setStartDate("");
+      setStartDate(dutyDate);
       setEndDate("");
       setReason("");
       await load();
-    } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : t('salesman.leave.failed') });
+    } catch {
+      setMessage({ type: "error", text: t('salesman.leave.failed') });
     } finally {
       setSubmitting(false);
     }
@@ -122,11 +132,11 @@ export default function LeavePage() {
           <div className="grid grid-cols-2 gap-3">
             <label className="grid gap-1.5 text-sm">
               <span className="text-body">{t('salesman.leave.startDate')}</span>
-              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2" />
+              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="min-h-11 rounded-lg border border-border bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring" />
             </label>
             <label className="grid gap-1.5 text-sm">
               <span className="text-body">{t('salesman.leave.endDate')}</span>
-              <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="rounded-lg border border-border bg-background px-3 py-2" />
+              <input type="date" value={endDate || startDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} className="min-h-11 rounded-lg border border-border bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring" />
             </label>
           </div>
         </div>

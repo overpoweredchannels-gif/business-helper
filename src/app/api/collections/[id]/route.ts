@@ -4,6 +4,9 @@ import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { logAuditEvent } from "@/lib/identity/audit";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
+import { resolveBooksCurrency } from "@/lib/books/currency";
+import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
 
 export const runtime = "nodejs";
 
@@ -81,12 +84,19 @@ async function handlePatch(request: NextRequest, { params }: { params: Promise<{
   // Notifications and audit logs are follow-up records; the financial state is
   // already committed atomically and must never be compensated in application code.
   if (result?.employee_profile_id) {
+    const { data: organization } = await selectWithColumnFallback<{ books_currency?: unknown; regional_preferences?: unknown }>({
+      columns: ["id", "books_currency", "regional_preferences"], floor: ["id"],
+      run: columns => supabase.from("organizations").select(columns.join(",")).eq("id", permission.actor!.organizationId).maybeSingle(),
+    });
+    const currency = resolveBooksCurrency(organization?.books_currency, organization?.regional_preferences);
+    const decision = body.action === "approve" ? "approved" : "rejected";
+    const amount = organization && updated.amount != null ? formatBooksMoney(updated.amount, currency) : null;
     await supabase.from("notifications").insert({
       organization_id: permission.actor.organizationId,
       recipient_profile_id: result.employee_profile_id,
       category: "collection",
       title: body.action === "approve" ? "Collection approved" : "Collection rejected",
-      body: `${String(updated.amount ?? "")} collection ${body.action === "approve" ? "approved" : "rejected"}.`,
+      body: amount ? `Your collection of ${amount} was ${decision}.` : `Your collection was ${decision}.`,
       entity_type: "collection",
       entity_id: id,
       channel: "in_app",

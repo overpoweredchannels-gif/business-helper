@@ -29,6 +29,10 @@ async function handleGet(request: NextRequest) {
     { actor: context.actor, allowed: true },
   );
   try {
+    if (request.nextUrl.searchParams.get("scope") === "mine") {
+      const scope = await loadSalesmanAssignmentScope({ organizationId: context.actor.organizationId, profileId: context.actor.profileId });
+      return NextResponse.json({ routes: scope?.route ? [scope.route] : [], territory: scope?.territory ?? null });
+    }
     const repository = new SalesRouteRepository();
     let routes = await repository.findByOrganization(context.actor.organizationId);
     if (!canViewAllRoutes) {

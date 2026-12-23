@@ -1,6 +1,8 @@
 import { createSupabaseService } from "@/lib/supabase/server";
-
-const INVALID_SALE_STATUSES = new Set(["cancelled", "void"]);
+import { allPages } from "@/lib/supabase/all-pages";
+import { calendarDayOfRecord } from "@/lib/regional/dates";
+import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
+import { isConfirmedEmployeeSale } from "@/lib/sales/performance";
 
 export type AssignedCustomer = {
   id: string;
@@ -49,7 +51,7 @@ export async function loadSalesmanAssignmentScope(input: {
   const supabase = createSupabaseService();
   let employeeQuery = supabase
     .from("employees")
-    .select("id, profile_id, employee_id, full_name, phone, email, designation, department, joining_date, status, photo_url, assigned_territory_id, assigned_route_id, is_active")
+    .select("id, profile_id, employee_id, login_id, full_name, phone, email, designation, department, joining_date, status, photo_url, assigned_territory_id, assigned_route_id, is_active")
     .eq("organization_id", input.organizationId);
   employeeQuery = input.employeeId
     ? employeeQuery.eq("id", input.employeeId)
@@ -75,13 +77,13 @@ export async function loadSalesmanAssignmentScope(input: {
           .eq("id", employee.assigned_route_id)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    supabase
+    allPages((from, to) => supabase
       .from("customers")
       .select("id, customer_name, shop_name, contact_person, phone, whatsapp, area, city, address, assigned_territory_id")
       .eq("organization_id", input.organizationId)
       .eq("assigned_salesman_id", employee.id)
       .eq("is_active", true)
-      .order("customer_name", { ascending: true }),
+      .order("customer_name", { ascending: true }).order("id").range(from, to)),
   ]);
   const setupError = territoryResult.error ?? routeResult.error ?? directCustomersResult.error;
   if (setupError) throw new Error(`Assignment lookup failed: ${setupError.message}`);
@@ -162,48 +164,54 @@ export async function buildSalesmanWorkspace(input: {
   const employeeProfileId = String(scope.employee.profile_id ?? "");
   const supabase = createSupabaseService();
   const { data: salesData, error: salesError } = employeeProfileId
-    ? await supabase
+    ? await allPages((from, to) => supabase
         .from("sales_transactions")
         .select("id, customer_id, invoice_number, total_amount, status, sale_date, created_at, payment_type, customers(customer_name, shop_name)")
         .eq("organization_id", input.organizationId)
         .eq("created_by_profile_id", employeeProfileId)
         .order("sale_date", { ascending: false, nullsFirst: false })
-        .order("created_at", { ascending: false })
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to))
     : { data: [], error: null };
   if (salesError) throw new Error(`Sales overview failed: ${salesError.message}`);
 
   const sales = ((salesData ?? []) as unknown as SalesTransaction[]).filter(
-    (sale) => !INVALID_SALE_STATUSES.has(String(sale.status ?? "")),
+    (sale) => isConfirmedEmployeeSale(sale.status),
   );
   const saleIds = sales.map((sale) => sale.id);
-  const { data: itemData, error: itemError } = saleIds.length
-    ? await supabase
+  const itemData = [];
+  for (let start = 0; start < saleIds.length; start += 100) {
+    const { data, error } = await allPages((from, to) => supabase
         .from("sales_items")
         .select("sales_transaction_id, product_id, quantity, selling_price, discount, products(name, sku)")
-        .in("sales_transaction_id", saleIds)
-    : { data: [], error: null };
-  if (itemError) throw new Error(`Product ranking failed: ${itemError.message}`);
+        .eq("organization_id", input.organizationId)
+        .in("sales_transaction_id", saleIds.slice(start, start + 100)).order("id").range(from, to));
+    if (error) throw new Error(`Product ranking failed: ${error.message}`);
+    itemData.push(...(data ?? []));
+  }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const { data: organization } = await supabase.from("organizations").select("working_hours").eq("id", input.organizationId).maybeSingle();
+  const today = dutyToday(timezoneFromWorkingHours(organization?.working_hours));
   const monthStart = `${today.slice(0, 7)}-01`;
   const weekStartDate = new Date(`${today}T00:00:00Z`);
   weekStartDate.setUTCDate(weekStartDate.getUTCDate() - weekStartDate.getUTCDay());
   const weekStart = weekStartDate.toISOString().slice(0, 10);
   const amount = (sale: SalesTransaction) => Number(sale.total_amount ?? 0);
-  const saleDate = (sale: SalesTransaction) => String(sale.sale_date ?? sale.created_at).slice(0, 10);
+  const saleDate = (sale: SalesTransaction) => calendarDayOfRecord([sale.sale_date, sale.created_at]) ?? "";
   const sum = (rows: SalesTransaction[]) => rows.reduce((total, sale) => total + amount(sale), 0);
 
   const byDateMap = new Map<string, { date: string; total: number; count: number }>();
   const byCustomerMap = new Map<string, { customer_id: string; name: string; total: number; count: number }>();
   for (const sale of sales) {
     const date = saleDate(sale);
-    const day = byDateMap.get(date) ?? { date, total: 0, count: 0 };
-    day.total += amount(sale);
-    day.count += 1;
-    byDateMap.set(date, day);
+    if (date) {
+      const day = byDateMap.get(date) ?? { date, total: 0, count: 0 };
+      day.total += amount(sale);
+      day.count += 1;
+      byDateMap.set(date, day);
+    }
 
     const customerId = String(sale.customer_id ?? "unassigned");
-    const name = sale.customers?.shop_name ?? sale.customers?.customer_name ?? "Unassigned customer";
+    const name = sale.customers?.shop_name || sale.customers?.customer_name || "Unassigned customer";
     const customer = byCustomerMap.get(customerId) ?? { customer_id: customerId, name, total: 0, count: 0 };
     customer.total += amount(sale);
     customer.count += 1;
@@ -211,7 +219,7 @@ export async function buildSalesmanWorkspace(input: {
   }
 
   const byProductMap = new Map<string, { product_id: string; name: string; quantity: number; total: number }>();
-  for (const rawItem of itemData ?? []) {
+  for (const rawItem of itemData) {
     const item = rawItem as unknown as {
       product_id: string | number;
       quantity: number | null;
@@ -237,13 +245,13 @@ export async function buildSalesmanWorkspace(input: {
     sales: {
       total: sum(sales),
       today: sum(sales.filter((sale) => saleDate(sale) === today)),
-      thisWeek: sum(sales.filter((sale) => saleDate(sale) >= weekStart)),
-      thisMonth: sum(sales.filter((sale) => saleDate(sale) >= monthStart)),
+      thisWeek: sum(sales.filter((sale) => saleDate(sale) >= weekStart && saleDate(sale) <= today)),
+      thisMonth: sum(sales.filter((sale) => saleDate(sale) >= monthStart && saleDate(sale) <= today)),
       count: sales.length,
       byDate: [...byDateMap.values()].sort((left, right) => right.date.localeCompare(left.date)).slice(0, 30),
-      byCustomer: [...byCustomerMap.values()].sort((left, right) => right.total - left.total),
-      byProduct: [...byProductMap.values()].sort((left, right) => right.total - left.total),
-      recent: sales.slice(0, 10),
+      byCustomer: [...byCustomerMap.values()].sort((left, right) => right.total - left.total || left.name.localeCompare(right.name) || left.customer_id.localeCompare(right.customer_id)),
+      byProduct: [...byProductMap.values()].sort((left, right) => right.total - left.total || left.name.localeCompare(right.name) || left.product_id.localeCompare(right.product_id)),
+      recent: sales.sort((left, right) => saleDate(right).localeCompare(saleDate(left)) || right.created_at.localeCompare(left.created_at) || right.id.localeCompare(left.id)).slice(0, 10),
     },
   };
 }

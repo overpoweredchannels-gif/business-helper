@@ -41,7 +41,6 @@ async function handleGet(request: NextRequest) {
     .from("staff_location_points")
     .select("profile_id, latitude, longitude, accuracy, speed, heading, altitude, captured_at, duty_session_id")
     .eq("organization_id", organizationId)
-    .gte("captured_at", cutoff)
     .order("captured_at", { ascending: false });
   let employeesQuery = supabase
     .from("employees")
@@ -54,10 +53,10 @@ async function handleGet(request: NextRequest) {
     .eq("status", "on_duty");
   const profileId = canViewTeam ? request.nextUrl.searchParams.get("profile_id") : permission.actor.profileId;
   if (profileId) {
-    locationsQuery = locationsQuery.eq("profile_id", profileId);
+    locationsQuery = locationsQuery.eq("profile_id", profileId).limit(1);
     employeesQuery = employeesQuery.eq("profile_id", profileId);
     sessionsQuery = sessionsQuery.eq("profile_id", profileId);
-  }
+  } else locationsQuery = locationsQuery.gte("captured_at", cutoff);
 
   const [
     { data: locations, error: locError },

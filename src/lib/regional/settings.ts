@@ -31,7 +31,7 @@ export function direction(language: Language): 'rtl' | 'ltr' { return language =
 
 /** Display locale for dates/times in the selected UI language. Timezone handling
  * is intentionally untouched — callers must not pass a timeZone option here. */
-export function localeFor(language: Language): string {
+export function localeFor(language: Language): RegionalLocale {
   switch (language) {
     case 'es': return 'es-ES';
     case 'it': return 'it-IT';
