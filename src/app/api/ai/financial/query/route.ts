@@ -3,6 +3,7 @@ import { createSupabaseService } from "@/lib/supabase/server";
 import { buildFinancialLedger } from "@/lib/ai/financial-ledger";
 import { processFinancialQuery, FinancialQueryKind } from "@/lib/ai/financial-intelligence";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
+import { customerReadScope } from "@/lib/sales/customer-read-scope";
 import { UnifiedAssistant } from "@/lib/assistant/assistant";
 import { requirePermission } from "@/lib/identity/authorization";
 
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
     }
 
     const supabase = createSupabaseService();
-    const rawData = await loadRawBusinessData(supabase, organizationId);
+    const rawData = await loadRawBusinessData(supabase, organizationId, await customerReadScope(permission.actor));
 
     if (!rawData) {
       return NextResponse.json({ ok: false, error: "Organization data not found" }, { status: 404 });

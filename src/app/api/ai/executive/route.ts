@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { detectQueryLanguage } from "@/lib/ai/business-intelligence";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
+import { customerReadScope } from "@/lib/sales/customer-read-scope";
 import { UnifiedAssistant } from "@/lib/assistant/assistant";
 import { requirePermission } from "@/lib/identity/authorization";
 import { 
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
     const organization_id = permission.actor.organizationId;
 
     const supabase = createSupabaseService();
-    const rawData = await loadRawBusinessData(supabase, organization_id);
+    const rawData = await loadRawBusinessData(supabase, organization_id, await customerReadScope(permission.actor));
 
     if (!rawData) {
       return NextResponse.json({ error: "Organization data not found" }, { status: 404 });
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
     const report_type = searchParams.get("report_type") as "morning" | "daily" | "weekly" | "monthly" | null;
 
     const supabase = createSupabaseService();
-    const rawData = await loadRawBusinessData(supabase, organization_id);
+    const rawData = await loadRawBusinessData(supabase, organization_id, await customerReadScope(permission.actor));
 
     if (!rawData) {
       return NextResponse.json({ error: "Organization data not found" }, { status: 404 });

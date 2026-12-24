@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readCustomerCredit } from "../src/lib/accounting/customer-credit-read";
+import { scopeBusinessCustomerData } from "../src/lib/brain/supabase-loader";
+import type { MemoryWriterRawData } from "../src/lib/brain/contracts/memory";
 import { customerReadScope, intersectCustomerIds, readCustomerBatches } from "../src/lib/sales/customer-read-scope";
 
 async function main() {
@@ -34,6 +36,13 @@ async function main() {
   } } as unknown as SupabaseClient;
   const credit = await readCustomerCredit(service, "workspace", ["two", "seven"]);
   assert.deepEqual(credit.map(({ customerId, outstanding }) => [customerId, outstanding]), [["two", 100]]);
+  const snapshot = { customers: ledger.customers, salesTransactions: ledger.sales_transactions, customerPayments: ledger.customer_payments, salesItems: [{ sales_transaction_id: "other" }, { sales_transaction_id: "invoice" }], expenses: [{ customer_id: "one" }, { customer_id: "two" }], alerts: [{ title: "Hidden customer" }] } as unknown as MemoryWriterRawData;
+  const scopedSnapshot = scopeBusinessCustomerData(snapshot, ["two"]);
+  assert.deepEqual(scopedSnapshot.customers.map(row => row.id), ["two"]);
+  assert.deepEqual(scopedSnapshot.salesItems.map(row => row.sales_transaction_id), ["invoice"]);
+  assert.deepEqual(scopedSnapshot.expenses.map(row => row.customer_id), ["two"]);
+  assert.deepEqual(scopedSnapshot.alerts, []);
+  assert.equal(scopeBusinessCustomerData(snapshot, null), snapshot);
 
   const db = new PGlite();
   const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

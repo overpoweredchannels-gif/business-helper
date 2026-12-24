@@ -22,6 +22,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { bootstrapOrganizationData } from "@/lib/brain/supabase-loader";
 import type { ActorContext } from "@/lib/identity/types";
 import type { BusinessBrain } from "@/lib/brain/bootstrap";
+import { customerReadScope } from "@/lib/sales/customer-read-scope";
 
 export type ServerBrainInitResult = { ok: true; brain: BusinessBrain } | { ok: false; error: string };
 
@@ -69,6 +70,7 @@ export async function ensureServerBusinessBrain(
     organizationName,
     ownerName,
     true,
+    await customerReadScope(actor),
   );
   if (!result.success || !result.brain) {
     return {

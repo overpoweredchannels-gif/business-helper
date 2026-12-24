@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveActor, buildOrganizationContext } from "@/lib/identity/api-context";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
+import { customerReadScope } from "@/lib/sales/customer-read-scope";
 import { UnifiedAssistant } from "@/lib/assistant/assistant";
 import { calculateBusinessIntelligence } from "@/lib/ai/business-intelligence";
 
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
     const organization_id = organizationContext.actor.organizationId;
 
     const supabase = createSupabaseService();
-    const rawData = await loadRawBusinessData(supabase, organization_id);
+    const rawData = await loadRawBusinessData(supabase, organization_id, await customerReadScope(actor));
 
     if (!rawData) {
       return NextResponse.json({ error: "Organization data not found" }, { status: 404 });

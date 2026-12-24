@@ -5,9 +5,33 @@ import { parseTimeZone } from "../regional/settings";
 import { resolveBooksCurrency } from "../books/currency";
 import { resolveAiCurrency } from "../ai/ai-money";
 
+export function scopeBusinessCustomerData(data: MemoryWriterRawData, ids: string[] | null): MemoryWriterRawData {
+  if (ids === null) return data;
+  const assigned = new Set(ids);
+  const customers = data.customers.filter(row => assigned.has(row.id));
+  const salesTransactions = data.salesTransactions.filter(row => row.customer_id && assigned.has(row.customer_id));
+  const salesIds = new Set(salesTransactions.map(row => row.id));
+  const salesReturns = data.salesReturns?.filter(row => row.sales_transaction_id && salesIds.has(row.sales_transaction_id));
+  const returnIds = new Set(salesReturns?.map(row => row.id));
+  return {
+    ...data,
+    customers,
+    salesTransactions,
+    salesItems: data.salesItems.filter(row => salesIds.has(row.sales_transaction_id)),
+    customerPayments: data.customerPayments?.filter(row => row.customer_id && assigned.has(row.customer_id)),
+    customerPaymentAllocations: data.customerPaymentAllocations?.filter(row => row.sales_transaction_id && salesIds.has(row.sales_transaction_id)),
+    salesReturns,
+    salesReturnItems: data.salesReturnItems?.filter(row => returnIds.has(String(row.sales_return_id))),
+    expenses: data.expenses.filter(row => !row.customer_id || assigned.has(row.customer_id)),
+    // Alerts contain free text from the organization-wide snapshot.
+    alerts: [],
+  };
+}
+
 export async function loadRawBusinessData(
   supabase: SupabaseClient,
   organizationId: string,
+  customerIds: string[] | null = null,
 ): Promise<MemoryWriterRawData | null> {
   const [
     productsRes,
@@ -183,7 +207,7 @@ export async function loadRawBusinessData(
       created_at: String(a.created_at ?? new Date().toISOString()),
     })),
   };
-  return data;
+  return scopeBusinessCustomerData(data, customerIds);
 }
 
 interface BootstrapResult {
@@ -201,9 +225,10 @@ export async function bootstrapOrganizationData(
   organizationName: string,
   ownerName: string,
   requestScoped = false,
+  customerIds: string[] | null = null,
 ): Promise<BootstrapResult> {
   try {
-    const data = await loadRawBusinessData(supabase, organizationId);
+    const data = await loadRawBusinessData(supabase, organizationId, customerIds);
     if (!data) {
       return { success: false, organizationName, productCount: 0, customerCount: 0, error: "Failed to load raw business data" };
     }
@@ -213,7 +238,7 @@ export async function bootstrapOrganizationData(
 
     const brain = initializeBusinessBrain(
       data,
-      requestScoped ? undefined : () => loadRawBusinessData(supabase, organizationId),
+      requestScoped ? undefined : () => loadRawBusinessData(supabase, organizationId, customerIds),
     );
 
     return {

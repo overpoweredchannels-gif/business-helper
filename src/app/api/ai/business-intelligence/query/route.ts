@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveActor, buildOrganizationContext } from "@/lib/identity/api-context";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
+import { customerReadScope } from "@/lib/sales/customer-read-scope";
 import { UnifiedAssistant } from "@/lib/assistant/assistant";
 import { processBusinessIntelligenceQuery, type BusinessIntelligenceQueryKind } from "@/lib/ai/business-intelligence";
 
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
         : "health_score";
 
     const supabase = createSupabaseService();
-    const rawData = await loadRawBusinessData(supabase, organization_id);
+    const rawData = await loadRawBusinessData(supabase, organization_id, await customerReadScope(actor));
 
     if (!rawData) {
       return NextResponse.json({ error: "Organization data not found" }, { status: 404 });
