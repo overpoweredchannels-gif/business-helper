@@ -2,6 +2,7 @@
 
 import { Sparkles, Mic, MessageSquare, X } from "lucide-react";
 import { useState } from "react";
+import { useRegional } from "@/components/regional/RegionalProvider";
 import { cn } from "@/lib/utils";
 
 interface FloatingAIProps {
@@ -10,6 +11,11 @@ interface FloatingAIProps {
 }
 
 export function FloatingAI({ onVoice, onChat }: FloatingAIProps) {
+  const { language } = useRegional();
+  const labels = {
+    en: ["AI", "Voice Command", "AI Chat"], ur: ["اے آئی", "صوتی حکم", "اے آئی چیٹ"],
+    es: ["IA", "Comando de voz", "Chat con IA"], it: ["IA", "Comando vocale", "Chat IA"],
+  }[language];
   const [open, setOpen] = useState(false);
 
   return (
@@ -21,20 +27,20 @@ export function FloatingAI({ onVoice, onChat }: FloatingAIProps) {
             className="flex items-center gap-2 rounded-full bg-card border border-border px-4 py-2.5 text-sm font-medium text-foreground shadow-lg hover:bg-muted transition-all hover:-translate-y-0.5"
           >
             <Mic className="size-4" />
-            Voice Command
+            {labels[1]}
           </button>
           <button
             onClick={() => { onChat?.(); setOpen(false); }}
             className="flex items-center gap-2 rounded-full bg-card border border-border px-4 py-2.5 text-sm font-medium text-foreground shadow-lg hover:bg-muted transition-all hover:-translate-y-0.5"
           >
             <MessageSquare className="size-4" />
-            AI Chat
+            {labels[2]}
           </button>
         </div>
       )}
       <button
         onClick={() => setOpen(!open)}
-        aria-label="AI assistant"
+        aria-label={labels[0]}
         aria-expanded={open}
         className={cn(
           "size-14 rounded-full flex items-center justify-center shadow-lg transition-all duration-200",
@@ -45,6 +51,7 @@ export function FloatingAI({ onVoice, onChat }: FloatingAIProps) {
         )}
       >
         {open ? <X className="size-6" /> : <Sparkles className="size-6" />}
+        <span className="dock-label">{labels[0]}</span>
       </button>
     </div>
   );

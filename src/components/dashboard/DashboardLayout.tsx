@@ -1,5 +1,7 @@
 "use client";
 
+import "./overview.css";
+import { House, Receipt, Menu } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { FloatingAI } from "./FloatingAI";
@@ -100,6 +102,7 @@ customizeMode,
   };
 
   const {language} = useRegional();
+  const dock = { en: ["Home","Sales","More"], ur: ["ہوم","فروخت","مزید"], es: ["Inicio","Ventas","Más"], it: ["Home","Vendite","Altro"] }[language];
   const localizedNavigation = navigationItems.map(item => ({...item,label:navigationLabel(item.id,item.label,language)}));
   return (
     <div className="aankh-workspace aankh-owner-frame flex min-h-dvh w-full min-w-0">
@@ -180,7 +183,13 @@ customizeMode,
         </main>
       </div>
 
-      <FloatingAI onVoice={onAiVoice} onChat={onAiChat} />
+      <div className="overview-dock">
+        <button type="button" onClick={() => onSectionChange("dashboard")} aria-current="page"><House />{dock[0]}</button>
+        {navigationItems.some(item => item.id === "sales") && !hiddenNavIds?.includes("sales") &&
+          <button type="button" onClick={() => onSectionChange("sales")}><Receipt />{dock[1]}</button>}
+        <FloatingAI onVoice={onAiVoice} onChat={onAiChat} />
+        <button type="button" onClick={() => setMobileMenuOpen(true)} aria-expanded={mobileMenuOpen}><Menu />{dock[2]}</button>
+      </div>
     </div>
   );
 }

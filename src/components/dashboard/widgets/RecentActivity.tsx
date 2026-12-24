@@ -40,16 +40,16 @@ interface RecentActivityProps {
 }
 
 export function RecentActivity({ activities, onViewAll, onExport }: RecentActivityProps) {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
   return (
     <div className="aankh-card rounded-xl border border-border bg-card p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-foreground">{t('dashboard.recentActivity')}</h3>
-        {onExport && <button type="button" onClick={onExport} className="workspace-button-secondary">Export CSV</button>}
+        {onExport && <button type="button" onClick={onExport} className="workspace-button-secondary">{{ en: "Export CSV", es: "Exportar CSV", it: "Esporta CSV", ur: "CSV برآمد کریں" }[language]}</button>}
         {onViewAll && (
           <button onClick={onViewAll} className="flex min-h-11 items-center gap-1 -mr-1.5 rounded px-1.5 text-xs font-medium text-primary hover:text-primary-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             {t('dashboard.viewAll')}
-            <ArrowRight className="size-3" />
+            <ArrowRight className="size-3 rtl:rotate-180" />
           </button>
         )}
       </div>

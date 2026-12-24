@@ -1,4 +1,5 @@
 "use client";
+import { OverviewTrend } from "./OverviewTrend";
 import { useState } from "react";
 import { dashboardRange, type DashboardPeriod, type DashboardRange } from "@/lib/dashboard/period";
 
@@ -14,7 +15,7 @@ import {
   TopProductsCard,
   TopCustomersCard,
 } from "./widgets";
-import { TrendingUp, TrendingDown, DollarSign, Package, Users, Receipt, AlertTriangle, Pencil, Check } from "lucide-react";
+import { TrendingUp, TrendingDown, DollarSign, Package, Users, Receipt, AlertTriangle, Pencil, Check, Info, ChevronRight, ClipboardCheck, PackageOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_DASHBOARD_ORDER } from "@/lib/preferences/dashboard-order";
 import { DashboardWidget } from "./DashboardWidget";
@@ -169,14 +170,16 @@ export function DashboardView({
   droppedCards = [],
 }: DashboardViewProps) {
   const { t, ui, language } = useRegional();
+  const [showDefinitions, setShowDefinitions] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const balancesLabel = { en: "Current balances", ur: "موجودہ بیلنس", it: "Saldi attuali", es: "Saldos actuales" }[language];
   const now = new Date();
   const hour = now.getHours();
   const greeting = hour < 12 ? t('dashboard.greeting.morning') : hour < 17 ? t('dashboard.greeting.afternoon') : t('dashboard.greeting.evening');
   const locale = language === 'es' ? 'es-ES' : language === 'it' ? 'it-IT' : language === 'ur' ? 'ur-PK' : 'en-US';
   const dateStr = now.toLocaleDateString(locale, {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
+    weekday: "short",
+    month: "short",
     day: "numeric",
   });
 
@@ -227,14 +230,18 @@ export function DashboardView({
   // `key` is the stable English routing string passed to onKPIClick (page.tsx matches
   // on these); `label` is the translated display string. Never translate the key.
   const taskCandidates: Array<{ key: string; label: string; value: number; icon: typeof AlertTriangle; color: string; metric: DashboardMetricKey; status: DashboardReadStatus }> = [
-    { key: "Pending Approvals", label: t('task.pendingApprovals'), value: pendingApprovals, icon: AlertTriangle, color: "text-warning", metric: "pending-approvals", status: getMetricStatus("pending-approvals") },
-    { key: "Collection Tasks", label: t('task.collectionTasks'), value: invoicesDue, icon: Receipt, color: "text-destructive", metric: "collection-tasks", status: getMetricStatus("collection-tasks") },
+    { key: "Pending Approvals", label: t('task.pendingApprovals'), value: pendingApprovals, icon: ClipboardCheck, color: "text-warning", metric: "pending-approvals", status: getMetricStatus("pending-approvals") },
+    { key: "Collection Tasks", label: t('task.collectionTasks'), value: invoicesDue, icon: Receipt, color: "text-primary", metric: "collection-tasks", status: getMetricStatus("collection-tasks") },
     { key: "Unpaid Purchases", label: t('task.unpaidPurchases'), value: paymentsDue, icon: DollarSign, color: "text-warning", metric: "unpaid-purchases", status: getMetricStatus("unpaid-purchases") },
-    { key: "Urgent Reorders", label: t('task.urgentReorders'), value: lowStockItems, icon: AlertTriangle, color: "text-warning", metric: "urgent-reorders", status: getMetricStatus("urgent-reorders") },
+    { key: "Urgent Reorders", label: t('task.urgentReorders'), value: lowStockItems, icon: PackageOpen, color: "text-destructive", metric: "urgent-reorders", status: getMetricStatus("urgent-reorders") },
     { key: "Customer Follow-ups", label: t('task.customerFollowUps'), value: customersToFollowUp, icon: Users, color: "text-primary", metric: "customer-follow-ups", status: getMetricStatus("customer-follow-ups") },
     { key: "Expiring Stock Checks", label: t('task.expiringStockChecks'), value: expiringProducts, icon: Package, color: "text-destructive", metric: "expiring-stock-checks", status: getMetricStatus("expiring-stock-checks") },
   ];
-  const taskList = taskCandidates.filter((task) => !isReadSuccessful(task.status) || task.value > 0);
+  const taskList = taskCandidates.filter((task) => !isReadSuccessful(task.status) || task.value > 0)
+    .toSorted((a, b) => Number(isReadSuccessful(a.status)) - Number(isReadSuccessful(b.status))
+      || Number(b.metric === "pending-approvals") - Number(a.metric === "pending-approvals")
+      || Number(b.metric === "urgent-reorders") - Number(a.metric === "urgent-reorders"));
+  const previewCount = Math.max(3, taskList.filter(task => !isReadSuccessful(task.status)).length);
   const allAlertReadsReady = taskList.length === 0 && [
     "pending-approvals", "collection-tasks", "unpaid-purchases", "urgent-reorders", "customer-follow-ups", "expiring-stock-checks",
   ].every((metric) => {
@@ -266,7 +273,7 @@ export function DashboardView({
       id: "kpi-cash-flow" as DashboardWidgetId,
       node: <KPICard title={t("dashboard.cashFlow")} value={cashFlow} readStatus={getMetricStatus("cash-flow")}
         lastSuccessfulAt={metricLastSuccessfulAt?.["cash-flow"]} onRetry={onRetryFailedReads}
-        icon={<DollarSign className="size-4" />} definition="As of now" />,
+        icon={<DollarSign className="size-4" />} definition={balancesLabel} />,
     }] : []),
     ...(inventoryValue ? [{
       id: "kpi-inventory-value" as DashboardWidgetId,
@@ -323,13 +330,18 @@ export function DashboardView({
     ...(recentActivities.length || exportActivity ? [{ id: "recent-activity" as const, node: <RecentActivity activities={recentActivities} onViewAll={onViewAllActivity} onExport={exportActivity && range ? () => exportActivity(range) : undefined} />, width: "full" as const }] : []),
     ...(aiInsight ? [{ id: "ai-insight" as const, node: <AIInsightCard {...aiInsight} />, width: "full" as const }] : []),
     ...((taskList.length > 0 || allAlertReadsReady) ? [{ id: "needs-attention" as const, node: (<div className="aankh-card rounded-xl border border-border bg-card p-5">
-            <h2 className="mb-1 text-base font-semibold text-foreground">{t('dashboard.needsAttention')}</h2>
-            <p className="mb-4 text-sm text-muted-foreground">{t('dashboard.needsAttentionHint')}</p>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-foreground">{t('dashboard.needsAttention')}</h2>
+              {taskList.length > previewCount && <button type="button" className="text-sm font-semibold text-primary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                {expanded ? t("dashboard.done") : t("dashboard.viewAll")}
+              </button>}
+            </div>
+            <p className="sr-only">{t('dashboard.needsAttentionHint')}</p>
             {taskList.length === 0 ? (
               <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">{t('dashboard.noAlerts')}</p>
             ) : (
-              <div className="grid gap-2.5">
-                {taskList.map((task) => {
+              <div className="overview-tasks">
+                {taskList.slice(0, expanded ? taskList.length : previewCount).map((task) => {
                   const stateLabel = task.status === "failed" ? t('dashboard.unavailable') : task.status === "loading" ? ui('loading') : task.status === "not-loaded" ? t('dashboard.notLoaded') : String(task.value);
                   const TaskIcon = task.icon;
                   const content = <>
@@ -345,7 +357,7 @@ export function DashboardView({
                       type="button"
                       onClick={() => onKPIClick?.(task.key)}
                       className={cn("flex min-h-11 items-center gap-2.5 rounded-lg border border-border p-2 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2", task.key === "Pending Approvals" ? "hover:bg-warning/10" : "hover:bg-primary/10")}
-                    >{content}</button>
+                    >{content}<ChevronRight className="size-4 rtl:rotate-180" /></button>
                   ) : (
                     <div key={task.key} className="flex min-h-11 flex-wrap items-center gap-2.5 rounded-lg border border-border p-2 text-start">
                       {content}
@@ -375,16 +387,55 @@ export function DashboardView({
   });
   const visibleIds = orderedCards.map(card => card.id);
 
+  const controls = periodMetrics && (
+    <div className="overview-controls">
+      <label className="grid gap-1 text-sm">
+        <span className="sr-only">{t("sell.invoiceGen.periodHeading")}</span>
+        <select className={periodControl} value={savedPeriod.period} onChange={event => updatePeriod({ period: event.target.value as DashboardPeriod })}>
+          {Object.entries(periodLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {savedPeriod.period === "custom" && <>
+        <label className="grid gap-1 text-sm">{t("records.startDate")}<input type="date" className={periodControl} value={savedPeriod.start} onChange={event => updatePeriod({ start: event.target.value })} /></label>
+        <label className="grid gap-1 text-sm">{t("records.endDate")}<input type="date" className={periodControl} min={savedPeriod.start || undefined} value={savedPeriod.end} onChange={event => updatePeriod({ end: event.target.value })} /></label>
+      </>}
+      {todaySales && todayProfit && <div role="group" aria-label={t("dashboard.businessOverview")} className="flex rounded-lg bg-muted p-1">
+        {(["sales", "profit"] as const).map(option => <button key={option} type="button" aria-pressed={mode === option} className={cn(periodControl, mode === option && "border-primary bg-primary text-primary-foreground")} onClick={() => updatePeriod({ mode: option })}>
+          {option === "sales" ? t("sell.salesColumn") : t("sell.profit")}
+        </button>)}
+      </div>}
+    </div>
+  );
+  const hero = periodMetrics && orderedCards.find(card => card.id === "kpi-today-sales" || card.id === "kpi-today-profit");
+  const trend = mode === "profit" ? profitData : revenueData;
+  const showTrend = !restricted && range && isReadSuccessful(getMetricStatus(periodReadKey))
+    && !widgetHidden(mode === "profit" ? "chart-profit" : "chart-revenue");
+  const balances = orderedCards.filter(card => ["kpi-receivables", "kpi-payables", "kpi-cash-flow", "kpi-inventory-value"].includes(card.id));
+  // Never regroup a user’s interleaved widgets. Edit mode exposes each original control.
+  const grouped = !customizingWidgets && balances.length > 0 &&
+    balances.every((card, i) => orderedCards.indexOf(card) === orderedCards.indexOf(balances[0]) + i);
+  function widget(card: Card) {
+    const index = orderedCards.indexOf(card);
+    return <DashboardWidget key={card.id} id={card.id} label={card.label} customizing={customizingWidgets} onRemove={onRemoveWidget}
+      onMove={onMoveWidget ? direction => onMoveWidget(card.id, direction, visibleIds) : undefined}
+      moveUpDisabled={index === 0} moveDownDisabled={index === orderedCards.length - 1}
+      className={cn("dashboard-cell", card === hero ? "overview-hero" : "dashboard-cell-" + card.width)}>
+      {card === hero && controls}
+      {card.node}
+      {card === hero && showTrend && trend?.length ? <OverviewTrend key={mode} data={trend} format={formatChartValue}
+        label={mode === "profit" ? t("dashboard.profitTrend") : t("dashboard.revenueTrend")} /> : null}
+    </DashboardWidget>;
+  }
+
   return (
-    <div className="aankh-dashboard mx-auto w-full max-w-[1440px] space-y-5 px-4 pb-8 pt-5 sm:px-6 lg:px-8">
+    <div className="aankh-dashboard mx-auto w-full max-w-[1440px]">
       <header className="flex flex-wrap items-start justify-between gap-2 sm:items-center sm:gap-3">
         <DashboardWidget id="greeting" customizing={customizingWidgets} onRemove={onRemoveWidget} className="min-w-0 flex-1 basis-full sm:basis-auto">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-foreground font-heading">
-            {greeting}, <span><bdi>{userName}</bdi></span>
+            {t("dashboard.businessOverview")}<span className="sr-only"> · {greeting}, <bdi>{userName}</bdi></span>
           </h1>
           <p className="text-sm text-light-text mt-0.5">{dateStr}</p>
         </DashboardWidget>
-        {onQuickSale && <button type="button" onClick={onQuickSale} className="aankh-action inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Receipt className="size-4" />{t('dashboard.quickSaleTitle')}</button>}
         {onToggleCustomize && (
           <button
             type="button"
@@ -398,35 +449,28 @@ export function DashboardView({
             )}
           >
             {customizingWidgets ? <Check className="size-3.5" /> : <Pencil className="size-3.5" />}
-            {customizingWidgets ? t('dashboard.done') : t('dashboard.editHome')}
+            <span className="max-sm:sr-only">{customizingWidgets ? t('dashboard.done') : t('dashboard.editHome')}</span>
           </button>
         )}
       </header>
-      {periodMetrics && (
-        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-card p-3">
-          <label className="grid gap-1 text-sm">
-            <span>{t("sell.invoiceGen.periodHeading")}</span>
-            <select className={periodControl} value={savedPeriod.period} onChange={event => updatePeriod({ period: event.target.value as DashboardPeriod })}>
-              {Object.entries(periodLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-          {savedPeriod.period === "custom" && <>
-            <label className="grid gap-1 text-sm">{t("records.startDate")}<input type="date" className={periodControl} value={savedPeriod.start} onChange={event => updatePeriod({ start: event.target.value })} /></label>
-            <label className="grid gap-1 text-sm">{t("records.endDate")}<input type="date" className={periodControl} min={savedPeriod.start || undefined} value={savedPeriod.end} onChange={event => updatePeriod({ end: event.target.value })} /></label>
-          </>}
-          {todaySales && todayProfit && <div role="group" aria-label="Dashboard trend" className="flex flex-wrap gap-2">
-            {(["sales", "profit"] as const).map(option => <button key={option} type="button" aria-pressed={mode === option} className={cn(periodControl, mode === option && "border-primary bg-primary text-primary-foreground")} onClick={() => updatePeriod({ mode: option })}>
-              {option === "sales" ? t("sell.salesColumn") : t("sell.profit")}
-            </button>)}
-          </div>}
-        </div>
-      )}
+        {onQuickSale && <button type="button" onClick={onQuickSale} className="overview-sale aankh-action flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Receipt className="size-4" />{t('dashboard.quickSaleTitle')}</button>}
+
+      {!hero && controls}
       <h2 id="dashboard-today-heading" className="sr-only">{t('dashboard.todayBalances')}</h2>
       <div className="dashboard-grid">
-        {orderedCards.map((card, index) => <DashboardWidget key={card.id} id={card.id} label={card.label} customizing={customizingWidgets} onRemove={onRemoveWidget}
-          onMove={onMoveWidget ? direction => onMoveWidget(card.id, direction, visibleIds) : undefined}
-          moveUpDisabled={index === 0} moveDownDisabled={index === orderedCards.length - 1}
-          className={`dashboard-cell dashboard-cell-${card.width}`}>{card.node}</DashboardWidget>)}
+        {orderedCards.map(card => {
+          if (!grouped || !balances.includes(card)) return widget(card);
+          return card === balances[0] ? <section key="balances" className="overview-balances aankh-card" data-definitions={showDefinitions}>
+            <div className="flex justify-between gap-2">
+              <h2 className="font-semibold">{balancesLabel}</h2>
+              <button type="button" aria-label={t("dashboard.todayBalancesHint")} aria-expanded={showDefinitions}
+                className="flex items-center justify-center gap-2 text-xs text-body" onClick={() => setShowDefinitions(!showDefinitions)}>
+                {currencyCode}<Info className="size-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2">{balances.map(widget)}</div>
+          </section> : null;
+        })}
       </div>
     </div>
   );

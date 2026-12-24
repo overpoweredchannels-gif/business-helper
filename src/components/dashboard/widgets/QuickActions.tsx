@@ -1,6 +1,5 @@
 "use client";
 
-import { cn } from "@/lib/utils";
 import { Receipt, ShoppingCart, PackagePlus, Banknote, UserPlus, Warehouse } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import type { MessageKey } from "@/lib/regional/messages";
@@ -16,12 +15,12 @@ interface QuickAction {
 }
 
 const defaultActions: QuickAction[] = [
-  { label: "New Sale", labelKey: "quickaction.newSale", icon: <Receipt className="size-5" />, primary: true },
   { label: "New Purchase", labelKey: "quickaction.newPurchase", icon: <ShoppingCart className="size-5" /> },
-  { label: "Add Product", labelKey: "quickaction.addProduct", icon: <PackagePlus className="size-5" /> },
   { label: "Record Payment", labelKey: "quickaction.recordPayment", icon: <Banknote className="size-5" /> },
+  { label: "Add Product", labelKey: "quickaction.addProduct", icon: <PackagePlus className="size-5" /> },
   { label: "Add Customer", labelKey: "quickaction.addCustomer", icon: <UserPlus className="size-5" /> },
   { label: "View Inventory", labelKey: "quickaction.viewInventory", icon: <Warehouse className="size-5" /> },
+  { label: "New Sale", labelKey: "quickaction.newSale", icon: <Receipt className="size-5" />, primary: true },
 ];
 
 interface QuickActionsProps {
@@ -30,28 +29,29 @@ interface QuickActionsProps {
 }
 
 export function QuickActions({ actions = defaultActions, onAction }: QuickActionsProps) {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
+  const shortLabels = {
+    en: ["Purchase", "Payment", "Product", "Customer", "Stock", "New sale"],
+    ur: ["خریداری", "ادائیگی", "مصنوعات", "گاہک", "اسٹاک", "نئی فروخت"],
+    es: ["Compra", "Pago", "Producto", "Cliente", "Stock", "Venta"],
+    it: ["Acquisto", "Incasso", "Prodotto", "Cliente", "Scorte", "Vendita"],
+  }[language];
   return (
-    <div className="aankh-card rounded-xl border border-border bg-card p-4 sm:p-5">
+    <div className="overview-actions aankh-card rounded-xl border border-border bg-card p-4 sm:p-5">
       <h3 className="mb-3 text-sm font-semibold text-foreground">{t('quickaction.heading')}</h3>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        {actions.map((a) => (
+        {actions.map((a, index) => (
           <button
             key={a.label}
             type="button"
             onClick={() => onAction?.(a.label)}
             data-help-id="dashboard-quick-actions"
+            title={a.labelKey ? t(a.labelKey) : a.label}
             aria-label={a.labelKey ? t(a.labelKey) : a.label}
-            className={cn(
-              "aankh-action flex min-h-14 items-center gap-3 rounded-lg px-3 py-3 text-left text-sm font-medium",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              a.primary
-                ? "bg-primary text-primary-foreground hover:bg-primary-hover"
-                : "border border-input bg-card text-foreground hover:bg-muted",
-            )}
+            className="aankh-action flex min-w-0 flex-col items-center gap-1 rounded-lg text-center text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span aria-hidden="true" className="shrink-0">{a.icon}</span>
-            <span>{a.labelKey ? t(a.labelKey) : a.label}</span>
+            <span>{actions === defaultActions ? shortLabels[index] : a.labelKey ? t(a.labelKey) : a.label}</span>
           </button>
         ))}
       </div>
