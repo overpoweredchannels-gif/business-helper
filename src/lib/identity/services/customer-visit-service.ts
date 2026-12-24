@@ -330,7 +330,7 @@ export class CustomerVisitService {
   /**
    * Get today's visits for an employee
    */
-  async getTodaysVisits(actor: ActorContext, employeeId?: string): Promise<VisitListResult> {
+  async getTodaysVisits(actor: ActorContext, employeeId?: string, activityOnly = false): Promise<VisitListResult> {
     if (!actor.organizationId) {
       return { ok: false, error: "Organization context required" };
     }
@@ -352,7 +352,7 @@ export class CustomerVisitService {
 
     const { data, error } = await supabase
       .from("customer_visits")
-      .select(`
+      .select(activityOnly ? "id,visit_status" : `
         id, customer_id, route_id, stop_id, visit_status, started_at, ended_at,
         latitude, longitude, accuracy, notes, images, created_at,
         customers!inner(customer_name, shop_name, phone, latitude, longitude)

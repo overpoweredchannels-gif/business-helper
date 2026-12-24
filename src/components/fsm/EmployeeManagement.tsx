@@ -88,7 +88,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
     try {
       const result = await readApiResponse(await cloudFetch(`/api/identity/employees/${encodeURIComponent(employee.id)}`), "Could not open the employee profile.");
       if (result.employee?.id !== employee.id) throw new Error();
-      onOpen({ ...result.employee, territoryName: territoryById.get(result.employee.assigned_territory_id ?? ""), organizationName: data?.organizationName });
+      onOpen({ ...result.employee, territoryName: result.territoryName ?? territoryById.get(result.employee.assigned_territory_id ?? ""), organizationName: data?.organizationName });
     } catch {
       setOpenError(employee);
     } finally {

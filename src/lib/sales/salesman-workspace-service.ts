@@ -3,6 +3,7 @@ import { allPages } from "@/lib/supabase/all-pages";
 import { calendarDayOfRecord } from "@/lib/regional/dates";
 import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 import { isConfirmedEmployeeSale } from "@/lib/sales/performance";
+import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
 
 export type AssignedCustomer = {
   id: string;
@@ -40,8 +41,9 @@ export function resolveEligibleCustomerIds(input: {
   });
 }
 
-export function routeCustomersForAssignmentScope(directCustomerIds: string[], routeCustomerIds: string[]): string[] {
-  return directCustomerIds.length > 0 ? [] : routeCustomerIds;
+export function routeCustomersForAssignmentScope(directCustomerIds: string[], routeCustomerIds: string[], mode?: unknown): string[] {
+  if (mode === "selected" || mode === "route_all") return [];
+  return mode === "route_only" || directCustomerIds.length === 0 ? routeCustomerIds : [];
 }
 
 export async function loadSalesmanAssignmentScope(input: {
@@ -50,14 +52,14 @@ export async function loadSalesmanAssignmentScope(input: {
   employeeId?: string;
 }): Promise<SalesmanAssignmentScope | null> {
   const supabase = createSupabaseService();
-  let employeeQuery = supabase
-    .from("employees")
-    .select("id, profile_id, employee_id, login_id, full_name, phone, email, designation, department, joining_date, status, photo_url, assigned_territory_id, assigned_route_id, is_active")
-    .eq("organization_id", input.organizationId);
-  employeeQuery = input.employeeId
-    ? employeeQuery.eq("id", input.employeeId)
-    : employeeQuery.eq("profile_id", input.profileId ?? "");
-  const { data: employee, error: employeeError } = await employeeQuery.maybeSingle();
+  const columns = "id,profile_id,employee_id,login_id,full_name,phone,email,designation,department,joining_date,status,photo_url,assigned_territory_id,assigned_route_id,is_active".split(",");
+  const { data: employee, error: employeeError } = await selectWithColumnFallback<{
+    id: string; assigned_territory_id: string | null; assigned_route_id: string | null; customer_assignment_mode?: string | null;
+  }>({ columns: [...columns, "customer_assignment_mode"], floor: columns,
+    run: (fields) => supabase.from("employees").select(fields.join(","))
+      .eq("organization_id", input.organizationId)
+      .eq(input.employeeId ? "id" : "profile_id", input.employeeId ?? input.profileId ?? "").maybeSingle(),
+  });
   if (employeeError) throw new Error(`Employee lookup failed: ${employeeError.message}`);
   if (!employee) return null;
 
@@ -77,6 +79,7 @@ export async function loadSalesmanAssignmentScope(input: {
           .eq("organization_id", input.organizationId)
           .eq("id", employee.assigned_route_id)
           .maybeSingle()
+      : employee.customer_assignment_mode ? Promise.resolve({ data: null, error: null })
       : supabase.from("sales_routes")
           .select("id, name, description, territory_id, route_frequency, is_active, assigned_salesman_id")
           .eq("organization_id", input.organizationId).eq("assigned_salesman_id", employee.id)
@@ -100,12 +103,12 @@ export async function loadSalesmanAssignmentScope(input: {
     : { data: route?.territory_id && territoryResult.data ? { id: territoryResult.data.id, name: territoryResult.data.name } : null, error: null };
   if (routeTerritory.error) throw routeTerritory.error;
   const { data: stops, error: stopsError } = route
-    ? await supabase
+    ? await allPages((from, to) => supabase
         .from("sales_route_stops")
         .select("id, route_id, customer_id, stop_order, label, address, latitude, longitude")
         .eq("organization_id", input.organizationId)
         .eq("route_id", route.id)
-        .order("stop_order", { ascending: true })
+        .order("stop_order", { ascending: true }).order("id").range(from, to))
     : { data: [], error: null };
   if (stopsError) throw new Error(`Route stops lookup failed: ${stopsError.message}`);
 
@@ -114,7 +117,7 @@ export async function loadSalesmanAssignmentScope(input: {
   const routeCustomerIds = [...new Set((stops ?? []).map((stop) => stop.customer_id).filter(Boolean).map(String))];
   // Explicit customer assignments represent a selected subset. When no
   // explicit subset exists, the complete assigned route is the sale scope.
-  const effectiveRouteCustomerIds = routeCustomersForAssignmentScope(directCustomerIds, routeCustomerIds);
+  const effectiveRouteCustomerIds = routeCustomersForAssignmentScope(directCustomerIds, routeCustomerIds, employee.customer_assignment_mode);
   const missingRouteIds = effectiveRouteCustomerIds.filter((id) => !directCustomerIds.includes(id));
   const { data: routeCustomers, error: routeCustomersError } = missingRouteIds.length
     ? await supabase
@@ -131,8 +134,9 @@ export async function loadSalesmanAssignmentScope(input: {
   const customerTerritoryById = new Map(
     candidateCustomers.map((customer) => [String(customer.id), customer.assigned_territory_id ? String(customer.assigned_territory_id) : null]),
   );
+  const effectiveTerritory = territoryResult.data ?? routeTerritory.data;
   const eligibleCustomerIds = resolveEligibleCustomerIds({
-    assignedTerritoryId: employee.assigned_territory_id ? String(employee.assigned_territory_id) : null,
+    assignedTerritoryId: employee.assigned_territory_id ?? route?.territory_id ?? null,
     directCustomerIds,
     routeCustomerIds: effectiveRouteCustomerIds,
     customerTerritoryById,
@@ -144,10 +148,10 @@ export async function loadSalesmanAssignmentScope(input: {
 
   return {
     employee,
-    territory: territoryResult.data ?? routeTerritory.data,
+    territory: effectiveTerritory,
     routeTerritory: routeTerritory.data,
     route,
-    stops: stops ?? [],
+    stops: (stops ?? []).filter((stop) => !stop.customer_id || eligibleCustomerIds.includes(String(stop.customer_id))),
     customers,
     eligibleCustomerIds,
   };

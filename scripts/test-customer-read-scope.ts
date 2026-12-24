@@ -6,8 +6,17 @@ import { readCustomerCredit } from "../src/lib/accounting/customer-credit-read";
 import { scopeBusinessCustomerData } from "../src/lib/brain/supabase-loader";
 import type { MemoryWriterRawData } from "../src/lib/brain/contracts/memory";
 import { customerReadScope, intersectCustomerIds, readCustomerBatches } from "../src/lib/sales/customer-read-scope";
+import { routeCustomersForAssignmentScope } from "../src/lib/sales/salesman-workspace-service";
+import { newEmployeeGrant, parseEmployeeGrants } from "../src/lib/identity/employee-access-grants";
+import { delegableActions } from "../src/lib/identity/permission-actions";
 
 async function main() {
+  assert.deepEqual(routeCustomersForAssignmentScope([], ["two", "seven"], "selected"), []);
+  assert.deepEqual(routeCustomersForAssignmentScope([], ["two", "seven"]), ["two", "seven"]);
+  assert.deepEqual(parseEmployeeGrants(delegableActions().map(action => newEmployeeGrant(action)))?.length, delegableActions().length);
+  assert.equal(parseEmployeeGrants([{ action_id: "permissions.manage", settings: {} }]), null);
+  assert.equal(parseEmployeeGrants([{ action_id: "collections.create", settings: { collection_scope: "own" } }]), null);
+  assert.equal(parseEmployeeGrants([newEmployeeGrant("collections.view"), newEmployeeGrant("collections.view")]), null);
   const employee = { isOwner: false, profileId: "employee", organizationId: "workspace" };
   const loader = async () => ({ employee: { status: "active" }, eligibleCustomerIds: ["two", "seven"], customers: [], territory: null, routeTerritory: null, route: null, stops: [] });
   assert.deepEqual(await customerReadScope(employee, loader), ["two", "seven"]);
@@ -80,10 +89,71 @@ async function main() {
     assert.equal((await db.query("select id from customers")).rows.length, 29);
     await db.exec(`set test.uid='${id(302)}'`);
     assert.equal((await db.query("select id from customers")).rows.length, 0);
+    await db.exec(`reset role;
+      create table organizations(id uuid primary key);
+      insert into organizations values ('${id(200)}'), ('${id(201)}');
+      create table territories(id uuid, organization_id uuid);
+      insert into territories values ('${id(500)}','${id(200)}');
+      alter table employees add updated_at timestamptz;
+      alter table sales_routes add territory_id uuid, add updated_at timestamptz;
+      alter table customers add updated_at timestamptz, add outstanding_balance numeric;
+      update customers set assigned_territory_id='${id(500)}', outstanding_balance=100 where organization_id='${id(200)}';
+      insert into sales_routes (id,organization_id,assigned_salesman_id,is_active,territory_id) values ('${id(501)}','${id(200)}','${id(401)}',true,'${id(500)}');
+      insert into sales_route_stops values ('${id(501)}','${id(200)}','${id(2)}'), ('${id(501)}','${id(200)}','${id(7)}');
+      alter table customer_payments alter column id set default gen_random_uuid(),
+        add amount numeric check (amount <= 100), add payment_date date, add payment_method text, add notes text;
+      alter table customer_payment_allocations add sales_transaction_id uuid, add amount numeric;
+      create table sales_transactions(id uuid,organization_id uuid,customer_id uuid,total_amount numeric,payment_type text,status text,sale_date date,created_at timestamptz);
+      create table customer_visits(id uuid,organization_id uuid,employee_id uuid,customer_id uuid);
+      create table collections(id uuid primary key default gen_random_uuid(),organization_id uuid,employee_id uuid,customer_id uuid,visit_id uuid,
+        amount numeric,method text,reference_number text,cheque_date date,cheque_bank text,bank_transfer_ref text,
+        notes text,status text,approved_at timestamptz,approved_by uuid,updated_at timestamptz);
+      grant select, insert, update on collections to authenticated;
+      create policy fixture_legacy_collections on collections for all to authenticated using (true) with check (true);
+    `);
+    for (const path of ["20261213_employee_action_permissions.sql", "20261225_employee_assignment_selection.sql",
+      "production_phase9_atomic_collections.sql", "20261225_employee_access_wizard.sql"]) {
+      await db.exec(readFileSync(`src/lib/migrations/${path}`, "utf8"));
+    }
+    const assign = (customers: string[]) => db.query("select save_employee_assignment($1,$2,$3,$4,'selected',$5::uuid[])",
+      [id(200), id(401), id(500), id(501), customers]);
+    await db.exec("grant update on employees to authenticated");
+    await assert.rejects(assign([id(30)]), { code: "22023" });
+    await assign([]);
+    await db.exec(`set role authenticated; set test.uid='${id(301)}'`);
+    assert.deepEqual((await db.query("select id from customers")).rows, []);
+    await assert.rejects(db.query("update employees set customer_assignment_mode='route_only'"), { code: "42501" });
+    await assert.rejects(db.query("update employees set action_access_revision=1"), { code: "42501" });
+    await assert.rejects(db.query("select id from collections"), { code: "42501" });
+    await assert.rejects(db.query("insert into collections (amount,method) values (25,'cash')"), { code: "42501" });
+    await assert.rejects(db.query("select save_employee_action_access($1,$2,0,'[]')", [id(200),id(401)]), { code: "42501" });
+    await assert.rejects(db.query("select save_employee_assignment($1,$2,null,null,'selected','{}')", [id(200),id(401)]), { code: "42501" });
+    await db.exec("reset role");
+    assert.deepEqual((await db.query("select assigned_route_id,customer_assignment_mode from employees")).rows,
+      [{ assigned_route_id: id(501), customer_assignment_mode: "selected" }]);
+    await assign([id(2)]);
+    const save = (revision: number, grants: unknown[]) => db.query("select save_employee_action_access($1,$2,$3,$4::jsonb) as revision",
+      [id(200), id(401), revision, JSON.stringify(grants)]);
+    const collectionGrant = (auto: boolean, scope = "own") => ({ action_id: "collections.create", settings: { collection_scope: scope, auto_approve: auto } });
+    assert.deepEqual((await save(0, [collectionGrant(false)])).rows, [{ revision: 1 }]);
+    assert.deepEqual((await save(0, [])).rows, [{ revision: null }]);
+    const record = (customer: string, amount = 20) => db.query<{ record: { status: string } }>(
+      "select record_granted_collection($1,$2::jsonb) as record", [id(301), JSON.stringify({
+        organization_id: id(200), employee_id: id(401), customer_id: customer, amount, method: "cash",
+      })]);
+    await assert.rejects(record(id(7)), { code: "42501" });
+    assert.equal((await record(id(2))).rows[0].record.status, "pending");
+    await save(1, [collectionGrant(true, "all")]);
+    assert.equal((await record(id(7))).rows[0].record.status, "approved");
+    await assert.rejects(record(id(7), 101), { code: "23514" });
+    assert.deepEqual((await db.query("select status, count(*)::int as count from collections group by status order by status")).rows,
+      [{ status: "approved", count: 1 }, { status: "pending", count: 1 }]);
+    await save(2, []);
+    await assert.rejects(record(id(2)), { code: "42501" });
   } finally {
     await db.close();
   }
-  console.log("Customer Credit scope passed: employee 2 of 29, owner 29, unassigned account empty, payment and allocation scope, and direct balance function access denied.");
+  console.log("Customer Credit and employee sign-off SQL passed: role scope, explicit empty assignments, stale grant writes, and atomic collection approvals.");
 }
 
 void main().catch(error => { console.error(error); process.exitCode = 1; });
