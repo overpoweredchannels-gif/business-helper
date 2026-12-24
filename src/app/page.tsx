@@ -24493,7 +24493,7 @@ export default function Home() {
 
 
             {salesPaymentType !== "credit" && (
-              <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency}
+              <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
                 booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
                 onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
             )}
@@ -26290,14 +26290,14 @@ export default function Home() {
                </select>
              </label>
              {!customerSplitRows && (
-               <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency} booksAmount={customerPaymentAmount}
+               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={customerPaymentAmount}
                  onChange={(sel, err) => { setCustomerPaymentAccount(sel); setCustomerPaymentAccountError(err); }} />
              )}
            </div>
            {editingPayment?.kind !== "customer" && (
              customerSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
-                 <SplitPaymentRows request={authorizedFetch} booksCurrency={booksCurrency}
+                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
                    rows={customerSplitRows} onChange={setCustomerSplitRows} />
                  <div>
                    <button type="button"
@@ -26749,7 +26749,7 @@ export default function Home() {
                </select>
              </label>
              {!supplierSplitRows && (
-               <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency} booksAmount={supplierPaymentAmount}
+               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={supplierPaymentAmount}
                  label={t('settings.paPaidFromAccount')}
                  onChange={(sel, err) => { setSupplierPaymentAccount(sel); setSupplierPaymentAccountError(err); }} />
              )}
@@ -26757,7 +26757,7 @@ export default function Home() {
            {editingPayment?.kind !== "supplier" && (
              supplierSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
-                 <SplitPaymentRows request={authorizedFetch} booksCurrency={booksCurrency}
+                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
                    rows={supplierSplitRows} onChange={setSupplierSplitRows}
                    accountLabel={t('settings.paPaidFromAccount')} />
                  <div>
@@ -27301,7 +27301,7 @@ export default function Home() {
                   className="rounded border border-border px-2 py-2"
                 />
               </label>
-              <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency} booksAmount={expenseAmount}
+              <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={expenseAmount}
                 label={t('settings.paPaidFromAccount')}
                 onChange={(sel, err) => { setExpenseAccount(sel); setExpenseAccountError(err); }} />
             </div>
@@ -29269,7 +29269,7 @@ export default function Home() {
                 </span>
               </label>
               {purchasePaymentType !== "credit" && (
-                <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency}
+                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
                   label={t('settings.paPaidFromAccount')}
                   booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
                   onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
@@ -33300,7 +33300,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               )}
 
               {settingsPage === "payment-accounts" && (
-                <PaymentAccountsPanel key={searchScopeKey} request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} />
+                <PaymentAccountsPanel key={searchScopeKey} request={cloudFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} />
               )}
 
               {settingsPage === "profile" && (
@@ -33474,7 +33474,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                           onClick={() => { void (async () => {
                             setBackupBusy(true);
                             try {
-                              const res = await authorizedFetch("/api/identity/organization/backup");
+                              const res = await cloudFetch("/api/identity/organization/backup");
                               if (!res.ok) throw new Error("backup");
                               const blob = await res.blob();
                               const url = URL.createObjectURL(blob);

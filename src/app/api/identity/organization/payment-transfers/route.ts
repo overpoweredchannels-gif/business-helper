@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { parseTransferInput } from "@/features/business-settings/payment-posting";
@@ -19,7 +20,7 @@ async function ownerOrError(request: Request) {
   return { actor };
 }
 
-export async function GET(request: Request) {
+async function handleGet(request: NextRequest) {
   const { actor, error } = await ownerOrError(request);
   if (error || !actor) return error;
   const supabase = createSupabaseService();
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ transfers: data ?? [] });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: NextRequest) {
   const { actor, error } = await ownerOrError(request);
   if (error || !actor) return error;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -94,4 +95,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not record transfer." }, { status: 500 });
   }
   return NextResponse.json({ transfer: data }, { status: 201 });
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST");
+}
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
 }

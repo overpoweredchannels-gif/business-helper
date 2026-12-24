@@ -7,6 +7,7 @@ import {
 } from "@/lib/offline/local-store";
 import { parkSaleAsSyncIssue } from "@/lib/offline/sync-issues";
 import { afterSaleConfirmed } from "@/lib/offline/provisional-link";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 
 export { QUEUE_CHANGED_EVENT };
 
@@ -193,14 +194,9 @@ async function attachSalePaymentAccount(
   const transactionId = result.transaction?.id;
   if (!accountId || transactionId == null) return;
   try {
-    const session = await supabase.auth?.getSession?.();
-    const token = session?.data?.session?.access_token;
-    const response = await fetch("/api/sales/invoices/payment-account", {
+    const response = await cloudFetch("/api/sales/invoices/payment-account", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         transactionId: String(transactionId),
         paymentAccountId: accountId,

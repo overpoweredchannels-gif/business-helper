@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveBooksCurrency } from "@/lib/books/currency";
@@ -25,7 +26,7 @@ interface Summary {
   entries: Entry[];
 }
 
-export async function GET(request: Request) {
+async function handleGet(request: NextRequest) {
   const { actor } = await resolveActor(request);
   if (!actor?.organizationId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!actor.isOwner) return NextResponse.json({ error: "Only the owner can view account balances." }, { status: 403 });
@@ -130,4 +131,11 @@ export async function GET(request: Request) {
     s.entries.sort((a, b) => b.date.localeCompare(a.date));
 
   return NextResponse.json({ booksCurrency: books, accounts: [...summaries.values()], ...(purchasesSetupNeeded ? { purchasesSetupNeeded: true } : {}) });
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
 }

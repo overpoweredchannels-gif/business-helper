@@ -3,7 +3,7 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 67,
+    "CLOUD": 73,
     "LOCAL": 16,
     "USER-JWT": 45
   },
@@ -1236,6 +1236,66 @@
       "purpose": "Business Profile logo upload to business-logos bucket; URL persisted via settings-page profile save",
       "desktop_today": "cloud endpoint via cloudFetch from page.tsx profile logo upload; loopback-only CORS; offline -> upload error surfaces, profile edits preserved.",
       "notes": "Slice 03: service-role-only storage writer; no authenticated storage policy.",
+      "migrated": true
+    },
+    "/api/identity/organization/payment-accounts": {
+      "methods": "GET, POST, PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); owner full contract/mutations, employee masked pick-list only (403 mutations, 401 unauthenticated)",
+      "purpose": "Business Settings Payment Accounts management (Slice 06A) + employee masked account pick-list",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts: cloudFetch() passed as request prop to PaymentAccountsPanel/PaymentAccountSelect/SplitPaymentRows in page.tsx; server verifies the token itself (resolveActor); loopback-only CORS; offline -> load/save error surfaces, edits preserved.",
+      "notes": "Slice 06A: payment_accounts is service-role-only (RLS on, anon/authenticated revoked) so this route is the authorization boundary; org/role from resolveActor, never the body. Classified 2026-12-24 (was missing from the manifest, blocking CI).",
+      "migrated": true
+    },
+    "/api/identity/organization/payment-accounts/ledger": {
+      "methods": "GET",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); owner-only balances",
+      "purpose": "Per-account balance / money in-out ledger incl. built-in Cash row (Slice 07A)",
+      "desktop_today": "cloud endpoint via cloudFetch() request prop in PaymentAccountsPanel; server verifies the token itself (resolveActor, owner-only); loopback-only CORS; offline -> ledger load error surfaces.",
+      "notes": "Slice 07A: balances are owner-only (default #5); employees never see this route's data.",
+      "migrated": true
+    },
+    "/api/identity/organization/payment-transfers": {
+      "methods": "GET, POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "no",
+      "access_today": "resolveActor + createSupabaseService (direct); owner-only",
+      "purpose": "Internal transfers between Cash and payment accounts (Slice 06B)",
+      "desktop_today": "cloud endpoint ready (loopback-only CORS, Bearer verified by resolveActor); no desktop renderer caller yet \u2014 transfers UI not wired, API only.",
+      "notes": "Slice 06B: requestKey idempotency; org from resolveActor, never the body.",
+      "migrated": true
+    },
+    "/api/identity/organization/backup": {
+      "methods": "GET",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); owner-only",
+      "purpose": "Verified web backup export incl. payment_accounts (Slice 09)",
+      "desktop_today": "cloud endpoint via cloudFetch() in page.tsx backup download; server verifies the token itself (resolveActor, owner-only); loopback-only CORS; offline -> export error surfaces, no partial file.",
+      "notes": "Slice 09: manifest + SHA-256 verified server-side before return; user-owned copy (Umair approved recommended defaults 2026-12-24).",
+      "migrated": true
+    },
+    "/api/books/convert/preview": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "requirePermission (administration, owner-only) + createSupabaseService (direct), read-only",
+      "purpose": "Currency switch dry-run control totals for consent preview (Slice 12)",
+      "desktop_today": "cloud endpoint via cloudFetch() in CurrencySwitcher (same as /api/books/convert); server verifies the token itself (requirePermission); loopback-only CORS; offline -> preview error, conversion cannot start.",
+      "notes": "Slice 12: writes nothing; payment accounts keep native currency (preserve-native).",
+      "migrated": true
+    },
+    "/api/sales/invoices/payment-account": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); sales-tool access checked server-side",
+      "purpose": "Attach chosen payment account to a confirmed cash/card sale (Slice 06E)",
+      "desktop_today": "cloud endpoint via cloudFetch() in src/lib/sales/atomic-sale-client.ts attachSalePaymentAccount; server verifies the token itself (resolveActor); loopback-only CORS; offline/queued sale keeps its account choice and attaches on drain.",
+      "notes": "Slice 06E: idempotent for same account, 409 on a different account already attached; failure never undoes the sale.",
       "migrated": true
     }
   },

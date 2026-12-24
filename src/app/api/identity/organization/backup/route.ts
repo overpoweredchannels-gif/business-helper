@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 
@@ -19,7 +20,7 @@ export const BACKUP_TABLES = [
   "payment_account_transfers", "drawer_events",
 ] as const;
 
-export async function GET(request: Request) {
+async function handleGet(request: NextRequest) {
   const { actor } = await resolveActor(request);
   if (!actor?.organizationId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!actor.isOwner) return NextResponse.json({ error: "Only the owner can export a backup." }, { status: 403 });
@@ -74,4 +75,11 @@ export async function GET(request: Request) {
       "Content-Disposition": `attachment; filename="aankh-backup-${date}.json"`,
     },
   });
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
 }

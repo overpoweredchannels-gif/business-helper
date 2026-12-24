@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveBooksCurrency } from "@/lib/books/currency";
@@ -9,7 +10,7 @@ import { isCurrency } from "@/lib/regional/settings";
  * consent popup shows exactly what will change. Nothing is written;
  * payment accounts keep their native currency (preserve-native). */
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   const permission = await requirePermission(request, "administration").catch(() => null);
   if (!permission?.allowed || !permission.actor?.organizationId || !permission.actor.isOwner) {
     return NextResponse.json({ ok: false, code: "books.forbidden" }, { status: 403 });
@@ -58,4 +59,12 @@ export async function POST(request: NextRequest) {
     controlTotalsBefore: before, projectedControlTotalsAfter: projectedAfter,
     note: "Payment accounts keep their own currency; only books amounts convert.",
   });
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "POST");
+}
+
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
 }
