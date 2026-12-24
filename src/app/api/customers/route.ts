@@ -91,7 +91,7 @@ async function runGET(request: NextRequest) {
   return NextResponse.json({ customers }, { headers });
 }
 
-export async function POST(request: NextRequest) {
+async function runPOST(request: NextRequest) {
   try {
     const permission = await requireWizardAction(request, "customers.create", async () => await requireOwner(request));
     observePermission({ route: "/api/customers", method: "POST", action: "customers.create" }, permission);
@@ -244,7 +244,11 @@ export async function POST(request: NextRequest) {
 }
 
 export function OPTIONS(request: NextRequest) {
-  return desktopPreflightResponse(request, "GET");
+  return desktopPreflightResponse(request, "GET, POST");
+}
+
+export async function POST(request: NextRequest) {
+  return applyCors(await runPOST(request), corsHeadersFor(request));
 }
 
 export async function GET(request: NextRequest) {
