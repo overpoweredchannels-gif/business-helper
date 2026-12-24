@@ -102,7 +102,7 @@ customizeMode,
   const {language} = useRegional();
   const localizedNavigation = navigationItems.map(item => ({...item,label:navigationLabel(item.id,item.label,language)}));
   return (
-    <div className="aankh-owner-frame flex min-h-dvh w-full min-w-0">
+    <div className="aankh-workspace aankh-owner-frame flex min-h-dvh w-full min-w-0">
       <Sidebar
         items={localizedNavigation}
         showPersonalEmployeeLinks={showPersonalEmployeeLinks}

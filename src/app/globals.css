@@ -2,7 +2,7 @@
 
 /* User-selected display scale, set at runtime through --app-zoom
    (see src/lib/preferences/display-zoom.ts). Unsupported browsers ignore it. */
-html { zoom: var(--app-zoom, 1); }
+html { zoom: var(--app-zoom, 1); color-scheme: light; }
 
 .bulk-setup-review button, .import-workflow button {
   min-height: 44px;
@@ -356,6 +356,43 @@ body {
   font-family: var(--font-ui);
 }
 
+/* Shell colors resolve at the component boundary, independently of utility
+   cascade order. The same boundary covers the mobile navigation dialog. */
+.aankh-workspace { color: var(--color-foreground); }
+.aankh-workspace-sidebar {
+  background-color: var(--color-panel);
+  border-color: var(--color-nav-border);
+  color: var(--color-panel-foreground);
+  --aankh-autofill-surface: var(--color-nav-surface);
+}
+.aankh-workspace-header {
+  background-color: var(--color-card);
+  border-color: var(--color-border);
+  color: var(--color-card-foreground);
+}
+.aankh-header-search { --aankh-autofill-surface: var(--color-muted); }
+.aankh-header-search:focus-within { --aankh-autofill-surface: var(--color-card); }
+
+:root.dark .aankh-workspace :where(.bg-card) { background-color: var(--color-card); }
+:root.dark .aankh-workspace :where(h1, h2, h3, h4, .text-foreground) { color: var(--color-foreground); }
+:root.dark .aankh-workspace :where(
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="hidden"], [type="file"], [type="button"], [type="submit"]),
+  select, textarea
+) {
+  background-color: var(--color-card);
+  color: var(--color-foreground);
+  border-color: var(--color-input);
+}
+:root.dark .aankh-workspace :where(.aankh-workspace-sidebar input[type="search"]) {
+  background-color: var(--color-nav-surface);
+  border-color: var(--color-nav-input);
+}
+:root.dark .aankh-workspace :where(.aankh-header-search input) { background-color: transparent; }
+.aankh-workspace :where(input, textarea)::placeholder {
+  color: var(--color-muted-foreground);
+  opacity: 1;
+}
+
 /* Shared workspace surfaces: flat bordered cards (Surface A); elevation is
    reserved for overlays. */
 .aankh-card {
@@ -509,6 +546,6 @@ body {
 input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
-  -webkit-box-shadow: 0 0 0 30px white inset !important;
-  -webkit-text-fill-color: #172B4D !important;
+  -webkit-box-shadow: 0 0 0 30px var(--aankh-autofill-surface, var(--color-card)) inset !important;
+  -webkit-text-fill-color: var(--color-foreground) !important;
 }

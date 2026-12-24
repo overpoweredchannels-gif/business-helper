@@ -74,7 +74,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
     : pathname.startsWith("/salesman/routes/") ? "/salesman/routes" : pathname;
 
   const content = (
-    <aside className="flex h-full min-h-0 w-64 flex-col border-e border-border bg-card text-foreground">
+    <aside className="aankh-workspace-sidebar flex h-full min-h-0 w-64 flex-col border-e border-nav-border bg-panel text-panel-foreground">
       <div className="border-b border-border flex items-center gap-3 px-5 py-5">
         <img src="/aankh-app-eye.png" alt="Aankh logo" width={32} height={32} className="size-8 shrink-0 rounded-lg" />
         <div className="min-w-0">
@@ -147,11 +147,11 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
   );
 
   return (
-    <div className="min-h-screen bg-background flex">
+    <div className="aankh-workspace min-h-screen bg-background flex">
       <div className="hidden lg:flex sticky top-0 h-screen">{content}</div>
 
       {/* Mobile header */}
-      <div className="lg:hidden fixed top-0 inset-x-0 z-40 flex items-center justify-between bg-card border-b border-border px-4 h-14">
+      <header className="aankh-workspace-header lg:hidden fixed top-0 inset-x-0 z-40 flex items-center justify-between bg-card border-b border-border px-4 h-14">
         <div className="flex items-center gap-2">
           <img src="/aankh-app-eye.png" alt="Aankh logo" width={28} height={28} className="size-7 shrink-0 rounded-lg" />
           <span className="font-brand font-bold text-sm text-foreground">Aankh</span>
@@ -164,7 +164,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         >
           {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
         </button>
-      </div>
+      </header>
 
       <MobileNavigation open={mobileOpen} onClose={closeMenu}>{content}</MobileNavigation>
 
