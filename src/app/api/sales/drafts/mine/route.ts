@@ -47,5 +47,6 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
   }
 
-  return NextResponse.json({ ok: true, drafts: result.drafts ?? [], total: result.total ?? 0, canCreate });
+  return NextResponse.json({ ok: true, drafts: result.drafts ?? [], total: result.total ?? 0, canCreate,
+    ...(cutover ? {} : { salesAccess: actor.salesAccess }) });
 }
