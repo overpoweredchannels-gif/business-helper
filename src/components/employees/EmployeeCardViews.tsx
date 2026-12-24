@@ -256,6 +256,13 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
     territories.find(territory => territory.id === selectedRoute?.territory_id));
   const chooseTerritory = (id: string, keepRoute = false) => {
     clear();
+    if (id && id !== territoryId && assignmentMismatch) {
+      // A mismatch can hide a saved direct link. Keep it when the corrected
+      // territory makes it eligible again. Other customers remain unselected.
+      const restored = customers.filter(customer => customer.is_active !== false &&
+        customer.assigned_salesman_id === employee.id && customer.assigned_territory_id === id);
+      setSelected(current => [...new Set([...current, ...restored.map(customer => customer.id)])]);
+    }
     setTerritory(id);
     if (!keepRoute) setRoute("");
     setMember("");
