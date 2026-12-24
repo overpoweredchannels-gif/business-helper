@@ -74,9 +74,9 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     create table expenses(id int,organization_id uuid);
     create table sales_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,so_number text,customer_id uuid,
       order_date date,notes text,status text,payment_type text,invoice_discount numeric,invoice_discount_type text,tax_rate numeric,
-      cash_received numeric,created_by_profile_id uuid);
-    create table sales_order_items(sales_order_id uuid, product_id uuid, quantity_ordered numeric, quantity_delivered numeric,
-      unit_price numeric,discount numeric,unit_mode text,bonus numeric);
+      cash_received numeric,credit_days integer,created_by_profile_id uuid);
+    create table sales_order_items(sales_order_id uuid, product_id uuid, quantity_ordered numeric(14,2), quantity_delivered numeric(14,2),
+      unit_price numeric,discount numeric,unit_mode text,bonus numeric(14,2));
     create table sales_returns(id uuid primary key default gen_random_uuid(),organization_id uuid,customer_id uuid,return_number text,
       sales_transaction_id uuid,return_date date,reason text,status text,created_by_profile_id uuid,updated_at timestamptz,request_key uuid,request_fingerprint text);
     alter table sales_return_items add column sales_return_id uuid, add column organization_id uuid, add column product_id uuid,
@@ -127,12 +127,15 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   await assert.rejects(db.query(`insert into sales_transactions(organization_id,customer_id,invoice_number) values('${org}','${cashCustomer}','DIRECT')`), { code: "42501" });
   const pending = await post();
   assert.equal(pending.status, "submitted_for_approval");
+  const fractional = await post({ ...input, lines: [{ product_id: cashProduct, quantity: 0.375, bonus: 0.125, selling_price: 10 }] },
+    "78000000-0000-4000-8000-000000000097");
   assert.deepEqual(await post(), pending);
   assert.deepEqual((await db.query("select get_sales_invoice_request_status($1) as result", [request])).rows, [{ result: pending }]);
   await assert.rejects(post({ ...input, notes: "changed basket" }), { code: "22023" });
   await assert.rejects(db.query("select * from employee_sale_approval_requests"), { code: "42501" });
   await db.exec("reset role");
   assert.deepEqual((await db.query("select status from sales_orders where id=$1", [pending.orderId])).rows, [{ status: "pending_approval" }]);
+  assert.deepEqual((await db.query("select quantity_ordered::float8 as quantity, bonus::float8 as bonus from sales_order_items where sales_order_id=$1", [fractional.orderId])).rows, [{ quantity: 0.375, bonus: 0.125 }]);
   assert.deepEqual((await db.query("select id from sales_transactions where request_id=$1", [request])).rows, []);
   assert.deepEqual((await db.query("select recipient_profile_id from notifications where entity_id=$1", [pending.orderId])).rows, [{ recipient_profile_id: owner }]);
   await db.exec(`update employee_action_grants set settings='{"customer_scope":"assigned","auto_approve":true}' where action_id='sales.create'`);

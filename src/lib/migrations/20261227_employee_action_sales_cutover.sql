@@ -2,6 +2,13 @@
 -- Empty employee_action_cutover_orgs preserves live behavior. Do not activate here.
 begin;
 
+-- Match the posted-sale quantity precision before routing POS lines through
+-- draft orders. Keep the integer capacity of the original numeric(14,2).
+alter table public.sales_order_items
+  alter column quantity_ordered type numeric(15,3),
+  alter column quantity_delivered type numeric(15,3),
+  alter column bonus type numeric(15,3);
+
 create table public.employee_sale_approval_requests (
   organization_id uuid not null references public.organizations(id) on delete cascade,
   request_id uuid not null,
@@ -51,7 +58,7 @@ $$;
 revoke all on function public.read_employee_sale_approval_request(uuid,uuid,jsonb) from public, anon, authenticated;
 
 create function public.queue_employee_sale_approval(p_org uuid, p_request uuid, p_input jsonb, p_customer uuid, p_sale_date date,
-  p_payment text, p_discount numeric, p_discount_type text, p_tax numeric, p_cash numeric)
+  p_payment text, p_discount numeric, p_discount_type text, p_tax numeric, p_cash numeric, p_credit_days integer)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   v_number text;
@@ -60,12 +67,12 @@ begin
   v_number := public.next_invoice_number(p_org,'sales_order')::text;
   v_number := 'SO-' || lpad(v_number,greatest(6,length(v_number)),'0');
   insert into public.sales_orders(organization_id,so_number,customer_id,order_date,notes,status,payment_type,
-    invoice_discount,invoice_discount_type,tax_rate,cash_received,created_by_profile_id)
+    invoice_discount,invoice_discount_type,tax_rate,cash_received,credit_days,created_by_profile_id)
   values (p_org,v_number,p_customer,p_sale_date,nullif(p_input->>'notes',''),'pending_approval',p_payment,
-    p_discount,p_discount_type,p_tax,p_cash,auth.uid()) returning id into v_order;
+    p_discount,p_discount_type,p_tax,p_cash,p_credit_days,auth.uid()) returning id into v_order;
   insert into public.sales_order_items(sales_order_id,product_id,quantity_ordered,quantity_delivered,unit_price,discount,unit_mode,bonus)
   select v_order,(line->>'product_id')::uuid,(line->>'quantity')::numeric,0,(line->>'selling_price')::numeric,
-    coalesce((line->>'discount')::numeric,0),coalesce(line->>'unit_mode','main'),coalesce((line->>'bonus')::numeric,0)
+    coalesce(nullif(line->>'discount','')::numeric,0),coalesce(nullif(line->>'unit_mode',''),'main'),coalesce(nullif(line->>'bonus','')::numeric,0)
   from jsonb_array_elements(p_input->'lines') as line;
   insert into public.employee_sale_approval_requests values (p_org,p_request,auth.uid(),p_input,v_order,v_number);
   insert into public.notifications(organization_id,recipient_profile_id,category,title,body,entity_type,entity_id,channel,is_read)
@@ -75,7 +82,7 @@ begin
   return public.read_employee_sale_approval_request(p_org,p_request,p_input);
 end;
 $$;
-revoke all on function public.queue_employee_sale_approval(uuid,uuid,jsonb,uuid,date,text,numeric,text,numeric,numeric) from public, anon, authenticated;
+revoke all on function public.queue_employee_sale_approval(uuid,uuid,jsonb,uuid,date,text,numeric,text,numeric,numeric,integer) from public, anon, authenticated;
 
 -- The deployed invoice RPC may include the held-sale and credit changes from
 -- separate SQL releases. Replace only the named guard and insert points. A
@@ -109,7 +116,7 @@ begin
   v_before := v_definition;
   v_definition := replace(v_definition,$old$  v_sequence := public.next_invoice_number(v_org, 'sales');$old$,$new$  if public.employee_direct_action_cutover(v_org) and not public.employee_direct_action_allowed(v_org,'sales.create',true) then
     return public.queue_employee_sale_approval(v_org,p_request_id,p_input,v_customer.id,v_sale_date,v_payment_type,
-      v_invoice_discount_input,v_invoice_discount_type,v_tax_rate,v_cash_received);
+      v_invoice_discount_input,v_invoice_discount_type,v_tax_rate,v_cash_received,v_due_date-v_sale_date);
   end if;
   v_sequence := public.next_invoice_number(v_org, 'sales');$new$);
   if v_definition = v_before then raise exception 'Unrecognized invoice posting boundary'; end if;
