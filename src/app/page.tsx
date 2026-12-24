@@ -20179,6 +20179,7 @@ export default function Home() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (loading) return;
     setMessage(null);
     setError(null);
 
@@ -20362,6 +20363,7 @@ export default function Home() {
     try {
       productCreateAttempt.current = createAttempt;
       const approval = await requestBrowserCreateApproval(supabase, "products.create", payload, createAttempt.key);
+      productCreateAttempt.current = null;
       if (approval && "approvalRequestId" in approval) {
         setMessage(openingStock > 0 ? "Product sent for approval. Add opening stock after approval." : "Product sent for approval.");
         resetProductForm();
@@ -20369,7 +20371,6 @@ export default function Home() {
       }
       if (approval && "id" in approval) productData = approval;
       else {
-        productCreateAttempt.current = null;
         const { data, error } = await supabase.from("products").insert(payload).select("id").single();
         if (error) throw error;
         productData = data;
