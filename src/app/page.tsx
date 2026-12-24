@@ -32979,7 +32979,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               )}
 
               {settingsPage === "payment-accounts" && (
-                <PaymentAccountsPanel key={searchScopeKey} request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} />
+                <PaymentAccountsPanel key={searchScopeKey} request={cloudFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} />
               )}
 
               {settingsPage === "profile" && (
