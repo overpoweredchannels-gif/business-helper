@@ -92,7 +92,9 @@ async function main() {
     ]) await db.exec(migration(file));
     const become = (profile: string, role = "authenticated") => db.exec(`reset role; set role ${role}; select set_config('test.actor','${profile}',false)`);
     const result = async <T>(sql: string, params: unknown[] = []) => (await db.query<{ data: T }>(sql, params)).rows[0].data;
-    const lines = [{ product_id: product, quantity: 2.5, unit_mode: "subunit" }];
+    const lines: Array<{ product_id: string; quantity: number; unit_mode: string; expiry_date?: string }> = [
+      { product_id: product, quantity: 2.5, unit_mode: "subunit" },
+    ];
     const post = (key: string, input = lines) => result<{ returnId: string; replayed?: boolean }>(
       "select post_employee_purchase_return($1,$2,$3,'2026-12-29',null,$4) data", [key, supplier, invoice, JSON.stringify(input)],
     );
@@ -107,6 +109,8 @@ async function main() {
     const posted = await post(uid(20));
     assert.equal((await post(uid(20))).replayed, true);
     await assert.rejects(post(uid(21), [{ ...lines[0], quantity: 8 }]), { code: "22023" });
+    await assert.rejects(post(uid(21), [{ ...lines[0], quantity: 0.005 }]), { code: "22023" });
+    await assert.rejects(post(uid(21), [{ ...lines[0], expiry_date: "2026-12-28" }]), { code: "22023" });
     await db.exec("reset role");
     assert.equal(await result("select current_stock::float8 data from products where id=$1", [product]), 1.75);
     await become(actor);

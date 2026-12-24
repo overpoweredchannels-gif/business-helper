@@ -50,10 +50,11 @@ begin
   perform 1 from public.products p where p.organization_id=v_org
     and p.id in (select l.product_id from jsonb_to_recordset(p_lines) l(product_id uuid))
     order by p.id for update;
-  if exists(select 1 from jsonb_to_recordset(p_lines) l(product_id uuid, quantity numeric, unit_price numeric, unit_mode text, batch_number text)
+  if exists(select 1 from jsonb_to_recordset(p_lines) l(product_id uuid, quantity numeric, unit_price numeric, unit_mode text, batch_number text, expiry_date date)
     left join public.products p on p.id=l.product_id and p.organization_id=v_org
     where p.id is null or l.quantity is null or l.quantity<=0 or l.quantity::text in ('NaN','Infinity','-Infinity')
-      or l.quantity<>round(l.quantity,3) or coalesce(l.unit_mode,'main') not in ('main','subunit')
+      or l.quantity<>round(l.quantity,2) or coalesce(l.unit_mode,'main') not in ('main','subunit')
+      or l.expiry_date<coalesce(p_date,current_date)
       or (l.unit_mode='subunit' and coalesce(p.units_per_pack,0)<=0) or length(btrim(l.batch_number))>100
       or (l.unit_price is not null and (l.unit_price<0 or l.unit_price::text in ('NaN','Infinity','-Infinity')))) then
     raise exception 'A purchase return item is invalid' using errcode='22023';
