@@ -89,4 +89,12 @@ end;
 $$;
 revoke all on function public.record_granted_collection(uuid,jsonb) from public, anon, authenticated;
 grant execute on function public.record_granted_collection(uuid,jsonb) to service_role;
+
+-- Existing client policies permit own-row inserts and updates without action
+-- grants. Keep all collection access behind the signed-in application routes.
+alter table public.collections enable row level security;
+create policy collections_server_only on public.collections as restrictive
+  for all to anon, authenticated using (false) with check (false);
+revoke all on public.collections from public, anon, authenticated;
+grant select, insert, update, delete on public.collections to service_role;
 commit;

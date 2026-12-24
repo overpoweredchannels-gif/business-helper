@@ -108,6 +108,8 @@ async function main() {
       create table collections(id uuid primary key default gen_random_uuid(),organization_id uuid,employee_id uuid,customer_id uuid,visit_id uuid,
         amount numeric,method text,reference_number text,cheque_date date,cheque_bank text,bank_transfer_ref text,
         notes text,status text,approved_at timestamptz,approved_by uuid,updated_at timestamptz);
+      grant select, insert, update on collections to authenticated;
+      create policy fixture_legacy_collections on collections for all to authenticated using (true) with check (true);
     `);
     for (const path of ["20261213_employee_action_permissions.sql", "20261225_employee_assignment_selection.sql",
       "production_phase9_atomic_collections.sql", "20261225_employee_access_wizard.sql"]) {
@@ -122,6 +124,8 @@ async function main() {
     assert.deepEqual((await db.query("select id from customers")).rows, []);
     await assert.rejects(db.query("update employees set customer_assignment_mode='route_only'"), { code: "42501" });
     await assert.rejects(db.query("update employees set action_access_revision=1"), { code: "42501" });
+    await assert.rejects(db.query("select id from collections"), { code: "42501" });
+    await assert.rejects(db.query("insert into collections (amount,method) values (25,'cash')"), { code: "42501" });
     await assert.rejects(db.query("select save_employee_action_access($1,$2,0,'[]')", [id(200),id(401)]), { code: "42501" });
     await assert.rejects(db.query("select save_employee_assignment($1,$2,null,null,'selected','{}')", [id(200),id(401)]), { code: "42501" });
     await db.exec("reset role");
