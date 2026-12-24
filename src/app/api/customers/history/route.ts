@@ -3,6 +3,8 @@ import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { customerReadScope, readCustomerBatches } from "@/lib/sales/customer-read-scope";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
+import { employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
+import { requireSaleRead } from "@/lib/sales/authorization";
 
 export const runtime = "nodejs";
 
@@ -15,12 +17,14 @@ export function GET(request: NextRequest) {
 }
 
 async function handleGet(request: NextRequest) {
-  const permission = await requirePermission(request, "sales_view");
+  const pilot = employeeActionCutoverEnabled();
+  const permission = pilot ? await requireSaleRead(request, "history") : await requirePermission(request, "sales_view");
   if (!permission.allowed || !permission.actor?.organizationId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
   const actor = permission.actor;
+  const canViewTeamSales = actor.isOwner || ("allSales" in permission && permission.allSales === true);
   const organizationId = actor.organizationId;
   const assigned = await customerReadScope(actor).catch(() => undefined);
   if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
@@ -41,7 +45,7 @@ async function handleGet(request: NextRequest) {
         .select("id, customer_id, invoice_number, invoice_type, total_amount, status, sale_date, created_at, created_by_profile_id, payment_type, credit_due_date")
         .eq("organization_id", organizationId)
         .order("created_at", { ascending: false }).order("id").range(from, to);
-        if (!actor.isOwner) query = query.eq("created_by_profile_id", actor.profileId);
+        if (!canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
         return ids ? query.in("customer_id", ids) : query;
       }),
       readCustomerBatches(assigned, (ids, from, to) => {
@@ -58,7 +62,7 @@ async function handleGet(request: NextRequest) {
         .select("id, customer_id, so_number, status, order_date, expected_date, created_at, created_by_profile_id")
         .eq("organization_id", organizationId)
         .order("created_at", { ascending: false }).order("id").range(from, to);
-        if (!actor.isOwner) query = query.eq("created_by_profile_id", actor.profileId);
+        if (!canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
         return ids ? query.in("customer_id", ids) : query;
       }),
       supabase
@@ -70,11 +74,12 @@ async function handleGet(request: NextRequest) {
         .select("id, display_name, email")
         .eq("organization_id", organizationId),
       readCustomerBatches(assigned, (ids, from, to) => {
-        const query = supabase
+        let query = supabase
         .from("sales_returns")
         .select("id, customer_id, sales_transaction_id, status")
         .eq("organization_id", organizationId)
         .order("id").range(from, to);
+        if (pilot && !canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
         return ids ? query.in("customer_id", ids) : query;
       }),
     ]);
