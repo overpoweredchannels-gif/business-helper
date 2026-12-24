@@ -29,6 +29,10 @@ async function handleGet(request: NextRequest) {
   const assigned = await customerReadScope(actor).catch(() => undefined);
   if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
   const supabase = createSupabaseService();
+  let profilesQuery = supabase.from("profiles")
+    .select(pilot && !actor.isOwner ? "id, display_name" : "id, display_name, email")
+    .eq("organization_id", organizationId);
+  if (pilot && !canViewTeamSales) profilesQuery = profilesQuery.eq("id", actor.profileId);
   const [customersResult, transactionsResult, paymentsResult, ordersResult, productsResult, profilesResult, salesReturnsResult] =
     await Promise.all([
       readCustomerBatches(assigned, (ids, from, to) => {
@@ -69,10 +73,7 @@ async function handleGet(request: NextRequest) {
         .from("products")
         .select("id, name, unit_type, subunit_type")
         .eq("organization_id", organizationId),
-      supabase
-        .from("profiles")
-        .select("id, display_name, email")
-        .eq("organization_id", organizationId),
+      profilesQuery,
       readCustomerBatches(assigned, (ids, from, to) => {
         let query = supabase
         .from("sales_returns")
