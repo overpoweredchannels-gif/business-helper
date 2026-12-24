@@ -124,7 +124,17 @@ html { zoom: var(--app-zoom, 1); color-scheme: light; }
   & label:has(input:focus-visible) { outline-color: var(--color-ring); }
 }
 body:has(.auth-language[open]) { overflow: hidden; }
-.auth-contact { background: var(--color-auth-navy); color: var(--color-auth-white); }
+.aankh-auth-frame:has(~ .auth-contact) {
+  flex: 1 0 auto;
+  min-height: auto;
+}
+.auth-contact {
+  background: var(--color-auth-navy);
+  color: color-mix(in srgb, var(--color-auth-white) 78%, var(--color-auth-navy));
+  border-top: 1px solid color-mix(in srgb, var(--color-auth-white) 16%, var(--color-auth-navy));
+}
+.auth-contact a:is(:hover, :focus-visible, :active) { color: var(--color-auth-white); }
+.auth-contact a:active { background: var(--color-auth-hover); }
 .auth-brand {
   display: grid;
   place-items: center;

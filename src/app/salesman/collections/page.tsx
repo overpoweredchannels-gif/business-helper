@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
@@ -51,7 +50,7 @@ export default function CollectionsPage() {
     setError(null);
     try {
       const [colRes, custRes] = await Promise.all([
-        authorizedFetch("/api/collections"),
+        cloudFetch("/api/collections"),
         cloudFetch("/api/identity/staff/overview?view=customers"),
       ]);
       const colData = await readApiResponse(colRes, t('salesman.collections.loading'));
@@ -79,7 +78,7 @@ export default function CollectionsPage() {
       const payload: any = { customerId, amount: amt, method };
       if (referenceNumber.trim()) payload.referenceNumber = referenceNumber.trim();
       if (notes.trim()) payload.notes = notes.trim();
-      const res = await authorizedFetch("/api/collections", {
+      const res = await cloudFetch("/api/collections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -102,14 +101,14 @@ export default function CollectionsPage() {
 
   return (
     <div className="grid gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-heading font-bold text-2xl text-foreground">{t('salesman.collections.title')}</h1>
           <p className="text-sm text-body mt-1">{t('salesman.collections.subtitle')}</p>
         </div>
         <button
           onClick={() => setShowNew(!showNew)}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           {showNew ? <X className="size-4" /> : <Banknote className="size-4" />}
           {showNew ? t('common.close') : t('salesman.collections.recordCollection')}

@@ -116,27 +116,27 @@ export default function LeavePage() {
         <h2 className="font-semibold text-foreground mb-4 flex items-center gap-2">
           <CalendarPlus className="size-5 text-primary" /> {t('salesman.leave.newRequest')}
         </h2>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2">
           <label className="grid gap-1.5 text-sm">
             <span className="text-body">{t('salesman.leave.type')}</span>
             <select
               value={leaveType}
               onChange={(e) => setLeaveType(e.target.value)}
-              className="rounded-lg border border-border bg-background px-3 py-2"
+              className="min-h-11 min-w-0 rounded-lg border border-input bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring"
             >
               {Object.entries(TYPE_LABEL).map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
               ))}
             </select>
           </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="grid gap-1.5 text-sm">
+          <div className="grid min-w-0 gap-3 min-[420px]:grid-cols-2">
+            <label className="grid min-w-0 gap-1.5 text-sm">
               <span className="text-body">{t('salesman.leave.startDate')}</span>
-              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="min-h-11 rounded-lg border border-border bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring" />
+              <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring" />
             </label>
-            <label className="grid gap-1.5 text-sm">
+            <label className="grid min-w-0 gap-1.5 text-sm">
               <span className="text-body">{t('salesman.leave.endDate')}</span>
-              <input type="date" value={endDate || startDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} className="min-h-11 rounded-lg border border-border bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring" />
+              <input type="date" value={endDate || startDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring" />
             </label>
           </div>
         </div>
@@ -153,7 +153,7 @@ export default function LeavePage() {
         <button
           onClick={submit}
           disabled={submitting}
-          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >
           {submitting && <Loader2 className="size-4 animate-spin" />}
           {t('salesman.leave.submitRequest')}

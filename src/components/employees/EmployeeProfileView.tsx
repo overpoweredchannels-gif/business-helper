@@ -361,7 +361,7 @@ export function ResetPasswordCard({ employeeId, employeeName }: { employeeId: st
       const res = await cloudFetch(`/api/identity/employees/${employeeId}/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ employeeId, newPassword: password }),
+        body: JSON.stringify({ newPassword: password }),
       });
       const data = await readJsonBody(res);
       if (!data?.ok) throw new Error(data?.error || t('team.resetFailed'));
