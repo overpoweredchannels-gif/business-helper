@@ -81,7 +81,7 @@ import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
 import { createScanSubmitter, hasExactBarcodeMatch, isBarcodeShaped, type ScanSubmitter } from "@/lib/invoices/scan-submit";
 import { applyRecentLinePrice } from "@/lib/invoices/recent-price";
 import { createPurchase, shouldParkPurchaseSaveError } from "@/lib/purchases/client";
-import { requestBrowserCreateApproval } from "@/lib/identity/browser-create-approval";
+import { browserCreateAttempt, requestBrowserCreateApproval, type BrowserCreateAttempt } from "@/lib/identity/browser-create-approval";
 import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
 import {
   correctOutstandingBalance,
@@ -924,6 +924,9 @@ export default function Home() {
   const [currentUser, setCurrentUser] = useState<any | null>(null);
   const [authResolving, setAuthResolving] = useState(true);
   const signingOut = useRef(false);
+  const expenseCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
+  const purchaseOrderCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
+  const productCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
   const [currentProfile, setCurrentProfile] = useState<any | null>(null);
   const [currentOrganizationId, setCurrentOrganizationId] = useState<string | null>(null);
   // Business Brain bootstrap: the brain singleton is only created by
@@ -6690,11 +6693,6 @@ export default function Home() {
     setExpenseLoading(true);
     setExpenseMessage(null);
 
-    // Slice S7 — the client request key for this expense: one key per
-    // save attempt, retained only while the outcome is uncertain, so
-    // a retry replays instead of duplicating. The same key is the
-    // local row id when the expense is saved offline.
-    const expenseRequestKey = crypto.randomUUID();
     const expensePayload = {
       organization_id: currentOrganizationId,
       expense_type: expenseType,
@@ -6710,6 +6708,8 @@ export default function Home() {
       account_amount: expenseAccount?.accountAmount ?? null,
       exchange_rate: expenseAccount?.exchangeRate ?? null,
     };
+    expenseCreateAttempt.current = browserCreateAttempt(expenseCreateAttempt.current, currentProfile?.id, expensePayload);
+    const expenseRequestKey = expenseCreateAttempt.current.key;
     // Desktop offline (or an insert that never reaches the server):
     // save the expense on this device instead of failing it. The
     // silent sync engine drains it through the same direct insert
@@ -6725,6 +6725,7 @@ export default function Home() {
       } catch {
         return false;
       }
+      expenseCreateAttempt.current = null;
       notifyLocalExpensesChanged();
       return true;
     };
@@ -6753,6 +6754,7 @@ export default function Home() {
     try {
       const approval = await requestBrowserCreateApproval(supabase, "expenses.create", expensePayload, expenseRequestKey);
       if (approval && "approvalRequestId" in approval) {
+        expenseCreateAttempt.current = null;
         setExpenseMessage("Expense sent for approval.");
         setExpenseType("");
         setExpenseAmount("");
@@ -6813,6 +6815,7 @@ export default function Home() {
       }
     }
 
+    expenseCreateAttempt.current = null;
     let statusUpdateWarning: string | null = null;
 
     if (selectedExpensePurchaseId) {
@@ -11976,15 +11979,18 @@ export default function Home() {
     }
 
     try {
-      const approval = await requestBrowserCreateApproval(supabase, "purchases.create", {
+      const purchaseOrderInput = {
         operation: "purchase_order", organization_id: currentOrganizationId, supplier_id: poSupplierId,
         order_date: poOrderDate || null, expected_date: poExpectedDate || null, notes: poNotes.trim() || null,
         lines: poLines.filter(line => line.product_id).map(line => ({
           product_id: line.product_id, quantity: Number(line.quantity), unit_price: line.purchase_price ? Number(line.purchase_price) : null,
           unit_mode: line.unit_mode ?? "main", batch_number: line.batch_number || null, expiry_date: line.expiry_date || null,
         })),
-      }, crypto.randomUUID());
+      };
+      purchaseOrderCreateAttempt.current = browserCreateAttempt(purchaseOrderCreateAttempt.current, currentProfile?.id, purchaseOrderInput);
+      const approval = await requestBrowserCreateApproval(supabase, "purchases.create", purchaseOrderInput, purchaseOrderCreateAttempt.current.key);
       if (approval) {
+        purchaseOrderCreateAttempt.current = null;
         setPoMessage("approvalRequestId" in approval ? "Purchase order sent for approval." : t('page.purchaseOrderCreated'));
         setPoSupplierId("");
         setPoOrderDate(toDateInputValue(new Date()));
@@ -12044,6 +12050,7 @@ export default function Home() {
         },
       });
 
+      purchaseOrderCreateAttempt.current = null;
       setPoMessage(t('page.purchaseOrderCreated'));
       setPoSupplierId("");
       setPoOrderDate(toDateInputValue(new Date()));
@@ -19960,6 +19967,7 @@ export default function Home() {
   };
 
   const resetProductForm = () => {
+    productCreateAttempt.current = null;
     setName("");
     setUnitType("");
     setSubunitType("");
@@ -20346,7 +20354,8 @@ export default function Home() {
 
     let productData: { id: string } | null = null;
     try {
-      const approval = await requestBrowserCreateApproval(supabase, "products.create", payload, crypto.randomUUID());
+      productCreateAttempt.current = browserCreateAttempt(productCreateAttempt.current, currentProfile?.id, payload);
+      const approval = await requestBrowserCreateApproval(supabase, "products.create", payload, productCreateAttempt.current.key);
       if (approval && "approvalRequestId" in approval) {
         setMessage(openingStock > 0 ? "Product sent for approval. Add opening stock after approval." : "Product sent for approval.");
         resetProductForm();

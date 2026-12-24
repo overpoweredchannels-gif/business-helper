@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { can, evaluateAction, type ActionActor } from "../src/lib/identity/action-authorization";
 import { requireWizardAction } from "../src/lib/identity/action-cutover";
+import { browserCreateAttempt } from "../src/lib/identity/browser-create-approval";
+import type { ActorContext } from "../src/lib/identity/types";
 import { newEmployeeGrant } from "../src/lib/identity/employee-access-grants";
 import { actionDefinition, delegableActions, isActionId, PERMISSION_ACTIONS, type ActionId } from "../src/lib/identity/permission-actions";
 import { observePermission, shadowObservation } from "../src/lib/identity/permission-shadow";
@@ -42,6 +44,13 @@ assert.equal(evaluateAction(actor, "sales.view_all", employee, { settings: { cus
 assert.equal(evaluateAction(actor, "collections.view", employee, { settings: { collection_scope: "own" } }, { collectionRange: "all" }).reason, "scope_denied");
 assert.equal(evaluateAction(actor, "collections.create", employee, { settings: { collection_scope: "all", auto_approve: false } }, { collectionRange: "all" }).allowed, true);
 assert.equal(evaluateAction(actor, "collections.view", employee, { settings: { collection_scope: "own", auto_approve: false } }, { collectionRange: "own" }).reason, "invalid_settings");
+
+const browserInput = { organization_id: org, name: "Fixture product" };
+const firstBrowserAttempt = browserCreateAttempt(null, actor.profileId, browserInput);
+assert.equal(browserCreateAttempt(firstBrowserAttempt, actor.profileId, { ...browserInput, updated_at: "2026-12-24T12:00:00Z" }).key, firstBrowserAttempt.key);
+assert.notEqual(browserCreateAttempt(firstBrowserAttempt, actor.profileId, { ...browserInput, name: "Updated" }).key, firstBrowserAttempt.key);
+assert.notEqual(browserCreateAttempt(firstBrowserAttempt, "other-profile", browserInput).key, firstBrowserAttempt.key);
+assert.notEqual(browserCreateAttempt(null, actor.profileId, browserInput).key, firstBrowserAttempt.key);
 
 // Each wired method advertises its action IDs, and every source annotation is
 // covered, including dynamic own/team choices and requireEmployee options.
@@ -174,6 +183,7 @@ async function checkSql() {
 async function checkHttpGrants() {
   const previousFetch = globalThis.fetch;
   const previousFlag = process.env.EMPLOYEE_ACTION_CUTOVER;
+  const salesman: ActorContext = { ...actor, email: "employee@example.test", role: "salesman" };
   const legacy = async () => { throw new Error("Enforced routes must not fall back to legacy permissions."); };
   let mode: "no-grant" | "granted" | "owner" | "unavailable" | "all-customers" = "no-grant";
   process.env.EMPLOYEE_ACTION_CUTOVER = "1";
@@ -213,11 +223,11 @@ async function checkHttpGrants() {
     mode = "no-grant";
     assert.deepEqual(await (await getEmployeeOverview(request("/api/identity/staff/overview?view=customers"))).json(), { ok: true, customers: [] });
     assert.deepEqual(await (await getEmployeePerformance(request("/api/identity/staff/performance"))).json(), { ok: true, sales: [], customers: [] });
-    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), actor), "none");
+    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), salesman), "none");
     mode = "granted";
-    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), actor), "assigned");
+    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), salesman), "assigned");
     mode = "all-customers";
-    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), actor), "all");
+    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), salesman), "all");
   } finally {
     globalThis.fetch = previousFetch;
     if (previousFlag === undefined) delete process.env.EMPLOYEE_ACTION_CUTOVER;
