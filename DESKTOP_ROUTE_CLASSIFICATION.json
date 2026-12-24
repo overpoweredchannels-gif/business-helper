@@ -288,11 +288,12 @@
     "/api/identity/employees/[id]/reset-password": {
       "methods": "POST",
       "classification": "CLOUD",
-      "called_from_desktop": "yes",
-      "access_today": "createSupabaseService (direct; auth.admin)",
+      "migrated": true,
+      "called_from_desktop": "yes, via cloudFetch",
+      "access_today": "requireOwner + cloud service client (auth.admin)",
       "purpose": "Reset an employee's password (admin)",
-      "desktop_today": "500s",
-      "notes": "Admin power (auth.admin password reset); Vercel only. Slice 2 (30 Nov 2026): logs a staff_password_reset audit event on success; rejects inactive/archived employees (audit F5)."
+      "desktop_today": "Cloud reset with loopback CORS",
+      "notes": "Owner-only password reset for the path employee in the verified organization. Slice 2 added the audit event and inactive-account guard."
     },
     "/api/identity/employees/summaries": {
       "methods": "GET",
@@ -1065,12 +1066,13 @@
     "/api/collections": {
       "shadow_actions": {"GET": ["collections.view"], "POST": ["collections.create"]},
       "methods": "GET, POST",
-      "classification": "USER-JWT",
-      "called_from_desktop": "yes (3 files)",
-      "access_today": "createSupabaseService (direct)",
+      "classification": "CLOUD",
+      "migrated": true,
+      "called_from_desktop": "yes, via cloudFetch",
+      "access_today": "Bearer permission check + cloud service client",
       "purpose": "Field collections (cash collection records)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read/write."
+      "desktop_today": "Cloud reads and writes with loopback CORS",
+      "notes": "Organization comes from the verified actor. Non-owners see their own records and can only record against eligible customers."
     },
     "/api/collections/[id]": {
       "shadow_actions": {"PATCH": ["approvals.collections_review"]},

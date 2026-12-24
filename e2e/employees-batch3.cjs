@@ -10,11 +10,13 @@ const { chromium, expect } = require("@playwright/test");
 
 const root = path.resolve(__dirname, "..");
 const proofDir = process.env.AANKH_THEME_PROOF_DIR;
+const audit = process.env.AANKH_EMPLOYEE_AUDIT === "1";
 const joined = { id: "field", profile_id: "identity", full_name: "Field employee", login_id: "FIELD27", designation: "salesman", status: "active", is_active: true, cnic: "98765-4321098-7", assigned_territory_id: "pk" };
 const pending = { id: "new", full_name: "Pending hire", designation: "salesman", status: "inactive", invite_status: "pending", invite_expires_at: "2098-12-24T00:00:00Z", cnic: "•••• 1234" };
 const calendar = { month: "2026-12", today: "2026-12-23", attendance: [], leave: [{ start_date: "2026-12-01", end_date: "2026-12-02" }] };
 const point = { latitude: 32.5, longitude: 73.9, captured_at: "2026-12-02T05:00:00Z" };
 const territory = { id: "pk", name: "Pakistan" };
+const fixtureCustomer = { id: "c", customer_name: "Fixture shop", area: "KHARIAN CHOWK" };
 
 function builtStyles() {
   const html = fs.readFileSync(path.join(root, ".next/server/app/index.html"), "utf8");
@@ -101,6 +103,71 @@ async function captureThemes(browser, base) {
   }
 }
 
+async function auditPhoneSections(browser, base) {
+  const phone = await browser.newPage({ viewport: { width: 320, height: 844 }, colorScheme: "light" });
+  await phone.route("**/*", route => route.request().url().startsWith(base) || route.request().url().startsWith("blob:") ? route.continue() : route.abort());
+  async function fits(label) {
+    await expect.poll(() => phone.evaluate(() => document.documentElement.scrollWidth - innerWidth), { message: label }).toBeLessThanOrEqual(1);
+  }
+  for (const theme of ["light", "dark"]) {
+    await phone.goto(`${base}/?theme-proof`);
+    await expect(phone.getByRole("heading", { name: "Employees", exact: true })).toBeVisible();
+    await phone.evaluate(value => window.dispatchEvent(new CustomEvent("fixture-appearance", { detail: value })), theme);
+    await expect(phone.locator("html")).toHaveCSS("color-scheme", theme);
+    await fits(`owner directory ${theme}`);
+    await phone.getByRole("button", { name: /Field employee/ }).click();
+    await expect(phone.getByText(joined.cnic)).toBeVisible();
+    for (const feature of ["Pending approvals", "Sales", "Collections", "Live tracking", "Attendance", "Area & routes", "Assign customers", "Access", "Duty hours", "Edit details", "Reset password", "Manage record"]) {
+      await phone.getByRole("button", { name: feature, exact: true }).click();
+      await expect(phone.getByRole("heading", { name: feature, exact: true }).first()).toBeVisible();
+      if (feature === "Pending approvals") {
+        await expect(phone.getByText("No drafts pending approval.")).toBeVisible();
+        await phone.getByRole("button", { name: "Leave", exact: true }).click();
+        await expect(phone.getByText(/no.*leave requests/i)).toBeVisible();
+        await phone.getByRole("button", { name: "Collections", exact: true }).click();
+        await expect(phone.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+      }
+      if (feature === "Manage record" && theme === "dark") {
+        const download = phone.waitForEvent("download");
+        await phone.getByRole("button", { name: "Download record PDF" }).click();
+        const file = await download;
+        assert.equal(file.suggestedFilename(), "employee-Field-employee.pdf");
+        const bytes = fs.readFileSync(await file.path());
+        assert.equal(bytes.subarray(0, 4).toString(), "%PDF");
+      }
+      await fits(`owner ${feature} ${theme}`);
+      await phone.getByRole("button", { name: "Profile", exact: true }).click();
+    }
+    for (const [view, label] of [["", "FIELD27"], ["profile#my-sales", "My Profile"], ["attendance", "Attendance"], ["leave", "Leave"], ["routes", "Route"], ["notifications", "Notifications"], ["collections", "Collections"]]) {
+      await phone.goto(`${base}/salesman${view ? `/${view}` : ""}`);
+      await expect(phone.getByRole("heading", { level: 1, name: new RegExp(label, "i") })).toBeVisible();
+      await expect(phone.locator("html")).toHaveCSS("color-scheme", theme);
+      await fits(`employee ${view || "home"} ${theme}`);
+      if (!view) {
+        const menu = phone.getByRole("button", { name: "Open navigation menu" });
+        const box = await menu.boundingBox();
+        assert.ok(box.width >= 44 && box.height >= 44, "Employee phone navigation must be a 44px target");
+        await menu.click();
+        await expect(phone.getByRole("dialog")).toBeVisible();
+        await expect(phone.getByRole("dialog").getByRole("link", { name: "Attendance", exact: true })).toBeVisible();
+        await phone.keyboard.press("Escape");
+      }
+      if (view === "collections") {
+        await expect(phone.getByText("Fixture shop")).toBeVisible();
+        await phone.getByRole("button", { name: "Record collection" }).click();
+        await fits(`employee collection form ${theme}`);
+        await phone.getByRole("combobox").filter({ has: phone.getByRole("option", { name: "Fixture shop" }) }).selectOption("c");
+        await phone.getByRole("spinbutton").fill("25");
+        const request = phone.waitForRequest(req => new URL(req.url()).pathname === "/api/collections" && req.method() === "POST");
+        await phone.getByRole("button", { name: "Record collection" }).click();
+        assert.deepEqual((await request).postDataJSON(), { customerId: "c", amount: 25, method: "cash" });
+      }
+    }
+  }
+  await phone.close();
+  console.log("Employees phone audit passed at 320px in light and dark, including twelve owner views, seven employee views, navigation target, and PDF download.");
+}
+
 async function main() {
   const fixtureModule = {
     name: "employees-local-http",
@@ -131,8 +198,8 @@ async function main() {
   const bundle = await build({ absWorkingDir: root, entryPoints: ["e2e/fixtures/employees-batch3.tsx"], bundle: true, write: false, jsx: "automatic", plugins: [fixtureModule], define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_SUPABASE_URL": '"http://127.0.0.1:1"', "process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY": '"fixture-only"' } });
   const style = path.join(root, "src/app/globals.css");
   const css = proofDir ? builtStyles() : (await postcss([tailwind({ base: root })]).process(fs.readFileSync(style, "utf8"), { from: style })).css;
-  if (proofDir) require("tsx/cjs");
-  const bootstrap = proofDir ? require("../src/lib/preferences/appearance.ts").APPEARANCE_BOOTSTRAP_SCRIPT : "";
+  if (proofDir || audit) require("tsx/cjs");
+  const bootstrap = proofDir || audit ? require("../src/lib/preferences/appearance.ts").APPEARANCE_BOOTSTRAP_SCRIPT : "";
   const history = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
@@ -153,15 +220,22 @@ async function main() {
         case "duty": return json({ override: null, defaults: { duty_start: "08:00", duty_end: "16:00" } });
         case "assignment": return json({ territories: [territory], routes: [], routeStops: [], customers: [] });
         case "sales": return json({ rows: [{ id: "invoice", invoice_number: "INV27", total_amount: 250, status: "completed", sale_date: null, created_at: "2026-12-02T05:00:00Z" }] });
+        case "collections": return json({ rows: [{ id: "collection", status: "pending", amount: 25, method: "cash", created_at: point.captured_at, customers: fixtureCustomer }] });
+        case "record": return json({ employee: joined, sections: { Sales: [{ invoice_number: "INV27" }], Collections: [] } });
       }
     }
+    if (url.pathname === "/api/sales/drafts") return json({ ok: true, drafts: [] });
+    if (url.pathname === "/api/leave") return json({ ok: true, requests: [] });
+    if (url.pathname === "/api/collections") return json({ ok: true, collections: [{ id: "collection", status: "pending", amount: 25, method: "cash", created_at: point.captured_at, customers: fixtureCustomer }] });
+    if (url.pathname === "/api/identity/staff/me") return json({ ok: true, me: { profile: { login_id: joined.login_id }, employee: joined, organization: { name: "Fixture business" } } });
     if (url.pathname === "/api/attendance") return json(url.searchParams.has("month") ? calendar : { ok: true, today: calendar.today, records: [] });
     if (url.pathname === "/api/location/live") return json({ employees: [{ profileId: joined.profile_id, employeeName: joined.full_name, hasLocation: true, latitude: point.latitude, longitude: point.longitude, capturedAt: point.captured_at, trackingStatus: "off_duty", trackingStatusLabel: "Off duty", isOnDuty: false }] });
     if (url.pathname === "/api/location/history") { history.push(url.searchParams); return json({ date: url.searchParams.get("date"), points: [point] }); }
     if (url.pathname === "/api/routes") return json({ routes: [], territory });
+    if (url.pathname === "/api/identity/staff/overview" && url.searchParams.get("view") === "customers") return json({ customers: [fixtureCustomer] });
     if (url.pathname === "/api/identity/staff/overview") return json({ workspace: {
       employee: { ...joined, full_name: "hidden-fixture@example.test" }, territory, route: null,
-      customers: [{ id: "c", customer_name: "Fixture shop", area: "KHARIAN CHOWK" }], stops: [],
+      customers: [fixtureCustomer], stops: [],
       sales: { total: 0, today: 0, thisWeek: 0, thisMonth: 0, count: 0, byDate: [], byProduct: [], byCustomer: [], recent: [] },
     } });
     if (url.pathname.startsWith("/api/")) return json({ ok: true });
@@ -173,7 +247,9 @@ async function main() {
   let browser;
   try {
     browser = await chromium.launch({ executablePath: process.env.POS_CHROME_PATH || undefined, headless: true });
+    if (audit) await auditPhoneSections(browser, base);
     if (proofDir) return await captureThemes(browser, base);
+    if (audit) return;
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
     await page.goto(`${base}/login`);

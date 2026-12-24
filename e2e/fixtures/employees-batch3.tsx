@@ -7,6 +7,10 @@ import { AuthUI } from "../../src/components/ui/auth-fuse";
 import AttendancePage from "../../src/app/salesman/attendance/page";
 import SalesmanDashboard from "../../src/app/salesman/page";
 import MyRoutesPage from "../../src/app/salesman/routes/page";
+import LeavePage from "../../src/app/salesman/leave/page";
+import ProfilePage from "../../src/app/salesman/profile/page";
+import CollectionsPage from "../../src/app/salesman/collections/page";
+import NotificationsPage from "../../src/app/salesman/notifications/page";
 import { RegionalProvider } from "../../src/components/regional/RegionalProvider";
 import type { ReactNode } from "react";
 import { setAppearance, type Appearance } from "../../src/lib/preferences/appearance";
@@ -21,7 +25,9 @@ const render = (page: ReactNode) => root.render(<RegionalProvider>{page}</Region
 if (path === "/login") render(<AuthUI />);
 else if (path.startsWith("/salesman")) {
   render(<SalesmanLayout grantedSections={["customers"]} userName="FIELD27">
-    {path === "/salesman/attendance" ? <AttendancePage /> : path === "/salesman/routes" ? <MyRoutesPage /> : <SalesmanDashboard />}
+    {path === "/salesman/attendance" ? <AttendancePage /> : path === "/salesman/routes" ? <MyRoutesPage />
+      : path === "/salesman/leave" ? <LeavePage /> : path === "/salesman/profile" ? <ProfilePage />
+      : path === "/salesman/collections" ? <CollectionsPage /> : path === "/salesman/notifications" ? <NotificationsPage /> : <SalesmanDashboard />}
   </SalesmanLayout>);
 } else if (themeProof) {
   render(<DashboardLayout navigationItems={[{ id: "dashboard", label: "Dashboard" }, { id: "employees", label: "Employees" }]}
