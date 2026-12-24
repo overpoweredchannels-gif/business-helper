@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
+import { hasSalesTool } from "@/lib/sales/access";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import {
   ClipboardList, Loader2, Search, Plus, Trash2, AlertCircle, CheckCircle2, X, ChevronDown,
@@ -86,7 +87,8 @@ export default function DraftsPage() {
         try {
           const data = await readApiResponse(await cloudFetch("/api/sales/drafts/mine"), t('salesman.drafts.loadFailed'));
           setDrafts(data.drafts ?? []);
-          setCanCreate(data.canCreate === true);
+          setCanCreate(typeof data.canCreate === "boolean" ? data.canCreate :
+            hasSalesTool(data.salesAccess ?? {}, "invoice") || hasSalesTool(data.salesAccess ?? {}, "orders"));
           return;
         } catch {
           if (attempt === 1) setError(t('salesman.drafts.loadFailed'));
