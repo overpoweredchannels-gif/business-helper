@@ -19,6 +19,7 @@ interface MeResponse {
     employee: any;
     organization: { name?: string | null; working_hours?: any; regional_preferences?: unknown; books_currency?: unknown };
     permissions?: EmployeeSectionPermissions | null;
+    canUseCollections?: boolean;
   };
   error?: string;
 }
@@ -104,6 +105,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       organizationName={me?.organization?.name}
       userName={name}
       grantedSections={employeeSectionGrants(me?.permissions ?? {})}
+      canUseCollections={me.canUseCollections}
     >
       <EmployeeBooksCurrency.Provider value={currency}>{children}</EmployeeBooksCurrency.Provider>
     </SalesmanLayout>

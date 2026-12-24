@@ -34,6 +34,8 @@ export default function CollectionsPage() {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
+  const [canCreate, setCanCreate] = useState(false);
+  const [canView, setCanView] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
@@ -49,14 +51,14 @@ export default function CollectionsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [colRes, custRes] = await Promise.all([
-        cloudFetch("/api/collections"),
-        cloudFetch("/api/identity/staff/overview?view=customers"),
-      ]);
-      const colData = await readApiResponse(colRes, t('salesman.collections.loading'));
-      const custData = await readApiResponse(custRes, t('salesman.collections.selectCustomerError'));
-      if (colData.ok) setCollections(colData.collections ?? []);
-      if (Array.isArray(custData.customers)) setCustomers(custData.customers);
+      const options = await readApiResponse(await cloudFetch("/api/collections?view=options"), t('salesman.collections.selectCustomerError'));
+      setCanCreate(options.canCreate === true);
+      setCanView(options.canView === true);
+      setCustomers(options.customers ?? []);
+      if (options.canView) {
+        const data = await readApiResponse(await cloudFetch("/api/collections"), t('salesman.collections.loading'));
+        setCollections(data.collections ?? []);
+      } else setCollections([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('tracking.networkError'));
     } finally {
@@ -85,7 +87,7 @@ export default function CollectionsPage() {
       });
       const data = await readApiResponse(res, t('salesman.collections.recordFailed'));
       if (!data.ok) throw new Error(data.error || t('salesman.collections.recordFailed'));
-      setMessage({ type: "ok", text: t('salesman.collections.recorded') });
+      setMessage({ type: "ok", text: data.collection?.status === "approved" ? "Collection recorded and approved." : t('salesman.collections.recorded') });
       setCustomerId(""); setAmount(""); setReferenceNumber(""); setNotes("");
       setShowNew(false);
       await loadData();
@@ -106,16 +108,16 @@ export default function CollectionsPage() {
           <h1 className="font-heading font-bold text-2xl text-foreground">{t('salesman.collections.title')}</h1>
           <p className="text-sm text-body mt-1">{t('salesman.collections.subtitle')}</p>
         </div>
-        <button
+        {canCreate && <button
           onClick={() => setShowNew(!showNew)}
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           {showNew ? <X className="size-4" /> : <Banknote className="size-4" />}
           {showNew ? t('common.close') : t('salesman.collections.recordCollection')}
-        </button>
+        </button>}
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      {canView && <div className="grid grid-cols-2 gap-4">
         <div className="rounded-2xl border border-border bg-card p-5">
           <div className="text-xs font-medium text-light-text uppercase tracking-wide mb-1">{t('salesman.collections.pendingApproval')}</div>
           <div className="font-heading font-bold text-2xl text-warning-text">{fmt(pendingTotal)}</div>
@@ -124,7 +126,7 @@ export default function CollectionsPage() {
           <div className="text-xs font-medium text-light-text uppercase tracking-wide mb-1">{t('salesman.collections.approvedTotal')}</div>
           <div className="font-heading font-bold text-2xl text-success">{fmt(approvedTotal)}</div>
         </div>
-      </div>
+      </div>}
 
       {message && (
         <div className={cn(
@@ -142,7 +144,7 @@ export default function CollectionsPage() {
         </div>
       )}
 
-      {showNew && (
+      {showNew && canCreate && (
         <div className="rounded-2xl border border-border bg-card p-6 grid gap-5">
           <h2 className="font-semibold text-foreground">{t('salesman.collections.recordTitle')}</h2>
 
@@ -231,6 +233,8 @@ export default function CollectionsPage() {
           <Loader2 className="size-8 text-primary animate-spin" />
           <p className="text-sm text-body">{t('salesman.collections.loading')}</p>
         </div>
+      ) : !canView ? (
+        <p className="text-sm text-body">{canCreate ? "You have recording access. Collection history requires viewing access." : "Collection access has not been granted."}</p>
       ) : collections.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-10 text-center">
           <Banknote className="size-8 text-light-text mx-auto mb-3" />

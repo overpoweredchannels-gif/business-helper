@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireOwner, requirePermission } from "@/lib/identity/authorization";
 import { EmployeeService } from "@/lib/identity/services/employee-service";
 import { logAuditEvent } from "@/lib/identity/audit";
+import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 
 async function runGET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requirePermission(request, "administration");
@@ -18,7 +19,9 @@ async function runGET(request: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "Employee not found" }, { status: 404 });
   }
 
-  return NextResponse.json({ employee: permission.actor.isOwner ? employee : { ...employee, cnic: null } },
+  const assignment = permission.actor.isOwner ? await loadSalesmanAssignmentScope({ organizationId: permission.actor.organizationId, employeeId: id }) : null;
+  return NextResponse.json({ employee: permission.actor.isOwner ? employee : { ...employee, cnic: null },
+    territoryName: assignment?.territory?.name ?? null },
     { headers: { "Cache-Control": "no-store" } });
 }
 
