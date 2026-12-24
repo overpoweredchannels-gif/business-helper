@@ -11976,6 +11976,25 @@ export default function Home() {
     }
 
     try {
+      const approval = await requestBrowserCreateApproval(supabase, "purchases.create", {
+        operation: "purchase_order", organization_id: currentOrganizationId, supplier_id: poSupplierId,
+        order_date: poOrderDate || null, expected_date: poExpectedDate || null, notes: poNotes.trim() || null,
+        lines: poLines.filter(line => line.product_id).map(line => ({
+          product_id: line.product_id, quantity: Number(line.quantity), unit_price: line.purchase_price ? Number(line.purchase_price) : null,
+          unit_mode: line.unit_mode ?? "main", batch_number: line.batch_number || null, expiry_date: line.expiry_date || null,
+        })),
+      }, crypto.randomUUID());
+      if (approval) {
+        setPoMessage("approvalRequestId" in approval ? "Purchase order sent for approval." : t('page.purchaseOrderCreated'));
+        setPoSupplierId("");
+        setPoOrderDate(toDateInputValue(new Date()));
+        setPoExpectedDate("");
+        setPoNotes("");
+        setPoLines([]);
+        await fetchPurchaseOrders();
+        await fetchPurchaseOrderItems();
+        return;
+      }
       const poNumber = await generatePurchaseOrderWithClient(supabase, currentOrganizationId);
 
       const { data: poData, error: poErrorResult } = await supabase

@@ -59,7 +59,7 @@ begin
     if v_request.status='rejected' then raise exception 'This request was rejected' using errcode='22023'; end if;
     return coalesce(v_request.result,jsonb_build_object('approvalRequestId',v_request.id,'status','pending_approval'));
   end if;
-  if p_action='purchases.create' then
+  if p_action='purchases.create' and p_input->>'operation' is distinct from 'purchase_order' then
     select exists(select 1 from public.purchase_transactions where organization_id=p_org and request_key=p_key) into v_old_purchase;
     if v_old_purchase or v_settings->>'auto_approve'='true' then
       return public.create_purchase_atomic(p_org,p_actor,p_input || jsonb_build_object('request_key',p_key));
@@ -92,6 +92,41 @@ $$;
 revoke all on function public.list_employee_create_requests(uuid) from public,anon;
 grant execute on function public.list_employee_create_requests(uuid) to authenticated;
 
+create function public.write_employee_purchase_order(p_org uuid,p_actor uuid,p_input jsonb)
+returns jsonb language plpgsql set search_path='' as $$
+declare
+  v_order uuid;
+  v_number text;
+  v_supplier uuid:=nullif(p_input->>'supplier_id','')::uuid;
+  v_lines jsonb:=p_input->'lines';
+  v_date date:=nullif(p_input->>'order_date','')::date;
+  v_expected date:=nullif(p_input->>'expected_date','')::date;
+begin
+  if jsonb_typeof(v_lines) is distinct from 'array' or not exists(
+    select 1 from public.suppliers where id=v_supplier and organization_id=p_org
+  ) then raise exception 'Choose a valid supplier and purchase order lines' using errcode='22023'; end if;
+  if jsonb_array_length(v_lines) not between 1 and 500 or v_expected<v_date or length(p_input->>'notes')>500
+    or exists (select 1 from jsonb_to_recordset(v_lines) l(product_id uuid,quantity numeric,unit_price numeric,unit_mode text,batch_number text,expiry_date date)
+      left join public.products p on p.organization_id=p_org and p.id=l.product_id
+      where p.id is null or l.quantity is null or l.quantity<=0 or l.quantity<>round(l.quantity,2)
+        or l.quantity::text in ('NaN','Infinity','-Infinity')
+        or (l.unit_price is not null and (l.unit_price<0 or l.unit_price::text in ('NaN','Infinity','-Infinity')))
+        or coalesce(l.unit_mode,'main') not in ('main','subunit')
+        or (l.unit_mode='subunit' and coalesce(p.units_per_pack,0)<=0) or length(l.batch_number)>100
+        or l.expiry_date<coalesce(v_date,current_date))
+  then raise exception 'Check purchase order dates, quantities and prices' using errcode='22023'; end if;
+  v_number:=public.next_invoice_number(p_org,'purchase_order')::text;
+  v_number:='PO-' || lpad(v_number,greatest(6,length(v_number)),'0');
+  insert into public.purchase_orders(organization_id,po_number,supplier_id,order_date,expected_date,notes,status,created_by_profile_id)
+  values(p_org,v_number,v_supplier,v_date,v_expected,nullif(btrim(p_input->>'notes'),''),'ordered',p_actor) returning id into v_order;
+  insert into public.purchase_order_items(purchase_order_id,product_id,quantity_ordered,unit_price,unit_mode,batch_number,expiry_date)
+  select v_order,l.product_id,l.quantity,l.unit_price,coalesce(l.unit_mode,'main'),l.batch_number,l.expiry_date
+  from jsonb_to_recordset(v_lines) l(product_id uuid,quantity numeric,unit_price numeric,unit_mode text,batch_number text,expiry_date date);
+  return jsonb_build_object('id',v_order,'po_number',v_number);
+end;
+$$;
+revoke all on function public.write_employee_purchase_order(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+
 create function public.process_employee_create_request(p_employee uuid,p_request uuid,p_approve boolean,p_automatic boolean)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
@@ -118,7 +153,9 @@ begin
   end if;
 
   if p_approve then
-    if v_request.action_id='purchases.create' then
+    if v_request.action_id='purchases.create' and v_request.input->>'operation'='purchase_order' then
+      v_result := public.write_employee_purchase_order(v_request.organization_id,v_request.profile_id,v_request.input);
+    elsif v_request.action_id='purchases.create' then
       v_result := public.create_purchase_atomic(v_request.organization_id,v_request.profile_id,
         v_request.input || jsonb_build_object('request_key',v_request.request_key));
     else
@@ -201,15 +238,17 @@ begin
   end if;
   if not public.employee_direct_action_cutover(p_org)
     or public.employee_direct_action_allowed(p_org,'ownership.manage') then return null; end if;
-  if p_action not in ('products.create','expenses.create') or p_key is null or jsonb_typeof(p_input) is distinct from 'object'
+  if (p_action not in ('products.create','expenses.create') and
+     (p_action is distinct from 'purchases.create' or p_input->>'operation' is distinct from 'purchase_order'))
+    or p_key is null or jsonb_typeof(p_input) is distinct from 'object'
     or length(p_input::text)>12000 then raise exception 'Invalid create request' using errcode='22023'; end if;
   v_input:=p_input-array['organization_id','updated_at','request_key'];
   if p_action='products.create' then
     if nullif(btrim(v_input->>'name'),'') is null or nullif(btrim(v_input->>'unit_type'),'') is null then
       raise exception 'Product name and unit are required' using errcode='22023';
     end if;
-  elsif nullif(btrim(v_input->>'expense_type'),'') is null or
-    coalesce((v_input->>'amount')::numeric,0)<=0 or v_input->>'amount' in ('NaN','Infinity','-Infinity') then
+  elsif p_action='expenses.create' and (nullif(btrim(v_input->>'expense_type'),'') is null or
+    coalesce((v_input->>'amount')::numeric,0)<=0 or v_input->>'amount' in ('NaN','Infinity','-Infinity')) then
     raise exception 'Expense type and positive amount are required' using errcode='22023';
   end if;
   return public.submit_employee_create_request(p_org,v_actor,p_action,p_key::text,v_input);

@@ -29,8 +29,10 @@ async function main() {
       create table territories(id uuid primary key default gen_random_uuid(),organization_id uuid,name text);
       create table sales_routes(id uuid primary key default gen_random_uuid(),organization_id uuid,territory_id uuid,name text,assigned_salesman_id uuid,is_active boolean default true);
       create table sales_route_stops(id uuid primary key,organization_id uuid,route_id uuid,customer_id uuid);
-      create table purchase_orders(id uuid primary key,organization_id uuid);
-      create table purchase_order_items(id uuid primary key,purchase_order_id uuid);
+      create table purchase_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,po_number text,supplier_id uuid,
+        order_date date,expected_date date,notes text,status text,created_by_profile_id uuid);
+      create table purchase_order_items(id uuid primary key default gen_random_uuid(),purchase_order_id uuid,product_id uuid,
+        quantity_ordered numeric,unit_price numeric,unit_mode text,batch_number text,expiry_date date);
       create table sales_transactions(id uuid primary key,organization_id uuid,customer_id uuid);
       create table purchase_transactions(id uuid primary key default gen_random_uuid(),organization_id uuid,created_by_profile_id uuid,
         supplier_id uuid,status text, request_key text);
@@ -170,6 +172,13 @@ async function main() {
       [{ organization_id: org, current_stock: 0 }]);
     await become(actor);
     await assert.rejects(db.query("select process_employee_create_request(null,$1,true,true)", [uid(202)]), { code: "42501" });
+    const orderInput = { operation: "purchase_order", supplier_id: supplier, lines: [{ product_id: product, quantity: 2 }] };
+    const order = await result<{ approvalRequestId: string }>("select request_browser_create_approval($1,'purchases.create',$2,$3) data",
+      [org, uid(203), JSON.stringify(orderInput)]);
+    await become(owner);
+    assert.equal((await result<{ status: string }>("select review_employee_create_request($1,$2,true) data", [employee, order.approvalRequestId])).status, "approved");
+    await db.exec("reset role");
+    assert.deepEqual((await db.query("select quantity_ordered::int from purchase_order_items")).rows, [{ quantity_ordered: 2 }]);
     console.log("Purchase return and non-sales create approval SQL passed.");
   } finally {
     await db.close();

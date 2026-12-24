@@ -96,6 +96,12 @@ begin
   end loop;
 end;
 $policies$;
+create policy wizard_purchase_order_read on public.purchase_orders as restrictive for select to authenticated using (
+  not public.employee_direct_action_cutover(organization_id) or public.employee_direct_action_allowed(organization_id,'purchases.view')
+);
+create policy wizard_purchase_order_item_read on public.purchase_order_items as restrictive for select to authenticated using (
+  exists(select 1 from public.purchase_orders where id=purchase_order_id)
+);
 create policy wizard_expense_update on public.expenses as restrictive for update to authenticated
   using (public.employee_wizard_browser_owner(organization_id)) with check (public.employee_wizard_browser_owner(organization_id));
 create policy wizard_expense_delete on public.expenses as restrictive for delete to authenticated using (public.employee_wizard_browser_owner(organization_id));
