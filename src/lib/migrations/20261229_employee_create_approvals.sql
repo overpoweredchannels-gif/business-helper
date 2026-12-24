@@ -170,6 +170,12 @@ begin
   values(v_request.organization_id,case when p_automatic then v_request.profile_id else auth.uid() end,v_request.status,
     'employee_create_request',v_request.id,case when p_automatic then 'Auto-approved ' else 'Reviewed ' end || v_request.action_id,
     jsonb_build_object('createdBy',v_request.profile_id,'resultId',coalesce(v_result->'id',v_result#>'{transaction,id}')));
+  if not p_automatic then
+    insert into public.notifications(organization_id,recipient_profile_id,category,title,body,entity_type,entity_id,channel,is_read)
+    values(v_request.organization_id,v_request.profile_id,'approval',
+      case when p_approve then 'Create request approved' else 'Create request rejected' end,
+      v_request.action_id || ' was ' || v_request.status || '.','employee_create_request',v_request.id,'in_app',false);
+  end if;
   return jsonb_build_object('status',v_request.status,'result',v_result);
 end;
 $$;

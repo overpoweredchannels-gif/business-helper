@@ -158,6 +158,7 @@ async function main() {
     }
     await db.exec("reset role");
     assert.deepEqual((await db.query("select created_by_profile_id from expenses")).rows, [{ created_by_profile_id: actor }]);
+    assert.equal(await result("select count(*)::int data from notifications where recipient_profile_id=$1", [actor]), cases.length);
     await db.exec(`update employee_action_grants set settings='{"auto_approve":true}' where action_id='products.create'`);
     await become(actor);
     const direct = () => result<{ id: string }>("select request_browser_create_approval($1,'products.create',$2,$3) data",
