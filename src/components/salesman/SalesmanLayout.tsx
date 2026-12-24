@@ -34,7 +34,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const closeMenu = useCallback(() => setMobileOpen(false), []);
-  const { ui, language } = useRegional();
+  const { t, ui, language } = useRegional();
 
   const handleLogout = async () => {
     if (signingOut) return;
@@ -65,7 +65,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
     { href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 },
     { href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users },
     { href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon },
-    ...(canUseCollections ? [{ href: "/salesman/collections", label: ui('salesman.collections.title'), icon: ClipboardList }] : []),
+    ...(canUseCollections ? [{ href: "/salesman/collections", label: t('salesman.collections.title'), icon: ClipboardList }] : []),
     { href: "/salesman/leave", label: ui('salesman.nav.leave'), icon: CalendarClock },
     { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), icon: Clock },
     { href: "/salesman#tracking", label: ui('salesman.nav.liveTracking'), icon: MapPin },
