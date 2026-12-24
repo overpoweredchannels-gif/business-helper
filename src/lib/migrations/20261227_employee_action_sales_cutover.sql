@@ -171,7 +171,6 @@ alter policy sales_access_read on public.sales_transactions using (
 alter policy sales_access_read on public.sales_orders using (
   case when public.employee_direct_action_cutover(organization_id)
     then public.employee_sales_row_visible(organization_id,customer_id,created_by_profile_id)
-      or (created_by_profile_id=auth.uid() and public.employee_sales_customer_allowed(organization_id,'sales.create',customer_id))
     else public.sales_tool_allowed(organization_id,'owner') or (created_by_profile_id=auth.uid() and (
       public.sales_tool_allowed(organization_id,'orders') or public.sales_tool_allowed(organization_id,'invoice') or
       public.sales_tool_allowed(organization_id,'history')))

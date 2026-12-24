@@ -90,12 +90,15 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     create policy sales_access_read on sales_orders as restrictive for select to authenticated using(true);
     create policy sales_access_scope on sales_returns as restrictive for all to authenticated using(true) with check(true);
     alter table sales_transactions enable row level security;
+    alter table sales_orders enable row level security;
     alter table sales_returns enable row level security;
     create policy test_sales_base on sales_transactions for select to authenticated using(organization_id='${org}');
+    create policy test_orders_base on sales_orders for select to authenticated using(organization_id='${org}');
     create policy test_legacy_sales_insert on sales_transactions for insert to authenticated with check(organization_id='${org}');
     create policy test_returns_base on sales_returns for all to authenticated using(organization_id='${org}') with check(organization_id='${org}');
     grant usage on schema auth to authenticated;
     grant select,insert on sales_transactions to authenticated;
+    grant select on sales_orders to authenticated;
     grant select,insert,update,delete on sales_returns to authenticated;
     update products set is_active=true, current_stock=50 where id='${cashProduct}';
     update customers set is_active=true where id='${cashCustomer}';
@@ -138,6 +141,11 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   assert.deepEqual((await db.query("select quantity_ordered::float8 as quantity, bonus::float8 as bonus from sales_order_items where sales_order_id=$1", [fractional.orderId])).rows, [{ quantity: 0.375, bonus: 0.125 }]);
   assert.deepEqual((await db.query("select id from sales_transactions where request_id=$1", [request])).rows, []);
   assert.deepEqual((await db.query("select recipient_profile_id from notifications where entity_id=$1", [pending.orderId])).rows, [{ recipient_profile_id: owner }]);
+  await db.exec("delete from employee_action_grants where action_id='sales.view_own'");
+  await asEmployee();
+  assert.deepEqual((await db.query("select id from sales_orders")).rows, [], "Sales Create permits a request receipt, not a browser draft list");
+  assert.deepEqual((await db.query("select get_sales_invoice_request_status($1) as result", [request])).rows, [{ result: pending }]);
+  await db.exec(`reset role; insert into employee_action_grants values('${org}','${employeeRow}','sales.view_own','{"customer_scope":"assigned"}')`);
   await db.exec(`update employee_action_grants set settings='{"customer_scope":"assigned","auto_approve":true}' where action_id='sales.create'`);
   await asEmployee();
   assert.deepEqual(await post(), pending, "Grant changes cannot post a sale awaiting review");
