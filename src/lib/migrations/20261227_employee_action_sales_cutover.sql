@@ -66,9 +66,9 @@ declare
 begin
   v_number := public.next_invoice_number(p_org,'sales_order')::text;
   v_number := 'SO-' || lpad(v_number,greatest(6,length(v_number)),'0');
-  insert into public.sales_orders(organization_id,so_number,customer_id,order_date,notes,status,payment_type,
+  insert into public.sales_orders(organization_id,so_number,customer_id,order_date,expected_date,notes,status,payment_type,
     invoice_discount,invoice_discount_type,tax_rate,cash_received,credit_days,created_by_profile_id)
-  values (p_org,v_number,p_customer,p_sale_date,nullif(p_input->>'notes',''),'pending_approval',p_payment,
+  values (p_org,v_number,p_customer,p_sale_date,nullif(p_input->>'expected_date','')::date,nullif(p_input->>'notes',''),'pending_approval',p_payment,
     p_discount,p_discount_type,p_tax,p_cash,p_credit_days,auth.uid()) returning id into v_order;
   insert into public.sales_order_items(sales_order_id,product_id,quantity_ordered,quantity_delivered,unit_price,discount,unit_mode,bonus)
   select v_order,(line->>'product_id')::uuid,(line->>'quantity')::numeric,0,(line->>'selling_price')::numeric,

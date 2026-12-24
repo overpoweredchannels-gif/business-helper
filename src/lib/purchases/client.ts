@@ -2,6 +2,7 @@ import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { purchaseCloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { isDesktopApp, isNetworkError } from "@/lib/offline/identity-cache";
 import type { PurchaseItemRecord, PurchaseTransactionRecord } from "./repositories/purchase-repository";
+import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
 
 const pendingRequests = new Map<string, string>();
 
@@ -44,6 +45,10 @@ export async function createPurchase(input: Record<string, unknown>) {
   // Slice 4 — a 500 error page is not JSON: never let a parse failure
   // hide the status the caller needs to decide park-vs-error.
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (response.ok && isCreateApprovalReceipt(data)) {
+    pendingRequests.delete(fingerprint);
+    return data;
+  }
   if (!response.ok || !data.transaction) {
     const error = new Error(
       typeof data.error === "string" && data.error

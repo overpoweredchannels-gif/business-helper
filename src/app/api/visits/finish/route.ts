@@ -1,7 +1,8 @@
-import { requireWizardAction } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, requireWizardAction, readWizardGrant } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { getCustomerVisitService } from "@/lib/identity/services/customer-visit-service";
+import { submitEmployeeSale } from "@/lib/sales/submit-employee-sale";
 
 export const runtime = "nodejs";
 
@@ -50,6 +51,10 @@ export async function POST(request: NextRequest) {
   }
 
   const service = getCustomerVisitService();
+  const pilotSale = createDraftSale && draftSaleData && employeeActionCutoverEnabled() && !permission.actor.isOwner;
+  if (pilotSale && !(await readWizardGrant(request, permission.actor, "sales.create", { customerRange: "assigned" })).allowed) {
+    return NextResponse.json({ ok: false, error: "Sales access required." }, { status: 403 });
+  }
   const result = await service.finishVisit(permission.actor, {
     visitId,
     latitude: Number(latitude),
@@ -57,7 +62,9 @@ export async function POST(request: NextRequest) {
     accuracy,
     createDraftSale,
     draftSaleData,
-  });
+  }, pilotSale && draftSaleData ? () => submitEmployeeSale(request, visitId, {
+    ...draftSaleData, notes: `Created from visit ${visitId}`,
+  }) : undefined);
 
   if (!result.ok) {
     return NextResponse.json({ ok: false, error: result.error }, { status: 400 });

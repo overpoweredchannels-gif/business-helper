@@ -846,19 +846,18 @@ export class DraftSaleService {
   /**
    * Get drafts created by the current salesman
    */
-  async getMyDrafts(actor: ActorContext): Promise<DraftListResult> {
+  async getMyDrafts(actor: ActorContext, supabase = createSupabaseService(), allowMissingCustomer = false): Promise<DraftListResult> {
     if (!actor.organizationId || !actor.profileId) {
       return { ok: false, error: "Organization context required" };
     }
 
-    const supabase = createSupabaseService();
     const { data, error } = await supabase
       .from("sales_orders")
       .select(`
         id, so_number, customer_id, order_date, expected_date, notes, status,
         created_by_profile_id, created_at, updated_at, invoice_discount,
         invoice_discount_type, tax_rate, cash_received, payment_type,
-        customers!inner(customer_name, shop_name),
+        ${allowMissingCustomer ? "customers" : "customers!inner"}(customer_name, shop_name),
         sales_order_items(product_id, quantity_ordered, unit_price, discount)
       `)
       .eq("organization_id", actor.organizationId)

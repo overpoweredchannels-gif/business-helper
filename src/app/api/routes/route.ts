@@ -1,4 +1,5 @@
-import { requireImmediateWizardAction, wizardReadScope, wizardActorAllows } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, requireWizardAction, wizardReadScope, wizardActorAllows } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
@@ -59,7 +60,7 @@ export function POST(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest) {
-  const permission = await requireImmediateWizardAction(request, "routes.create", async () => await requireOwner(request));
+  const permission = await requireWizardAction(request, "routes.create", async () => await requireOwner(request));
   observePermission({ route: "/api/routes", method: "POST", action: "routes.create" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -76,7 +77,7 @@ async function handlePost(request: NextRequest) {
 
   try {
     const repository = new SalesRouteRepository();
-    const route = await repository.create({
+    const input = {
       organization_id: permission.actor.organizationId,
       name: name.trim(),
       territory_id: (body.territory_id as string) ?? null,
@@ -84,7 +85,13 @@ async function handlePost(request: NextRequest) {
       route_frequency: (body.route_frequency as SalesRoute["route_frequency"]) ?? "daily",
       is_active: body.is_active !== false,
       assigned_salesman_id: (body.assigned_salesman_id as string) ?? null,
-    });
+    };
+    if (employeeActionCutoverEnabled() && !permission.actor.isOwner) {
+      const result = await submitEmployeeCreate(permission.actor, "routes.create", input);
+      if (isCreateApprovalReceipt(result)) return NextResponse.json(result, { status: 202 });
+      return NextResponse.json({ route: { ...input, id: result.id } });
+    }
+    const route = await repository.create(input);
     return NextResponse.json({ route });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create route";

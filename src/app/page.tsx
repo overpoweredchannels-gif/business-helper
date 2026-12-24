@@ -81,6 +81,8 @@ import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
 import { createScanSubmitter, hasExactBarcodeMatch, isBarcodeShaped, type ScanSubmitter } from "@/lib/invoices/scan-submit";
 import { applyRecentLinePrice } from "@/lib/invoices/recent-price";
 import { createPurchase, shouldParkPurchaseSaveError } from "@/lib/purchases/client";
+import { requestBrowserCreateApproval } from "@/lib/identity/browser-create-approval";
+import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
 import {
   correctOutstandingBalance,
   createPaymentAttemptKey,
@@ -2861,7 +2863,7 @@ export default function Home() {
 
   const loadRecentCustomerPrices = async (customerId: string) => {
     try {
-      const response = await authorizedFetch(`/api/customers/${customerId}/pricing`);
+      const response = await cloudFetch(`/api/customers/${customerId}/pricing`);
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error ?? t('page.failedLoadRecentPrices'));
       const prices = (result.prices ?? []) as Array<{
@@ -3184,7 +3186,7 @@ export default function Home() {
     }
     let response: Response;
     try {
-      response = await authorizedFetch("/api/customers", {
+      response = await cloudFetch("/api/customers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -3214,6 +3216,10 @@ export default function Home() {
     }
     const result = await response.json();
     setQuickAddCustomerBusy(false);
+    if (response.ok && isCreateApprovalReceipt(result)) {
+      setQuickAddCustomerError("Customer sent for approval. Select the customer after approval.");
+      return;
+    }
     if (!response.ok || !result.ok || !result.customer?.id) {
       setQuickAddCustomerError(result.error ?? t('page.failedSaveCustomer'));
       return;
@@ -4435,13 +4441,20 @@ export default function Home() {
         sales_transaction_id: normalizeOptionalUuid(parsedData.sales_transaction_id),
       };
 
-      const { data: insertedExpense, error: expenseError } = await supabase
-        .from("expenses")
-        .insert(expensePayload)
-        .select("id")
-        .single();
-
-      if (expenseError) {
+      let insertedExpense: { id: string } | null = null;
+      try {
+        const approval = await requestBrowserCreateApproval(supabase, "expenses.create", expensePayload, draft.id);
+        if (approval && "approvalRequestId" in approval) {
+          setAiAssistantMessage("Expense sent for approval.");
+          return;
+        }
+        if (approval && "id" in approval) insertedExpense = approval;
+        else {
+          const { data, error } = await supabase.from("expenses").insert(expensePayload).select("id").single();
+          if (error) throw error;
+          insertedExpense = data;
+        }
+      } catch (expenseError) {
         console.error("Supabase AI expense insert error:", JSON.stringify(expenseError, null, 2));
         await markDraftFailed(t('page.failedCreateExpenseDraft'), expenseError);
         return;
@@ -4605,6 +4618,10 @@ export default function Home() {
           lines: [{ product_id: productId, quantity, purchase_price: purchasePrice,
             selling_price: Number.isFinite(sellingPrice) ? sellingPrice : null }],
         });
+        if ("approvalRequestId" in result) {
+          setAiAssistantMessage("Purchase sent for approval.");
+          return;
+        }
         purchaseTransactionId = result.transaction.id;
         invoiceNumber = result.transaction.invoice_number;
       } catch (error) {
@@ -6734,12 +6751,24 @@ export default function Home() {
 
     let expenseData: { id?: string } | null = null;
     try {
-      const { data, error } = await supabase.from("expenses").insert({
-        ...expensePayload,
-        request_key: expenseRequestKey,
-      }).select("id").single();
-      if (error) throw error;
-      expenseData = data;
+      const approval = await requestBrowserCreateApproval(supabase, "expenses.create", expensePayload, expenseRequestKey);
+      if (approval && "approvalRequestId" in approval) {
+        setExpenseMessage("Expense sent for approval.");
+        setExpenseType("");
+        setExpenseAmount("");
+        setExpenseNotes("");
+        setExpenseLoading(false);
+        return;
+      }
+      if (approval && "id" in approval) expenseData = approval;
+      else {
+        const { data, error } = await supabase.from("expenses").insert({
+          ...expensePayload,
+          request_key: expenseRequestKey,
+        }).select("id").single();
+        if (error) throw error;
+        expenseData = data;
+      }
     } catch (caught) {
       const code = (caught as { code?: unknown } | null)?.code;
       // The insert never reached the server (or the column does not
@@ -11029,13 +11058,17 @@ export default function Home() {
         }
       }
     } else {
-      const response = await authorizedFetch("/api/customers", {
+      const response = await cloudFetch("/api/customers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(customerPayload),
       });
       const result = await response.json();
       setCustomersLoading(false);
+      if (response.ok && isCreateApprovalReceipt(result)) {
+        setCustomerMessage("Customer sent for approval.");
+        return;
+      }
 
       if (!response.ok || !result.ok) {
         setCustomerError(result.error ?? t('page.failedSaveCustomer'));
@@ -11368,7 +11401,7 @@ export default function Home() {
     let response: Response | null = null;
     let result: { error?: unknown } | null = null;
     try {
-      response = await authorizedFetch(
+      response = await (isEditing ? authorizedFetch : cloudFetch)(
         isEditing ? `/api/suppliers/${supplierEditingId}` : "/api/suppliers",
         {
           method: isEditing ? "PATCH" : "POST",
@@ -11400,7 +11433,7 @@ export default function Home() {
       setSuppliersLoading(false);
       return;
     }
-    setSupplierMessage(isEditing ? t('page.supplierUpdated') : t('page.supplierSaved'));
+    setSupplierMessage(isCreateApprovalReceipt(result) ? "Supplier sent for approval." : isEditing ? t('page.supplierUpdated') : t('page.supplierSaved'));
     resetSupplierFormFields();
     fetchSuppliers();
     setSuppliersLoading(false);
@@ -11813,6 +11846,14 @@ export default function Home() {
         }
         throw caught;
       }
+      if ("approvalRequestId" in result) {
+        setInvoiceMessage("Purchase sent for approval.");
+        setSelectedSupplierId(null);
+        setSupplierInvoiceNumber("");
+        setPurchaseLines([]);
+        setPurchasePaymentType(PURCHASE_PAYMENT_TYPE_DEFAULT);
+        return;
+      }
       const transactionId = result.transaction.id;
       const systemInvoiceNumber = result.transaction.invoice_number;
 
@@ -12113,6 +12154,12 @@ export default function Home() {
           batch_number: line.batchNumber || null, expiry_date: line.expiryDate || null,
         })),
       });
+      if ("approvalRequestId" in result) {
+        setReceiveMessage("Purchase order receipt sent for approval.");
+        setReceivePoId(null);
+        setReceiveLines([]);
+        return;
+      }
       const invoiceNumber = result.transaction.invoice_number;
       const nextStatus = result.purchase_order_status;
       setReceiveMessage(t('page.poReceived').replace('{status}', nextStatus === "received" ? t('page.fully') : t('page.partially')).replace('{number}', invoiceNumber));
@@ -20278,14 +20325,26 @@ export default function Home() {
       return;
     }
 
-    const { data: productData, error: insertError } = await supabase.from("products").insert(payload).select("id").single();
-
-    setLoading(false);
-
-    if (insertError) {
+    let productData: { id: string } | null = null;
+    try {
+      const approval = await requestBrowserCreateApproval(supabase, "products.create", payload, crypto.randomUUID());
+      if (approval && "approvalRequestId" in approval) {
+        setMessage(openingStock > 0 ? "Product sent for approval. Add opening stock after approval." : "Product sent for approval.");
+        resetProductForm();
+        return;
+      }
+      if (approval && "id" in approval) productData = approval;
+      else {
+        const { data, error } = await supabase.from("products").insert(payload).select("id").single();
+        if (error) throw error;
+        productData = data;
+      }
+    } catch (error) {
       setError(t('page.productSaveFailed'));
-      console.error("Supabase insert error:", insertError);
+      console.error("Supabase insert error:", error);
       return;
+    } finally {
+      setLoading(false);
     }
 
     await createAuditLog({

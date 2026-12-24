@@ -73,7 +73,7 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     insert into employees values('${employeeRow}','${org}','${employee}','active',true);
     create table expenses(id int,organization_id uuid);
     create table sales_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,so_number text,customer_id uuid,
-      order_date date,notes text,status text,payment_type text,invoice_discount numeric,invoice_discount_type text,tax_rate numeric,
+      order_date date,expected_date date,notes text,status text,payment_type text,invoice_discount numeric,invoice_discount_type text,tax_rate numeric,
       cash_received numeric,credit_days integer,created_by_profile_id uuid);
     create table sales_order_items(sales_order_id uuid, product_id uuid, quantity_ordered numeric(14,2), quantity_delivered numeric(14,2),
       unit_price numeric,discount numeric,unit_mode text,bonus numeric(14,2));

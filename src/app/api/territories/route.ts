@@ -1,4 +1,5 @@
-import { requireImmediateWizardAction, wizardReadScope } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, requireWizardAction, wizardReadScope } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
@@ -48,7 +49,7 @@ export function POST(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest) {
-  const permission = await requireImmediateWizardAction(request, "territories.create", async () => await requireOwner(request));
+  const permission = await requireWizardAction(request, "territories.create", async () => await requireOwner(request));
   observePermission({ route: "/api/territories", method: "POST", action: "territories.create" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -62,7 +63,7 @@ async function handlePost(request: NextRequest) {
 
   try {
     const repository = new TerritoryRepository();
-    const territory = await repository.create({
+    const input = {
       organization_id: permission.actor.organizationId,
       name: name.trim(),
       description: (body.description as string) ?? null,
@@ -70,7 +71,13 @@ async function handlePost(request: NextRequest) {
       center_lat: typeof body.center_lat === "number" && Number.isFinite(body.center_lat) ? body.center_lat : null,
       center_lng: typeof body.center_lng === "number" && Number.isFinite(body.center_lng) ? body.center_lng : null,
       radius_km: typeof body.radius_km === "number" && Number.isFinite(body.radius_km) ? body.radius_km : null,
-    });
+    };
+    if (employeeActionCutoverEnabled() && !permission.actor.isOwner) {
+      const result = await submitEmployeeCreate(permission.actor, "territories.create", input);
+      if (isCreateApprovalReceipt(result)) return NextResponse.json(result, { status: 202 });
+      return NextResponse.json({ territory: { ...input, id: result.id } });
+    }
+    const territory = await repository.create(input);
     return NextResponse.json({ territory });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create territory";

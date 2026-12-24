@@ -1,0 +1,214 @@
+-- Requires 20261226_employee_action_route_cutover.sql and the atomic purchase writer.
+-- Install with all organizations outside the pilot.
+begin;
+
+create table public.employee_create_requests (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  profile_id uuid not null,
+  action_id text not null check (action_id in (
+    'purchases.create','customers.create','suppliers.create','territories.create','routes.create','products.create','expenses.create'
+  )),
+  request_key text not null check (length(request_key) between 1 and 150),
+  input jsonb not null check (jsonb_typeof(input)='object'),
+  status text not null default 'pending' check (status in ('pending','approved','rejected')),
+  reviewed_by uuid,
+  reviewed_at timestamptz,
+  result jsonb,
+  created_at timestamptz not null default now(),
+  unique (organization_id,action_id,request_key)
+);
+alter table public.employee_create_requests enable row level security;
+revoke all on public.employee_create_requests from public,anon,authenticated,service_role;
+
+-- Only API handlers with validated payloads can submit. The original actor
+-- remains the creator on approved purchases and the review is audited separately.
+create function public.submit_employee_create_request(
+  p_org uuid,p_actor uuid,p_action text,p_key text,p_input jsonb
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  v_request public.employee_create_requests%rowtype;
+  v_settings jsonb;
+  v_old_purchase boolean;
+begin
+  if not exists(select 1 from public.employee_action_cutover_orgs where organization_id=p_org) then
+    raise exception 'Employee action pilot is unavailable' using errcode='42501';
+  end if;
+  if p_action not in ('purchases.create','customers.create','suppliers.create','territories.create','routes.create','products.create','expenses.create')
+    or p_key is null or length(p_key) not between 1 and 150 or jsonb_typeof(p_input) is distinct from 'object' then
+    raise exception 'Invalid approval request' using errcode='22023';
+  end if;
+  select g.settings into v_settings from public.employees e
+    join public.profiles p on p.id=e.profile_id and p.organization_id=e.organization_id
+    join public.employee_action_grants g on g.organization_id=e.organization_id and g.employee_id=e.id and g.action_id=p_action
+    where e.organization_id=p_org and e.profile_id=p_actor and e.status='active' and e.is_active is distinct from false
+    and p.is_active is distinct from false and p.role<>'owner'
+    and 1=(select count(*) from public.employees x where x.organization_id=p_org and x.profile_id=p_actor);
+  if jsonb_typeof(v_settings->'auto_approve') is distinct from 'boolean' or v_settings-'auto_approve'<>'{}'::jsonb then
+    raise exception 'Create access required' using errcode='42501';
+  end if;
+
+  -- Match the atomic purchase writer's lock. A request cannot be queued after
+  -- it has posted, or posted by a retry after it has entered review.
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text || ':' || p_key,0));
+  select * into v_request from public.employee_create_requests
+    where organization_id=p_org and action_id=p_action and request_key=p_key;
+  if found then
+    if v_request.profile_id is distinct from p_actor then raise exception 'Request key belongs to another employee' using errcode='42501'; end if;
+    if v_request.input is distinct from p_input then raise exception 'Request key was already used for different contents' using errcode='22023'; end if;
+    if v_request.status='rejected' then raise exception 'This request was rejected' using errcode='22023'; end if;
+    return coalesce(v_request.result,jsonb_build_object('approvalRequestId',v_request.id,'status','pending_approval'));
+  end if;
+  if p_action='purchases.create' then
+    select exists(select 1 from public.purchase_transactions where organization_id=p_org and request_key=p_key) into v_old_purchase;
+    if v_old_purchase or v_settings->>'auto_approve'='true' then
+      return public.create_purchase_atomic(p_org,p_actor,p_input || jsonb_build_object('request_key',p_key));
+    end if;
+  end if;
+
+  insert into public.employee_create_requests(organization_id,profile_id,action_id,request_key,input)
+  values(p_org,p_actor,p_action,p_key,p_input) returning * into v_request;
+  if v_settings->>'auto_approve'='true' then
+    return public.process_employee_create_request(null,v_request.id,true,true)->'result';
+  end if;
+  insert into public.notifications(organization_id,recipient_profile_id,category,title,body,entity_type,entity_id,channel,is_read)
+  select p_org,p.id,'approval','Create request pending approval',p_action || ' awaits your approval.',
+    'employee_create_request',v_request.id,'in_app',false from public.profiles p
+  where p.organization_id=p_org and p.role='owner' and p.is_active is distinct from false;
+  return jsonb_build_object('approvalRequestId',v_request.id,'status','pending_approval');
+end;
+$$;
+revoke all on function public.submit_employee_create_request(uuid,uuid,text,text,jsonb) from public,anon,authenticated;
+grant execute on function public.submit_employee_create_request(uuid,uuid,text,text,jsonb) to service_role;
+
+create function public.list_employee_create_requests(p_employee uuid)
+returns setof public.employee_create_requests language sql stable security definer set search_path='' as $$
+  select q.* from public.employee_create_requests q join public.profiles owner
+    on owner.organization_id=q.organization_id and owner.id=auth.uid() and owner.role='owner' and owner.is_active is distinct from false
+    join public.employees e on e.organization_id=q.organization_id and e.profile_id=q.profile_id and e.id=p_employee
+    join public.employee_action_cutover_orgs c on c.organization_id=q.organization_id
+  where q.status='pending' order by q.created_at limit 100
+$$;
+revoke all on function public.list_employee_create_requests(uuid) from public,anon;
+grant execute on function public.list_employee_create_requests(uuid) to authenticated;
+
+create function public.process_employee_create_request(p_employee uuid,p_request uuid,p_approve boolean,p_automatic boolean)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  v_request public.employee_create_requests%rowtype;
+  v_result jsonb;
+  v_table text;
+  v_fields text[];
+  v_values text;
+  v_columns text;
+  v_payload jsonb;
+begin
+  -- Match the submission lock before taking the row lock.
+  select q.* into v_request from public.employee_create_requests q join public.profiles owner
+    on owner.organization_id=q.organization_id and owner.id=case when p_automatic then q.profile_id else auth.uid() end
+      and (p_automatic or owner.role='owner') and owner.is_active is distinct from false
+    join public.employees e on e.organization_id=q.organization_id and e.profile_id=q.profile_id and (p_automatic or e.id=p_employee)
+    join public.employee_action_cutover_orgs c on c.organization_id=q.organization_id
+    where q.id=p_request;
+  if not found or p_approve is null then raise exception 'Approval request is unavailable' using errcode='42501'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(v_request.organization_id::text || ':' || v_request.request_key,0));
+  select * into v_request from public.employee_create_requests where id=p_request for update;
+  if v_request.status<>'pending' then
+    return jsonb_build_object('status',v_request.status,'result',v_request.result);
+  end if;
+
+  if p_approve then
+    if v_request.action_id='purchases.create' then
+      v_result := public.create_purchase_atomic(v_request.organization_id,v_request.profile_id,
+        v_request.input || jsonb_build_object('request_key',v_request.request_key));
+    else
+      case v_request.action_id
+        when 'customers.create' then
+          v_table:='customers'; v_fields:=array['id','customer_name','shop_name','organization_name','contact_person','phone','whatsapp',
+            'city','area','address','shipping_address','customer_type','notes','credit_limit','credit_days','credit_policy','allow_over_limit',
+            'allow_overdue_sales','preferred_payment_method','assigned_salesman_id','assigned_territory_id','visit_frequency','priority','latitude','longitude'];
+        when 'suppliers.create' then
+          v_table:='suppliers'; v_fields:=array['id','supplier_name','contact_person','phone','whatsapp','city','area','notes','credit_limit',
+            'credit_days','credit_policy','preferred_payment_method','allow_over_limit','allow_overdue_sales'];
+        when 'territories.create' then
+          v_table:='territories'; v_fields:=array['name','description','is_active','center_lat','center_lng','radius_km'];
+        when 'routes.create' then
+          v_table:='sales_routes'; v_fields:=array['name','territory_id','description','route_frequency','is_active','assigned_salesman_id'];
+        when 'products.create' then
+          v_table:='products'; v_fields:=array['name','brand_id','category_id','unit_type','subunit_type','units_per_pack','sku','barcode',
+            'last_purchase_price','default_purchase_price','default_selling_price','minimum_stock_level','reorder_level',
+            'track_batch','track_expiry','overselling_policy','is_active'];
+        when 'expenses.create' then
+          v_table:='expenses'; v_fields:=array['expense_type','amount','notes','expense_date','supplier_id','customer_id',
+            'purchase_transaction_id','sales_transaction_id','request_key','created_by_profile_id'];
+        else raise exception 'This action does not have an approval writer' using errcode='22023';
+      end case;
+      v_payload:=v_request.input || jsonb_build_object('organization_id',v_request.organization_id);
+      if v_request.action_id='expenses.create' then
+        v_payload:=v_payload || jsonb_build_object('request_key',v_request.request_key,'created_by_profile_id',v_request.profile_id);
+      end if;
+      if v_request.action_id in ('expenses.create','products.create') then
+        perform public.employee_wizard_validate_create_links(v_request.organization_id,v_request.action_id,v_payload);
+      end if;
+      if v_payload->>'assigned_salesman_id' is not null and not exists(select 1 from public.employees
+        where organization_id=v_request.organization_id and id=(v_payload->>'assigned_salesman_id')::uuid and status='active') then
+        raise exception 'Assigned employee is unavailable' using errcode='22023';
+      end if;
+      if coalesce(v_payload->>'assigned_territory_id',v_payload->>'territory_id') is not null and not exists(select 1 from public.territories
+        where organization_id=v_request.organization_id and id=coalesce(v_payload->>'assigned_territory_id',v_payload->>'territory_id')::uuid) then
+        raise exception 'Territory is unavailable' using errcode='22023';
+      end if;
+      select string_agg(format('%I',k),','),string_agg(format('r.%I',k),',')
+        into v_columns,v_values from unnest(v_fields || array['organization_id']) k where v_payload ? k;
+      execute format('insert into public.%1$I as inserted (%2$s) select %3$s from jsonb_populate_record(null::public.%1$I,$1) r returning jsonb_build_object(''id'',inserted.id)',v_table,v_columns,v_values)
+        into v_result using v_payload;
+    end if;
+  end if;
+  update public.employee_create_requests set status=case when p_approve then 'approved' else 'rejected' end,
+    reviewed_by=case when p_automatic then null else auth.uid() end,reviewed_at=now(),result=v_result where id=p_request returning * into v_request;
+  insert into public.audit_logs(organization_id,actor_profile_id,action,entity_type,entity_id,description,new_values)
+  values(v_request.organization_id,case when p_automatic then v_request.profile_id else auth.uid() end,v_request.status,
+    'employee_create_request',v_request.id,case when p_automatic then 'Auto-approved ' else 'Reviewed ' end || v_request.action_id,
+    jsonb_build_object('createdBy',v_request.profile_id,'resultId',coalesce(v_result->'id',v_result#>'{transaction,id}')));
+  return jsonb_build_object('status',v_request.status,'result',v_result);
+end;
+$$;
+revoke all on function public.process_employee_create_request(uuid,uuid,boolean,boolean) from public,anon,authenticated,service_role;
+create function public.review_employee_create_request(p_employee uuid,p_request uuid,p_approve boolean)
+returns jsonb language sql security definer set search_path='' as $$
+  select public.process_employee_create_request(p_employee,p_request,p_approve,false)
+$$;
+revoke all on function public.review_employee_create_request(uuid,uuid,boolean) from public,anon;
+grant execute on function public.review_employee_create_request(uuid,uuid,boolean) to authenticated;
+
+-- Bridge the two existing browser writers. Return null in legacy mode and
+-- for an authorized immediate save. The browser's actual INSERT still runs
+-- under its own RLS. Only typed and org-scoped columns can reach review.
+create function public.request_browser_create_approval(p_org uuid,p_action text,p_key uuid,p_input jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  v_actor uuid:=auth.uid();
+  v_input jsonb;
+begin
+  if not exists(select 1 from public.profiles p where p.id=v_actor and p.organization_id=p_org and p.is_active is distinct from false) then
+    raise exception 'Active workspace membership required' using errcode='42501';
+  end if;
+  if not public.employee_direct_action_cutover(p_org)
+    or public.employee_direct_action_allowed(p_org,'ownership.manage') then return null; end if;
+  if p_action not in ('products.create','expenses.create') or p_key is null or jsonb_typeof(p_input) is distinct from 'object'
+    or length(p_input::text)>12000 then raise exception 'Invalid create request' using errcode='22023'; end if;
+  v_input:=p_input-array['organization_id','updated_at','request_key'];
+  if p_action='products.create' then
+    if nullif(btrim(v_input->>'name'),'') is null or nullif(btrim(v_input->>'unit_type'),'') is null then
+      raise exception 'Product name and unit are required' using errcode='22023';
+    end if;
+  elsif nullif(btrim(v_input->>'expense_type'),'') is null or
+    coalesce((v_input->>'amount')::numeric,0)<=0 or v_input->>'amount' in ('NaN','Infinity','-Infinity') then
+    raise exception 'Expense type and positive amount are required' using errcode='22023';
+  end if;
+  return public.submit_employee_create_request(p_org,v_actor,p_action,p_key::text,v_input);
+end;
+$$;
+revoke all on function public.request_browser_create_approval(uuid,text,uuid,jsonb) from public,anon;
+grant execute on function public.request_browser_create_approval(uuid,text,uuid,jsonb) to authenticated;
+commit;

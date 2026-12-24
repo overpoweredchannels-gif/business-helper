@@ -1,4 +1,5 @@
-import { requireWizardAction, requireImmediateWizardAction } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireImmediateWizardAction(request, "purchases.create", async () => await requirePermission(request, "purchases_create"));
+  const auth = await requireWizardAction(request, "purchases.create", async () => await requirePermission(request, "purchases_create"));
   observePermission({ route: "/api/purchases", method: "POST", action: "purchases.create" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(
@@ -47,8 +48,11 @@ export async function POST(request: NextRequest) {
   const service = PurchaseService.withSupabase(createSupabaseService());
 
   try {
-    const result = await service.createPurchase(auth.actor, body);
-    return applyCors(NextResponse.json(result, { status: 201 }), corsHeadersFor(request));
+    const result = employeeActionCutoverEnabled() && !auth.actor.isOwner
+      ? await submitEmployeeCreate(auth.actor, "purchases.create", await service.preparePurchase(auth.actor, body),
+        typeof body.request_key === "string" ? body.request_key : undefined)
+      : await service.createPurchase(auth.actor, body);
+    return applyCors(NextResponse.json(result, { status: isCreateApprovalReceipt(result) ? 202 : 201 }), corsHeadersFor(request));
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return applyCors(NextResponse.json({ error: message }, { status: 400 }), corsHeadersFor(request));

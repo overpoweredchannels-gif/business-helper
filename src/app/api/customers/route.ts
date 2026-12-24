@@ -1,4 +1,5 @@
-import { requireImmediateWizardAction, requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
@@ -92,7 +93,7 @@ async function runGET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const permission = await requireImmediateWizardAction(request, "customers.create", async () => await requireOwner(request));
+    const permission = await requireWizardAction(request, "customers.create", async () => await requireOwner(request));
     observePermission({ route: "/api/customers", method: "POST", action: "customers.create" }, permission);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
@@ -183,9 +184,7 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
       if (existing) return NextResponse.json({ ok: true, customer: existing });
     }
-    const { data, error } = await supabase
-      .from("customers")
-      .insert({
+    const input = {
         ...(clientId ? { id: clientId } : {}),
         organization_id: organizationId,
         customer_name,
@@ -212,7 +211,13 @@ export async function POST(request: NextRequest) {
         priority,
         latitude,
         longitude,
-      })
+      };
+    if (employeeActionCutoverEnabled() && !permission.actor.isOwner) {
+      const result = await submitEmployeeCreate(permission.actor, "customers.create", input, clientId ?? undefined);
+      if (isCreateApprovalReceipt(result)) return NextResponse.json(result, { status: 202 });
+      return NextResponse.json({ ok: true, customer: { id: result.id, customer_name, is_active: true } });
+    }
+    const { data, error } = await supabase.from("customers").insert(input)
       .select("id, customer_name, is_active")
       .single();
 

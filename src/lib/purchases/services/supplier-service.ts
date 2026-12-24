@@ -35,6 +35,27 @@ export class SupplierService {
   }
 
   async createSupplier(actor: ActorContext, input: Record<string, unknown>) {
+    const supplierInput = this.prepareSupplier(actor, input);
+    if (supplierInput.id) {
+      const existing = await this.repository.findById(actor.organizationId, supplierInput.id);
+      if (existing) return existing;
+    }
+    const supplier = await this.repository.create(supplierInput);
+    await this.audit.create({
+      organization_id: actor.organizationId,
+      actor_profile_id: actor.profileId,
+      actor_email: actor.email,
+      action: "supplier_created",
+      entity_type: "supplier",
+      entity_id: supplier.id,
+      entity_label: supplier.supplier_name,
+      description: `Created supplier ${supplier.supplier_name}`,
+      new_values: { supplier_name: supplier.supplier_name },
+    });
+    return supplier;
+  }
+
+  prepareSupplier(actor: ActorContext, input: Record<string, unknown>) {
     if (!actor.organizationId) {
       throw new Error("Organization context required");
     }
@@ -50,12 +71,7 @@ export class SupplierService {
     // lost response can never double-create the supplier. The route
     // validates the id is a UUID; the service only replays it.
     const clientId = typeof input.id === "string" && input.id.length > 0 ? input.id : null;
-    if (clientId) {
-      const existing = await this.repository.findById(actor.organizationId, clientId);
-      if (existing) return existing;
-    }
-
-    const supplier = await this.repository.create({
+    return {
       ...(clientId ? { id: clientId } : {}),
       organization_id: actor.organizationId,
       supplier_name: normalizeOptionalText(input.supplier_name) as string,
@@ -71,21 +87,7 @@ export class SupplierService {
       preferred_payment_method: normalizeOptionalText(input.preferred_payment_method),
       allow_over_limit: input.allow_over_limit === undefined ? null : Boolean(input.allow_over_limit),
       allow_overdue_sales: input.allow_overdue_sales === undefined ? null : Boolean(input.allow_overdue_sales),
-    });
-
-    await this.audit.create({
-      organization_id: actor.organizationId,
-      actor_profile_id: actor.profileId,
-      actor_email: actor.email,
-      action: "supplier_created",
-      entity_type: "supplier",
-      entity_id: supplier.id,
-      entity_label: supplier.supplier_name,
-      description: `Created supplier ${supplier.supplier_name}`,
-      new_values: { supplier_name: supplier.supplier_name },
-    });
-
-    return supplier;
+    };
   }
 
   async updateSupplier(actor: ActorContext, supplierId: string, input: Record<string, unknown>) {

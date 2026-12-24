@@ -41,6 +41,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
 import { purchaseCloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { isDesktopApp } from "@/lib/offline/identity-cache";
 import {
@@ -65,7 +66,7 @@ type FetchImpl = (input: string, init?: RequestInit) => Promise<Response>;
 export interface PurchaseServer {
   /** The confirmed purchase for a request key, or "unknown" when there is none (or the check failed). */
   checkStatus(requestKey: string): Promise<{
-    status: "unknown" | "confirmed";
+    status: "unknown" | "confirmed" | "pending_approval";
     transaction?: Record<string, unknown>;
     items?: Array<Record<string, unknown>>;
   }>;
@@ -80,6 +81,7 @@ export function createPurchaseServer(supabase: SupabaseClient): PurchaseServer {
       });
       if (error) throw error;
       const result = data as { status?: unknown; result?: unknown } | null;
+      if (result?.status === "pending_approval") return { status: "pending_approval" };
       if (result?.status !== "confirmed") return { status: "unknown" };
       const payload = result.result as { transaction?: unknown; items?: unknown } | null;
       const transaction =
@@ -110,6 +112,7 @@ interface SubmitPurchaseResult {
   ok: boolean;
   status: number;
   transaction?: Record<string, unknown>;
+  approval?: boolean;
   items?: Array<Record<string, unknown>>;
   error?: string;
 }
@@ -131,6 +134,7 @@ async function submitPurchase(
     return { ok: false, status: 0 };
   }
   const result = await readJsonBody(response);
+  if (response.ok && isCreateApprovalReceipt(result)) return { ok: true, status: response.status, approval: true };
   if (!response.ok || !result.transaction) {
     return {
       ok: false,
@@ -238,7 +242,7 @@ export async function parkPurchaseAsSyncIssue(
   }
 }
 
-export type PurchaseSyncOutcome = "synced" | "parked" | "queued";
+export type PurchaseSyncOutcome = "synced" | "parked" | "queued" | "approval";
 
 export interface PurchaseSyncOptions {
   fetchImpl?: FetchImpl;
@@ -310,7 +314,7 @@ export async function syncOnePurchase(
     // purchase on the server, and the check finds it. Until the new
     // status SQL is run the RPC does not exist — the check throws
     // and the submit below runs, exactly like a lost response.
-    let status: { status: "unknown" | "confirmed"; transaction?: Record<string, unknown>; items?: Array<Record<string, unknown>> };
+    let status: Awaited<ReturnType<PurchaseServer["checkStatus"]>>;
     try {
       status = await server.checkStatus(row.id);
     } catch {
@@ -319,8 +323,18 @@ export async function syncOnePurchase(
     if (status.status === "confirmed" && status.transaction) {
       return confirmRow(status.transaction, status.items ?? []);
     }
+    if (status.status === "pending_approval") {
+      await backend.remove(scope, row.id);
+      notifyLocalPurchasesChanged();
+      return "approval";
+    }
 
     const submitted = await submitPurchase(fetchImpl, row.input, row.id);
+    if (submitted.approval) {
+      await backend.remove(scope, row.id);
+      notifyLocalPurchasesChanged();
+      return "approval";
+    }
     if (submitted.ok && submitted.transaction) {
       return confirmRow(submitted.transaction, submitted.items ?? []);
     }
@@ -407,6 +421,8 @@ export async function drainPendingPurchases(
     const outcome = await syncOnePurchase(supabase, scope, row, drainOptions);
     if (outcome === "synced") {
       result.confirmedCount += 1;
+      changed = true;
+    } else if (outcome === "approval") {
       changed = true;
     } else if (outcome === "parked") {
       result.parkedCount += 1;

@@ -274,6 +274,7 @@ async function main(): Promise<void> {
       const tx = serverTx("tx-server-4", "key-will-be-set-below");
       const calls = installFetchStub(() => jsonResponse(200, { transaction: tx, items: [] }));
       const result = await createPurchase(purchaseInput());
+      assert.ok("transaction" in result);
       assert.equal(result.transaction.id, "tx-server-4", "the online save returns the transaction");
       assert.equal(calls.length, 1, "one POST for the online save");
       assert.equal(calls[0].url, CLOUD_URL, "the online save posts to the Vercel endpoint");

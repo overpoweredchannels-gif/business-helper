@@ -1,11 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
-import { hasSalesTool } from "@/lib/sales/access";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import {
   ClipboardList, Loader2, Search, Plus, Trash2, AlertCircle, CheckCircle2, X, ChevronDown,
@@ -75,6 +73,7 @@ export default function DraftsPage() {
   const [productSearch, setProductSearch] = useState("");
   const [items, setItems] = useState<DraftItem[]>([]);
   const [saving, setSaving] = useState(false);
+  const attempt = useRef<{ fingerprint: string; id: string; date: string } | null>(null);
 
   const loadDrafts = useCallback(async () => {
     setLoading(true);
@@ -87,7 +86,7 @@ export default function DraftsPage() {
         try {
           const data = await readApiResponse(await cloudFetch("/api/sales/drafts/mine"), t('salesman.drafts.loadFailed'));
           setDrafts(data.drafts ?? []);
-          setCanCreate(hasSalesTool(data.salesAccess ?? {}, "invoice") || hasSalesTool(data.salesAccess ?? {}, "orders"));
+          setCanCreate(data.canCreate === true);
           return;
         } catch {
           if (attempt === 1) setError(t('salesman.drafts.loadFailed'));
@@ -138,7 +137,7 @@ export default function DraftsPage() {
     setRecentPrices({});
     if (!nextCustomerId) return;
     try {
-      const response = await authorizedFetch(`/api/customers/${nextCustomerId}/pricing`);
+      const response = await cloudFetch(`/api/customers/${nextCustomerId}/pricing`);
       const data = await response.json();
       if (!response.ok || !data.ok) return;
       setRecentPrices(Object.fromEntries((data.prices ?? []).map((price: { product_id: string; last_selling_price: number }) => [String(price.product_id), Number(price.last_selling_price)])));
@@ -163,18 +162,23 @@ export default function DraftsPage() {
     setSaving(true);
     setMessage(null);
     try {
+      const payload = { customerId, routeId: assignment?.route?.id,
+        items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice })),
+        notes: notes || undefined };
+      const fingerprint = JSON.stringify(payload);
+      if (attempt.current?.fingerprint !== fingerprint) {
+        attempt.current = { fingerprint, id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10) };
+      }
       const res = await cloudFetch("/api/sales/drafts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerId,
-          routeId: assignment?.route?.id,
-          items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice })),
-          notes: notes || undefined,
-        }),
+        body: JSON.stringify({ ...payload, requestId: attempt.current.id, saleDate: attempt.current.date }),
       });
       const data = await readApiResponse(res, t('salesman.drafts.createFailed'));
-      setMessage({ type: "ok", text: t('salesman.drafts.createdMessage').replace('{number}', data.draft?.so_number ?? "") });
+      setMessage({ type: "ok", text: data.invoice
+        ? `Invoice ${data.invoice.invoice_number} saved.`
+        : t('salesman.drafts.createdMessage').replace('{number}', data.draft?.so_number ?? "") });
+      attempt.current = null;
       setItems([]);
       setCustomerId("");
       setNotes("");

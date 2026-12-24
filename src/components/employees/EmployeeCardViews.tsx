@@ -19,6 +19,57 @@ import { assignmentRepairOptions } from "@/lib/sales/employee-territory";
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
 
+const createRequestLabels: Record<string, string> = {
+  "purchases.create": "Purchase", "customers.create": "Customer", "suppliers.create": "Supplier",
+  "territories.create": "Territory", "routes.create": "Route", "products.create": "Product", "expenses.create": "Expense",
+};
+
+export function EmployeeCreateApprovals({ id }: { id: string }) {
+  const { language } = useRegional();
+  type CreateRequest = { id: string; action_id: string; input: Record<string, unknown>; created_at: string };
+  const load = useCallback(() => cardRequest<{ available: boolean; requests: CreateRequest[] }>(`${cardPath(id)}?view=create-approvals`), [id]);
+  const { data, error, reload } = useCardData(load);
+  const { save, busy, toast } = useCardSave();
+  const [decision, setDecision] = useState<{ id: string; approve: boolean } | null>(null);
+  const review = () => {
+    if (!decision) return;
+    setDecision(null);
+    return save(async () => {
+      await cardRequest(cardPath(id), "PATCH", { view: "create-approvals", requestId: decision.id, approve: decision.approve });
+      await reload();
+    }, decision.approve ? "Request approved" : "Request rejected");
+  };
+  if (error) return <CardError text="Could not load create requests." onRetry={reload} />;
+  if (!data?.available) return null;
+  return <section className="space-y-3 rounded-xl border border-border p-4">
+    <h3 className="font-semibold text-foreground">Create requests</h3>
+    {toast}
+    {!data.requests.length && <p className="text-sm text-body">No pending create requests.</p>}
+    {data.requests.map(request => <details key={request.id} className="rounded-xl border border-border p-3">
+      <summary className={control}>{createRequestLabels[request.action_id]} · {formatRecordedDate([request.created_at], localeFor(language))}</summary>
+      <dl className="mt-2 space-y-1 text-sm">
+        {Object.entries(request.input).filter(([key]) => !["id", "organization_id", "request_key", "lines"].includes(key))
+          .filter(([, value]) => value !== null).map(([key, value]) => <div key={key}>
+            <dt className="font-medium capitalize">{key.replaceAll("_", " ")}</dt><dd className="break-words text-body">{String(value)}</dd>
+          </div>)}
+      </dl>
+      {Array.isArray(request.input.lines) && <ul className="my-3 space-y-1 text-sm text-body">
+        {request.input.lines.map((line, index) => <li key={index}>{String(line.product_id)} · {String(line.quantity)} × {String(line.purchase_price)}</li>)}
+      </ul>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={primary} disabled={busy} onClick={() => setDecision({ id: request.id, approve: true })}>Approve</button>
+        <button type="button" className={control} disabled={busy} onClick={() => setDecision({ id: request.id, approve: false })}>Reject</button>
+      </div>
+    </details>)}
+    {decision && <CardDialog title={decision.approve ? "Approve this request?" : "Reject this request?"} onClose={() => setDecision(null)}>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={control} onClick={() => setDecision(null)}>Cancel</button>
+        <button type="button" className={primary} onClick={() => void review()}>{decision.approve ? "Approve" : "Reject"}</button>
+      </div>
+    </CardDialog>}
+  </section>;
+}
+
 function useCardData<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState(false);

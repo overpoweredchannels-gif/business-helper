@@ -1,7 +1,9 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { hasSalesTool } from "@/lib/sales/access";
 import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
-import { employeeActionCutoverEnabled, wizardActorAllows } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, readWizardGrant } from "@/lib/identity/action-cutover";
+import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
+import { submitEmployeeSale } from "@/lib/sales/submit-employee-sale";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
@@ -60,7 +62,8 @@ async function handlePost(request: NextRequest) {
 
   const legacy = hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "invoice")
     || hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "orders");
-  if (!await wizardActorAllows(request, context.actor, "sales.create", legacy, { customerRange: "assigned" })) {
+  const grant = employeeActionCutoverEnabled() ? await readWizardGrant(request, context.actor, "sales.create", { customerRange: "assigned" }) : null;
+  if (!(grant?.allowed ?? legacy)) {
     observePermission({ route: "/api/sales/drafts", method: "POST", action: "sales.create" }, { actor: context.actor, allowed: false });
     return NextResponse.json({ ok: false, error: "Sales invoice or order permission is required." }, { status: 403 });
   }
@@ -90,6 +93,7 @@ async function handlePost(request: NextRequest) {
     accountCurrency?: string | null;
     accountAmount?: string | number | null;
     exchangeRate?: string | number | null;
+    requestId?: string;
   };
 
   try {
@@ -102,6 +106,17 @@ async function handlePost(request: NextRequest) {
 
   if (!customerId || !items || !Array.isArray(items) || items.length === 0) {
     return NextResponse.json({ ok: false, error: "customerId and items are required" }, { status: 400 });
+  }
+
+  if (grant?.allowed && !context.actor.isOwner) {
+    if (routeId && grant.settings?.customer_scope === "assigned") {
+      const scope = await loadSalesmanAssignmentScope({ organizationId: context.actor.organizationId, profileId: context.actor.profileId });
+      if (scope?.route?.id !== routeId) return NextResponse.json({ ok: false, error: "Route is outside your assignment." }, { status: 403 });
+    }
+    const result = await submitEmployeeSale(request, body.requestId ?? crypto.randomUUID(), {
+      customerId, items, notes, expectedDate, saleDate, paymentType, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived,
+    });
+    return NextResponse.json(result, { status: result.ok ? 201 : result.status });
   }
 
   const service = getDraftSaleService();
