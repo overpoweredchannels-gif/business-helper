@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import oppressoFooter from "../../../public/oppresso-footer.png";
 import { Globe, Mail } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { authCopy } from "@/lib/regional/auth-copy";
@@ -44,7 +45,7 @@ export function AppFooter() {
       <footer className="auth-contact print:hidden">
         <div className="mx-auto flex max-w-[1440px] flex-col items-center gap-2 px-4 py-3 text-xs md:flex-row md:justify-between md:px-8 md:py-2">
           <p className="flex items-center gap-2">
-            <img src="/oppresso-footer.png" alt="" width={24} height={24} />
+            <img src={oppressoFooter.src} alt="" width={24} height={24} />
             {copy.footer}
           </p>
           <nav aria-label={copy.contact} className="flex flex-wrap items-center justify-center gap-2">
