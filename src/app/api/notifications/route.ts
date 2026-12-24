@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   const supabase = createSupabaseUserClient(getAccessToken(request));
   let query = supabase
     .from("notifications")
-    .select("id, recipient_profile_id, category, title, body, entity_type, entity_id, channel, is_read, read_at, created_at, payload")
+    .select(searchParams.get("view") === "activity" ? "id,title,body" : "id, recipient_profile_id, category, title, body, entity_type, entity_id, channel, is_read, read_at, created_at, payload")
     .eq("organization_id", permission.actor.organizationId)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })

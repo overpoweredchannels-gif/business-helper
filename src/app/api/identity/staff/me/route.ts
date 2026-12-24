@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
+import { collectionAccess } from "@/lib/identity/collection-access";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -76,6 +77,7 @@ async function runMe(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "This staff profile is inactive or unavailable." }, { status: 403 });
   }
 
+  const collections = await collectionAccess(context.actor).catch(() => null);
   return NextResponse.json({
     ok: true,
     me: {
@@ -88,6 +90,7 @@ async function runMe(request: NextRequest) {
         books_currency: (organization as { books_currency?: unknown } | null)?.books_currency ?? null,
       },
       permissions,
+      canUseCollections: Boolean(collections?.view || collections?.create),
     },
   });
 }

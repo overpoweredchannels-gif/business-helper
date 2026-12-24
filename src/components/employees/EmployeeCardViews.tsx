@@ -13,6 +13,8 @@ import { localeFor, type Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, control, input, primary } from "./CardControls";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import type { Customer, Employee, SalesRoute, SalesRouteStop, Territory } from "@/lib/tradeos/types";
+import { actionDefinition, delegableActions, type ActionId, type GrantSettings } from "@/lib/identity/permission-actions";
+import { newEmployeeGrant, type EmployeeGrant } from "@/lib/identity/employee-access-grants";
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
 
@@ -207,7 +209,8 @@ export function EmployeeCalendar({ id, revision = 0 }: { id?: string; revision?:
   );
 }
 
-type AssignmentOptions = { territories: Territory[]; routes: SalesRoute[]; routeStops: SalesRouteStop[]; customers: Customer[] };
+type AssignmentOptions = { territories: Territory[]; routes: SalesRoute[]; routeStops: SalesRouteStop[]; customers: Customer[];
+  assignment?: { territoryId: string | null; routeId: string | null; customerIds: string[] } };
 export function EmployeeArea({ employee, customersOnly, onAssigned, onOpenArea }: {
   employee: Employee; customersOnly?: boolean; onAssigned: (territory: Territory | undefined, routeId: string | null) => void; onOpenArea?: () => void;
 }) {
@@ -227,11 +230,13 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const [routes, setRoutes] = useState(options.routes);
   const [customers, setCustomers] = useState(() => [...new Map(options.customers.map((customer) => [customer.id, customer])).values()]);
   const [stops, setStops] = useState(options.routeStops);
-  const assignedRoute = options.routes.find(({ id }) => id === employee.assigned_route_id);
-  const [territoryId, setTerritory] = useState(assignedRoute?.territory_id || employee.assigned_territory_id || "");
+  const assignedRoute = options.routes.find(({ id }) => id === (options.assignment ? options.assignment.routeId : employee.assigned_route_id));
+  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (assignedRoute?.territory_id || employee.assigned_territory_id);
+  const [territoryId, setTerritory] = useState(savedTerritoryId ?? "");
   const assignmentMismatch = Boolean(assignedRoute?.territory_id && employee.assigned_territory_id !== assignedRoute.territory_id);
-  const [routeId, setRoute] = useState(employee.assigned_route_id ?? "");
-  const [selected, setSelected] = useState(() => options.customers.filter((customer) => customer.assigned_salesman_id === employee.id).map((customer) => customer.id));
+  const [routeId, setRoute] = useState(assignedRoute?.id ?? "");
+  const [savedArea, setSavedArea] = useState({ territoryId, routeId });
+  const [selected, setSelected] = useState(() => options.assignment?.customerIds ?? options.customers.filter((customer) => customer.assigned_salesman_id === employee.id).map((customer) => customer.id));
   const [savedSelection, setSavedSelection] = useState(selected);
   const [creating, setCreating] = useState<"territory" | "route" | null>(null);
   const [name, setName] = useState("");
@@ -241,11 +246,11 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const { save, busy, toast, clear } = useCardSave();
   const routeStops = new Set(stops.filter((stop) => stop.route_id === routeId).map((stop) => stop.customer_id));
   const eligible = customers.filter((customer) => customer.is_active !== false &&
-    (routeId ? routeStops.has(customer.id) : Boolean(territoryId) && customer.assigned_territory_id === territoryId));
+    (territoryId ? customer.assigned_territory_id === territoryId : !routeId && savedSelection.includes(customer.id)));
   const eligibleIds = new Set(eligible.map(({ id }) => id));
   const selections = selected.filter((id) => eligibleIds.has(id));
   const customerSelectionChanged = selected.length !== savedSelection.length || selected.some(id => !savedSelection.includes(id));
-  const assignmentChanged = territoryId !== (employee.assigned_territory_id ?? "") || routeId !== (employee.assigned_route_id ?? "") || customerSelectionChanged;
+  const assignmentChanged = territoryId !== savedArea.territoryId || routeId !== savedArea.routeId || customerSelectionChanged;
   const selectedRoute = routes.find((route) => route.id === routeId);
   const candidates = customers.filter((customer) => customer.is_active !== false && (routeId
     ? customer.assigned_territory_id === territoryId && !routeStops.has(customer.id)
@@ -258,6 +263,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
     });
     setSelected(selections);
     setSavedSelection(selections);
+    setSavedArea({ territoryId, routeId });
     onAssigned(territories.find((territory) => territory.id === territoryId), routeId || null);
   }, "Assignment saved");
   const create = () => save(async () => {
@@ -294,7 +300,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   return (
     <div className="space-y-4">
       {toast}
-      {assignmentMismatch && <p className="rounded-xl bg-warning/10 p-3 text-sm text-warning-text">The saved territory differs from this route. Save the assignment to use the route’s territory.</p>}
+      {assignmentMismatch && <p className="rounded-xl bg-warning/10 p-3 text-sm text-warning-text">This employee’s effective territory comes from their assigned route.</p>}
       {!customersOnly && <>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-medium">Territory
@@ -370,12 +376,114 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
 }
 
 export function EmployeeAccess({ employee }: { employee: Employee }) {
-  const load = useCallback(() => cardRequest<{ sections: string[]; paymentTicks?: Record<string, boolean> }>(`${cardPath(employee.id)}?view=access`), [employee.id]);
+  const load = useCallback(async () => {
+    const [legacy, actions] = await Promise.all([
+      cardRequest<{ sections: string[]; paymentTicks?: Record<string, boolean> }>(`${cardPath(employee.id)}?view=access`),
+      cardRequest<{ available: boolean; revision: number; grants: EmployeeGrant[] }>(`${cardPath(employee.id)}?view=action-access`),
+    ]);
+    return { legacy, actions };
+  }, [employee.id]);
   const { data, error, reload } = useCardData(load);
   if (!employee.profile_id || employee.status !== "active" || employee.is_active === false) return <p className="text-sm text-body">Activate this employee before setting access.</p>;
   if (error) return <CardError text="Could not load employee access." onRetry={reload} />;
   if (!data) return <p role="status" className="text-sm text-body">Loading access…</p>;
-  return <AccessForm employeeId={employee.id} initial={data.sections} initialPayments={data.paymentTicks ?? {}} />;
+  const legacy = <AccessForm employeeId={employee.id} initial={data.legacy.sections} initialPayments={data.legacy.paymentTicks ?? {}} />;
+  if (!data.actions.available) return <div className="space-y-3"><p className="text-sm text-body">Individual actions require the employee access database upgrade.</p>{legacy}</div>;
+  return <div className="space-y-4">
+    <ActionAccessForm employeeId={employee.id} initial={data.actions} />
+    <details className="rounded-xl border border-border p-3">
+      <summary className="min-h-11 cursor-pointer text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring">Existing feature permissions</summary>
+      {legacy}
+    </details>
+  </div>;
+}
+
+const actions = delegableActions();
+const features = [...new Set(actions.map(action => action.split(".")[0]))];
+const actionLabel = (key: string) => key.replaceAll("_", " ").replace(/^./, ch => ch.toUpperCase());
+
+function ActionAccessForm({ employeeId, initial }: {
+  employeeId: string; initial: { revision: number; grants: EmployeeGrant[] };
+}) {
+  const [grants, setGrants] = useState(() => new Map(initial.grants.map(grant => [grant.action_id, grant.settings])));
+  const [baseline, setBaseline] = useState(grants);
+  const [revision, setRevision] = useState(initial.revision);
+  const [feature, setFeature] = useState(features[0]);
+  const { save, busy, toast, clear } = useCardSave();
+  const complete = grants.size === actions.length && [...grants.values()].every(settings =>
+    (settings.customer_scope === undefined || settings.customer_scope === "all") &&
+    (settings.collection_scope === undefined || settings.collection_scope === "all"));
+  const dirty = grants.size !== baseline.size || [...grants].some(([action, settings]) =>
+    Object.entries(settings).some(([key, value]) => baseline.get(action)?.[key as keyof GrantSettings] !== value) || !baseline.has(action));
+  const update = (action: ActionId, settings: GrantSettings | null) => {
+    clear();
+    setGrants(current => {
+      const next = new Map(current);
+      if (settings) next.set(action, settings);
+      else next.delete(action);
+      return next;
+    });
+  };
+  const primaryAction = revision === 0 ? "Activate action access" : "Save action access";
+  return <div className="space-y-4">
+    {toast}
+    <p className="text-sm text-body">Collections requires an explicit action grant. Other features still use the existing feature permissions below. Personal tools stay available.</p>
+    <fieldset disabled={busy} className="space-y-3">
+      <legend className="text-sm font-semibold">Choose employee access</legend>
+      <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+        <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={complete}
+          onChange={event => {
+            clear();
+            setGrants(event.target.checked ? new Map(actions.map(action => [action, { ...newEmployeeGrant(action, true).settings,
+              ...("auto_approve" in (grants.get(action) ?? {}) ? { auto_approve: grants.get(action)?.auto_approve } : {}),
+            }])) : new Map());
+          }} />
+        Complete Owner Access
+      </label>
+      <p className="text-xs text-body">Includes all delegable actions. Account ownership and owner-only controls stay with the owner.</p>
+      <label className="grid gap-1 text-sm font-medium">Feature
+        <select className={input} value={feature} onChange={event => setFeature(event.target.value)}>
+          {features.map(item => <option key={item} value={item}>{actionLabel(item)}</option>)}
+        </select>
+      </label>
+      <ul className="space-y-2">
+        {delegableActions(feature).map(action => {
+          const settings = grants.get(action);
+          const definition = actionDefinition(action);
+          const keys = definition.access === "delegable" ? definition.settings ?? [] : [];
+          return <li className="rounded-xl border border-border p-3" key={action}>
+            <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+              <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={Boolean(settings)}
+                onChange={event => update(action, event.target.checked ? newEmployeeGrant(action).settings : null)} />
+              {actionLabel(action.split(".")[1])}
+            </label>
+            {settings && keys.includes("customer_scope") && <label className="grid gap-1 text-sm">Customer scope
+              <select className={input} value={settings.customer_scope} onChange={event => update(action, { ...settings, customer_scope: event.target.value as GrantSettings["customer_scope"] })}>
+                <option value="assigned">Assigned customers</option><option value="all">All customers</option>
+              </select>
+            </label>}
+            {settings && keys.includes("collection_scope") && <label className="grid gap-1 text-sm">Collection scope
+              <select className={input} value={settings.collection_scope} onChange={event => update(action, { ...settings, collection_scope: event.target.value as GrantSettings["collection_scope"] })}>
+                <option value="own">Own</option><option value="all">All</option>
+              </select>
+            </label>}
+            {settings && keys.includes("auto_approve") && <label className="flex min-h-11 items-center gap-3 text-sm">
+              <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={settings.auto_approve === true}
+                onChange={event => update(action, { ...settings, auto_approve: event.target.checked })} />
+              Auto-approve
+            </label>}
+          </li>;
+        })}
+      </ul>
+    </fieldset>
+    <button className={primary} type="button" disabled={busy || (!dirty && revision > 0)} onClick={() => void save(async () => {
+      const result = await cardRequest<{ revision: number }>(cardPath(employeeId), "PATCH", { view: "action-access", revision,
+        grants: [...grants].map(([action_id, settings]) => ({ action_id, settings })),
+      });
+      setRevision(result.revision);
+      setBaseline(grants);
+    }, "Action access saved")}>{primaryAction}</button>
+  </div>;
 }
 
 function AccessForm({ employeeId, initial, initialPayments }: { employeeId: string; initial: string[]; initialPayments: Record<string, boolean> }) {

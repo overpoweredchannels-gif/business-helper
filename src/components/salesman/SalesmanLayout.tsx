@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   LayoutDashboard, LogOut, Menu, X, Settings2, PlusCircle, Users, Route as RouteIcon,
-  BarChart3, MapPin, UserRound, CalendarClock, Clock, ArrowLeft,
+  BarChart3, MapPin, UserRound, CalendarClock, Clock, ArrowLeft, ClipboardList,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useCallback, useState } from "react";
@@ -22,10 +22,11 @@ interface SalesmanLayoutProps {
   organizationName?: string | null;
   userName?: string | null;
   grantedSections?: string[];
+  canUseCollections?: boolean;
   children: React.ReactNode;
 }
 
-export default function SalesmanLayout({ organizationName, userName, grantedSections = [], children }: SalesmanLayoutProps) {
+export default function SalesmanLayout({ organizationName, userName, grantedSections = [], canUseCollections = false, children }: SalesmanLayoutProps) {
   const pathname = usePathname();
   const hash = useEmployeeAnchor();
   const router = useRouter();
@@ -64,6 +65,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
     { href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 },
     { href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users },
     { href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon },
+    ...(canUseCollections ? [{ href: "/salesman/collections", label: ui('salesman.collections.title'), icon: ClipboardList }] : []),
     { href: "/salesman/leave", label: ui('salesman.nav.leave'), icon: CalendarClock },
     { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), icon: Clock },
     { href: "/salesman#tracking", label: ui('salesman.nav.liveTracking'), icon: MapPin },

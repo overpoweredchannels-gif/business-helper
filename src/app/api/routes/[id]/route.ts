@@ -53,10 +53,7 @@ async function handleGet(request: NextRequest, context: RouteContext) {
     if (!route || route.organization_id !== actorContext.actor.organizationId) {
       return NextResponse.json({ error: "Route not found." }, { status: 404 });
     }
-    const canViewAllRoutes = actorContext.actor.isOwner
-      || actorContext.actor.permissions?.includes("sales_manage")
-      || actorContext.actor.permissions?.includes("administration");
-    if (!canViewAllRoutes) {
+    if (!actorContext.actor.isOwner) {
       const scope = await loadSalesmanAssignmentScope({
         organizationId: actorContext.actor.organizationId,
         profileId: actorContext.actor.profileId,
@@ -64,6 +61,7 @@ async function handleGet(request: NextRequest, context: RouteContext) {
       if (!scope?.route?.id || String(scope.route.id) !== routeId) {
         return NextResponse.json({ error: "This route is not assigned to you." }, { status: 403 });
       }
+      return NextResponse.json({ route, stops: scope.stops, territory: scope.territory });
     }
     const [stops, territory] = await Promise.all([
       repository.listStops(routeId),
