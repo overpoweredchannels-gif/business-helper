@@ -311,7 +311,7 @@ async function main() {
     await page.getByRole("button", { name: "Access", exact: true }).click();
     await page.getByLabel("Feature", { exact: true }).selectOption("collections");
     await page.getByRole("checkbox", { name: "Create", exact: true }).check();
-    await page.getByLabel("Collection scope").selectOption("all");
+    await page.getByLabel("Recording scope").selectOption("all");
     await page.getByRole("checkbox", { name: "Auto-approve", exact: true }).check();
     await page.getByRole("button", { name: "Activate action access" }).click();
     await expect.poll(() => accessPayload).toEqual({ view: "action-access", revision: 0,
