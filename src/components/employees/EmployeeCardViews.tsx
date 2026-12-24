@@ -233,7 +233,6 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const assignedRoute = options.routes.find(({ id }) => id === (options.assignment ? options.assignment.routeId : employee.assigned_route_id));
   const savedTerritoryId = options.assignment ? options.assignment.territoryId : (assignedRoute?.territory_id || employee.assigned_territory_id);
   const [territoryId, setTerritory] = useState(savedTerritoryId ?? "");
-  const assignmentMismatch = Boolean(assignedRoute?.territory_id && employee.assigned_territory_id !== assignedRoute.territory_id);
   const [routeId, setRoute] = useState(assignedRoute?.id ?? "");
   const [savedArea, setSavedArea] = useState({ territoryId, routeId });
   const [selected, setSelected] = useState(() => options.assignment?.customerIds ?? options.customers.filter((customer) => customer.assigned_salesman_id === employee.id).map((customer) => customer.id));
@@ -252,6 +251,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const customerSelectionChanged = selected.length !== savedSelection.length || selected.some(id => !savedSelection.includes(id));
   const assignmentChanged = territoryId !== savedArea.territoryId || routeId !== savedArea.routeId || customerSelectionChanged;
   const selectedRoute = routes.find((route) => route.id === routeId);
+  const assignmentMismatch = Boolean(selectedRoute && selectedRoute.territory_id !== territoryId);
   const candidates = customers.filter((customer) => customer.is_active !== false && (routeId
     ? customer.assigned_territory_id === territoryId && !routeStops.has(customer.id)
     : !customer.assigned_territory_id));
@@ -300,7 +300,10 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   return (
     <div className="space-y-4">
       {toast}
-      {assignmentMismatch && <p className="rounded-xl bg-warning/10 p-3 text-sm text-warning-text">This employee’s effective territory comes from their assigned route.</p>}
+      {assignmentMismatch && <div className="space-y-2 rounded-xl bg-warning/10 p-3 text-sm text-warning-text">
+        <p>The assigned route belongs to a different territory. Choose a matching territory and route before saving.</p>
+        {onOpenArea && <button type="button" className={control} onClick={onOpenArea}>Open Area &amp; routes</button>}
+      </div>}
       {!customersOnly && <>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-medium">Territory
@@ -310,9 +313,9 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">Route
-            <select className={input} disabled={!territoryId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
+            <select aria-label="Route" className={input} disabled={!territoryId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
               <option value="">Unassigned</option>
-              {routes.filter((route) => route.territory_id === territoryId && (route.is_active !== false || route.id === routeId)).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
+              {routes.filter((route) => route.id === routeId || (route.territory_id === territoryId && route.is_active !== false)).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
             </select>
           </label>
         </div>
@@ -360,7 +363,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
           ))}
         </ul>
       </>}
-      <button type="button" className={primary} disabled={busy || Boolean(creating) || (customersOnly ? !eligible.length || !customerSelectionChanged : !assignmentChanged)} onClick={() => {
+      <button type="button" className={primary} disabled={busy || Boolean(creating) || assignmentMismatch || (customersOnly ? !eligible.length || !customerSelectionChanged : !assignmentChanged)} onClick={() => {
         if (movesCustomers || selected.length !== selections.length || selectedRoute?.assigned_salesman_id && selectedRoute.assigned_salesman_id !== employee.id) setConfirm(true);
         else void write();
       }}>Save {customersOnly ? "customers" : "assignment"}</button>
@@ -442,7 +445,7 @@ function ActionAccessForm({ employeeId, initial }: {
       </label>
       <p className="text-xs text-body">Includes all delegable actions. Account ownership and owner-only controls stay with the owner.</p>
       <label className="grid gap-1 text-sm font-medium">Feature
-        <select className={input} value={feature} onChange={event => setFeature(event.target.value)}>
+        <select aria-label="Feature" className={input} value={feature} onChange={event => setFeature(event.target.value)}>
           {features.map(item => <option key={item} value={item}>{actionLabel(item)}</option>)}
         </select>
       </label>
@@ -463,7 +466,7 @@ function ActionAccessForm({ employeeId, initial }: {
               </select>
             </label>}
             {settings && keys.includes("collection_scope") && <label className="grid gap-1 text-sm">Collection scope
-              <select className={input} value={settings.collection_scope} onChange={event => update(action, { ...settings, collection_scope: event.target.value as GrantSettings["collection_scope"] })}>
+              <select aria-label={action === "collections.view" ? "Viewing scope" : "Recording scope"} className={input} value={settings.collection_scope} onChange={event => update(action, { ...settings, collection_scope: event.target.value as GrantSettings["collection_scope"] })}>
                 <option value="own">Own</option><option value="all">All</option>
               </select>
             </label>}

@@ -101,7 +101,7 @@ returns boolean language sql stable set search_path = '' as $$
     select r.id from public.sales_routes r join employee e on e.id = r.assigned_salesman_id
     where r.organization_id = p_organization_id and r.is_active = true limit 2
   ), effective as (
-    select e.*, r.id as route_id, coalesce(r.territory_id, e.assigned_territory_id) as territory_id
+    select e.*, r.id as route_id, coalesce(e.assigned_territory_id, r.territory_id) as territory_id
     from employee e left join public.sales_routes r on r.organization_id = p_organization_id
       and (r.id = e.assigned_route_id or (e.assigned_route_id is null and e.customer_assignment_mode is null
         and (select count(*) from legacy_route) = 1 and r.id in (select id from legacy_route)))

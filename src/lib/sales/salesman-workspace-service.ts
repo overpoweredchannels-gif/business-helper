@@ -134,9 +134,9 @@ export async function loadSalesmanAssignmentScope(input: {
   const customerTerritoryById = new Map(
     candidateCustomers.map((customer) => [String(customer.id), customer.assigned_territory_id ? String(customer.assigned_territory_id) : null]),
   );
-  const effectiveTerritory = routeTerritory.data ?? territoryResult.data;
+  const effectiveTerritory = territoryResult.data ?? routeTerritory.data;
   const eligibleCustomerIds = resolveEligibleCustomerIds({
-    assignedTerritoryId: route?.territory_id ?? employee.assigned_territory_id,
+    assignedTerritoryId: employee.assigned_territory_id ?? route?.territory_id ?? null,
     directCustomerIds,
     routeCustomerIds: effectiveRouteCustomerIds,
     customerTerritoryById,
