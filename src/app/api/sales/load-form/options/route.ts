@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { canViewAllSales } from "@/lib/sales/access";
+import { customerReadScope, readCustomerBatches } from "@/lib/sales/customer-read-scope";
 
 export const runtime = "nodejs";
 
@@ -15,13 +16,18 @@ export async function GET(request: NextRequest) {
 
   const organizationId = permission.actor.organizationId;
   const supabase = createSupabaseService();
+  const assigned = await customerReadScope(permission.actor).catch(() => undefined);
+  if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
 
   const [customersRes, employeesRes, brandsRes] = await Promise.all([
-    supabase
+    readCustomerBatches(assigned, (ids, from, to) => {
+      const query = supabase
       .from("customers")
       .select("id, customer_name, shop_name")
       .eq("organization_id", organizationId)
-      .order("customer_name", { ascending: true }),
+      .order("customer_name", { ascending: true }).order("id").range(from, to);
+      return ids ? query.in("id", ids) : query;
+    }),
     supabase
       .from("employees")
       .select("profile_id, full_name")
@@ -36,6 +42,7 @@ export async function GET(request: NextRequest) {
       .eq("organization_id", organizationId)
       .order("name", { ascending: true }),
   ]);
+  if (customersRes.error) return NextResponse.json({ ok: false, error: "Could not load customers." }, { status: 500 });
 
   const customers = (customersRes.data ?? []).map((c) => ({
     id: c.id,

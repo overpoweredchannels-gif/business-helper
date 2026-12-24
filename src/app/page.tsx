@@ -68,6 +68,7 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
+import type { CustomerCreditRow } from "@/lib/accounting/customer-credit-read";
 import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sales/visible-customers";
 import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
 import { formatProductsSummary, getPaymentStatusBadgeKind, getSalesPaymentStatusKind, paymentStatusBadgeClass } from "@/lib/history/payment-status";
@@ -2385,7 +2386,7 @@ export default function Home() {
     }
     offlineIdentityRestoredRef.current = true;
     void fetchProducts(cached.organizationId);
-    void fetchCustomers(cached.organizationId);
+    void fetchCustomers(cached.organizationId, cached.role);
   };
 
   // Returns true when the profile resolved — live, or from the cached
@@ -2501,7 +2502,7 @@ export default function Home() {
     fetchBrands(resolvedProfile.organization_id);
     fetchCategories(resolvedProfile.organization_id);
     fetchProducts(resolvedProfile.organization_id);
-    fetchCustomers(resolvedProfile.organization_id);
+    fetchCustomers(resolvedProfile.organization_id, resolvedProfile.role);
     fetchSuppliers(resolvedProfile.organization_id);
     fetchPurchaseTransactions(resolvedProfile.organization_id);
     fetchPurchaseOrders(resolvedProfile.organization_id).then(() =>
@@ -2513,8 +2514,8 @@ export default function Home() {
     );
     Promise.all([fetchSalesReturns(resolvedProfile.organization_id), fetchSalesReturnItems(resolvedProfile.organization_id)]);
     fetchSalesTransactions(resolvedProfile.organization_id, resolvedProfile);
-    fetchCustomerPayments(resolvedProfile.organization_id);
-    fetchCustomerPaymentAllocations(resolvedProfile.organization_id);
+    fetchCustomerPayments(resolvedProfile.organization_id, resolvedProfile.role);
+    fetchCustomerPaymentAllocations(resolvedProfile.organization_id, resolvedProfile.role);
     fetchSupplierPayments(resolvedProfile.organization_id);
     fetchSupplierPaymentAllocations(resolvedProfile.organization_id);
     fetchExpenses(resolvedProfile.organization_id);
@@ -6789,7 +6790,7 @@ export default function Home() {
     void fetchCustomers(currentOrganizationId);
   };
 
-  const fetchCustomers = async (organizationId?: string | null) => {
+  const fetchCustomers = async (organizationId?: string | null, role = currentProfile?.role) => {
     setCustomersLoading(true);
     const orgId = organizationId ?? currentOrganizationId;
     if (!orgId) {
@@ -6802,6 +6803,13 @@ export default function Home() {
       "customers",
       orgId,
       async () => {
+        if (role !== "owner") {
+          const response = await cloudFetch("/api/customers");
+          const data = await response.json();
+          if (!response.ok || !Array.isArray(data.customers)) throw new Error("Could not load assigned customers.");
+          setCustomersFromCache(null);
+          return data.customers as Customer[];
+        }
         const scope = offlineCacheScope(orgId);
         const loadCached = async (): Promise<Customer[] | null> => {
           if (!scope) return null;
@@ -9129,6 +9137,23 @@ export default function Home() {
   const activeSectionLabel =
     navigationItems.find((item) => item.id === activeSection)?.label ?? "Dashboard";
   const activeSectionAllowed = canAccessSection(activeSection);
+  const employeeCreditKey = activeSection === "customer-credit" && activeSectionAllowed && !isOwner()
+    ? `${currentOrganizationId}:${currentProfile?.id}` : null;
+  const [employeeCredit, setEmployeeCredit] = useState<{ key: string; rows: CustomerCreditRow[] | null } | null>(null);
+  const [creditReload, setCreditReload] = useState(0);
+  useEffect(() => {
+    if (!employeeCreditKey) return;
+    const abort = new AbortController();
+    setEmployeeCredit(null);
+    void cloudFetch("/api/customers?view=credit", { signal: abort.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.rows)) throw new Error("Could not load customer credit.");
+      if (!abort.signal.aborted) setEmployeeCredit({ key: employeeCreditKey, rows: data.rows });
+    }).catch(() => {
+      if (!abort.signal.aborted) setEmployeeCredit({ key: employeeCreditKey, rows: null });
+    });
+    return () => abort.abort();
+  }, [employeeCreditKey, creditReload]);
   // Staff section access is only decided once both permission sources have
   // resolved. Before that currentStaffPermission is null and the gate would
   // wrongly render "Permission Required" for a staff member who is actually
@@ -9710,7 +9735,7 @@ export default function Home() {
     );
   };
 
-  const fetchCustomerPayments = async (organizationId?: string | null) => {
+  const fetchCustomerPayments = async (organizationId?: string | null, role = currentProfile?.role) => {
     const orgId = organizationId ?? currentOrganizationId;
     if (!orgId) {
       setCustomerPayments([]);
@@ -9721,6 +9746,7 @@ export default function Home() {
       "customer-payments",
       orgId,
       async () => {
+        if (role !== "owner") return readAssignedLedger("payments");
         // Slice S5 — desktop reads the SQLite customer-payments mirror
         // when the network is gone (or the live fetch fails): the
         // offline credit-balance derivation needs the payment rows.
@@ -9776,7 +9802,14 @@ export default function Home() {
     );
   };
 
-  const fetchCustomerPaymentAllocations = async (organizationId?: string | null) => {
+  const readAssignedLedger = async (view: "payments" | "allocations") => {
+    const response = await cloudFetch(`/api/customers?view=${view}`);
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data.rows)) throw new Error("Could not load assigned customer balances.");
+    return data.rows;
+  };
+
+  const fetchCustomerPaymentAllocations = async (organizationId?: string | null, role = currentProfile?.role) => {
     const orgId = organizationId ?? currentOrganizationId;
     if (!orgId) {
       setCustomerPaymentAllocations([]);
@@ -9787,6 +9820,7 @@ export default function Home() {
       "customer-payment-allocations",
       orgId,
       async () => {
+        if (role !== "owner") return readAssignedLedger("allocations");
         // Slice S5 — desktop reads the SQLite allocations mirror when
         // the network is gone (or the live fetch fails): the offline
         // credit-balance derivation needs the allocation rows. The web
@@ -27110,7 +27144,7 @@ export default function Home() {
         <section className="workspace-section trading-screen">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">{t('credit.title')}</h2>
-            {canImportExport && (
+            {isOwner() && (
               <ImportExportSection
                 entityKey="customer_credit"
                 entityLabel={t('credit.entityLabel')}
@@ -27122,11 +27156,15 @@ export default function Home() {
               />
             )}
           </div>
-          {customers.length === 0 ? (
+          {(isOwner() ? customersReadStatus === "failed" : employeeCredit?.key === employeeCreditKey && employeeCredit?.rows === null) ? (
+            <button type="button" className="workspace-button-secondary" onClick={isOwner() ? retryCustomersLoad : () => setCreditReload(value => value + 1)}>{t('dashboard.retry')}</button>
+          ) : (isOwner() ? customersReadStatus === "loading" || customersReadStatus === "not-loaded" : employeeCredit?.key !== employeeCreditKey) ? (
+            <p role="status" className="text-sm text-muted-foreground">{t('salesman.gate.loading')}</p>
+          ) : (isOwner() ? receivablesStats : employeeCredit?.rows ?? []).length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('credit.noCustomers')}</p>
           ) : (
             <CatalogTable label={t('credit.title')} columns={[t('sell.customer'), t('credit.creditSales'), t('credit.paymentsApplied'), t('credit.returns'), t('credit.outstanding')]}>
-              {receivablesStats.map((r) => (
+              {(isOwner() ? receivablesStats : employeeCredit?.rows ?? []).map((r) => (
                 <tr key={r.customerId}>
                   <td>
                     <div className="font-medium text-foreground">{r.customerName}</div>

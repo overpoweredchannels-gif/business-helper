@@ -46,7 +46,7 @@ async function handleGet(request: NextRequest) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
 
-    const canUseOrganizationCustomers = actor.isOwner || actor.permissions?.includes("sales_manage") || actor.permissions?.includes("administration");
+    const canUseOrganizationCustomers = actor.isOwner;
     const { data: customers, error: customerError } = canUseOrganizationCustomers ? await allPages((from, to) => supabase.from("customers")
       .select("id, customer_name, shop_name, phone, area, city, address")
       .eq("organization_id", actor.organizationId).eq("is_active", true)

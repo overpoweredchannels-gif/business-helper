@@ -2,7 +2,9 @@ import { observePermission } from "@/lib/identity/permission-shadow";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient, createSupabaseService } from "@/lib/supabase/server";
-import { requireOwner, requirePermission } from "@/lib/identity/authorization";
+import { requireOwner, requireOrganization } from "@/lib/identity/authorization";
+import { customerReadScope, readCustomerBatches } from "@/lib/sales/customer-read-scope";
+import { readCustomerCredit } from "@/lib/accounting/customer-credit-read";
 import { normalizeOptionalText, normalizeOptionalNumber } from "@/lib/sales/validation";
 import { logAuditEvent } from "@/lib/identity/audit";
 import { Customer } from "@/lib/tradeos/types";
@@ -35,26 +37,56 @@ export function isValidCustomerClientId(value: unknown): value is string {
 }
 
 async function runGET(request: NextRequest) {
-  const permission = await requirePermission(request, "customers_view");
+  const permission = await requireOrganization(request);
   observePermission({ route: "/api/customers", method: "GET", action: "customers.view" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
   const supabase = createSupabaseService();
-  const { data, error } = await supabase
+  const organizationId = permission.actor.organizationId;
+  const assigned = await customerReadScope(permission.actor);
+  const headers = { "Cache-Control": "private, no-store" };
+  const view = request.nextUrl.searchParams.get("view");
+  if (view === "credit") {
+    if (!permission.actor.isOwner && !permission.actor.customerCreditRead) return NextResponse.json({ error: "Customer Credit access required." }, { status: 403, headers });
+    if (assigned === null) return NextResponse.json({ error: "Use the owner Customer Credit view." }, { status: 400, headers });
+    return NextResponse.json({ rows: await readCustomerCredit(supabase, organizationId, assigned) }, { headers });
+  }
+  if (view === "payments" || view === "allocations") {
+    const payments = await readCustomerBatches(assigned, (ids, from, to) => {
+      const query = supabase.from("customer_payments")
+        .select("id, customer_id, amount, notes, created_at, payment_date, payment_method, reference, voided_at, void_reason, edited_at, request_key")
+        .eq("organization_id", organizationId).order("id").range(from, to);
+      return ids ? query.in("customer_id", ids) : query;
+    });
+    if (payments.error) return NextResponse.json({ error: "Could not load customer payments." }, { status: 500, headers });
+    if (view === "payments") return NextResponse.json({ rows: payments.data }, { headers });
+    const allocations = await readCustomerBatches(assigned === null ? null : payments.data!.map(row => row.id), (ids, from, to) => {
+      const query = supabase.from("customer_payment_allocations").select("*")
+        .eq("organization_id", organizationId).order("id").range(from, to);
+      return ids ? query.in("customer_payment_id", ids) : query;
+    });
+    if (allocations.error) return NextResponse.json({ error: "Could not load customer allocations." }, { status: 500, headers });
+    return NextResponse.json({ rows: allocations.data }, { headers });
+  }
+  const { data, error } = await readCustomerBatches(assigned, (ids, from, to) => {
+    const query = supabase
     .from("customers")
     .select(
       "id, customer_name, shop_name, organization_name, contact_person, phone, whatsapp, city, area, address, shipping_address, customer_type, credit_policy, credit_limit, credit_days, allow_over_limit, allow_overdue_sales, preferred_payment_method, is_active, notes, latitude, longitude, assigned_salesman_id, assigned_territory_id, visit_frequency, priority, created_at, updated_at",
     )
-    .eq("organization_id", permission.actor.organizationId)
-    .order("customer_name", { ascending: true });
+    .eq("organization_id", organizationId)
+    .order("customer_name", { ascending: true }).order("id").range(from, to);
+    return ids ? query.in("id", ids) : query;
+  });
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ customers: (data ?? []) as Customer[] });
+  const customers = ((data ?? []) as Customer[]).sort((left, right) => left.customer_name.localeCompare(right.customer_name) || left.id.localeCompare(right.id));
+  return NextResponse.json({ customers }, { headers });
 }
 
 export async function POST(request: NextRequest) {

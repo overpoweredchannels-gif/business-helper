@@ -63,7 +63,7 @@ export default function CustomerHistory({ organizationId, customerId }: Props) {
   useEffect(() => {
     if (!organizationId) return;
     let active = true;
-    authorizedFetch("/api/customers/history")
+    cloudFetch("/api/customers/history")
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error ?? t('history.loadError'));

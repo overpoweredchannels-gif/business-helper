@@ -145,8 +145,8 @@ async function fetchRows(supabase: SupabaseClient, filters: LoadFormFilters): Pr
     .eq("sales_transactions.organization_id", org)
     .in("sales_transactions.status", ["confirmed", "paid", "partially_paid"]);
 
-  if (filters.customerIds && filters.customerIds.length > 0) {
-    query = query.in("sales_transactions.customer_id", filters.customerIds);
+  if (filters.customerIds) {
+    query = filters.customerIds.length ? query.in("sales_transactions.customer_id", filters.customerIds) : query.limit(0);
   }
   if (filters.salesmanIds && filters.salesmanIds.length > 0) {
     query = query.in("sales_transactions.created_by_profile_id", filters.salesmanIds);

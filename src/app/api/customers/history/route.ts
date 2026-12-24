@@ -1,43 +1,66 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
+import { customerReadScope, readCustomerBatches } from "@/lib/sales/customer-read-scope";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+
+async function handleGet(request: NextRequest) {
   const permission = await requirePermission(request, "sales_view");
   if (!permission.allowed || !permission.actor?.organizationId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
-  const organizationId = permission.actor.organizationId;
+  const actor = permission.actor;
+  const organizationId = actor.organizationId;
+  const assigned = await customerReadScope(actor).catch(() => undefined);
+  if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
   const supabase = createSupabaseService();
-  const [customersResult, transactionsResult, paymentsResult, allocationsResult, ordersResult, productsResult, profilesResult, salesReturnsResult] =
+  const [customersResult, transactionsResult, paymentsResult, ordersResult, productsResult, profilesResult, salesReturnsResult] =
     await Promise.all([
-      supabase
+      readCustomerBatches(assigned, (ids, from, to) => {
+        const query = supabase
         .from("customers")
         .select("id, customer_name, shop_name, organization_name, contact_person, phone, whatsapp, city, area, address, shipping_address, customer_type, credit_policy, credit_limit, credit_days, is_active, notes, assigned_salesman_id, assigned_territory_id")
         .eq("organization_id", organizationId)
-        .order("customer_name", { ascending: true }),
-      supabase
+        .order("customer_name", { ascending: true }).order("id").range(from, to);
+        return ids ? query.in("id", ids) : query;
+      }),
+      readCustomerBatches(assigned, (ids, from, to) => {
+        let query = supabase
         .from("sales_transactions")
         .select("id, customer_id, invoice_number, invoice_type, total_amount, status, sale_date, created_at, created_by_profile_id, payment_type, credit_due_date")
         .eq("organization_id", organizationId)
-        .order("created_at", { ascending: false }),
-      supabase
+        .order("created_at", { ascending: false }).order("id").range(from, to);
+        if (!actor.isOwner) query = query.eq("created_by_profile_id", actor.profileId);
+        return ids ? query.in("customer_id", ids) : query;
+      }),
+      readCustomerBatches(assigned, (ids, from, to) => {
+        const query = supabase
         .from("customer_payments")
         .select("id, customer_id, amount, payment_date, payment_method, notes, created_at, voided_at")
         .eq("organization_id", organizationId)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("customer_payment_allocations")
-        .select("customer_payment_id, sales_transaction_id, amount")
-        .eq("organization_id", organizationId),
-      supabase
+        .order("created_at", { ascending: false }).order("id").range(from, to);
+        return ids ? query.in("customer_id", ids) : query;
+      }),
+      readCustomerBatches(assigned, (ids, from, to) => {
+        let query = supabase
         .from("sales_orders")
         .select("id, customer_id, so_number, status, order_date, expected_date, created_at, created_by_profile_id")
         .eq("organization_id", organizationId)
-        .order("created_at", { ascending: false }),
+        .order("created_at", { ascending: false }).order("id").range(from, to);
+        if (!actor.isOwner) query = query.eq("created_by_profile_id", actor.profileId);
+        return ids ? query.in("customer_id", ids) : query;
+      }),
       supabase
         .from("products")
         .select("id, name, unit_type, subunit_type")
@@ -46,17 +69,20 @@ export async function GET(request: NextRequest) {
         .from("profiles")
         .select("id, display_name, email")
         .eq("organization_id", organizationId),
-      supabase
+      readCustomerBatches(assigned, (ids, from, to) => {
+        const query = supabase
         .from("sales_returns")
         .select("id, customer_id, sales_transaction_id, status")
-        .eq("organization_id", organizationId),
+        .eq("organization_id", organizationId)
+        .order("id").range(from, to);
+        return ids ? query.in("customer_id", ids) : query;
+      }),
     ]);
 
   const firstError = [
     customersResult.error,
     transactionsResult.error,
     paymentsResult.error,
-    allocationsResult.error,
     ordersResult.error,
     productsResult.error,
     profilesResult.error,
@@ -69,6 +95,13 @@ export async function GET(request: NextRequest) {
   const transactionIds = (transactionsResult.data ?? []).map((row) => row.id);
   const orderIds = (ordersResult.data ?? []).map((row) => row.id);
   const returnIds = (salesReturnsResult.data ?? []).map((row) => row.id);
+  const allocationsResult = await readCustomerBatches(assigned === null ? null : (paymentsResult.data ?? []).map(row => row.id), (ids, from, to) => {
+    const query = supabase.from("customer_payment_allocations")
+      .select("customer_payment_id, sales_transaction_id, amount")
+      .eq("organization_id", organizationId).order("id").range(from, to);
+    return ids ? query.in("customer_payment_id", ids) : query;
+  });
+  if (allocationsResult.error) return NextResponse.json({ ok: false, error: "Could not load customer allocations." }, { status: 500 });
   const [itemsResult, orderItemsResult, returnItemsResult] = await Promise.all([
     transactionIds.length
       ? supabase
@@ -110,5 +143,5 @@ export async function GET(request: NextRequest) {
     profiles: profilesResult.data ?? [],
     salesReturns: salesReturnsResult.data ?? [],
     salesReturnItems: returnItemsResult.data ?? [],
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

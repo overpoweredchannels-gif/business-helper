@@ -4,6 +4,7 @@ import { requireSalesTool } from "@/lib/sales/authorization";
 import { canViewAllSales } from "@/lib/sales/access";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildSalesInvoices, SalesInvoiceFilters } from "@/lib/sales/sales-invoice-service";
+import { customerReadScope, intersectCustomerIds } from "@/lib/sales/customer-read-scope";
 
 export const runtime = "nodejs";
 
@@ -44,6 +45,9 @@ export async function GET(request: NextRequest) {
   };
 
   try {
+    const assigned = await customerReadScope(permission.actor);
+    filters.customerIds = intersectCustomerIds(assigned, filters.customerIds ?? []);
+    if (assigned && filters.customerIds.length === 0) return NextResponse.json({ ok: true, docs: [] });
     const supabase = createSupabaseService();
 
     const { data: org } = await supabase

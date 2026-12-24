@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { hasSalesTool } from "@/lib/sales/access";
+import { customerReadScope } from "@/lib/sales/customer-read-scope";
 
 export const runtime = "nodejs";
 
@@ -32,6 +33,9 @@ export async function GET(
   if (!canViewAllSales && !hasSalesTool(context.actor.salesAccess ?? {}, "invoice") && !hasSalesTool(context.actor.salesAccess ?? {}, "orders")) {
     return NextResponse.json({ ok: false, error: "Sales permission is required." }, { status: 403 });
   }
+  const assigned = await customerReadScope(context.actor).catch(() => undefined);
+  if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
+  if (assigned && !assigned.includes(customerId)) return NextResponse.json({ ok: false, error: "Customer not found." }, { status: 404 });
 
   const { data: customer, error: customerError } = await supabase
     .from("customers")

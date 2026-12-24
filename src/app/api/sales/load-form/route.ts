@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { canViewAllSales } from "@/lib/sales/access";
+import { customerReadScope, intersectCustomerIds } from "@/lib/sales/customer-read-scope";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildLoadForm, LoadFormFilters } from "@/lib/sales/load-form-service";
 
@@ -46,6 +47,9 @@ export async function GET(request: NextRequest) {
   };
 
   try {
+    const assigned = await customerReadScope(actor);
+    filters.customerIds = intersectCustomerIds(assigned, filters.customerIds ?? []);
+    if (assigned === null && filters.customerIds.length === 0) filters.customerIds = undefined;
     const supabase = createSupabaseService();
 
     const { data: org } = await supabase
