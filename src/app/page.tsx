@@ -102,7 +102,7 @@ import { staffSaleOutcome } from "@/lib/sales/staff-sale-gate";
 import { noSaleOutcome, parseDrawerNoSaleStaffAllowed, type NoSaleReasonCode } from "@/lib/sales/drawer-gate";
 import { drawerEventTypeForReturn, drawerEventTypeForSale, kickDrawer, type DrawerEventType } from "@/lib/print/drawer";
 import { readDrawerSettings } from "@/lib/print/drawer-settings";
-import { countNoSaleEvents, createDrawerEventRecorder, DRAWER_EVENTS_TABLE, filterDrawerEvents, readDrawerOutbox, type DrawerEventRow } from "@/lib/print/drawer-events";
+import { countNoSaleEvents, createDrawerEventRecorder, summarizeDrawerEvents, DRAWER_EVENTS_TABLE, filterDrawerEvents, readDrawerOutbox, type DrawerEventRow } from "@/lib/print/drawer-events";
 import { connectDrawerSerial, connectDrawerUsb, createBrowserDrawerTransports } from "@/lib/print/drawer-transport";
 import { readSellMode, writeSellMode } from "@/lib/sales/sell-mode";
 import { buildSalesInvoicePreviewRowsHtml } from "@/lib/sales/sales-invoice-preview";
@@ -122,6 +122,9 @@ import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
+import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
+import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
+import { distributeSplitAllocations, validateSplitLines, type PostingSelection } from "@/features/business-settings/payment-posting";
 import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
@@ -5249,7 +5252,7 @@ export default function Home() {
           }
           setSalesError(null);
           setCreditWarning(null);
-          setSalesMessage(t('page.earlierSaleConfirmed').replace('{number}', invoiceNumber));
+          setSalesMessage(t('page.earlierSaleConfirmed').replace('{number}', invoiceNumber) + (recovered.result.accountWarning ? " " + t('settings.paAttachWarning') : ""));
           // Speed fix 2026-11-16: refresh only the lists the Sales screen
           // shows — transactions + items (the new card's products summary)
           // + products (stock + overselling check). Payment ledgers and
@@ -5481,6 +5484,14 @@ export default function Home() {
       }
     }
 
+    // Slice 06E: a foreign-currency account needs its native amount +
+    // that day's rate before the sale can save (never silently converted).
+    if (salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
+      setSalesError(saleAccountError);
+      setSalesMessage(null);
+      return;
+    }
+
     setSalesError(null);
     setSalesMessage(null);
 
@@ -5521,6 +5532,12 @@ export default function Home() {
             // atomic RPC rejects an explicit 0 tender for card, so a
             // card draft must carry the total, never 0.
             cashReceived: resolveSaleCashReceived(salesPaymentType, posCashReceived, currentSalesInvoiceTotal ?? 0),
+            // Slice 06E: account received into; the draft carries it and
+            // approval copies it onto the invoice + tender payment.
+            paymentAccountId: salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 ? saleAccount?.paymentAccountId ?? null : null,
+            accountCurrency: salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 ? saleAccount?.accountCurrency ?? null : null,
+            accountAmount: salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 ? saleAccount?.accountAmount ?? null : null,
+            exchangeRate: salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 ? saleAccount?.exchangeRate ?? null : null,
           }),
         });
         const data = await res.json();
@@ -5587,6 +5604,18 @@ export default function Home() {
         // has been run; until then the RPC ignores the unknown key and
         // the note still survives hold/resume in the browser.
         notes: salesNotes.trim() ? salesNotes.trim() : null,
+        // Slice 06E: account received into (Cash = absent). The RPC
+        // ignores these keys; they travel with the queued sale and are
+        // attached after confirmation, so an offline sale keeps its
+        // account choice and a failed attach only warns.
+        ...(salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccount?.paymentAccountId
+          ? {
+              payment_account_id: saleAccount.paymentAccountId,
+              account_currency: saleAccount.accountCurrency,
+              account_amount: saleAccount.accountAmount,
+              exchange_rate: saleAccount.exchangeRate,
+            }
+          : {}),
         credit_override_confirmed: overrideConfirmed,
         lines: invoiceLines.map((line) => ({
           product_id: String(line.product_id),
@@ -5683,7 +5712,7 @@ export default function Home() {
         customerPhone: saleCustomer?.phone ?? null,
       }));
       if (previousPendingConfirmed) {
-        setSalesMessage(t('page.earlierSaleConfirmed').replace('{number}', invoiceNumber));
+        setSalesMessage(t('page.earlierSaleConfirmed').replace('{number}', invoiceNumber) + (result.accountWarning ? " " + t('settings.paAttachWarning') : ""));
         // Speed fix 2026-11-16: refresh only Sales History
         // (transactions + items) + Products; ledgers refresh on reload.
         fetchSalesTransactions();
@@ -5720,7 +5749,7 @@ export default function Home() {
           return summary.change > 0 ? t('page.changeDue').replace('{amount}', formatBooksMoney(summary.change)) : "";
         })()
         : "";
-      setSalesMessage(t('page.salesInvoiceSaved').replace('{number}', invoiceNumber).replace('{retry}', result.replayed ? t('page.confirmedRetry') : "").replace('{change}', cashChangeMessage));
+      setSalesMessage(t('page.salesInvoiceSaved').replace('{number}', invoiceNumber).replace('{retry}', result.replayed ? t('page.confirmedRetry') : "").replace('{change}', cashChangeMessage) + (result.accountWarning ? " " + t('settings.paAttachWarning') : ""));
       if (!quickSaleMode || !keepSaleCustomer) setSelectedCustomerIdForSale(walkInCustomerId.current);
       setSaleScanFocus(value => value + 1);
       setSalesInvoiceNumber("");
@@ -5815,6 +5844,27 @@ export default function Home() {
       return;
     }
 
+    // Slice 06E split tender: rows must sum exactly to the total and a
+    // foreign row must carry its native amount + rate (row.error).
+    const activeCustomerSplit = editingPayment?.kind === "customer" ? null : customerSplitRows;
+    if (activeCustomerSplit) {
+      const rowError = activeCustomerSplit.find((row) => row.error)?.error;
+      const splitCheck = validateSplitLines(
+        String(paymentAmount),
+        activeCustomerSplit.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })),
+        booksCurrency,
+      );
+      const splitError = rowError ?? ("error" in splitCheck ? splitCheck.error : null);
+      if (splitError) {
+        setCustomerPaymentError(splitError);
+        setCustomerPaymentMessage(null);
+        return;
+      }
+    } else if (customerPaymentAccountError) {
+      setCustomerPaymentError(customerPaymentAccountError);
+      setCustomerPaymentMessage(null);
+      return;
+    }
     // The ref guard is set here, after validation: a second invocation
     // while a save is in flight returns at the entry check above, and a
     // failed validation never leaves the flag set.
@@ -5857,6 +5907,10 @@ export default function Home() {
         reference: customerPaymentReference.trim() || null,
         notes: customerPaymentNotes || null,
         allocations: customerAllocationsPayload,
+        paymentAccountId: customerPaymentAccount?.paymentAccountId ?? null,
+        accountCurrency: customerPaymentAccount?.accountCurrency ?? null,
+        accountAmount: customerPaymentAccount?.accountAmount ?? null,
+        exchangeRate: customerPaymentAccount?.exchangeRate ?? null,
       };
       // Slice S7 — desktop offline (or an RPC that never reaches the
       // server): save the payment on this device instead of failing
@@ -5881,7 +5935,67 @@ export default function Home() {
         return true;
       };
       let customerPaymentSavedOffline = false;
-      if (isEditingCustomerPayment && editingPayment) {
+      if (activeCustomerSplit) {
+        // One payment per split row, each with its own attempt key kept
+        // across a partial failure so a retry replays saved rows instead
+        // of duplicating them. Allocations distribute across rows.
+        const rowAllocations = distributeSplitAllocations(
+          activeCustomerSplit.map((row) => String(roundMoney(Number(row.amount)))),
+          customerAllocationsPayload,
+          booksCurrency,
+        );
+        while (customerSplitKeysRef.current.length < activeCustomerSplit.length) {
+          customerSplitKeysRef.current.push(createPaymentAttemptKey());
+        }
+        let savedRows = 0;
+        try {
+          for (let i = 0; i < activeCustomerSplit.length; i++) {
+            const row = activeCustomerSplit[i];
+            const rowInput = {
+              ...customerPaymentInput,
+              amount: roundMoney(Number(row.amount)),
+              allocations: rowAllocations[i],
+              paymentAccountId: row.selection?.paymentAccountId ?? null,
+              accountCurrency: row.selection?.accountCurrency ?? null,
+              accountAmount: row.selection?.accountAmount ?? null,
+              exchangeRate: row.selection?.exchangeRate ?? null,
+            };
+            const rowKey = customerSplitKeysRef.current[i];
+            const parkRowLocally = async (): Promise<boolean> => {
+              if (!isDesktopApp() || !currentOrganizationId || !currentProfile?.id) return false;
+              try {
+                const localRow = newLocalPaymentRow(rowInput as unknown as Record<string, unknown>);
+                localRow.id = rowKey;
+                await getLocalPaymentsBackend().upsert(`${currentOrganizationId}:${currentProfile.id}`, localRow);
+              } catch {
+                return false;
+              }
+              notifyLocalPaymentsChanged();
+              return true;
+            };
+            if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
+              if (!(await parkRowLocally())) throw new Error(t('page.savePaymentFailed'));
+              customerPaymentSavedOffline = true;
+            } else {
+              try {
+                await submitPaymentAtomic(supabase, rowInput, rowKey);
+              } catch (caught) {
+                if (isDesktopApp() && isUncertainPaymentError(caught) && (await parkRowLocally())) {
+                  customerPaymentSavedOffline = true;
+                } else {
+                  throw caught;
+                }
+              }
+            }
+            savedRows += 1;
+          }
+        } catch (caught) {
+          if (savedRows > 0) throw new Error(t('settings.paSplitPartial'));
+          throw caught;
+        }
+        customerSplitKeysRef.current = [];
+        setCustomerSplitRows(null);
+      } else if (isEditingCustomerPayment && editingPayment) {
         if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
           setCustomerPaymentError(t('offline.internetRequired'));
           setCustomerPaymentLoading(false);
@@ -5897,6 +6011,10 @@ export default function Home() {
           reference: customerPaymentReference.trim() || null,
           notes: customerPaymentNotes || null,
           allocations: customerAllocationsPayload,
+          paymentAccountId: customerPaymentAccount?.paymentAccountId ?? null,
+          accountCurrency: customerPaymentAccount?.accountCurrency ?? null,
+          accountAmount: customerPaymentAccount?.accountAmount ?? null,
+          exchangeRate: customerPaymentAccount?.exchangeRate ?? null,
         }, customerPaymentAttemptKeyRef.current);
       } else if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
         customerPaymentSavedOffline = await saveCustomerPaymentLocally();
@@ -6013,6 +6131,25 @@ export default function Home() {
       return;
     }
 
+    const activeSupplierSplit = editingPayment?.kind === "supplier" ? null : supplierSplitRows;
+    if (activeSupplierSplit) {
+      const rowError = activeSupplierSplit.find((row) => row.error)?.error;
+      const splitCheck = validateSplitLines(
+        String(paymentAmount),
+        activeSupplierSplit.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })),
+        booksCurrency,
+      );
+      const splitError = rowError ?? ("error" in splitCheck ? splitCheck.error : null);
+      if (splitError) {
+        setSupplierPaymentError(splitError);
+        setSupplierPaymentMessage(null);
+        return;
+      }
+    } else if (supplierPaymentAccountError) {
+      setSupplierPaymentError(supplierPaymentAccountError);
+      setSupplierPaymentMessage(null);
+      return;
+    }
     // The ref guard is set here, after validation: a second invocation
     // while a save is in flight returns at the entry check above, and a
     // failed validation never leaves the flag set.
@@ -6055,6 +6192,10 @@ export default function Home() {
         reference: supplierPaymentReference.trim() || null,
         notes: supplierPaymentNotes || null,
         allocations: supplierAllocationsPayload,
+        paymentAccountId: supplierPaymentAccount?.paymentAccountId ?? null,
+        accountCurrency: supplierPaymentAccount?.accountCurrency ?? null,
+        accountAmount: supplierPaymentAccount?.accountAmount ?? null,
+        exchangeRate: supplierPaymentAccount?.exchangeRate ?? null,
       };
       // Slice S7 — desktop offline (or an RPC that never reaches the
       // server): save the payment on this device instead of failing
@@ -6076,7 +6217,64 @@ export default function Home() {
         return true;
       };
       let supplierPaymentSavedOffline = false;
-      if (isEditingSupplierPayment && editingPayment) {
+      if (activeSupplierSplit) {
+        const rowAllocations = distributeSplitAllocations(
+          activeSupplierSplit.map((row) => String(roundMoney(Number(row.amount)))),
+          supplierAllocationsPayload,
+          booksCurrency,
+        );
+        while (supplierSplitKeysRef.current.length < activeSupplierSplit.length) {
+          supplierSplitKeysRef.current.push(createPaymentAttemptKey());
+        }
+        let savedRows = 0;
+        try {
+          for (let i = 0; i < activeSupplierSplit.length; i++) {
+            const row = activeSupplierSplit[i];
+            const rowInput = {
+              ...supplierPaymentInput,
+              amount: roundMoney(Number(row.amount)),
+              allocations: rowAllocations[i],
+              paymentAccountId: row.selection?.paymentAccountId ?? null,
+              accountCurrency: row.selection?.accountCurrency ?? null,
+              accountAmount: row.selection?.accountAmount ?? null,
+              exchangeRate: row.selection?.exchangeRate ?? null,
+            };
+            const rowKey = supplierSplitKeysRef.current[i];
+            const parkRowLocally = async (): Promise<boolean> => {
+              if (!isDesktopApp() || !currentOrganizationId || !currentProfile?.id) return false;
+              try {
+                const localRow = newLocalPaymentRow(rowInput as unknown as Record<string, unknown>);
+                localRow.id = rowKey;
+                await getLocalPaymentsBackend().upsert(`${currentOrganizationId}:${currentProfile.id}`, localRow);
+              } catch {
+                return false;
+              }
+              notifyLocalPaymentsChanged();
+              return true;
+            };
+            if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
+              if (!(await parkRowLocally())) throw new Error(t('page.savePaymentFailed'));
+              supplierPaymentSavedOffline = true;
+            } else {
+              try {
+                await submitPaymentAtomic(supabase, rowInput, rowKey);
+              } catch (caught) {
+                if (isDesktopApp() && isUncertainPaymentError(caught) && (await parkRowLocally())) {
+                  supplierPaymentSavedOffline = true;
+                } else {
+                  throw caught;
+                }
+              }
+            }
+            savedRows += 1;
+          }
+        } catch (caught) {
+          if (savedRows > 0) throw new Error(t('settings.paSplitPartial'));
+          throw caught;
+        }
+        supplierSplitKeysRef.current = [];
+        setSupplierSplitRows(null);
+      } else if (isEditingSupplierPayment && editingPayment) {
         if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
           setSupplierPaymentError(t('offline.internetRequired'));
           setSupplierPaymentLoading(false);
@@ -6092,6 +6290,10 @@ export default function Home() {
           reference: supplierPaymentReference.trim() || null,
           notes: supplierPaymentNotes || null,
           allocations: supplierAllocationsPayload,
+          paymentAccountId: supplierPaymentAccount?.paymentAccountId ?? null,
+          accountCurrency: supplierPaymentAccount?.accountCurrency ?? null,
+          accountAmount: supplierPaymentAccount?.accountAmount ?? null,
+          exchangeRate: supplierPaymentAccount?.exchangeRate ?? null,
         }, supplierPaymentAttemptKeyRef.current);
       } else if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
         supplierPaymentSavedOffline = await saveSupplierPaymentLocally();
@@ -6161,6 +6363,8 @@ export default function Home() {
     setCustomerPaymentDate(toDateInputValue(new Date()));
     setCustomerPaymentMethod("cash");
     setCustomerPaymentAllocationsByInvoice({});
+    setCustomerSplitRows(null);
+    customerSplitKeysRef.current = [];
     customerPaymentAttemptKeyRef.current = null;
   };
 
@@ -6172,6 +6376,8 @@ export default function Home() {
     setSupplierPaymentDate(toDateInputValue(new Date()));
     setSupplierPaymentMethod("cash");
     setSupplierPaymentAllocationsByInvoice({});
+    setSupplierSplitRows(null);
+    supplierSplitKeysRef.current = [];
     supplierPaymentAttemptKeyRef.current = null;
   };
 
@@ -6447,6 +6653,10 @@ export default function Home() {
       setExpenseMessage(t('page.errorAmountPositive'));
       return;
     }
+    if (expenseAccountError) {
+      setExpenseMessage(expenseAccountError);
+      return;
+    }
 
     setExpenseLoading(true);
     setExpenseMessage(null);
@@ -6466,6 +6676,10 @@ export default function Home() {
       customer_id: selectedExpenseCustomerId || null,
       purchase_transaction_id: selectedExpensePurchaseId || null,
       sales_transaction_id: selectedExpenseSaleId || null,
+      payment_account_id: expenseAccount?.paymentAccountId ?? null,
+      account_currency: expenseAccount?.accountCurrency ?? null,
+      account_amount: expenseAccount?.accountAmount ?? null,
+      exchange_rate: expenseAccount?.exchangeRate ?? null,
     };
     // Desktop offline (or an insert that never reaches the server):
     // save the expense on this device instead of failing it. The
@@ -7527,6 +7741,8 @@ export default function Home() {
   const [expenses, setExpenses] = useState<any[]>([]);
   const [expenseType, setExpenseType] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseAccount, setExpenseAccount] = useState<PostingSelection | null>(null);
+  const [expenseAccountError, setExpenseAccountError] = useState<string | null>(null);
   const [expenseNotes, setExpenseNotes] = useState("");
   const [selectedExpenseSupplierId, setSelectedExpenseSupplierId] = useState("");
   const [selectedExpenseCustomerId, setSelectedExpenseCustomerId] = useState("");
@@ -7543,6 +7759,21 @@ export default function Home() {
   const [customerPaymentDate, setCustomerPaymentDate] = useState(toDateInputValue(new Date()));
   const [customerPaymentMethod, setCustomerPaymentMethod] = useState<"cash" | "bank" | "card" | "other">("cash");
   const [customerPaymentReference, setCustomerPaymentReference] = useState("");
+  const [customerPaymentAccount, setCustomerPaymentAccount] = useState<PostingSelection | null>(null);
+  const [customerPaymentAccountError, setCustomerPaymentAccountError] = useState<string | null>(null);
+  // Slice 06E: account a cash/card sale was received into / a paid-at-entry
+  // purchase was paid from (null = Cash), plus split-tender rows for the
+  // customer/supplier payment forms (null = single-account default).
+  const [saleAccount, setSaleAccount] = useState<PostingSelection | null>(null);
+  const [saleAccountError, setSaleAccountError] = useState<string | null>(null);
+  const [purchaseAccount, setPurchaseAccount] = useState<PostingSelection | null>(null);
+  const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
+  const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
+  const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
+  // Per-row attempt keys for a split save: kept across a partial failure
+  // so a retry replays saved rows instead of duplicating them.
+  const customerSplitKeysRef = useRef<string[]>([]);
+  const supplierSplitKeysRef = useRef<string[]>([]);
   const [customerPaymentLoading, setCustomerPaymentLoading] = useState(false);
   const [customerPaymentMessage, setCustomerPaymentMessage] = useState<string | null>(null);
   const [customerPaymentError, setCustomerPaymentError] = useState<string | null>(null);
@@ -7566,6 +7797,8 @@ export default function Home() {
   const [supplierPaymentNotes, setSupplierPaymentNotes] = useState("");
   const [supplierPaymentDate, setSupplierPaymentDate] = useState(toDateInputValue(new Date()));
   const [supplierPaymentMethod, setSupplierPaymentMethod] = useState<"cash" | "bank" | "card" | "other">("cash");
+  const [supplierPaymentAccount, setSupplierPaymentAccount] = useState<PostingSelection | null>(null);
+  const [supplierPaymentAccountError, setSupplierPaymentAccountError] = useState<string | null>(null);
   const [supplierPaymentReference, setSupplierPaymentReference] = useState("");
   const [supplierPaymentLoading, setSupplierPaymentLoading] = useState(false);
   const [supplierPaymentMessage, setSupplierPaymentMessage] = useState<string | null>(null);
@@ -11463,6 +11696,15 @@ export default function Home() {
       return;
     }
 
+    // Slice 06E: foreign-currency account needs native amount + rate.
+    const purchaseTotalForAccount = invoiceLines.reduce(
+      (sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0);
+    if (purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
+      setInvoiceError(purchaseAccountError);
+      setInvoiceMessage(null);
+      return;
+    }
+
     setInvoiceError(null);
     setInvoiceMessage(null);
     setInvoiceLoading(true);
@@ -11486,6 +11728,12 @@ export default function Home() {
         purchase_date: toDateInputValue(new Date()),
         payment_type: purchasePaymentType,
         lines: invoiceLines,
+        // Slice 06E: account paid from (Cash = nulls). Travels with the
+        // offline local row too, so a synced purchase keeps its account.
+        paymentAccountId: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.paymentAccountId ?? null : null,
+        accountCurrency: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountCurrency ?? null : null,
+        accountAmount: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountAmount ?? null : null,
+        exchangeRate: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.exchangeRate ?? null : null,
       };
 
       // Slice S6 — desktop offline (or a POST that never reaches the
@@ -11556,7 +11804,8 @@ export default function Home() {
       const transactionId = result.transaction.id;
       const systemInvoiceNumber = result.transaction.invoice_number;
 
-      setInvoiceMessage(t('page.purchaseInvoiceCreated'));
+      setInvoiceMessage(t('page.purchaseInvoiceCreated')
+        + ((result as { accountWarning?: string }).accountWarning ? " " + t('settings.paAttachWarning') : ""));
       // AI Insight cache sync: the confirmed purchase changed this
       // supplier's payable figures. (The offline path returns before
       // this line, so an unconfirmed purchase never invalidates.)
@@ -24243,6 +24492,12 @@ export default function Home() {
             </div>
 
 
+            {salesPaymentType !== "credit" && (
+              <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency}
+                booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
+                onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
+            )}
+
             {salesPaymentType === "credit" && selectedSalesCustomer && (
               <div className="rounded border border-primary/10 bg-primary/5 p-4 text-sm text-primary/90">
                 <h3 className="mb-2 text-base font-medium text-primary/90">{t('sell.creditSummary')}</h3>
@@ -26034,7 +26289,34 @@ export default function Home() {
                  <option value="other">{t('money.cheque')}</option>
                </select>
              </label>
+             {!customerSplitRows && (
+               <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency} booksAmount={customerPaymentAmount}
+                 onChange={(sel, err) => { setCustomerPaymentAccount(sel); setCustomerPaymentAccountError(err); }} />
+             )}
            </div>
+           {editingPayment?.kind !== "customer" && (
+             customerSplitRows ? (
+               <div className="mt-4 flex flex-col gap-3">
+                 <SplitPaymentRows request={authorizedFetch} booksCurrency={booksCurrency}
+                   rows={customerSplitRows} onChange={setCustomerSplitRows} />
+                 <div>
+                   <button type="button"
+                     className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                     onClick={() => { setCustomerSplitRows(null); customerSplitKeysRef.current = []; }}>
+                     {t('common.cancel')}
+                   </button>
+                 </div>
+               </div>
+             ) : (
+               <div className="mt-4">
+                 <button type="button"
+                   className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                   onClick={() => setCustomerSplitRows([newSplitRow(customerPaymentAmount), newSplitRow()])}>
+                   {t('settings.paSplitTitle')}
+                 </button>
+               </div>
+             )
+           )}
 
            <label className="flex w-full flex-col gap-1 text-xs text-foreground/80 sm:col-span-4">
              <span>{t('payments.reference')}</span>
@@ -26466,7 +26748,36 @@ export default function Home() {
                  <option value="other">{t('money.cheque')}</option>
                </select>
              </label>
+             {!supplierSplitRows && (
+               <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency} booksAmount={supplierPaymentAmount}
+                 label={t('settings.paPaidFromAccount')}
+                 onChange={(sel, err) => { setSupplierPaymentAccount(sel); setSupplierPaymentAccountError(err); }} />
+             )}
            </div>
+           {editingPayment?.kind !== "supplier" && (
+             supplierSplitRows ? (
+               <div className="mt-4 flex flex-col gap-3">
+                 <SplitPaymentRows request={authorizedFetch} booksCurrency={booksCurrency}
+                   rows={supplierSplitRows} onChange={setSupplierSplitRows}
+                   accountLabel={t('settings.paPaidFromAccount')} />
+                 <div>
+                   <button type="button"
+                     className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                     onClick={() => { setSupplierSplitRows(null); supplierSplitKeysRef.current = []; }}>
+                     {t('common.cancel')}
+                   </button>
+                 </div>
+               </div>
+             ) : (
+               <div className="mt-4">
+                 <button type="button"
+                   className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                   onClick={() => setSupplierSplitRows([newSplitRow(supplierPaymentAmount), newSplitRow()])}>
+                   {t('settings.paSplitTitle')}
+                 </button>
+               </div>
+             )
+           )}
 
            <label className="flex w-full flex-col gap-1 text-xs text-foreground/80 sm:col-span-4">
              <span>{t('payments.reference')}</span>
@@ -26990,6 +27301,9 @@ export default function Home() {
                   className="rounded border border-border px-2 py-2"
                 />
               </label>
+              <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency} booksAmount={expenseAmount}
+                label={t('settings.paPaidFromAccount')}
+                onChange={(sel, err) => { setExpenseAccount(sel); setExpenseAccountError(err); }} />
             </div>
 
             <label className="flex flex-col gap-2 text-sm text-foreground/80">
@@ -28954,6 +29268,12 @@ export default function Home() {
                     : t('buy.paymentTypeCashHint')}
                 </span>
               </label>
+              {purchasePaymentType !== "credit" && (
+                <PaymentAccountSelect request={authorizedFetch} booksCurrency={booksCurrency}
+                  label={t('settings.paPaidFromAccount')}
+                  booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
+                  onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
+              )}
             </div>
 
             <div className="document-lines">
@@ -32877,6 +33197,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 ]],
                 [t('settings.operations'), [
                   ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote, ""],
+                  ["backup", t('settings.backup'), t('settings.backupHint'), Wallet, ""],
                 ]],
               ] as Array<[string, Array<[SettingsPage, string, string, typeof Building2, string]>]>).map(([group, rows]) => (
                 <div key={group}>
@@ -33142,6 +33463,52 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
 
               {settingsPage === "profile" && renderSettingsSaveBar("profile")}
 
+              {settingsPage === "backup" && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+                    <h3 className="text-base font-bold text-foreground">{t('settings.backup')}</h3>
+                    <p className="mt-1 text-sm text-muted-foreground">{t('backup.webHint')}</p>
+                    {isOwner() ? (
+                      <div className="mt-4 flex flex-wrap gap-3">
+                        <button type="button" disabled={backupBusy}
+                          onClick={() => { void (async () => {
+                            setBackupBusy(true);
+                            try {
+                              const res = await authorizedFetch("/api/identity/organization/backup");
+                              if (!res.ok) throw new Error("backup");
+                              const blob = await res.blob();
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url; a.download = `aankh-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                              a.click(); URL.revokeObjectURL(url);
+                              showSettingsToast("success", t('backup.downloaded'));
+                            } catch { setBusinessSettingsError(t('backup.exportFailed')); }
+                            setBackupBusy(false);
+                          })(); }}
+                          className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          {t('backup.webExport')}
+                        </button>
+                        {isDesktopApp() && (
+                          <>
+                            <button type="button" onClick={() => void handleExportBackup()} disabled={backupBusy}
+                              className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.export')}</button>
+                            <button type="button" onClick={() => void handleRestoreBackup()} disabled={backupBusy}
+                              className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.restore')}</button>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-sm text-muted-foreground">{t('settings.readOnlyOwner')}</p>
+                    )}
+                    {backupLegacyPending && isOwner() && (
+                      <button type="button" onClick={() => void handleRestoreBackup(true)} disabled={backupBusy}
+                        className="mt-3 min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.restoreLegacyConfirm')}</button>
+                    )}
+                    {backupBusy && <p className="mt-3 text-sm text-muted-foreground">{t('backup.working')}</p>}
+                  </div>
+                </div>
+              )}
+
               {settingsPage === "drawer" && (
                 <div className="space-y-4">
                   {isOwner() && (
@@ -33203,6 +33570,12 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               <p className="mt-3 text-sm font-medium text-foreground">
                 {t('drawer.noSaleCount').replace('{count}', String(countNoSaleEvents(drawerEvents)))}
               </p>
+              {(() => { const sum = summarizeDrawerEvents(drawerEvents); return (
+                <div className="mt-3 grid grid-cols-3 gap-3">
+                  <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.cashIn')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.cashIn)}</div></div>
+                  <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.cashOut')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.cashOut)}</div></div>
+                  <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.net')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.net)}</div></div>
+                </div> ); })()}
               {(() => {
                 const visibleDrawerEvents = filterDrawerEvents(drawerEvents, {
                   eventType: drawerEventTypeFilter || null,
@@ -33227,39 +33600,29 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   return <p className="mt-3 text-sm text-muted-foreground">{t('drawer.noEvents')}</p>;
                 }
                 return (
-                  <div className="mt-3 overflow-x-auto">
-                    <table className="w-full min-w-[560px] text-sm">
-                      <thead>
-                        <tr className="text-left text-muted-foreground">
-                          <th className="py-2 pr-3 font-medium">{t('drawer.colTime')}</th>
-                          <th className="py-2 pr-3 font-medium">{t('drawer.colType')}</th>
-                          <th className="py-2 pr-3 font-medium">{t('drawer.colActor')}</th>
-                          <th className="py-2 pr-3 font-medium">{t('drawer.colDetail')}</th>
-                          <th className="py-2 font-medium">{t('drawer.colResult')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visibleDrawerEvents.map((row, index) => (
-                          <tr key={row.id ?? `pending-${index}`} className="border-t border-border align-top">
-                            <td className="py-2 pr-3 whitespace-nowrap">{row.pending ? t('drawer.pendingSync') : row.created_at ? new Date(row.created_at).toLocaleString() : ""}</td>
-                            <td className="py-2 pr-3">{drawerEventLabels[row.event_type] ?? row.event_type}</td>
-                            <td className="py-2 pr-3">{row.actor_name ?? ""}</td>
-                            <td className="py-2 pr-3">
-                              {[
-                                row.reason_code ? drawerReasonLabels[row.reason_code] ?? row.reason_code : "",
-                                row.reason_note ?? "",
-                                row.amount != null ? formatBooksMoney(row.amount) : "",
-                                row.error ?? "",
-                              ].filter(Boolean).join(" · ")}
-                            </td>
-                            <td className={`py-2 font-medium ${row.result === "failed" ? "text-destructive" : "text-success"}`}>
-                              {row.result === "failed" ? t('drawer.resultFailed') : t('drawer.resultSent')}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ul className="mt-3 space-y-2">
+                    {visibleDrawerEvents.map((row, index) => {
+                      const isIn = row.event_type === "cash-sale" || row.event_type === "pay-in";
+                      const isOut = row.event_type === "cash-refund" || row.event_type === "drop";
+                      return (
+                        <li key={row.id ?? `pending-${index}`} className={`flex min-w-0 flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${row.result === "failed" || row.event_type === "no-sale" ? "border-warning/20 bg-warning/5" : "border-border bg-muted/30"}`}>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold text-foreground">
+                              {drawerEventLabels[row.event_type] ?? row.event_type}
+                              {row.amount != null ? ` · ${isOut ? "−" : isIn ? "+" : ""}${formatBooksMoney(Math.abs(row.amount))}` : ""}
+                            </span>
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                              {[row.actor_name ?? "", row.reason_code ? drawerReasonLabels[row.reason_code] ?? row.reason_code : "", row.reason_note ?? "", row.error ?? ""].filter(Boolean).join(" · ")}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-end text-xs text-muted-foreground">
+                            <span className="block">{row.pending ? t('drawer.pendingSync') : row.created_at ? new Date(row.created_at).toLocaleString() : ""}</span>
+                            <span className={`block font-semibold ${row.result === "failed" ? "text-destructive" : "text-success"}`}>{row.result === "failed" ? t('drawer.resultFailed') : t('drawer.resultSent')}</span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 );
               })()}
             </div>

@@ -9,6 +9,11 @@ import {
 } from "../validation";
 import type { ActorContext } from "../../identity/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  extractPostingSelection,
+  postingColumns,
+  resolvePostingSelection,
+} from "@/features/business-settings/posting-server";
 
 export class PurchaseService {
   constructor(private readonly repository = new PurchaseRepository()) {}
@@ -115,7 +120,19 @@ export class PurchaseService {
       throw new Error("Purchase total exceeds the supported numeric range.");
     }
 
-    return this.repository.createAtomic(actor.organizationId, actor.profileId, {
+    // Slice 06E: account a paid-at-entry purchase was paid from (Cash =
+    // null). Validated BEFORE the purchase posts; a credit purchase has
+    // no payment yet, so a selection there is rejected, not stored.
+    const rawSelection = extractPostingSelection(input);
+    if (rawSelection && paymentType === "credit") {
+      throw new Error("Credit purchases have no payment account until payment is made.");
+    }
+    const resolvedSelection = await resolvePostingSelection(
+      this.repository.supabaseClient, actor.organizationId, rawSelection);
+    if ("error" in resolvedSelection) throw new Error(resolvedSelection.error);
+    const selection = resolvedSelection.selection;
+
+    const result = await this.repository.createAtomic(actor.organizationId, actor.profileId, {
       supplier_id: supplierId,
       purchase_date: purchaseDate,
       payment_type: paymentType,
@@ -130,6 +147,20 @@ export class PurchaseService {
         batch_number: normalizeOptionalText(line.batch_number), expiry_date: normalizeOptionalDate(line.expiry_date),
       })),
     });
+
+    if (!selection) return result;
+    // Paid-at-entry purchases have no supplier_payments settlement row,
+    // so the purchase row itself carries the posting the ledger counts.
+    // The purchase is already committed: an attach failure is a warning
+    // on the result, never a failed save inviting a duplicate retry.
+    const { error: attachError } = await this.repository.supabaseClient
+      .from("purchase_transactions")
+      .update(postingColumns(selection))
+      .eq("id", result.transaction.id)
+      .eq("organization_id", actor.organizationId);
+    return attachError
+      ? { ...result, accountWarning: "Purchase saved, but the payment account could not be attached to it." }
+      : result;
   }
 
   async deletePurchase(actor: ActorContext, purchaseId: string) {

@@ -160,6 +160,7 @@ export function toOwnerAccount(row: Record<string, unknown>) {
     openingBalanceAsOf: row.opening_balance_as_of,
     isEnabled: row.is_enabled,
     archivedAt: row.archived_at ?? null,
+    includeInPaymentMessages: row.include_in_payment_messages !== false,
     displayOrder: row.display_order,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

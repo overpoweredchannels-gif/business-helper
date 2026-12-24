@@ -82,6 +82,10 @@ async function handlePost(request: NextRequest) {
     invoiceDiscountType?: "flat" | "percent";
     taxRate?: number;
     cashReceived?: number | null;
+    paymentAccountId?: string | null;
+    accountCurrency?: string | null;
+    accountAmount?: string | number | null;
+    exchangeRate?: string | number | null;
   };
 
   try {
@@ -90,7 +94,7 @@ async function handlePost(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const { customerId, visitId, routeId, items, notes, expectedDate, saleDate, paymentType, creditDays, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived } = body;
+  const { customerId, visitId, routeId, items, notes, expectedDate, saleDate, paymentType, creditDays, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived, paymentAccountId, accountCurrency, accountAmount, exchangeRate } = body;
 
   if (!customerId || !items || !Array.isArray(items) || items.length === 0) {
     return NextResponse.json({ ok: false, error: "customerId and items are required" }, { status: 400 });
@@ -113,6 +117,10 @@ async function handlePost(request: NextRequest) {
       invoiceDiscountType,
       taxRate,
       cashReceived,
+      paymentAccountId,
+      accountCurrency,
+      accountAmount,
+      exchangeRate,
     });
   } catch (err) {
     return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Failed to create the draft" }, { status: 500 });

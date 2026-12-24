@@ -1,0 +1,136 @@
+import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import {
+  parsePostingSelection,
+  parseTransferInput,
+  validateSplitLines,
+  toMinorUnits,
+  fromMinorUnits,
+  PAYMENT_POSTING_MONETARY_CLASSIFICATION,
+  distributeSplitAllocations,
+} from "../src/features/business-settings/payment-posting";
+import { extractPostingSelection, postingColumns } from "../src/features/business-settings/posting-server";
+
+const ID = "123e4567-e89b-12d3-a456-426614174000";
+const ID2 = "123e4567-e89b-12d3-a456-426614174001";
+
+// Cash = controlled NULL, no native fields allowed
+let r = parsePostingSelection({}, "PKR", "EUR");
+assert.ok("value" in r && r.value.paymentAccountId === null && r.value.accountAmount === null);
+assert.ok("error" in parsePostingSelection({ accountAmount: "10" }, null, "EUR"));
+// Browser-supplied org/role rejected
+assert.ok("error" in parsePostingSelection({ paymentAccountId: ID, organization_id: ID2 }, "PKR", "EUR"));
+
+// Same-currency account: rate forced 1, exact decimal kept
+r = parsePostingSelection({ paymentAccountId: ID, accountCurrency: "EUR", accountAmount: "1500.5" }, "EUR", "EUR");
+assert.ok("value" in r && r.value.accountAmount === "1500.50" && r.value.exchangeRate === "1");
+assert.ok("error" in parsePostingSelection(
+  { paymentAccountId: ID, accountCurrency: "EUR", accountAmount: "10", exchangeRate: "2" }, "EUR", "EUR"));
+
+// Foreign currency: actual amount + that day's rate required, never silent
+assert.ok("error" in parsePostingSelection(
+  { paymentAccountId: ID, accountCurrency: "PKR", accountAmount: "50000" }, "PKR", "EUR"));
+r = parsePostingSelection(
+  { paymentAccountId: ID, accountCurrency: "PKR", accountAmount: "50000", exchangeRate: "0.0033" }, "PKR", "EUR");
+assert.ok("value" in r && r.value.accountAmount === "50000.00" && r.value.exchangeRate === "0.0033");
+// Currency must match the account's denomination
+assert.ok("error" in parsePostingSelection(
+  { paymentAccountId: ID, accountCurrency: "USD", accountAmount: "10", exchangeRate: "0.9" }, "PKR", "EUR"));
+// Excess precision / zero rejected (JPY 0dp)
+assert.ok("error" in parsePostingSelection(
+  { paymentAccountId: ID, accountCurrency: "JPY", accountAmount: "100.5", exchangeRate: "0.006" }, "JPY", "EUR"));
+assert.ok("error" in parsePostingSelection(
+  { paymentAccountId: ID, accountCurrency: "EUR", accountAmount: "0" }, "EUR", "EUR"));
+
+// Minor-unit exactness (no float drift)
+assert.equal(toMinorUnits("0.10", "EUR"), BigInt(10));
+assert.equal(fromMinorUnits(BigInt(30), "EUR"), "0.30");
+assert.equal(toMinorUnits("1.234", "KWD"), BigInt(1234));
+assert.equal(toMinorUnits("1.2345", "KWD"), null);
+
+// Split payments sum exactly or fail with both totals named
+assert.ok("ok" in validateSplitLines("100.00", [{ booksAmount: "60" }, { booksAmount: "40" }], "EUR"));
+assert.ok("ok" in validateSplitLines("0.30", [{ booksAmount: "0.10" }, { booksAmount: "0.20" }], "EUR"));
+const bad = validateSplitLines("100", [{ booksAmount: "60" }, { booksAmount: "30" }], "EUR");
+assert.ok("error" in bad && bad.error.includes("90.00") && bad.error.includes("100.00"));
+assert.ok("error" in validateSplitLines("100", [], "EUR"));
+assert.ok("error" in validateSplitLines("100", [{ booksAmount: "0" }, { booksAmount: "100" }], "EUR"));
+
+// Transfers: Cash side null, both-null and same-account rejected
+let t = parseTransferInput({ fromAccountId: null, toAccountId: ID, amount: "5000", currency: "PKR", transferDate: "2026-12-24" });
+assert.ok("value" in t && t.value.fromAccountId === null && t.value.amount === "5000.00" && t.value.exchangeRate === "1");
+t = parseTransferInput({ fromAccountId: ID, toAccountId: ID2, amount: "10.5", currency: "EUR", transferDate: "2026-12-24", notes: " top up " });
+assert.ok("value" in t && t.value.notes === "top up");
+assert.ok("error" in parseTransferInput({ amount: "10", currency: "EUR", transferDate: "2026-12-24" }));
+assert.ok("error" in parseTransferInput({ fromAccountId: ID, toAccountId: ID, amount: "10", currency: "EUR", transferDate: "2026-12-24" }));
+assert.ok("error" in parseTransferInput({ toAccountId: ID, amount: "-5", currency: "EUR", transferDate: "2026-12-24" }));
+
+// Monetary classification: native fields preserve, conversion never touches
+for (const v of Object.values(PAYMENT_POSTING_MONETARY_CLASSIFICATION)) assert.equal(v, "preserve-native");
+
+// Migration contract: additive, composite FKs, guards, no backfill
+const sql = readFileSync("src/lib/migrations/20261224_payment_posting_foundation.sql", "utf8");
+for (const needle of [
+  "customer_payments_account_fk", "supplier_payments_account_fk", "expenses_account_fk",
+  "validate_payment_account_posting", "payment_account_transfers",
+  "revoke all on public.payment_account_transfers from anon, authenticated",
+  "add column if not exists payment_account_id",
+]) assert.ok(sql.includes(needle), `migration missing ${needle}`);
+assert.ok(!/update\s+public\.(customer_payments|supplier_payments|expenses)\s+set/i.test(sql), "no backfill allowed");
+assert.ok(!/drop table|delete from/i.test(sql), "additive only");
+
+// Slice 06E split tender: allocations distribute across rows exactly,
+// splitting one allocation when a row fills; no row is over-allocated.
+let dist = distributeSplitAllocations(["60", "40"], [{ invoice_id: "a", amount: 100 }], "EUR");
+assert.deepEqual(dist, [[{ invoice_id: "a", amount: 60 }], [{ invoice_id: "a", amount: 40 }]]);
+dist = distributeSplitAllocations(["30", "70"], [
+  { invoice_id: "a", amount: 50 }, { invoice_id: "b", amount: 20 },
+], "EUR");
+assert.deepEqual(dist, [
+  [{ invoice_id: "a", amount: 30 }],
+  [{ invoice_id: "a", amount: 20 }, { invoice_id: "b", amount: 20 }],
+]);
+dist = distributeSplitAllocations(["0.10", "0.20"], [{ invoice_id: "a", amount: 0.3 }], "EUR");
+assert.deepEqual(dist, [[{ invoice_id: "a", amount: 0.1 }], [{ invoice_id: "a", amount: 0.2 }]]);
+assert.deepEqual(distributeSplitAllocations(["10"], [], "EUR"), [[]]);
+
+// Selection extraction: absent = Cash legacy, present fields pass through
+assert.equal(extractPostingSelection({ amount: 5 }), null);
+assert.equal(extractPostingSelection(null), null);
+assert.deepEqual(
+  extractPostingSelection({ paymentAccountId: ID, accountCurrency: "EUR", accountAmount: "10", exchangeRate: "1", evil: 1 }),
+  { paymentAccountId: ID, accountCurrency: "EUR", accountAmount: "10", exchangeRate: "1" },
+);
+assert.deepEqual(postingColumns(null), {
+  payment_account_id: null, account_currency: null, account_amount: null, exchange_rate: null,
+});
+
+// 06E classification: sale/purchase/collection/draft native fields preserve
+for (const table of ["sales_transactions", "purchase_transactions", "collections", "sales_orders"]) {
+  for (const col of ["account_amount", "account_currency", "exchange_rate"]) {
+    assert.equal(
+      PAYMENT_POSTING_MONETARY_CLASSIFICATION[`${table}.${col}` as keyof typeof PAYMENT_POSTING_MONETARY_CLASSIFICATION],
+      "preserve-native", `${table}.${col} must be preserve-native`);
+  }
+}
+
+// 06E migration contract: additive, composite FKs, guards, no backfill
+const sql06e = readFileSync("src/lib/migrations/20261224_sale_purchase_collection_accounts.sql", "utf8");
+for (const needle of [
+  "sales_transactions_account_fk", "purchase_transactions_account_fk",
+  "collections_account_fk", "sales_orders_account_fk",
+  "sales_transactions_account_guard", "purchase_transactions_account_guard",
+  "collections_account_guard", "sales_orders_account_guard",
+  "validate_payment_account_posting",
+  "add column if not exists payment_account_id",
+]) assert.ok(sql06e.includes(needle), `06E migration missing ${needle}`);
+assert.ok(!/update\s+public\.(sales_transactions|purchase_transactions|collections|sales_orders)\s+set/i.test(sql06e), "no backfill allowed");
+assert.ok(!/drop table|delete from/i.test(sql06e), "additive only");
+// Currency conversion guard whitelists the new native columns
+const currencySql = readFileSync("src/lib/migrations/20261224_currency_foundation.sql", "utf8");
+for (const table of ["sales_transactions", "purchase_transactions", "collections", "sales_orders"]) {
+  assert.ok(currencySql.includes(`('${table}','account_amount')`), `currency guard missing ${table}.account_amount`);
+  assert.ok(currencySql.includes(`('${table}','exchange_rate')`), `currency guard missing ${table}.exchange_rate`);
+}
+
+console.log("test-payment-posting: PASS");

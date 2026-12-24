@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRegional } from '@/components/regional/RegionalProvider';
 import { SaveFeedbackToast, type SaveFeedback } from './SaveFeedbackToast';
 import { CREATABLE_PAYMENT_ACCOUNT_TYPES, type PaymentAccountType } from '@/features/business-settings/payment-accounts';
+import { buildPaymentCardText, buildPaymentCardShareLink, preTickedAccountIds, type PaymentCardAccount } from '@/features/business-settings/payment-card';
 import { currencies } from '@/lib/regional/settings';
 
 /** Slice 06A — Payment Accounts management (owner). Compact list + add/edit
@@ -15,7 +16,7 @@ interface Account {
   accountTitle: string | null; providerName: string | null;
   accountNumber: string | null; iban: string | null; walletNumber: string | null;
   currency: string; openingBalance: number | string; openingBalanceAsOf: string;
-  isEnabled: boolean; archivedAt: string | null; updatedAt: string;
+  isEnabled: boolean; archivedAt: string | null; includeInPaymentMessages?: boolean; updatedAt: string;
 }
 type Props = { request: (url: string, init?: RequestInit) => Promise<Response>; canEdit: boolean; booksCurrency: string };
 
@@ -31,6 +32,8 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<SaveFeedback | null>(null);
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
+  const [cardSelected, setCardSelected] = useState<string[] | null>(null);
+  const [ledger, setLedger] = useState<Record<string, { currency: string; totalIn: number; totalOut: number; balance: number }>>({});
   const blank = { accountType: 'bank' as PaymentAccountType, displayName: '', accountTitle: '', providerName: '', accountNumber: '', iban: '', walletNumber: '', currency: booksCurrency, openingBalance: '', openingBalanceAsOf: today(), isEnabled: true };
   const [form, setForm] = useState(blank);
 
@@ -41,6 +44,15 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
       if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); setAccounts([]); return; }
       if (!res.ok) throw new Error(data.error || 'load');
       setAccounts(data.accounts ?? []); setError(null);
+      try {
+        const lr = await request('/api/identity/organization/payment-accounts/ledger');
+        const ld = await lr.json().catch(() => ({}));
+        if (lr.ok && Array.isArray(ld.accounts)) {
+          const map: typeof ledger = {};
+          for (const row of ld.accounts) map[row.accountId ?? 'cash'] = row;
+          setLedger(map);
+        }
+      } catch { /* opening balances still shown */ }
     } catch { setError(t('settings.paLoadError')); }
   }, [request, t]);
   useEffect(() => { void load(); }, [load]);
@@ -111,11 +123,21 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
       <p className="text-sm text-muted-foreground">{t('settings.paIntro')}</p>
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{error}</p>}
       {accounts === null && <p role="status" className="text-sm text-muted-foreground">{t('settings.loading')}</p>}
-      {accounts !== null && accounts.length === 0 && editing === null && (
-        <p className="rounded-2xl border border-border bg-card p-5 text-sm text-muted-foreground shadow-workspace-card">{t('settings.paEmpty')}</p>
-      )}
-      {accounts !== null && accounts.length > 0 && (
+      {accounts !== null && (
         <ul className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
+          <li className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px] font-semibold text-foreground">{t('settings.paType.cash')}</span>
+              <span className="mt-0.5 block truncate text-sm text-muted-foreground">{t('settings.paCashBuiltIn')}</span>
+            </span>
+            {ledger.cash && (
+              <span className="shrink-0 text-end">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('settings.paBalance')}</span>
+                <span className="block text-sm font-semibold tabular-nums text-foreground">{ledger.cash.currency} {ledger.cash.balance.toLocaleString()}</span>
+                <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {ledger.cash.totalIn.toLocaleString()} · {t('settings.paMoneyOut')} {ledger.cash.totalOut.toLocaleString()}</span>
+              </span>
+            )}
+          </li>
           {accounts.map((a) => (
             <li key={a.id} className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0 sm:px-5">
               <span className="min-w-0 flex-1">
@@ -129,8 +151,9 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
                 </span>
               </span>
               <span className="shrink-0 text-end">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('settings.paOpening')}</span>
-                <span className="block text-sm font-semibold tabular-nums text-foreground">{a.currency} {Number(a.openingBalance ?? 0).toLocaleString()}</span>
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{ledger[a.id] ? t('settings.paBalance') : t('settings.paOpening')}</span>
+                <span className="block text-sm font-semibold tabular-nums text-foreground">{a.currency} {(ledger[a.id]?.balance ?? Number(a.openingBalance ?? 0)).toLocaleString()}</span>
+                {ledger[a.id] && <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {ledger[a.id].totalIn.toLocaleString()} · {t('settings.paMoneyOut')} {ledger[a.id].totalOut.toLocaleString()}</span>}
               </span>
               {canEdit && (
                 <span className="flex shrink-0">
@@ -144,6 +167,33 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
           ))}
         </ul>
       )}
+      {accounts !== null && accounts.length > 0 && editing === null && (() => {
+        const cardAccounts = accounts as unknown as PaymentCardAccount[];
+        const selected = cardSelected ?? preTickedAccountIds(cardAccounts);
+        const text = buildPaymentCardText('', cardAccounts, selected);
+        return (
+          <section className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+            <h4 className="text-base font-bold text-foreground">{t('settings.paCardTitle')}</h4>
+            <p className="text-sm text-muted-foreground">{t('settings.paCardHint')}</p>
+            <div className="space-y-1">
+              {cardAccounts.filter((a) => !a.archivedAt).map((a) => (
+                <label key={a.id} className="flex min-h-11 items-center gap-3 text-sm font-semibold text-foreground">
+                  <input type="checkbox" className="size-5 accent-primary" checked={selected.includes(a.id)}
+                    onChange={(e) => setCardSelected(e.target.checked ? [...selected, a.id] : selected.filter((id) => id !== a.id))} />
+                  {a.displayName} · {a.currency}
+                </label>
+              ))}
+            </div>
+            <pre className="whitespace-pre-wrap rounded-xl bg-muted p-3 text-sm text-foreground">{text}</pre>
+            <div className="flex flex-wrap gap-3">
+              <a href={buildPaymentCardShareLink(text)} target="_blank" rel="noreferrer"
+                className="flex min-h-11 items-center rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paCardShare')}</a>
+              <button type="button" onClick={() => { void navigator.clipboard?.writeText(text); setToast({ id: Date.now(), kind: 'success', message: t('settings.paCardCopied') }); }}
+                className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paCardCopy')}</button>
+            </div>
+          </section>
+        );
+      })()}
       {canEdit && editing === null && (
         <button type="button" onClick={openNew} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paAdd')}</button>
       )}

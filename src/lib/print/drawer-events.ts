@@ -150,3 +150,25 @@ export function filterDrawerEvents(
 export function countNoSaleEvents(rows: readonly DrawerEventRow[]): number {
   return rows.filter((row) => row.event_type === "no-sale").length;
 }
+
+/** Slice 08 — notification-style summary: cash in (sales + pay-ins),
+ * cash out (refunds + drops), net, and exception counts. Amounts are
+ * books-currency drawer amounts; rows without an amount count only. */
+export interface DrawerSummary {
+  cashIn: number; cashOut: number; net: number;
+  saleCount: number; refundCount: number; noSaleCount: number; failedCount: number;
+}
+export function summarizeDrawerEvents(rows: readonly DrawerEventRow[]): DrawerSummary {
+  const s: DrawerSummary = { cashIn: 0, cashOut: 0, net: 0, saleCount: 0, refundCount: 0, noSaleCount: 0, failedCount: 0 };
+  for (const row of rows) {
+    const amount = typeof row.amount === "number" && Number.isFinite(row.amount) ? Math.abs(row.amount) : 0;
+    if (row.event_type === "cash-sale") { s.cashIn += amount; s.saleCount += 1; }
+    else if (row.event_type === "pay-in") { s.cashIn += amount; }
+    else if (row.event_type === "cash-refund") { s.cashOut += amount; s.refundCount += 1; }
+    else if (row.event_type === "drop") { s.cashOut += amount; }
+    else if (row.event_type === "no-sale") { s.noSaleCount += 1; }
+    if (row.result === "failed") s.failedCount += 1;
+  }
+  s.net = s.cashIn - s.cashOut;
+  return s;
+}

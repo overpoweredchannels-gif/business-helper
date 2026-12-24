@@ -21,7 +21,7 @@ import {
  * 503 { setupNeeded } until the migration has run in this environment. */
 
 const OWNER_COLUMNS =
-  "id,account_type,display_name,account_title,provider_name,account_number,iban,wallet_number,currency,opening_balance,opening_balance_as_of,is_enabled,archived_at,display_order,created_at,updated_at";
+  "id,account_type,display_name,account_title,provider_name,account_number,iban,wallet_number,currency,opening_balance,opening_balance_as_of,is_enabled,archived_at,include_in_payment_messages,display_order,created_at,updated_at";
 // Employee select is minimal: only what the masked pick-list needs.
 const EMPLOYEE_COLUMNS = "id,account_type,display_name,currency,wallet_number,iban,account_number";
 const missing = (e: { code?: string } | null) => e?.code === "42P01" || e?.code === "PGRST205";
