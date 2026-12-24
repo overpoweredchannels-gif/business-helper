@@ -16,6 +16,44 @@ PR 36 stays in draft while live checks are outstanding. The preview can use an i
 
 4. Leave `employee_action_cutover_orgs` empty while preparing grants. In an approved admin session, inspect `employee_legacy_grant_candidates` for each organization and employee. Compare each candidate with the current explicit ticks and the wizard. The candidate view covers known legacy mappings. Review remaining permissions in the wizard with the owner and preserve the employee's assigned scope. Collections stay as configured. Save each reviewed set and verify it through `read_employee_action_access`. The optional `apply_reviewed_legacy_employee_grants` RPC takes the current revision and selected candidate action IDs and leaves existing wizard grants in place. A stale revision needs a fresh review.
 
+Run these read-only checks in the isolated database after the five files. Run any production SQL only after UMAIR's named approval.
+
+```sql
+select signature, to_regprocedure(signature) is not null as installed
+from (values
+  ('public.current_employee_action_grant(uuid,text)'),
+  ('public.create_sales_invoice_atomic(uuid,jsonb)'),
+  ('public.post_employee_sales_return(uuid,uuid,uuid,date,text,jsonb)'),
+  ('public.post_employee_purchase_return(uuid,uuid,uuid,date,text,jsonb)'),
+  ('public.cancel_purchase_return_atomic(uuid)'),
+  ('public.get_purchase_return_request_status(text)'),
+  ('public.get_purchase_request_status(text)'),
+  ('public.get_expense_request_status(text)'),
+  ('public.review_employee_create_request(uuid,uuid,boolean)'),
+  ('public.request_browser_create_approval(uuid,text,uuid,jsonb)')
+) as required(signature);
+
+select c.relname, c.relrowsecurity as rls_enabled,
+  has_table_privilege('authenticated', c.oid, 'INSERT,UPDATE,DELETE') as any_authenticated_write
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relname in (
+  'employee_action_grants', 'employee_action_cutover_orgs',
+  'employee_sale_approval_requests', 'employee_create_requests'
+)
+order by c.relname;
+
+select count(*) as enrolled_before_activation
+from public.employee_action_cutover_orgs;
+
+select exists (
+  select 1 from information_schema.columns
+  where table_schema = 'public' and table_name = 'payment_accounts'
+    and column_name = 'include_in_payment_messages'
+) as payment_accounts_owner_projection_ready;
+```
+
+Expect ten installed RPCs, four RLS-enabled tables with no authenticated writes, zero enrolled organizations and a ready Payment Accounts owner projection. The Payment Accounts schema comes from `20261223_payment_accounts.sql`, independent of the cutover.
+
 ## Switch and verification
 
 1. Deploy the reviewed build with the flag unset. Confirm the owner and Hamza can still sign in on web and desktop and that there are no stranded offline requests.
@@ -27,3 +65,5 @@ PR 36 stays in draft while live checks are outstanding. The preview can use an i
 ## Rollback
 
 Pause writes and keep queued data. Unset `EMPLOYEE_ACTION_CUTOVER` and deploy the prior enforcement mode. Remove the matching organization IDs from `employee_action_cutover_orgs` in the same window. Leave schema, grant records, approvals and posted transactions in place. Reconcile pending approval and offline request IDs with the owner before retrying or reopening writes. Verify sign-in and scoped customer views again.
+
+The enrollment statement for an approved organization is `insert into public.employee_action_cutover_orgs (organization_id) values ('<approved-org-uuid>'::uuid);`. The matching rollback statement is `delete from public.employee_action_cutover_orgs where organization_id = '<approved-org-uuid>'::uuid;`. Substitute the ID from the approved rollout record and verify the resulting enrollment list before resuming writes.
