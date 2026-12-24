@@ -7,6 +7,7 @@ export type SettingsPage =
   | "profile"
   | "regional"
   | "currency"
+  | "payment-accounts"
   | "drawer";
 
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
@@ -14,6 +15,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   "profile",
   "regional",
   "currency",
+  "payment-accounts",
   "drawer",
 ];
 
