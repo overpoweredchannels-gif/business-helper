@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { can, evaluateAction, type ActionActor } from "../src/lib/identity/action-authorization";
+import { requireWizardAction } from "../src/lib/identity/action-cutover";
+import { newEmployeeGrant } from "../src/lib/identity/employee-access-grants";
 import { actionDefinition, delegableActions, isActionId, PERMISSION_ACTIONS, type ActionId } from "../src/lib/identity/permission-actions";
 import { observePermission, shadowObservation } from "../src/lib/identity/permission-shadow";
 import { generatePermissionReport } from "./report-employee-permissions";
@@ -165,9 +167,110 @@ async function checkSql() {
   }
 }
 
+async function checkHttpGrants() {
+  const previousFetch = globalThis.fetch;
+  const previousFlag = process.env.EMPLOYEE_ACTION_CUTOVER;
+  const legacy = async () => { throw new Error("Enforced routes must not fall back to legacy permissions."); };
+  let mode: "no-grant" | "granted" | "owner" | "unavailable" = "no-grant";
+  process.env.EMPLOYEE_ACTION_CUTOVER = "1";
+  try {
+    globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const url = new URL(req.url);
+      assert.equal(url.origin, process.env.NEXT_PUBLIC_SUPABASE_URL);
+      if (url.pathname === "/auth/v1/user") return Response.json({ id: actor.profileId });
+      if (url.pathname === "/rest/v1/profiles") {
+        return Response.json({ id: actor.profileId, organization_id: org, is_active: true, role: mode === "owner" ? "owner" : "salesman" });
+      }
+      assert.equal(url.pathname, "/rest/v1/rpc/current_employee_action_grant");
+      assert.equal(req.headers.get("authorization"), "Bearer fixture-token");
+      const payload = await req.json() as { p_org: string; p_action: ActionId };
+      assert.equal(payload.p_org, org);
+      if (mode === "unavailable") return Response.json({ code: "PGRST202", message: "Fixture RPC unavailable" }, { status: 404 });
+      const grant = mode === "granted" ? newEmployeeGrant(payload.p_action) : null;
+      return Response.json({ employee, grant });
+    };
+    for (const action of all) {
+      for (mode of ["no-grant", "granted", "owner"] as const) {
+        const request = new Request("https://example.test/api/action", { headers: { Authorization: "Bearer fixture-token" } });
+        const result = await requireWizardAction(request, action, legacy, { customerRange: "assigned", collectionRange: "own" });
+        const access = actionDefinition(action).access;
+        assert.equal(result.allowed, mode === "owner" || access === "intrinsic" || (mode === "granted" && access === "delegable"), `${mode} ${action}`);
+      }
+    }
+    mode = "unavailable";
+    const missing = await requireWizardAction(new Request("https://example.test/api/action", {
+      headers: { Authorization: "Bearer fixture-token" },
+    }), "customers.view", legacy);
+    assert.equal(missing.allowed, false);
+    assert.equal(missing.status, 503);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousFlag === undefined) delete process.env.EMPLOYEE_ACTION_CUTOVER;
+    else process.env.EMPLOYEE_ACTION_CUTOVER = previousFlag;
+  }
+}
+
+async function checkCutoverSql() {
+  const db = new PGlite();
+  const profile = "30000000-0000-4000-8000-000000000001";
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role bypassrls;
+      create schema auth; grant usage on schema auth to authenticated;
+      create function auth.uid() returns uuid language sql stable as $$ select current_setting('test.profile')::uuid $$;
+      create table organizations(id uuid primary key);
+      create table profiles(id uuid, organization_id uuid, role text, is_active boolean);
+      create table employees(id uuid, organization_id uuid, profile_id uuid, status text, is_active boolean, action_access_revision integer);
+      create table staff_permissions(profile_id uuid, organization_id uuid, granted_sections text[],can_create_sales boolean);
+      create table products(id int, organization_id uuid, is_active boolean default true);
+      create table expenses(id int, organization_id uuid);
+      alter table products enable row level security; alter table expenses enable row level security;
+      create policy products_legacy on products for all to authenticated using(true) with check(true);
+      create policy expenses_legacy on expenses for all to authenticated using(true) with check(true);
+      grant select,insert,update,delete on products,expenses to authenticated;
+      insert into organizations values ('${org}'), ('${otherOrg}');
+      insert into profiles values ('${profile}','${org}','salesman',true);
+      insert into employees values ('${employeeId}','${org}','${profile}','active',true,1);
+      insert into staff_permissions values ('${profile}','${org}',array['sales','sales:configured','sales:invoice','customer-credit'],false);
+      insert into products (id,organization_id) values (1,'${org}');
+    `);
+    await db.exec(readFileSync("src/lib/migrations/20261213_employee_action_permissions.sql", "utf8"));
+    await db.exec(readFileSync("src/lib/migrations/20261226_employee_action_route_cutover.sql", "utf8"));
+    const map = (await db.query<{ action_id: string }>("select action_id from employee_legacy_grant_candidates")).rows.map(row => row.action_id);
+    assert.ok(map.includes("sales.create") && map.includes("customers.view") && map.includes("routes.view_own"));
+    assert.ok(!map.includes("sales.view_all") && !map.includes("customers.delete") && !map.includes("collections.create"));
+    await assert.rejects(db.query("select apply_reviewed_legacy_employee_grants($1,$2,1,array['customers.delete'])", [org, employeeId]), { code: "22023" });
+    await db.exec(`set role authenticated; set test.profile='${profile}'`);
+    assert.equal((await db.query("select id from products")).rows.length, 1, "pilot off preserves legacy reads");
+    assert.deepEqual((await db.query("select current_employee_action_grant($1,'products.view') as grant", [otherOrg])).rows, [{ grant: null }]);
+    await assert.rejects(db.query("select * from employee_legacy_grant_candidates"), { code: "42501" });
+    await assert.rejects(db.query("select apply_reviewed_legacy_employee_grants($1,$2,1,array['sales.create'])", [org, employeeId]), { code: "42501" });
+    await db.exec("reset role");
+    await db.query("insert into employee_action_cutover_orgs values ($1)", [org]);
+    await db.exec("set role authenticated");
+    assert.equal((await db.query("select id from products")).rows.length, 0);
+    await assert.rejects(db.query("insert into products (id,organization_id) values (2,$1)", [org]), { code: "42501" });
+    await db.exec("reset role");
+    await db.query("insert into employee_action_grants values ($1,$2,'products.view','{}'),($1,$2,'products.create','{\"auto_approve\":false}')", [org, employeeId]);
+    await db.exec("set role authenticated");
+    assert.equal((await db.query("select id from products")).rows.length, 1);
+    await assert.rejects(db.query("insert into products (id,organization_id) values (2,$1)", [org]), { code: "42501" });
+    await db.exec("reset role");
+    await db.query("insert into employee_action_grants values ($1,$2,'products.delete','{}')", [org, employeeId]);
+    await db.exec("set role authenticated");
+    await assert.rejects(db.query("update products set id=2, is_active=false where id=1"), { code: "42501" });
+    assert.deepEqual((await db.query("update products set is_active=false where id=1 returning id")).rows, [{ id: 1 }]);
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
   await checkServiceLookup();
+  await checkHttpGrants();
   await checkSql();
+  await checkCutoverSql();
   console.log(`PASS employee permissions: ${all.length} action matrix, ${wiredRoutes} shadow routes, report, and SQL privileges`);
 }
 

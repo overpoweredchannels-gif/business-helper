@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -5,7 +6,7 @@ import { createSupabaseService } from "@/lib/supabase/server";
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const permission = await requirePermission(request, "field_sales");
+  const permission = await requireWizardAction(request, "visits.record_own", async () => await requirePermission(request, "field_sales"));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

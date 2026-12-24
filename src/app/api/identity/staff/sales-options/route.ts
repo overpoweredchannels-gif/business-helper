@@ -5,6 +5,7 @@ import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 import { hasSalesTool } from "@/lib/sales/access";
+import { readWizardGrant, employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
 
 export const runtime = "nodejs";
 
@@ -24,7 +25,8 @@ async function handleGet(request: NextRequest) {
   const actor = context.actor;
 
   try {
-    if (!hasSalesTool(context.actor.salesAccess ?? {}, "invoice") && !hasSalesTool(context.actor.salesAccess ?? {}, "orders")) {
+    const grant = employeeActionCutoverEnabled() ? await readWizardGrant(request, actor, "sales.create", { customerRange: "assigned" }) : null;
+    if (grant ? !grant.allowed : !hasSalesTool(actor.salesAccess ?? {}, "invoice") && !hasSalesTool(actor.salesAccess ?? {}, "orders")) {
       return NextResponse.json({ ok: false, error: "Sales permission is required." }, { status: 403 });
     }
     const scope = await loadSalesmanAssignmentScope({
@@ -46,7 +48,7 @@ async function handleGet(request: NextRequest) {
       return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
 
-    const canUseOrganizationCustomers = actor.isOwner;
+    const canUseOrganizationCustomers = actor.isOwner || (grant?.allowed && grant.settings?.customer_scope === "all");
     const { data: customers, error: customerError } = canUseOrganizationCustomers ? await allPages((from, to) => supabase.from("customers")
       .select("id, customer_name, shop_name, phone, area, city, address")
       .eq("organization_id", actor.organizationId).eq("is_active", true)

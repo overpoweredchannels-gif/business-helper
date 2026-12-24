@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { buildOrganizationContext } from "@/lib/identity/api-context";
 import { requireSalesTool } from "@/lib/sales/authorization";
+import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
 import { canViewAllSales } from "@/lib/sales/access";
 import { validateSalesReturnInput } from "@/lib/sales/validation";
 import { generateInvoiceNumberWithClient } from "@/lib/invoices/invoice-number-service";
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
 
-    const permission = await requireSalesTool(request, "returns");
+    const permission = await requireWizardAction(request, "sales.return", () => requireSalesTool(request, "returns"), { customerRange: "assigned" });
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },
@@ -72,6 +73,13 @@ export async function POST(request: NextRequest) {
     const supabase = createSupabaseUserClient(getAccessToken(request));
     const salesTransactionId = body?.salesTransactionId || null;
     const customerId = String(body?.customerId ?? "");
+    if (employeeActionCutoverEnabled() && !actor.isOwner && permission.settings?.customer_scope !== "all") {
+      const assigned = await supabase.rpc("may_read_assigned_customer", { p_organization_id: organizationId, p_customer_id: customerId });
+      if (assigned.error) return NextResponse.json({ ok: false, error: "Customer assignments are unavailable." }, { status: 503 });
+      if (assigned.data !== true) {
+        return NextResponse.json({ ok: false, error: "This customer is outside your sales return scope." }, { status: 403 });
+      }
+    }
     const requestKey =
       typeof body?.requestKey === "string" && body.requestKey.length > 0 ? body.requestKey : null;
     // A PostgREST error for a column that does not exist yet

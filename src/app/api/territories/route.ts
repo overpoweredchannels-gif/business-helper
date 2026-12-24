@@ -1,3 +1,4 @@
+import { requireImmediateWizardAction, wizardReadScope } from "@/lib/identity/action-cutover";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
@@ -19,14 +20,17 @@ async function handleGet(request: NextRequest) {
     { route: "/api/territories", method: "GET", action: permission.actor?.isOwner ? "territories.view_all" : "territories.view_own" },
     permission,
   );
-  if (!permission.allowed || !permission.actor) {
+  if (!permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
+  const range = await wizardReadScope(request, permission.actor, "territories.view_own", "territories.view_all",
+    permission.allowed ? permission.actor.isOwner ? "all" : "own" : null);
+  if (!range) return NextResponse.json({ error: "Territory viewing access required." }, { status: 403 });
 
   try {
     const repository = new TerritoryRepository();
     let territories = await repository.findByOrganization(permission.actor.organizationId);
-    const canViewTeam = permission.actor.isOwner;
+    const canViewTeam = range === "all";
     if (!canViewTeam) {
       const scope = await loadSalesmanAssignmentScope({ organizationId: permission.actor.organizationId, profileId: permission.actor.profileId });
       const territoryId = String(scope?.territory?.id ?? "");
@@ -44,7 +48,7 @@ export function POST(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest) {
-  const permission = await requireOwner(request);
+  const permission = await requireImmediateWizardAction(request, "territories.create", async () => await requireOwner(request));
   observePermission({ route: "/api/territories", method: "POST", action: "territories.create" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });

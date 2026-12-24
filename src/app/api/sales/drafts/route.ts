@@ -1,6 +1,7 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
-import { hasSalesTool, canViewAllSales } from "@/lib/sales/access";
-import { requireSalesTool } from "@/lib/sales/authorization";
+import { hasSalesTool } from "@/lib/sales/access";
+import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
+import { employeeActionCutoverEnabled, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
@@ -17,7 +18,7 @@ export function GET(request: NextRequest) {
 }
 
 async function handleGet(request: NextRequest) {
-  const permission = await requireSalesTool(request, "orders");
+  const permission = await requireSaleRead(request, "orders");
   observePermission({ route: "/api/sales/drafts", method: "GET", action: permission.actor?.isOwner ? "sales.view_all" : "sales.view_own" }, permission, { customerRange: "all" });
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -30,7 +31,8 @@ async function handleGet(request: NextRequest) {
     result = await service.listDrafts(permission.actor, {
       status: searchParams.get("status") ?? undefined,
       customerId: searchParams.get("customerId") ?? undefined,
-      createdBy: canViewAllSales(permission.actor.role) ? searchParams.get("createdBy") ?? undefined : permission.actor.profileId,
+      customerIds: employeeActionCutoverEnabled() ? await saleCustomerIds(permission.actor, permission.customerScope) ?? undefined : undefined,
+      createdBy: permission.allSales ? searchParams.get("createdBy") ?? undefined : permission.actor.profileId,
       dateFrom: searchParams.get("dateFrom") ?? undefined,
       dateTo: searchParams.get("dateTo") ?? undefined,
       limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : undefined,
@@ -56,7 +58,9 @@ async function handlePost(request: NextRequest) {
     return NextResponse.json({ ok: false, error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
   }
 
-  if (!hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "invoice") && !hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "orders")) {
+  const legacy = hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "invoice")
+    || hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "orders");
+  if (!await wizardActorAllows(request, context.actor, "sales.create", legacy, { customerRange: "assigned" })) {
     observePermission({ route: "/api/sales/drafts", method: "POST", action: "sales.create" }, { actor: context.actor, allowed: false });
     return NextResponse.json({ ok: false, error: "Sales invoice or order permission is required." }, { status: 403 });
   }

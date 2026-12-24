@@ -1,6 +1,7 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
 
@@ -22,7 +23,7 @@ async function runPost(request: NextRequest, context: DraftContext): Promise<Nex
   // supervisor role's built-in draft_approval is not a grant, and whether a
   // granted employee may approve is still an open question for UMAIR — so
   // only the owner approves or rejects here until he answers it.
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "approvals.sales_review", async () => await requireOwner(request));
   observePermission({ route: "/api/sales/drafts/[id]", method: "POST", action: "approvals.sales_review" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });

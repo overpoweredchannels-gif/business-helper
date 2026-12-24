@@ -1,3 +1,4 @@
+import { requireImmediateWizardAction, wizardReadScope, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
@@ -21,9 +22,12 @@ async function handleGet(request: NextRequest) {
     return NextResponse.json({ error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
   }
 
-  const canViewAllRoutes = context.actor.isOwner
+  const legacyTeam = context.actor.isOwner
     || context.actor.permissions?.includes("sales_manage")
     || context.actor.permissions?.includes("administration");
+  const range = await wizardReadScope(request, context.actor, "routes.view_own", "routes.view_all", legacyTeam ? "all" : "own");
+  if (!range) return NextResponse.json({ error: "Route viewing access required." }, { status: 403 });
+  const canViewAllRoutes = range === "all";
   observePermission(
     { route: "/api/routes", method: "GET", action: canViewAllRoutes ? "routes.view_all" : "routes.view_own" },
     { actor: context.actor, allowed: true },
@@ -55,13 +59,16 @@ export function POST(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest) {
-  const permission = await requireOwner(request);
+  const permission = await requireImmediateWizardAction(request, "routes.create", async () => await requireOwner(request));
   observePermission({ route: "/api/routes", method: "POST", action: "routes.create" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
   const body = await request.json().catch(() => ({}));
+  if (body.assigned_salesman_id && !await wizardActorAllows(request, permission.actor, "customers.assign", permission.actor.isOwner)) {
+    return NextResponse.json({ error: "Assignment access required." }, { status: 403 });
+  }
   const name = (body.name as string) ?? "";
   if (!name.trim()) {
     return NextResponse.json({ error: "Route name is required." }, { status: 400 });

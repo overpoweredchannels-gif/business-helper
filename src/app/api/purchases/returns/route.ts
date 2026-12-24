@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
@@ -33,7 +34,7 @@ interface ReturnLinePayload {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const permission = await requirePermission(request, "purchases_create");
+    const permission = await requireWizardAction(request, "purchases.return", async () => await requirePermission(request, "purchases_create"));
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },

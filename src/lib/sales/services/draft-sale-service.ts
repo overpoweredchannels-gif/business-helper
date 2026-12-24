@@ -10,6 +10,8 @@ import {
   resolvePostingSelection,
 } from "@/features/business-settings/posting-server";
 import type { PostingSelection } from "@/features/business-settings/payment-posting";
+import { can } from "@/lib/identity/action-authorization";
+import { employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
 
 export interface DraftSaleItemInput {
   productId: string;
@@ -152,9 +154,10 @@ export class DraftSaleService {
 
     const supabase = this.draftDependencies.createSupabaseService();
 
-    const canManageAllSales = actor.isOwner
-      || actor.permissions?.includes("sales_manage")
-      || actor.permissions?.includes("administration");
+    const grant = employeeActionCutoverEnabled() ? await can(actor, "sales.create", { customerRange: "assigned" }) : null;
+    if (grant && !grant.allowed) return { ok: false, error: "Sales creation access required." };
+    const canManageAllSales = actor.isOwner || (grant ? grant.settings?.customer_scope === "all"
+      : actor.permissions?.includes("sales_manage") || actor.permissions?.includes("administration"));
     if (!canManageAllSales) {
       const scope = await this.draftDependencies.loadSalesmanAssignmentScope({
         organizationId: actor.organizationId,
@@ -334,6 +337,7 @@ export class DraftSaleService {
     filters: {
       status?: string;
       customerId?: string;
+      customerIds?: string[];
       dateFrom?: string;
       dateTo?: string;
       createdBy?: string;
@@ -346,6 +350,7 @@ export class DraftSaleService {
 
     const supabase = createSupabaseService();
     const limit = Math.min(filters.limit ?? 50, 200);
+    if (filters.customerIds?.length === 0) return { ok: true, drafts: [], total: 0 };
 
     let query = supabase
       .from("sales_orders")
@@ -368,6 +373,7 @@ export class DraftSaleService {
     if (filters.customerId) {
       query = query.eq("customer_id", filters.customerId);
     }
+    if (filters.customerIds) query = query.in("customer_id", filters.customerIds);
     if (filters.createdBy) {
       query = query.eq("created_by_profile_id", filters.createdBy);
     }
@@ -408,7 +414,7 @@ export class DraftSaleService {
     if (!actor.organizationId) {
       return { ok: false, error: "Organization context required" };
     }
-    if (!actor.isOwner) {
+    if (!actor.isOwner && (!employeeActionCutoverEnabled() || !(await can(actor, "approvals.sales_review")).allowed)) {
       return { ok: false, error: "Only the owner can approve drafts" };
     }
 
@@ -442,6 +448,9 @@ export class DraftSaleService {
 
     if (!draft) {
       return { ok: false, error: "Draft not found" };
+    }
+    if (!actor.isOwner && draft.created_by_profile_id === actor.profileId) {
+      return { ok: false, error: "You cannot review your own draft." };
     }
 
     if (draft.status !== "pending_approval") {
@@ -771,7 +780,7 @@ export class DraftSaleService {
     if (!actor.organizationId) {
       return { ok: false, error: "Organization context required" };
     }
-    if (!actor.isOwner) {
+    if (!actor.isOwner && (!employeeActionCutoverEnabled() || !(await can(actor, "approvals.sales_review")).allowed)) {
       return { ok: false, error: "Only the owner can reject drafts" };
     }
 
@@ -790,6 +799,9 @@ export class DraftSaleService {
 
     if (!draft) {
       return { ok: false, error: "Draft not found" };
+    }
+    if (!actor.isOwner && draft.created_by_profile_id === actor.profileId) {
+      return { ok: false, error: "You cannot review your own draft." };
     }
 
     if (draft.status !== "pending_approval") {

@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
@@ -21,7 +22,7 @@ export function PATCH(request: NextRequest, context: { params: Promise<{ id: str
 }
 
 async function handlePatch(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "approvals.collections_review", async () => await requireOwner(request));
   observePermission({ route: "/api/collections/[id]", method: "PATCH", action: "approvals.collections_review" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -40,6 +41,12 @@ async function handlePatch(request: NextRequest, { params }: { params: Promise<{
   }
 
   const supabase = createSupabaseService();
+  if (!permission.actor.isOwner) {
+    const own = await supabase.from("collections").select("id")
+      .eq("organization_id", permission.actor.organizationId).eq("id", id).eq("employee_id", permission.employeeId).maybeSingle();
+    if (own.error) throw own.error;
+    if (own.data) return NextResponse.json({ ok: false, error: "You cannot review your own collection." }, { status: 403 });
+  }
   const now = new Date().toISOString();
   const { data, error } = await supabase.rpc("process_collection_decision", {
     p_organization_id: permission.actor.organizationId,

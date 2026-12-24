@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { createSupabaseService } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const permission = await requirePermission(request, "customers_view");
+  const permission = await requireWizardAction(request, "feedback.manage", () => requirePermission(request, "customers_view"));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const permission = await requirePermission(request, "field_sales");
+  const permission = await requireWizardAction(request, "feedback.manage", () => requirePermission(request, "field_sales"));
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

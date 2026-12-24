@@ -1,3 +1,4 @@
+import { requireImmediateWizardAction, requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
@@ -37,7 +38,7 @@ export function isValidCustomerClientId(value: unknown): value is string {
 }
 
 async function runGET(request: NextRequest) {
-  const permission = await requireOrganization(request);
+  const permission = await requireWizardAction(request, "customers.view", () => requireOrganization(request));
   observePermission({ route: "/api/customers", method: "GET", action: "customers.view" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -91,7 +92,7 @@ async function runGET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const permission = await requireOwner(request);
+    const permission = await requireImmediateWizardAction(request, "customers.create", async () => await requireOwner(request));
     observePermission({ route: "/api/customers", method: "POST", action: "customers.create" }, permission);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
@@ -154,6 +155,9 @@ export async function POST(request: NextRequest) {
     }
     const assignedSalesmanId = body?.assigned_salesman_id ? String(body.assigned_salesman_id) : null;
     const assignedTerritoryId = body?.assigned_territory_id ? String(body.assigned_territory_id) : null;
+    if ((assignedSalesmanId || assignedTerritoryId) && !await wizardActorAllows(request, permission.actor, "customers.assign", permission.actor.isOwner)) {
+      return NextResponse.json({ ok: false, error: "Assignment access required." }, { status: 403 });
+    }
     if (assignedSalesmanId) {
       const { data: employee } = await supabase.from("employees").select("id").eq("id", assignedSalesmanId).eq("organization_id", organizationId).maybeSingle();
       if (!employee) return NextResponse.json({ ok: false, error: "Assigned employee does not belong to this organization." }, { status: 400 });

@@ -1,3 +1,4 @@
+import { requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
@@ -46,10 +47,7 @@ async function handleGet(request: NextRequest) {
   const status = searchParams.get("status") ?? undefined;
   const limit = Math.min(Number(searchParams.get("limit") ?? 50), 200);
 
-  // Interim (6 Dec 2026): only the owner sees every request. There are no built-in
-  // admin/supervisor roles, and field_sales is not a leave grant. When per-feature grant
-  // ticks are wired this becomes: owner OR the leave view-all / leave-approve tick.
-  const canSeeAll = actor.isOwner === true || actor.role === "owner";
+  const canSeeAll = scope !== "mine" && await wizardActorAllows(request, actor, "approvals.leave_review", actor.isOwner);
 
   let query = supabase
     .from("leave_requests")
@@ -125,7 +123,7 @@ async function handlePatch(request: NextRequest) {
   // approve, and whether a granted employee may approve is still an open
   // question for UMAIR — so only the owner approves or rejects here until
   // he answers it.
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "approvals.leave_review", async () => await requireOwner(request));
   observePermission({ route: "/api/leave", method: "PATCH", action: "approvals.leave_review" }, permission);
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -159,7 +157,10 @@ async function handlePatch(request: NextRequest) {
     .eq("organization_id", permission.actor.organizationId)
     .maybeSingle();
 
-  const { data, error } = await supabase
+  if (!permission.actor.isOwner && !submittedBy) {
+    return NextResponse.json({ ok: false, error: "Employee profile required." }, { status: 403 });
+  }
+  const query = supabase
     .from("leave_requests")
     .update({
       status,
@@ -169,8 +170,9 @@ async function handlePatch(request: NextRequest) {
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
-    .eq("organization_id", permission.actor.organizationId)
-    .select("*, employee:employees!leave_requests_employee_id_fkey(id, full_name)")
+    .eq("organization_id", permission.actor.organizationId);
+  if (submittedBy && !permission.actor.isOwner) query.neq("employee_id", submittedBy.id);
+  const { data, error } = await query.select("*, employee:employees!leave_requests_employee_id_fkey(id, full_name)")
     .single();
 
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });

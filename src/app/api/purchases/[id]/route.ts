@@ -1,3 +1,4 @@
+import { employeeActionCutoverEnabled, requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { resolveActor } from "@/lib/identity/api-context";
@@ -18,7 +19,7 @@ export async function OPTIONS(request: NextRequest) {
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requirePermission(request, "purchases_view");
+  const auth = await requireWizardAction(request, "purchases.view", async () => await requirePermission(request, "purchases_view"));
   if (!auth.allowed || !auth.actor) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -37,7 +38,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermission(request, "purchases_create");
-  if (!auth.allowed || !auth.actor) {
+  if (!auth.allowed || !auth.actor || (employeeActionCutoverEnabled() && !auth.actor.isOwner)) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }
 
@@ -268,7 +269,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       corsHeadersFor(request),
     );
   }
-  if (!canUpdateExpenseReview(actor)) {
+  if (!await wizardActorAllows(request, actor, "purchases.review_expenses", canUpdateExpenseReview(actor))) {
     return applyCors(
       NextResponse.json(
         { error: "Permission required: expenses_manage or purchases_create" },

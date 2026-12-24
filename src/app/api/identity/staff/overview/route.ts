@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
+import { wizardActorAllows } from "@/lib/identity/action-cutover";
 import { buildSalesmanWorkspace, loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 
 export const runtime = "nodejs";
@@ -33,7 +34,7 @@ async function handleGet(request: NextRequest) {
       return NextResponse.json({ ok: false, error: "No employee profile found for this account." }, { status: 404 });
     }
     return NextResponse.json({ ok: true, workspace: { ...workspace, salesAccess: context.actor.salesAccess,
-      canViewVisits: context.actor.isOwner || context.actor.permissions?.includes("field_sales") === true,
+      canViewVisits: await wizardActorAllows(request, context.actor, "visits.record_own", context.actor.isOwner || context.actor.permissions?.includes("field_sales") === true),
     } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return NextResponse.json(

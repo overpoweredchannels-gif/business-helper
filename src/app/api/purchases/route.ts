@@ -1,3 +1,4 @@
+import { requireWizardAction, requireImmediateWizardAction } from "@/lib/identity/action-cutover";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
@@ -17,7 +18,7 @@ export async function OPTIONS(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requirePermission(request, "purchases_view");
+  const auth = await requireWizardAction(request, "purchases.view", async () => await requirePermission(request, "purchases_view"));
   observePermission({ route: "/api/purchases", method: "GET", action: "purchases.view" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requirePermission(request, "purchases_create");
+  const auth = await requireImmediateWizardAction(request, "purchases.create", async () => await requirePermission(request, "purchases_create"));
   observePermission({ route: "/api/purchases", method: "POST", action: "purchases.create" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(

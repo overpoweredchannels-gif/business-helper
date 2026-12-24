@@ -1,3 +1,4 @@
+import { requireImmediateWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { PurchaseService } from "@/lib/purchases/services/purchase-service";
@@ -16,7 +17,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function runPost(request: NextRequest) {
-  const auth = await requirePermission(request, "purchases_create");
+  const auth = await requireImmediateWizardAction(request, "purchases.create", async () => await requirePermission(request, "purchases_create"));
   if (!auth.allowed || !auth.actor) return NextResponse.json({ ok: false, error: auth.reason || "Forbidden" }, { status: 403 });
   try {
     const body = await request.json();

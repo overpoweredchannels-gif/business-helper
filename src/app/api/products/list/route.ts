@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -6,7 +7,7 @@ import { escapeIlikePattern, pinExactSkuFirstPage } from "@/lib/products/visit-s
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const permission = await requirePermission(request, "inventory_view");
+  const permission = await requireWizardAction(request, "products.view", async () => await requirePermission(request, "inventory_view"));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
