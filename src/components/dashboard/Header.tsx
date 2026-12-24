@@ -130,7 +130,7 @@ function HeaderSearchBox({
 
   return (
     <div ref={anchorRef} className={cn("relative min-w-0", className)}>
-      <div className="flex min-h-11 items-center gap-2 rounded-xl border border-input bg-muted px-3 text-sm text-muted-foreground transition-colors focus-within:bg-card focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
+      <div className="aankh-header-search flex min-h-11 items-center gap-2 rounded-xl border border-input bg-muted px-3 text-sm text-muted-foreground transition-colors focus-within:bg-card focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
         <Search className="size-4 shrink-0" />
         <input
           type="text"
@@ -359,7 +359,7 @@ export function Header({
   };
 
   return (
-    <header ref={headerRef} className="sticky top-0 z-30 border-b border-border bg-card">
+    <header ref={headerRef} className="aankh-workspace-header sticky top-0 z-30 border-b border-border bg-card">
       <div className="flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:px-6 lg:min-h-[72px] lg:px-8">
         {/* Mobile menu + Logo */}
         <div className="flex min-w-0 items-center gap-1 sm:gap-3 lg:hidden">
