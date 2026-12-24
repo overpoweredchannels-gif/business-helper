@@ -41,7 +41,10 @@ export function AuthFrame({ children }: { children: ReactNode }) {
             </button>
           </div>
           {children}
-          <p className="mt-4 text-center text-xs text-muted-foreground">{copy.footer}</p>
+          <p className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <img src="/oppresso-footer.png" alt="" width={24} height={24} />
+            {copy.footer}
+          </p>
         </div>
       </main>
     </div>
