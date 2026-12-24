@@ -20216,50 +20216,6 @@ export default function Home() {
     }
 
     const trimmedName = name.trim();
-    const duplicateProduct = products.find(
-      (p) =>
-        p.id !== editingProductId &&
-        p.name.trim().toLowerCase() === trimmedName.toLowerCase() &&
-        (p.brand_id ?? null) === selectedBrandId
-    );
-    if (duplicateProduct) {
-      setError(t('page.productBrandExists').replace('{name}', trimmedName));
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const validateResponse = await authorizedFetch("/api/products/validate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          organizationId: currentOrganizationId,
-          name: trimmedName,
-          sku: productSku.trim() || null,
-          barcode: productBarcode.trim() || null,
-          brandId: selectedBrandId,
-          excludeProductId: editingProductId,
-          unitType,
-          subunitType,
-          unitsPerPack,
-          minimumStockLevel,
-          reorderLevel,
-          lastPurchasePrice: productLastPurchasePrice,
-          defaultPurchasePrice: productDefaultPurchasePrice,
-          defaultSellingPrice: productSellingPrice,
-        }),
-      });
-      const validateData = await validateResponse.json().catch(() => null);
-      if (!validateResponse.ok || !validateData?.ok) {
-        setError(validateData?.error ?? t('page.productValidationFailed'));
-        setLoading(false);
-        return;
-      }
-    } catch {
-      // Server validation unavailable — DB unique indexes still enforce the rules.
-    }
-
     const payload = {
       name: trimmedName,
       brand_id: selectedBrandId,
@@ -20285,6 +20241,55 @@ export default function Home() {
       organization_id: currentOrganizationId,
       updated_at: new Date().toISOString(),
     };
+    const createAttempt = editingProductId ? null : browserCreateAttempt(productCreateAttempt.current, currentProfile?.id, payload);
+    // A previous RPC may already have created the product. Replay its request
+    // before treating a matching row as a new form's duplicate.
+    const isCreateRetry = createAttempt !== null && createAttempt === productCreateAttempt.current;
+    const duplicateProduct = products.find(
+      (p) =>
+        p.id !== editingProductId &&
+        p.name.trim().toLowerCase() === trimmedName.toLowerCase() &&
+        (p.brand_id ?? null) === selectedBrandId
+    );
+    if (duplicateProduct && !isCreateRetry) {
+      setError(t('page.productBrandExists').replace('{name}', trimmedName));
+      return;
+    }
+
+    setLoading(true);
+
+    if (!isCreateRetry) {
+      try {
+        const validateResponse = await authorizedFetch("/api/products/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            organizationId: currentOrganizationId,
+            name: trimmedName,
+            sku: productSku.trim() || null,
+            barcode: productBarcode.trim() || null,
+            brandId: selectedBrandId,
+            excludeProductId: editingProductId,
+            unitType,
+            subunitType,
+            unitsPerPack,
+            minimumStockLevel,
+            reorderLevel,
+            lastPurchasePrice: productLastPurchasePrice,
+            defaultPurchasePrice: productDefaultPurchasePrice,
+            defaultSellingPrice: productSellingPrice,
+          }),
+        });
+        const validateData = await validateResponse.json().catch(() => null);
+        if (!validateResponse.ok || !validateData?.ok) {
+          setError(validateData?.error ?? t('page.productValidationFailed'));
+          setLoading(false);
+          return;
+        }
+      } catch {
+        // Server validation unavailable — DB unique indexes still enforce the rules.
+      }
+    }
 
     if (editingProductId) {
       const previousProducts = products;
@@ -20352,10 +20357,11 @@ export default function Home() {
       return;
     }
 
+    if (!createAttempt) return;
     let productData: { id: string } | null = null;
     try {
-      productCreateAttempt.current = browserCreateAttempt(productCreateAttempt.current, currentProfile?.id, payload);
-      const approval = await requestBrowserCreateApproval(supabase, "products.create", payload, productCreateAttempt.current.key);
+      productCreateAttempt.current = createAttempt;
+      const approval = await requestBrowserCreateApproval(supabase, "products.create", payload, createAttempt.key);
       if (approval && "approvalRequestId" in approval) {
         setMessage(openingStock > 0 ? "Product sent for approval. Add opening stock after approval." : "Product sent for approval.");
         resetProductForm();
@@ -20363,6 +20369,7 @@ export default function Home() {
       }
       if (approval && "id" in approval) productData = approval;
       else {
+        productCreateAttempt.current = null;
         const { data, error } = await supabase.from("products").insert(payload).select("id").single();
         if (error) throw error;
         productData = data;

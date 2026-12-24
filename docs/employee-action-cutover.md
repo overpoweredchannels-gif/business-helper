@@ -62,6 +62,8 @@ Expect ten installed RPCs, four RLS-enabled tables with no authenticated writes,
 4. Verify Hamza’s granted and denied paths against a reviewed checklist. Test one assigned and one unassigned customer in sales and pricing. Test salesman draft creation, draft visibility, visit submission, and POS. Test both auto-approval and approval-first in the isolated build. Confirm the owner sees one pending request, a retry does not create another, approval writes exactly once, rejection does not post, and stock, invoices, and ledger entries reflect only posted records.
 5. Test purchase and sales returns, cancel and replay, purchase/expense/customer/supplier queue recovery after disconnect, and create approval for products, territories and routes. Confirm a resolved request is not retried as a new write. Exercise the equivalent raw browser and offline calls with missing grants. Compare the live owner and Hamza screens to the checklist using approved fixtures. Capture logs and IDs without CNIC or session data.
 
+For a lost response on the product, purchase-order or expense form, retry the same submission with the form still open. If the client was reloaded before the response, reconcile the original request with the owner before recreating it. Persisted offline requests retain their keys across restarts.
+
 ## Rollback
 
 Pause writes and keep queued data. Unset `EMPLOYEE_ACTION_CUTOVER` and deploy the prior enforcement mode. Remove the matching organization IDs from `employee_action_cutover_orgs` in the same window. Leave schema, grant records, approvals and posted transactions in place. Reconcile pending approval and offline request IDs with the owner before retrying or reopening writes. Verify sign-in and scoped customer views again.
