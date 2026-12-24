@@ -238,8 +238,10 @@ async function checkCutoverSql() {
     await db.exec(readFileSync("src/lib/migrations/20261213_employee_action_permissions.sql", "utf8"));
     await db.exec(readFileSync("src/lib/migrations/20261226_employee_action_route_cutover.sql", "utf8"));
     const map = (await db.query<{ action_id: string }>("select action_id from employee_legacy_grant_candidates")).rows.map(row => row.action_id);
-    assert.ok(map.includes("sales.create") && map.includes("customers.view") && map.includes("routes.view_own"));
-    assert.ok(!map.includes("sales.view_all") && !map.includes("customers.delete") && !map.includes("collections.create"));
+    assert.deepEqual(map.sort(), ["customers.view", "sales.create"]);
+    await db.exec("update staff_permissions set granted_sections = '{}', can_create_sales = true");
+    assert.deepEqual((await db.query("select action_id from employee_legacy_grant_candidates")).rows, []);
+    await db.exec("update staff_permissions set granted_sections = array['sales','sales:configured','sales:invoice','customer-credit']");
     await assert.rejects(db.query("select apply_reviewed_legacy_employee_grants($1,$2,1,array['customers.delete'])", [org, employeeId]), { code: "22023" });
     await db.exec(`set role authenticated; set test.profile='${profile}'`);
     assert.equal((await db.query("select id from products")).rows.length, 1, "pilot off preserves legacy reads");

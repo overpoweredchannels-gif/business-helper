@@ -93,16 +93,15 @@ create trigger guard_product_wizard_update before update on public.products
 revoke all on function public.guard_product_wizard_update() from public, anon, authenticated;
 
 -- Export candidates for owner review. Explicit sales sub-tools are respected.
--- Do not overwrite wizard choices or infer sensitive mutations from broad roles.
+-- Leave role defaults, legacy booleans, and existing wizard choices out.
 create view public.employee_legacy_grant_candidates with (security_invoker = true) as
 with staff as (
-  select e.organization_id,e.id as employee_id,p.role,coalesce(sp.granted_sections,'{}'::text[]) as ticks,
-    coalesce(sp.can_create_sales,false) as legacy_sales
+  select e.organization_id,e.id as employee_id,coalesce(sp.granted_sections,'{}'::text[]) as ticks
   from public.employees e join public.profiles p on p.id=e.profile_id and p.organization_id=e.organization_id
   left join public.staff_permissions sp on sp.profile_id=p.id and sp.organization_id=e.organization_id
   where e.status='active' and e.is_active is distinct from false and p.is_active is distinct from false and p.role <> 'owner'
 ), explicit as (
-  select *, case when cardinality(ticks)>0 then 'sales'=any(ticks) else legacy_sales end as has_sales
+  select *, 'sales'=any(ticks) as has_sales
   from staff
 )
 select s.organization_id,s.employee_id,m.action_id,m.settings
@@ -112,14 +111,12 @@ from explicit s cross join lateral (values
   ('sales.view_own', '{"customer_scope":"assigned"}'::jsonb,
     has_sales and (not ('sales:configured'=any(ticks)) or ticks && array['sales:history','sales:orders','sales:report','sales:loadform','sales:invoices'])),
   ('sales.return', '{"customer_scope":"assigned"}'::jsonb, has_sales and 'sales:returns'=any(ticks)),
-  ('customers.view', '{}'::jsonb, ticks && array['customers','customer-credit','customer-payments','sales']
-    or role in ('salesman','field_officer','delivery_rider','collection_officer')),
+  ('customers.view', '{}'::jsonb, ticks && array['customers','customer-credit','customer-payments','sales']),
   ('products.view', '{}'::jsonb, ticks && array['products','inventory']),
   ('purchases.view', '{}'::jsonb, 'purchases'=any(ticks)),
   ('suppliers.view', '{}'::jsonb, 'suppliers'=any(ticks)),
-  ('routes.view_own', '{}'::jsonb, true),
-  ('territories.view_own', '{}'::jsonb, role in ('salesman','field_officer','delivery_rider','collection_officer')),
-  ('visits.record_own', '{}'::jsonb, role in ('salesman','field_officer','delivery_rider','collection_officer'))
+  ('routes.view_own', '{}'::jsonb, 'routes'=any(ticks)),
+  ('territories.view_own', '{}'::jsonb, 'territories'=any(ticks))
 ) m(action_id, settings, applies)
 where m.applies and not exists (
   select 1 from public.employee_action_grants g where g.organization_id=s.organization_id and g.employee_id=s.employee_id and g.action_id=m.action_id
