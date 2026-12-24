@@ -157,6 +157,11 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   await assert.rejects(submitReturn(0.375), { code: "42501" });
   assert.deepEqual((await db.query("select get_sales_return_request_status($1) as result", [returnRequest])).rows, [{ result: { status: "unknown" } }]);
   assert.deepEqual((await db.query("select get_sales_invoice_request_status($1) as result", [request])).rows, [{ result: { status: "access_revoked" } }]);
+  await db.exec(`select set_config('request.jwt.claim.sub','${owner}',false)`);
+  const ownerSale = await post(input, "78000000-0000-4000-8000-000000000095");
+  assert.ok(ownerSale.transaction, "The owner can post in the pilot without an employee grant");
+  await assert.rejects(post({ ...input, customer_id: "30000000-0000-4000-8000-000000000004" },
+    "78000000-0000-4000-8000-000000000096"), { code: "22023" });
   await db.exec("reset role");
 }
 
