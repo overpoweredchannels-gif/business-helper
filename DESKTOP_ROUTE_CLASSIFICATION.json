@@ -3,7 +3,7 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 67,
+    "CLOUD": 68,
     "LOCAL": 16,
     "USER-JWT": 45
   },
@@ -1236,6 +1236,16 @@
       "purpose": "Business Profile logo upload to business-logos bucket; URL persisted via settings-page profile save",
       "desktop_today": "cloud endpoint via cloudFetch from page.tsx profile logo upload; loopback-only CORS; offline -> upload error surfaces, profile edits preserved.",
       "notes": "Slice 03: service-role-only storage writer; no authenticated storage policy.",
+      "migrated": true
+    },
+    "/api/identity/organization/payment-accounts": {
+      "methods": "GET, POST, PATCH",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); owner full contract/mutations, employee masked pick-list only (403 mutations, 401 unauthenticated)",
+      "purpose": "Business Settings Payment Accounts management (Slice 06A) + employee masked account pick-list",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts: cloudFetch() passed as request prop to PaymentAccountsPanel/PaymentAccountSelect/SplitPaymentRows in page.tsx; server verifies the token itself (resolveActor); loopback-only CORS; offline -> load/save error surfaces, edits preserved.",
+      "notes": "Slice 06A: payment_accounts is service-role-only (RLS on, anon/authenticated revoked) so this route is the authorization boundary; org/role from resolveActor, never the body. Classified 2026-12-24 (was missing from the manifest, blocking CI).",
       "migrated": true
     }
   },

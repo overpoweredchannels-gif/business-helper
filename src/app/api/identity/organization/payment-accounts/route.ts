@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { AuditRepository } from "@/lib/audit/audit-repository";
@@ -21,7 +22,7 @@ import {
  * 503 { setupNeeded } until the migration has run in this environment. */
 
 const OWNER_COLUMNS =
-  "id,account_type,display_name,account_title,provider_name,account_number,iban,wallet_number,currency,opening_balance,opening_balance_as_of,is_enabled,archived_at,display_order,created_at,updated_at";
+  "id,account_type,display_name,account_title,provider_name,account_number,iban,wallet_number,currency,opening_balance,opening_balance_as_of,is_enabled,archived_at,include_in_payment_messages,display_order,created_at,updated_at";
 // Employee select is minimal: only what the masked pick-list needs.
 const EMPLOYEE_COLUMNS = "id,account_type,display_name,currency,wallet_number,iban,account_number";
 const missing = (e: { code?: string } | null) => e?.code === "42P01" || e?.code === "PGRST205";
@@ -93,7 +94,7 @@ async function audit(
   }
 }
 
-export async function GET(request: Request) {
+async function handleGet(request: NextRequest) {
   const actor = await actorOr401(request);
   if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const supabase = createSupabaseService();
@@ -113,7 +114,7 @@ export async function GET(request: Request) {
   });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: NextRequest) {
   const actor = await actorOr401(request);
   if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!actor.isOwner) return NextResponse.json({ error: "Only the owner can manage payment accounts." }, { status: 403 });
@@ -137,7 +138,7 @@ export async function POST(request: Request) {
   return NextResponse.json({ account: toOwnerAccount(row) }, { status: 201 });
 }
 
-export async function PATCH(request: Request) {
+async function handlePatch(request: NextRequest) {
   const actor = await actorOr401(request);
   if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!actor.isOwner) return NextResponse.json({ error: "Only the owner can manage payment accounts." }, { status: 403 });
@@ -206,4 +207,17 @@ export async function PATCH(request: Request) {
     archived_at: current.archived_at ?? null,
   });
   return NextResponse.json({ account: toOwnerAccount(row) });
+}
+
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST, PATCH");
+}
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
+}
+export function PATCH(request: NextRequest) {
+  return withDesktopCors(request, () => handlePatch(request));
 }
