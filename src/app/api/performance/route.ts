@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
+import { collectionAccess } from "@/lib/identity/collection-access";
 
 export const runtime = "nodejs";
 
@@ -25,6 +26,8 @@ export async function GET(request: NextRequest) {
   let response: any;
 
   if (employeeId) {
+    const access = await collectionAccess(permission.actor);
+    const showCollections = !access.configured || access.view !== null;
     // Salesman personal performance view
     const { data: employee, error: employeeError } = await supabase
       .from("employees")
@@ -67,11 +70,11 @@ export async function GET(request: NextRequest) {
         .eq("organization_id", permission.actor.organizationId)
         .eq("employee_id", employeeId),
 
-      supabase
+      showCollections ? supabase
         .from("collections")
         .select("id, amount, status, created_at")
         .eq("organization_id", permission.actor.organizationId)
-        .eq("employee_id", employeeId),
+        .eq("employee_id", employeeId) : Promise.resolve({ data: [], error: null }),
 
       supabase
         .from("attendance_records")
@@ -116,14 +119,14 @@ export async function GET(request: NextRequest) {
         missed: visits.filter((v) => v.visit_status === "missed").length,
         inProgress: visits.filter((v) => v.visit_status === "in_progress").length,
       },
-      collections: {
+      collections: showCollections ? {
         total: collections.length,
         approved: collections.filter((c) => c.status === "approved").length,
         pending: collections.filter((c) => c.status === "pending").length,
         amount: collections
           .filter((c) => c.status === "approved")
           .reduce((sum, c) => sum + Number(c.amount || 0), 0),
-      },
+      } : null,
       attendance: {
         days: attendance.length,
         present: attendance.filter((a) => a.status === "present").length,

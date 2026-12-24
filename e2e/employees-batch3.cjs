@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const { build } = require("esbuild");
 const postcss = require("postcss");
 const tailwind = require("@tailwindcss/postcss");
-const { chromium, expect } = require("@playwright/test");
+const { chromium, expect: playwrightExpect } = require("@playwright/test");
+const expect = playwrightExpect.configure({ timeout: 15000 });
 
 const root = path.resolve(__dirname, "..");
 const proofDir = process.env.AANKH_THEME_PROOF_DIR;
@@ -17,6 +18,7 @@ const calendar = { month: "2026-12", today: "2026-12-23", attendance: [], leave:
 const point = { latitude: 32.5, longitude: 73.9, captured_at: "2026-12-02T05:00:00Z" };
 const territory = { id: "pk", name: "Pakistan" };
 const fixtureCustomer = { id: "c", customer_name: "Fixture shop", area: "KHARIAN CHOWK" };
+const fieldRoute = { id: "route", name: "Lalmusa", territory_id: territory.id };
 
 function builtStyles() {
   const html = fs.readFileSync(path.join(root, ".next/server/app/index.html"), "utf8");
@@ -201,6 +203,9 @@ async function main() {
   if (proofDir || audit) require("tsx/cjs");
   const bootstrap = proofDir || audit ? require("../src/lib/preferences/appearance.ts").APPEARANCE_BOOTSTRAP_SCRIPT : "";
   const history = [];
+  let accessPayload;
+  let visitsRequested = 0;
+  let failDraftActivity = false;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const json = value => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(value)); };
@@ -214,11 +219,19 @@ async function main() {
     if (url.pathname === "/api/identity/employees") return json({ employees: [joined, pending], territories: [territory] });
     if (url.pathname === "/api/identity/employees/field") return json({ employee: joined });
     if (url.pathname === "/api/identity/employees/field/card") {
+      if (req.method === "PATCH") {
+        let body = "";
+        req.on("data", chunk => { body += chunk; });
+        return req.on("end", () => { accessPayload = JSON.parse(body); json({ ok: true, revision: 1 }); });
+      }
       switch (url.searchParams.get("view")) {
         case "attendance": return json(calendar);
         case "access": return json({ sections: ["customers"] });
+        case "action-access": return json({ available: true, revision: 0, grants: [] });
         case "duty": return json({ override: null, defaults: { duty_start: "08:00", duty_end: "16:00" } });
-        case "assignment": return json({ territories: [territory], routes: [], routeStops: [], customers: [] });
+        case "assignment": return json({ territories: [territory], routes: [fieldRoute],
+          routeStops: [], customers: [{ ...fixtureCustomer, assigned_territory_id: territory.id }],
+          assignment: { territoryId: territory.id, routeId: "route", customerIds: ["c"] } });
         case "sales": return json({ rows: [{ id: "invoice", invoice_number: "INV27", total_amount: 250, status: "completed", sale_date: null, created_at: "2026-12-02T05:00:00Z" }] });
         case "collections": return json({ rows: [{ id: "collection", status: "pending", amount: 25, method: "cash", created_at: point.captured_at, customers: fixtureCustomer }] });
         case "record": return json({ employee: joined, sections: { Sales: [{ invoice_number: "INV27" }], Collections: [] } });
@@ -226,15 +239,21 @@ async function main() {
     }
     if (url.pathname === "/api/sales/drafts") return json({ ok: true, drafts: [] });
     if (url.pathname === "/api/leave") return json({ ok: true, requests: [] });
+    if (url.pathname === "/api/collections" && url.searchParams.get("view") === "options") return json({ ok: true, canCreate: true, canView: true, customers: [fixtureCustomer] });
     if (url.pathname === "/api/collections") return json({ ok: true, collections: [{ id: "collection", status: "pending", amount: 25, method: "cash", created_at: point.captured_at, customers: fixtureCustomer }] });
+    if (url.pathname === "/api/visits/today") { visitsRequested++; res.statusCode = 403; return json({ error: "No field access" }); }
+    if (url.pathname === "/api/sales/drafts/mine" && url.searchParams.get("view") === "activity" && failDraftActivity) {
+      res.statusCode = 500;
+      return json({ error: "Fixture draft activity failure" });
+    }
     if (url.pathname === "/api/identity/staff/me") return json({ ok: true, me: { profile: { login_id: joined.login_id }, employee: joined, organization: { name: "Fixture business" } } });
     if (url.pathname === "/api/attendance") return json(url.searchParams.has("month") ? calendar : { ok: true, today: calendar.today, records: [] });
     if (url.pathname === "/api/location/live") return json({ employees: [{ profileId: joined.profile_id, employeeName: joined.full_name, hasLocation: true, latitude: point.latitude, longitude: point.longitude, capturedAt: point.captured_at, trackingStatus: "off_duty", trackingStatusLabel: "Off duty", isOnDuty: false }] });
     if (url.pathname === "/api/location/history") { history.push(url.searchParams); return json({ date: url.searchParams.get("date"), points: [point] }); }
-    if (url.pathname === "/api/routes") return json({ routes: [], territory });
+    if (url.pathname === "/api/routes") return json({ routes: [fieldRoute], territory });
     if (url.pathname === "/api/identity/staff/overview" && url.searchParams.get("view") === "customers") return json({ customers: [fixtureCustomer] });
     if (url.pathname === "/api/identity/staff/overview") return json({ workspace: {
-      employee: { ...joined, full_name: "hidden-fixture@example.test" }, territory, route: null,
+      employee: { ...joined, full_name: "hidden-fixture@example.test" }, territory, route: fieldRoute,
       customers: [fixtureCustomer], stops: [],
       sales: { total: 0, today: 0, thisWeek: 0, thisMonth: 0, count: 0, byDate: [], byProduct: [], byCustomer: [], recent: [] },
     } });
@@ -285,11 +304,27 @@ async function main() {
     await expect(page.getByText(/^02[- ]Dec[- ]2026$/).first()).toBeVisible();
     await expect(page.getByText("2026-12-02T05:00:00Z")).toHaveCount(0);
     await page.getByRole("button", { name: "Profile", exact: true }).click();
-    for (const [feature, button] of [["Edit details", "Save"], ["Access", "Save access"], ["Duty hours", "Save duty hours"], ["Area & routes", "Save assignment"]]) {
+    for (const [feature, button] of [["Edit details", "Save"], ["Duty hours", "Save duty hours"], ["Area & routes", "Save assignment"]]) {
       await page.getByRole("button", { name: feature, exact: true }).click();
       await expect(page.getByRole("button", { name: button, exact: true })).toBeDisabled();
       await page.getByRole("button", { name: "Profile", exact: true }).click();
     }
+    await page.getByRole("button", { name: "Access", exact: true }).click();
+    await page.getByLabel("Feature", { exact: true }).selectOption("collections");
+    await page.getByRole("checkbox", { name: "Create", exact: true }).check();
+    await page.getByLabel("Recording scope").selectOption("all");
+    await page.getByRole("checkbox", { name: "Auto-approve", exact: true }).check();
+    await page.getByRole("button", { name: "Activate action access" }).click();
+    await expect.poll(() => accessPayload).toEqual({ view: "action-access", revision: 0,
+      grants: [{ action_id: "collections.create", settings: { collection_scope: "all", auto_approve: true } }] });
+    await expect(page.getByRole("button", { name: "Save action access" })).toBeDisabled();
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
+    await page.getByRole("button", { name: "Area & routes", exact: true }).click();
+    await expect(page.getByLabel("Route", { exact: true })).toHaveValue("route");
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
+    await page.getByRole("button", { name: "Assign customers", exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: "Fixture shop" })).toBeChecked();
+    await page.getByRole("button", { name: "Profile", exact: true }).click();
     await page.getByRole("button", { name: "Live tracking", exact: true }).click();
     await expect(page.getByText(/Last recorded/)).toBeVisible();
     await page.getByRole("button", { name: "View Moments" }).click();
@@ -311,11 +346,21 @@ async function main() {
     await expect(page.locator("dt").filter({ hasText: /^Leave$/ }).locator("..")).toHaveText("Leave2");
     await page.getByRole("link", { name: "My Route" }).click();
     await expect(page.getByText("Assigned territory · Pakistan")).toBeVisible();
+    await expect(page.getByText("Lalmusa", { exact: true })).toBeVisible();
     await page.getByRole("link", { name: "My Customers" }).click();
     await expect(page).toHaveURL(/\/salesman#customers$/);
     await expect(page.getByRole("heading", { name: "FIELD27" })).toBeVisible();
     await expect(page.getByText("hidden-fixture@example.test")).toHaveCount(0);
     await expect(page.getByText("KHARIAN CHOWK")).toBeVisible();
+    await expect(page.getByText(/could not.*refresh|some activity/i)).toHaveCount(0);
+    assert.equal(visitsRequested, 0, "The dashboard must skip visits without field access");
+    failDraftActivity = true;
+    await page.reload();
+    await expect(page.getByText("Could not refresh Draft sales.")).toBeVisible();
+    failDraftActivity = false;
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "FIELD27" })).toBeVisible();
+    await expect(page.getByText("Could not refresh Draft sales.")).toHaveCount(0);
     await expect(page.locator('nav [aria-current="page"]:visible')).toHaveCount(1);
     await expect(page.getByRole("button", { name: /Add customer|Edit|Archive/i })).toHaveCount(0);
     await page.goto(`${base}/login`);

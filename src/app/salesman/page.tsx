@@ -23,6 +23,7 @@ import {
 
 type Workspace = {
   salesAccess?: SalesAccess;
+  canViewVisits?: boolean;
   employee: {
     id: string; employee_id?: string | null; login_id?: string | null; full_name: string; phone?: string | null;
     designation?: string | null; department?: string | null; joining_date?: string | null;
@@ -63,7 +64,7 @@ export default function SalesmanDashboard() {
   const [dateRange, setDateRange] = useState<7 | 30>(7);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | DeferredMessage | null>(null);
-  const [activityUnavailable, setActivityUnavailable] = useState(false);
+  const [activityUnavailable, setActivityUnavailable] = useState<string[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
 
   const load = useCallback(async () => {
@@ -75,14 +76,15 @@ export default function SalesmanDashboard() {
       setWorkspace(nextWorkspace);
 
       const [visitData, draftData, notificationData] = await Promise.allSettled([
-        cloudFetch(`/api/visits/today?employeeId=${nextWorkspace.employee.id}`).then((response) => readApiResponse(response, "Visits are unavailable.")),
-        cloudFetch("/api/sales/drafts/mine").then((response) => readApiResponse(response, "Drafts are unavailable.")),
-        authorizedFetch("/api/notifications?unread_only=true&limit=5").then((response) => readApiResponse(response, "Notifications are unavailable.")),
+        nextWorkspace.canViewVisits ? cloudFetch(`/api/visits/today?employeeId=${nextWorkspace.employee.id}&view=activity`).then((response) => readApiResponse(response, "Visits are unavailable.")) : { visits: [] },
+        cloudFetch("/api/sales/drafts/mine?view=activity").then((response) => readApiResponse(response, "Drafts are unavailable.")),
+        authorizedFetch("/api/notifications?unread_only=true&limit=5&view=activity").then((response) => readApiResponse(response, "Notifications are unavailable.")),
       ]);
       if (visitData.status === "fulfilled") setVisits(visitData.value.visits ?? []);
       if (draftData.status === "fulfilled") setDrafts(draftData.value.drafts ?? []);
       if (notificationData.status === "fulfilled") setNotifications(notificationData.value.notifications ?? []);
-      setActivityUnavailable([visitData, draftData, notificationData].some((result) => result.status === "rejected"));
+      setActivityUnavailable(["Visits", "Draft sales", "Notifications"].filter((_, index) =>
+        [visitData, draftData, notificationData][index].status === "rejected"));
     } catch {
       setError({ key: 'salesman.dash.loadError' });
     } finally {
@@ -120,8 +122,8 @@ export default function SalesmanDashboard() {
   return (
     <div className="grid gap-6">
       <EmployeeAnchor />
-      {activityUnavailable && <p role="status" className="rounded-xl border border-border bg-card px-4 text-sm text-body">
-        Some activity could not be refreshed.
+      {activityUnavailable.length > 0 && <p role="status" className="rounded-xl border border-border bg-card px-4 text-sm text-body">
+        Could not refresh {activityUnavailable.join(", ")}.
         <button className="min-h-11 px-3 underline focus-visible:ring-2 focus-visible:ring-ring" onClick={load}>{t('dashboard.retry')}</button>
       </p>}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -175,7 +177,7 @@ export default function SalesmanDashboard() {
       </section>
 
       <section className="grid gap-4 md:grid-cols-3">
-        <MiniAction href="/salesman/visits" icon={MapPin} title={t('salesman.dash.todaysVisits')} detail={t('salesman.dash.visitsDone').replace('{done}', String(completedVisits)).replace('{total}', String(visits.length))} />
+        {workspace.canViewVisits && <MiniAction href="/salesman/visits" icon={MapPin} title={t('salesman.dash.todaysVisits')} detail={t('salesman.dash.visitsDone').replace('{done}', String(completedVisits)).replace('{total}', String(visits.length))} />}
         <MiniAction href="/salesman/drafts" icon={ClipboardList} title={t('salesman.dash.draftSales')} detail={t('salesman.dash.pendingApproval').replace('{count}', String(pendingDrafts))} />
         <MiniAction href="/salesman/notifications" icon={Bell} title={t('salesman.dash.recentAlerts')} detail={t('salesman.dash.unread').replace('{count}', String(notifications.length))} />
       </section>

@@ -269,10 +269,10 @@
       "methods": "PATCH",
       "classification": "CLOUD",
       "called_from_desktop": "yes",
-      "access_today": "createSupabaseService (direct)",
+      "access_today": "requireOwner + service-role assignment transaction",
       "purpose": "Assign / unassign an employee (territory/route)",
       "desktop_today": "Employees and Customer History use cloudFetch with the authenticated organization and loopback CORS.",
-      "notes": "Employees S scope migrated. Explicitly tracked remaining direct callers are deferred.",
+      "notes": "Assignment saves are atomic after the assignment-selection migration. An explicit empty customer selection stays empty.",
       "migrated": true
     },
     "/api/identity/employees/[id]/ledger": {
@@ -1072,7 +1072,7 @@
       "access_today": "Bearer permission check + cloud service client",
       "purpose": "Field collections (cash collection records)",
       "desktop_today": "Cloud reads and writes with loopback CORS",
-      "notes": "Organization comes from the verified actor. Non-owners see their own records and can only record against eligible customers."
+      "notes": "Organization comes from the verified actor. After the access-wizard migration, distinct view and create grants restrict collections to own or all; auto-approval runs inside the collection transaction."
     },
     "/api/collections/[id]": {
       "shadow_actions": {"PATCH": ["approvals.collections_review"]},

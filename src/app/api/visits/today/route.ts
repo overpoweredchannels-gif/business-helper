@@ -23,7 +23,7 @@ async function handleGet(request: NextRequest) {
   const employeeId = searchParams.get("employeeId") ?? undefined;
 
   const service = getCustomerVisitService();
-  const result = await service.getTodaysVisits(permission.actor, employeeId);
+  const result = await service.getTodaysVisits(permission.actor, employeeId, searchParams.get("view") === "activity");
 
   if (!result.ok) {
     return NextResponse.json({ ok: false, error: result.error }, { status: 400 });

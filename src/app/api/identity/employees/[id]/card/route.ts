@@ -6,6 +6,8 @@ import { createSupabaseService } from "@/lib/supabase/server";
 import { allPages } from "@/lib/supabase/all-pages";
 import { employeeAttendanceColumns, readEmployeeCalendar } from "@/lib/attendance/employee-calendar";
 import { logAuditEvent } from "@/lib/identity/audit";
+import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
+import { parseEmployeeGrants } from "@/lib/identity/employee-access-grants";
 
 type Context = { params: Promise<{ id: string }> };
 const profileColumns = "id, profile_id, full_name, employee_id, designation, status, is_active, invite_status, phone, cnic, email, department, joining_date, duty_hours, assigned_territory_id, assigned_route_id, emergency_contact";
@@ -40,20 +42,29 @@ export function GET(request: NextRequest, context: Context) {
     const { db, org, employee } = card;
     const view = request.nextUrl.searchParams.get("view");
     if (view === "assignment") {
-      const [territories, routes, routeStops, customers] = await Promise.all([
+      const [territories, routes, routeStops, customers, assignment] = await Promise.all([
         allPages((from, to) => db.from("territories").select("id,name,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
         allPages((from, to) => db.from("sales_routes").select("id,name,territory_id,assigned_salesman_id,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
         allPages((from, to) => db.from("sales_route_stops").select("route_id,customer_id").eq("organization_id", org).not("customer_id", "is", null).order("id").range(from, to)),
         allPages((from, to) => db.from("customers").select("id,customer_name,shop_name,assigned_territory_id,assigned_salesman_id,is_active,address,area,phone,latitude,longitude").eq("organization_id", org).order("customer_name").order("id").range(from, to)),
+        loadSalesmanAssignmentScope({ organizationId: org, employeeId: employee.id }),
       ]);
       if (territories.error || routes.error || routeStops.error || customers.error) throw new Error("Assignment options are unavailable.");
-      return json({ territories: territories.data, routes: routes.data, routeStops: routeStops.data, customers: customers.data });
+      return json({ territories: territories.data, routes: routes.data, routeStops: routeStops.data, customers: customers.data,
+        assignment: { territoryId: assignment?.territory?.id ?? null, routeId: assignment?.route?.id ?? null, customerIds: assignment?.eligibleCustomerIds ?? [] },
+      });
     }
     if (view === "access") {
       if (!employee.profile_id) return json({ sections: [] });
       const result = await db.from("staff_permissions").select("*").eq("organization_id", org).eq("profile_id", employee.profile_id).maybeSingle();
       if (result.error) throw result.error;
       return json({ sections: employeeSectionGrants(result.data ?? {}), paymentTicks: employeePaymentTicks(result.data ?? {}) });
+    }
+    if (view === "action-access") {
+      const result = await db.rpc("read_employee_action_access", { p_org: org, p_employee: employee.id });
+      if (result.error?.code === "PGRST202") return json({ available: false });
+      if (result.error) throw result.error;
+      return json({ available: true, ...result.data });
     }
     if (view === "duty") {
       const result = await db.from("organizations").select("working_hours").eq("id", org).single();
@@ -119,6 +130,18 @@ export function PATCH(request: NextRequest, context: Context) {
       const result = await db.from("employees").update({ duty_hours: values, updated_at: new Date().toISOString() })
         .eq("organization_id", org).eq("id", employee.id).neq("status", "archived").select("id").single();
       if (result.error) throw result.error;
+    } else if (body?.view === "action-access") {
+      const grants = parseEmployeeGrants(body.grants);
+      if (!grants || !Number.isSafeInteger(body.revision) || body.revision < 0) return json({ error: "Choose valid actions and settings." }, 400);
+      const result = await db.rpc("save_employee_action_access", {
+        p_org: org, p_employee: employee.id, p_revision: body.revision, p_grants: grants,
+      });
+      if (result.error?.code === "PGRST202") return json({ error: "Action access requires the employee access database upgrade." }, 503);
+      if (result.error) throw result.error;
+      if (result.data == null) return json({ error: "Employee access changed. Reload before editing." }, 409);
+      await logAuditEvent({ organizationId: org, actorProfileId: actor.profileId, action: "employee_action_access_updated",
+        entityType: "employee", entityId: employee.id, description: "Saved individual employee actions." });
+      return json({ ok: true, revision: result.data });
     } else if (body?.view === "access" && employee.profile_id && Array.isArray(body.sections)) {
       const [profile, previous] = await Promise.all([
         db.from("profiles").select("role, is_active").eq("organization_id", org).eq("id", employee.profile_id).maybeSingle(),

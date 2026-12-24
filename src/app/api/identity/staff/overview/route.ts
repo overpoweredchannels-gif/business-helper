@@ -32,7 +32,9 @@ async function handleGet(request: NextRequest) {
     if (!workspace) {
       return NextResponse.json({ ok: false, error: "No employee profile found for this account." }, { status: 404 });
     }
-    return NextResponse.json({ ok: true, workspace: { ...workspace, salesAccess: context.actor.salesAccess } });
+    return NextResponse.json({ ok: true, workspace: { ...workspace, salesAccess: context.actor.salesAccess,
+      canViewVisits: context.actor.isOwner || context.actor.permissions?.includes("field_sales") === true,
+    } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Could not load salesman workspace." },

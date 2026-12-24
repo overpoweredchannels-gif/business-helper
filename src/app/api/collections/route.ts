@@ -1,9 +1,11 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
-import { requirePermission } from "@/lib/identity/authorization";
+import { requireOrganization, requirePermissionDirect } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
+import { collectionAccess } from "@/lib/identity/collection-access";
+import { allPages } from "@/lib/supabase/all-pages";
 
 export const runtime = "nodejs";
 
@@ -20,8 +22,7 @@ export function POST(request: NextRequest) {
 }
 
 async function listCollections(request: NextRequest) {
-  const permission = await requirePermission(request, "sales_view");
-  observePermission({ route: "/api/collections", method: "GET", action: "collections.view" }, permission, { collectionRange: permission.actor?.isOwner ? "all" : "own" });
+  const permission = await requireOrganization(request);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -31,6 +32,21 @@ async function listCollections(request: NextRequest) {
   const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 200) : 50;
 
   const supabase = createSupabaseService();
+  const actor = permission.actor;
+  const access = await collectionAccess(actor);
+  if (searchParams.get("view") === "options") {
+    if (access.create !== "all") {
+      const scope = access.create ? await loadSalesmanAssignmentScope({ organizationId: actor.organizationId, profileId: actor.profileId }) : null;
+      return NextResponse.json({ ok: true, canCreate: Boolean(access.create), canView: Boolean(access.view), customers: scope?.customers ?? [] });
+    }
+    const { data, error } = await allPages((from, to) => supabase.from("customers").select("id,customer_name,shop_name")
+      .eq("organization_id", actor.organizationId).eq("is_active", true).order("customer_name").order("id").range(from, to));
+    if (error) throw error;
+    return NextResponse.json({ ok: true, canCreate: true, canView: Boolean(access.view), customers: data });
+  }
+  if (!access.configured) observePermission({ route: "/api/collections", method: "GET", action: "collections.view" },
+    requirePermissionDirect(actor, "sales_view"), { collectionRange: actor.isOwner ? "all" : "own" });
+  if (!access.view) return NextResponse.json({ ok: false, error: "Collection viewing access required." }, { status: 403 });
   let query = supabase
     .from("collections")
     .select(`
@@ -41,12 +57,7 @@ async function listCollections(request: NextRequest) {
       employees!inner(full_name)
     `)
     .eq("organization_id", permission.actor.organizationId);
-  const canViewTeam = permission.actor.isOwner;
-  if (!canViewTeam) {
-    const { data: ownEmployee } = await supabase.from("employees").select("id").eq("organization_id", permission.actor.organizationId).eq("profile_id", permission.actor.profileId).maybeSingle();
-    if (!ownEmployee) return NextResponse.json({ ok: true, collections: [] });
-    query = query.eq("employee_id", ownEmployee.id);
-  }
+  if (access.view === "own") query = query.eq("employee_id", access.employeeId);
   const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
 
   if (error) {
@@ -58,11 +69,15 @@ async function listCollections(request: NextRequest) {
 }
 
 async function recordCollection(request: NextRequest) {
-  const permission = await requirePermission(request, "field_sales");
-  observePermission({ route: "/api/collections", method: "POST", action: "collections.create" }, permission, { collectionRange: permission.actor?.isOwner ? "all" : "own" });
+  const permission = await requireOrganization(request);
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
+  const actor = permission.actor;
+  const access = await collectionAccess(actor);
+  if (!access.configured) observePermission({ route: "/api/collections", method: "POST", action: "collections.create" },
+    requirePermissionDirect(actor, "field_sales"), { collectionRange: actor.isOwner ? "all" : "own" });
+  if (!access.create) return NextResponse.json({ ok: false, error: "Collection recording access required." }, { status: 403 });
 
   let body: {
     employeeId?: string;
@@ -89,11 +104,14 @@ async function recordCollection(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "method must be cash, cheque, or bank_transfer" }, { status: 400 });
   }
 
-  // Only the owner can select an employee other than their own.
   let employeeId = body.employeeId;
   const supabase = createSupabaseService();
-  const canManageTeam = permission.actor.isOwner;
-  if (!canManageTeam || !employeeId) {
+  const canManageTeam = access.create === "all";
+  if (!canManageTeam && employeeId && employeeId !== access.employeeId) {
+    return NextResponse.json({ ok: false, error: "You can only record your own collections." }, { status: 403 });
+  }
+  employeeId ??= access.employeeId ?? undefined;
+  if (!employeeId && actor.isOwner) {
     const { data: emp } = await supabase
       .from("employees")
       .select("id")
@@ -106,7 +124,7 @@ async function recordCollection(request: NextRequest) {
   if (!employeeId) {
     return NextResponse.json({ ok: false, error: "No employee record linked to this profile" }, { status: 400 });
   }
-  const { data: employee } = await supabase.from("employees").select("id").eq("id", employeeId).eq("organization_id", permission.actor.organizationId).maybeSingle();
+  const { data: employee } = await supabase.from("employees").select("id").eq("id", employeeId).eq("organization_id", permission.actor.organizationId).eq("status", "active").maybeSingle();
   if (!employee) return NextResponse.json({ ok: false, error: "Employee not found in this organization" }, { status: 400 });
 
   if (!canManageTeam) {
@@ -129,9 +147,7 @@ async function recordCollection(request: NextRequest) {
     if (!visit) return NextResponse.json({ ok: false, error: "Visit does not match this employee and customer" }, { status: 400 });
   }
 
-  const { data: collection, error } = await supabase
-    .from("collections")
-    .insert({
+  const record = {
       organization_id: permission.actor.organizationId,
       employee_id: employeeId,
       customer_id: body.customerId,
@@ -144,11 +160,13 @@ async function recordCollection(request: NextRequest) {
       bank_transfer_ref: body.bankTransferRef ?? null,
       status: "pending",
       notes: body.notes ?? null,
-    })
-    .select()
-    .single();
+  };
+  const { data: collection, error } = access.configured
+    ? await supabase.rpc("record_granted_collection", { p_actor: actor.profileId, p_row: record })
+    : await supabase.from("collections").insert(record).select().single();
 
   if (error) {
+    if (error.code === "42501") return NextResponse.json({ ok: false, error: "The collection is outside your access scope." }, { status: 403 });
     console.error("Could not record collection", error);
     return NextResponse.json({ ok: false, error: "Could not record the collection." }, { status: 500 });
   }
