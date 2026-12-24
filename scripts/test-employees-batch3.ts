@@ -46,7 +46,9 @@ async function main() {
   const card = source("src/app/api/identity/employees/[id]/card/route.ts");
   assert.match(card, /readEmployeeCalendar\(db, org, employee.id/);
   assert.match(card, /sale_date,created_at,total_amount/);
-  assert.match(source("src/app/api/customers/route.ts"), /function POST[\s\S]*?await requireOwner\(request\)/);
+  const customers = source("src/app/api/customers/route.ts");
+  assert.match(customers, /function runPOST[\s\S]*?requireWizardAction\(request, "customers.create", async \(\) => await requireOwner\(request\)\)/);
+  assert.match(customers, /export async function POST[\s\S]*?applyCors\(await runPOST\(request\), corsHeadersFor\(request\)\)/);
   const customer = source("src/app/api/customers/[id]/route.ts");
   assert.equal(customer.match(/await requireOwner\(request\)/g)?.length, 2);
   const workspace = source("src/app/page.tsx");
