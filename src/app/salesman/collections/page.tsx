@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import type { MessageKey } from "@/lib/regional/messages";
 import { useEmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
+import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
+import type { PostingSelection } from "@/features/business-settings/payment-posting";
 
 interface Collection {
   id: string;
@@ -46,6 +48,9 @@ export default function CollectionsPage() {
   const [referenceNumber, setReferenceNumber] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+  // Slice 06E: account received into (null = Cash; employee masked list).
+  const [account, setAccount] = useState<PostingSelection | null>(null);
+  const [accountError, setAccountError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -77,9 +82,16 @@ export default function CollectionsPage() {
       const amt = Number(amount);
       if (!customerId) throw new Error(t('salesman.collections.selectCustomerError'));
       if (!amt || amt <= 0) throw new Error(t('salesman.collections.validAmount'));
+      if (accountError) throw new Error(accountError);
       const payload: any = { customerId, amount: amt, method };
       if (referenceNumber.trim()) payload.referenceNumber = referenceNumber.trim();
       if (notes.trim()) payload.notes = notes.trim();
+      if (account?.paymentAccountId) {
+        payload.paymentAccountId = account.paymentAccountId;
+        payload.accountCurrency = account.accountCurrency;
+        payload.accountAmount = account.accountAmount;
+        payload.exchangeRate = account.exchangeRate;
+      }
       const res = await cloudFetch("/api/collections", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -87,7 +99,7 @@ export default function CollectionsPage() {
       });
       const data = await readApiResponse(res, t('salesman.collections.recordFailed'));
       if (!data.ok) throw new Error(data.error || t('salesman.collections.recordFailed'));
-      setMessage({ type: "ok", text: data.collection?.status === "approved" ? "Collection recorded and approved." : t('salesman.collections.recorded') });
+      setMessage({ type: "ok", text: (data.collection?.status === "approved" ? "Collection recorded and approved." : t('salesman.collections.recorded')) + (data.accountWarning ? " " + t('settings.paAttachWarning') : "") });
       setCustomerId(""); setAmount(""); setReferenceNumber(""); setNotes("");
       setShowNew(false);
       await loadData();
@@ -206,6 +218,9 @@ export default function CollectionsPage() {
               />
             </div>
           )}
+
+          <PaymentAccountSelect request={cloudFetch} booksCurrency={currency} booksAmount={amount}
+            onChange={(sel, err) => { setAccount(sel); setAccountError(err); }} />
 
           <div>
             <label className="text-sm font-medium text-foreground">{t('salesman.collections.notes')}</label>

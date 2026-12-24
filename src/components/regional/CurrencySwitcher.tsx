@@ -126,6 +126,7 @@ export function CurrencySwitcher({ canSwitch, className }: { canSwitch?: boolean
   const [rateInput, setRateInput] = useState("");
   const [fromRateInput, setFromRateInput] = useState("");
   const [savingRate, setSavingRate] = useState(false);
+  const [preview, setPreview] = useState<Array<[string, string, string]> | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -152,6 +153,7 @@ export function CurrencySwitcher({ canSwitch, className }: { canSwitch?: boolean
     setRateInput("");
     setFromRateInput("");
     setSavingRate(false);
+    setPreview(null);
   }
 
   function openPopup() {
@@ -310,6 +312,33 @@ export function CurrencySwitcher({ canSwitch, className }: { canSwitch?: boolean
       setSavingRate(false);
     }
   }
+
+  useEffect(() => {
+    if (!target || rate === null || enteringRate) return;
+    let live = true;
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const token = data.session?.access_token;
+        if (!token) return;
+        const response = await cloudFetch("/api/books/convert/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ toCurrency: target, rate: rate.toFixed(6) }),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          controlTotalsBefore?: Record<string, { total: string }>;
+          projectedControlTotalsAfter?: Record<string, { total: string }>;
+        } | null;
+        if (!live || !payload?.ok || !payload.controlTotalsBefore) return;
+        setPreview(Object.entries(payload.controlTotalsBefore).map(([name, v]) => [
+          name, v.total, payload.projectedControlTotalsAfter?.[name]?.total ?? "",
+        ]));
+      } catch { /* preview is advisory; consent still works */ }
+    })();
+    return () => { live = false; };
+  }, [target, rate, enteringRate]);
 
   async function confirmSwitch() {
     if (!target || rate === null) return;
@@ -527,6 +556,16 @@ export function CurrencySwitcher({ canSwitch, className }: { canSwitch?: boolean
                       .replace("{to}", target)}
                   </p>
                   <p className="text-sm text-light-text">{ui("header.currencySwitchRecords")}</p>
+                  {preview && preview.length > 0 && (
+                    <ul className="space-y-1 rounded-lg bg-muted p-3 text-xs tabular-nums">
+                      {preview.map(([name, before, after]) => (
+                        <li key={name} className="flex justify-between gap-2">
+                          <span className="truncate">{name}</span>
+                          <span className="shrink-0">{booksCurrency} {before} → {target} {after}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {error && <p className="text-sm text-destructive">{error}</p>}
                   <div className="flex gap-2">
                     <button

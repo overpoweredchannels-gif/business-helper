@@ -7,6 +7,7 @@ import {
 } from "@/lib/offline/local-store";
 import { parkSaleAsSyncIssue } from "@/lib/offline/sync-issues";
 import { afterSaleConfirmed } from "@/lib/offline/provisional-link";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 
 export { QUEUE_CHANGED_EVENT };
 
@@ -22,6 +23,14 @@ export type AtomicSaleInput = {
    * atomic RPC once the Phase A migration has been run. Null/omitted
    * keeps the historical behaviour (notes null). */
   notes?: string | null;
+  /** Slice 06E: account a cash/card tender was received into (absent =
+   * Cash). The atomic RPC ignores unknown keys (notes precedent); the
+   * selection travels with the queued sale and is attached to the
+   * confirmed sale + tender payment by attachSalePaymentAccount. */
+  payment_account_id?: string | null;
+  account_currency?: string | null;
+  account_amount?: string | null;
+  exchange_rate?: string | null;
   credit_override_confirmed: boolean;
   lines: Array<{
     product_id: string;
@@ -38,6 +47,9 @@ export type AtomicSaleResult = {
   customer_name: string;
   items: Array<Record<string, unknown>>;
   replayed: boolean;
+  /** Set when the sale confirmed but its payment account could not be
+   * attached (recorded as Cash until fixed). Never blocks the sale. */
+  accountWarning?: string;
 };
 
 export type PendingSale = {
@@ -166,6 +178,44 @@ async function readSaleStatus(supabase: SupabaseClient, requestId: string) {
   }
 }
 
+/**
+ * Slice 06E — best-effort account attach after a cash/card sale confirms
+ * (immediate save, queue drain and recovery all pass through here, so an
+ * offline sale keeps its account choice). The sale is already committed:
+ * any failure becomes an honest warning on the result, never an error
+ * that could invite re-entering the sale.
+ */
+async function attachSalePaymentAccount(
+  supabase: SupabaseClient,
+  attempt: PendingSale,
+  result: AtomicSaleResult,
+): Promise<void> {
+  const accountId = attempt.input.payment_account_id;
+  const transactionId = result.transaction?.id;
+  if (!accountId || transactionId == null) return;
+  try {
+    const response = await cloudFetch("/api/sales/invoices/payment-account", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        transactionId: String(transactionId),
+        paymentAccountId: accountId,
+        accountCurrency: attempt.input.account_currency ?? null,
+        accountAmount: attempt.input.account_amount ?? null,
+        exchangeRate: attempt.input.exchange_rate ?? null,
+      }),
+    });
+    const data = (await response.json().catch(() => ({}))) as { ok?: boolean; warning?: string };
+    if (!response.ok || !data.ok) {
+      result.accountWarning = "Sale saved, but the payment account could not be attached. It is recorded as Cash until this is fixed.";
+    } else if (data.warning) {
+      result.accountWarning = data.warning;
+    }
+  } catch {
+    result.accountWarning = "Sale saved, but the payment account could not be attached. It is recorded as Cash until this is fixed.";
+  }
+}
+
 async function removeAttempt(scope: string, requestId: string) {
   await removeFromQueue(scope, requestId);
 }
@@ -200,6 +250,7 @@ async function submitAtomicSale(
     // and resolve the issue when a retried parked sale confirms. Never
     // throws — the sale is confirmed either way.
     await afterSaleConfirmed(supabase, scope, attempt, data);
+    await attachSalePaymentAccount(supabase, attempt, data);
     return { result: data, previousPendingConfirmed: isRecovery };
   }
 
@@ -207,6 +258,7 @@ async function submitAtomicSale(
   if (!status.error && status.data?.status === "confirmed" && status.data.result) {
     await removeAttempt(scope, attempt.requestId);
     await afterSaleConfirmed(supabase, scope, attempt, status.data.result);
+    await attachSalePaymentAccount(supabase, attempt, status.data.result);
     return { result: status.data.result, previousPendingConfirmed: isRecovery };
   }
 
@@ -293,6 +345,7 @@ async function processQueueLocked(
       const status = await readSaleStatus(supabase, head.requestId);
       if (!status.error && status.data?.status === "confirmed" && status.data.result) {
         await removeAttempt(scope, head.requestId);
+        await attachSalePaymentAccount(supabase, head, status.data.result);
         confirmedCount += 1;
         confirmedResults.push(status.data.result);
         queue = await readQueue(scope);
