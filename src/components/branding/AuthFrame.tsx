@@ -2,11 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Moon, Sun } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { AuthLanguage } from "@/components/regional/AuthLanguage";
 import { authCopy } from "@/lib/regional/auth-copy";
 
 export function AuthFrame({ children }: { children: ReactNode }) {
+  const path = usePathname();
   const { language } = useRegional();
   const copy = authCopy[language];
   const [dark, setDark] = useState(false);
@@ -41,10 +43,9 @@ export function AuthFrame({ children }: { children: ReactNode }) {
             </button>
           </div>
           {children}
-          <p className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            <img src="/oppresso-footer.png" alt="" width={24} height={24} />
-            {copy.footer}
-          </p>
+          {path !== "/login" && path !== "/signup" && (
+            <p className="mt-4 text-center text-xs text-muted-foreground">{copy.footer}</p>
+          )}
         </div>
       </main>
     </div>

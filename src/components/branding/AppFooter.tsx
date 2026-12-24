@@ -42,16 +42,24 @@ export function AppFooter() {
   if (path === "/login" || path === "/signup") {
     return (
       <footer className="auth-contact print:hidden">
-        <nav aria-label={copy.contact} className="flex flex-wrap items-center justify-center gap-2 px-2 py-2">
-          {FOOTER_LINKS.map(({ label, href }) => (
-            <a key={href} href={href} target="_blank" rel="noreferrer"
-              className="inline-flex min-h-11 min-w-11 flex-col items-center justify-center gap-1 rounded-lg px-1 text-xs hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 sm:flex-row sm:gap-2 sm:px-3">
-              <ContactIcon label={label} />
-              {label === "Website" ? copy.website : label === "Email" ? copy.email : label}
-            </a>
-          ))}
-        </nav>
-        <DesktopUpdates surface="footer" />
+        <div className="mx-auto flex max-w-[1440px] flex-col items-center gap-2 px-4 py-3 text-xs md:flex-row md:justify-between md:px-8 md:py-2">
+          <p className="flex items-center gap-2">
+            <img src="/oppresso-footer.png" alt="" width={24} height={24} />
+            {copy.footer}
+          </p>
+          <nav aria-label={copy.contact} className="flex flex-wrap items-center justify-center gap-2">
+            {FOOTER_LINKS.map(({ label, href }) => (
+              <a key={href} href={href} target="_blank" rel="noreferrer"
+                className="inline-flex min-h-11 min-w-11 flex-col items-center justify-center gap-2 rounded-lg px-1 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 md:flex-row md:px-3">
+                <ContactIcon label={label} />
+                {label === "Website" ? copy.website : label === "Email" ? copy.email : label}
+              </a>
+            ))}
+          </nav>
+        </div>
+        <div className="bg-card text-center">
+          <DesktopUpdates surface="footer" />
+        </div>
       </footer>
     );
   }
