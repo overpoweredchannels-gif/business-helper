@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import Link from "next/link";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import {
   ClipboardList, Banknote, MapPin, MessageSquareText, Loader2, AlertCircle, ChevronRight,
@@ -29,12 +31,12 @@ export default function ManagerOverview() {
     try {
       const [dRes, cRes, vRes, fRes] = await Promise.all([
         authorizedFetch("/api/sales/drafts?status=pending_approval&limit=5"),
-        authorizedFetch("/api/collections?limit=5"),
+        cloudFetch("/api/collections?limit=5"),
         authorizedFetch("/api/visits/owner?limit=5"),
         authorizedFetch("/api/feedback?limit=5"),
       ]);
       const dData = await dRes.json();
-      const cData = await cRes.json();
+      const cData = await readApiResponse(cRes, t('manager.overview.loadFailed'));
       const vData = await vRes.json();
       const fData = await fRes.json();
       if (dData.ok) setDrafts(dData.drafts ?? []);

@@ -78,7 +78,7 @@ assert.doesNotMatch(leaveRoute, /requirePermission\(request, "draft_approval"\)/
 assert.match(resetRoute, /logAuditEvent\(/, "23. Reset-password logs an audit event");
 assert.match(resetRoute, /action: "staff_password_reset"/, "24. Reset-password audit action is staff_password_reset");
 assert.match(resetRoute, /is_active/, "25. Reset-password reads is_active");
-assert.match(resetRoute, /employee\.status === "inactive" \|\| employee\.status === "archived"/, "26. Reset-password rejects inactive/archived employees");
+assert.match(resetRoute, /employee\.status !== "active"/, "26. Reset-password rejects inactive/archived employees");
 
 // 7. Manifest: /api/leave flipped to CLOUD on 6 Dec 2026 (leave fix:
 //    salesman/leave list + create now use cloudFetch; requireEmployee
@@ -227,9 +227,20 @@ async function liveChecks() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ employeeId: "fixture-employee", newPassword: "TestPass123" }),
         }),
+        { params: Promise.resolve({ id: "fixture-employee" }) },
       ),
       "48. Reset-password (owner)",
     );
+    const resetUrl = "https://app.example.test/api/identity/employees/fixture-employee/reset-password";
+    const resetContext = { params: Promise.resolve({ id: "fixture-employee" }) };
+    const resetRequest = (token: string) => authed(resetUrl, token, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ employeeId: "different-employee", newPassword: "TestPass123" }),
+    });
+    await assertOwner403(await resetPassword(resetRequest(SALESMAN_TOKEN), resetContext), "Reset-password (employee)");
+    const mismatch = await resetPassword(resetRequest(OWNER_TOKEN), resetContext);
+    assert.equal(mismatch.status, 400);
+    assert.match((await mismatch.json()).error, /does not match/);
     await assertJson500(
       await createDraft(
         authed("https://app.example.test/api/sales/drafts", OWNER_TOKEN, {

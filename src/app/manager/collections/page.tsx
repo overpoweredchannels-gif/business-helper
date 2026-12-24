@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
@@ -33,8 +32,8 @@ export default function CollectionsApprovalPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await authorizedFetch("/api/collections?limit=100");
-      const data = await res.json();
+      const res = await cloudFetch("/api/collections?limit=100");
+      const data = await readApiResponse(res, t('manager.collections.loadFailed'));
       if (data.ok) setCollections(data.collections ?? []);
       else setError(data.error || t('manager.collections.loadFailed'));
     } catch (err) {
