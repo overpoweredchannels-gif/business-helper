@@ -158,7 +158,7 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
         </div>
         <button
           onClick={() => setMobileOpen(!mobileOpen)}
-          className="p-2 rounded-lg text-foreground hover:bg-muted transition-colors"
+          className="grid min-h-11 min-w-11 place-items-center rounded-lg text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={ui('salesman.openMenu')}
           aria-expanded={mobileOpen}
         >

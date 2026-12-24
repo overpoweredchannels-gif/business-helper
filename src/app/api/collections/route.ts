@@ -3,10 +3,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
 
-export async function GET(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST");
+}
+
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => listCollections(request));
+}
+
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => recordCollection(request));
+}
+
+async function listCollections(request: NextRequest) {
   const permission = await requirePermission(request, "sales_view");
   observePermission({ route: "/api/collections", method: "GET", action: "collections.view" }, permission, { collectionRange: permission.actor?.isOwner ? "all" : "own" });
   if (!permission.allowed || !permission.actor) {
@@ -14,7 +27,8 @@ export async function GET(request: NextRequest) {
   }
 
   const { searchParams } = new URL(request.url);
-  const limit = Math.min(Number(searchParams.get("limit") ?? 50), 200);
+  const requestedLimit = Number(searchParams.get("limit") ?? 50);
+  const limit = Number.isInteger(requestedLimit) ? Math.min(Math.max(requestedLimit, 1), 200) : 50;
 
   const supabase = createSupabaseService();
   let query = supabase
@@ -36,13 +50,14 @@ export async function GET(request: NextRequest) {
   const { data, error } = await query.order("created_at", { ascending: false }).limit(limit);
 
   if (error) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+    console.error("Could not load collections", error);
+    return NextResponse.json({ ok: false, error: "Could not load collections." }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, collections: data ?? [] });
 }
 
-export async function POST(request: NextRequest) {
+async function recordCollection(request: NextRequest) {
   const permission = await requirePermission(request, "field_sales");
   observePermission({ route: "/api/collections", method: "POST", action: "collections.create" }, permission, { collectionRange: permission.actor?.isOwner ? "all" : "own" });
   if (!permission.allowed || !permission.actor || !permission.actor.profileId) {
@@ -67,7 +82,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
   }
 
-  if (!body.customerId || typeof body.amount !== "number" || body.amount <= 0 || !body.method) {
+  if (!body?.customerId || typeof body.amount !== "number" || !Number.isFinite(body.amount) || body.amount <= 0 || !body.method) {
     return NextResponse.json({ ok: false, error: "customerId, amount, method are required" }, { status: 400 });
   }
   if (!["cash", "cheque", "bank_transfer"].includes(body.method)) {
@@ -134,7 +149,8 @@ export async function POST(request: NextRequest) {
     .single();
 
   if (error) {
-    return NextResponse.json({ ok: false, error: `Failed to record collection: ${error.message}` }, { status: 400 });
+    console.error("Could not record collection", error);
+    return NextResponse.json({ ok: false, error: "Could not record the collection." }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, collection: collection ?? null });

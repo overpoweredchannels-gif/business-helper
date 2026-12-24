@@ -8,6 +8,7 @@ import { OPTIONS as employeePreflight } from "../src/app/api/identity/employees/
 import { OPTIONS as assignmentPreflight } from "../src/app/api/identity/employees/[id]/assignment/route";
 import { GET as getSummaries } from "../src/app/api/identity/employees/summaries/route";
 import { GET as getAssignmentOptions } from "../src/app/api/customers/assignment-options/route";
+import { GET as getCollections, POST as postCollection, OPTIONS as collectionsPreflight } from "../src/app/api/collections/route";
 
 const read = (path: string) => readFileSync(path, "utf8");
 const request = (origin: string, method = "OPTIONS") => new NextRequest("https://app.example.test/api/customers", {
@@ -41,6 +42,7 @@ async function checkMissingServiceKey() {
       ["/api/identity/employees/summaries", getSummaries],
       ["/api/customers/assignment-options", getAssignmentOptions],
       ["/api/customers", getCustomers],
+      ["/api/collections", getCollections],
     ] as const;
     const results = await Promise.allSettled(routes.map(async ([path, handler]) => {
       const response = await handler(new NextRequest(`https://app.example.test${path}`, {
@@ -55,7 +57,7 @@ async function checkMissingServiceKey() {
       ? [`${routes[index][0]}: ${String(result.reason)}`]
       : []);
     assert.deepEqual(failures, [], "T1: every GET returns a non-empty JSON 500 with the service key missing");
-    console.log("T1: 3/3 GET handlers returned a non-empty JSON 500 with the service key missing");
+    console.log("T1: every GET handler returned a non-empty JSON 500 with the service key missing");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -68,6 +70,7 @@ async function main() {
     [employeesPreflight, "GET, POST, OPTIONS"],
     [employeePreflight, "GET, PATCH, DELETE, OPTIONS"],
     [assignmentPreflight, "PATCH, OPTIONS"],
+    [collectionsPreflight, "GET, POST, OPTIONS"],
   ] as const) {
     const response = preflight(request("http://127.0.0.1:49152"));
     assert.equal(response.status, 204);
@@ -79,6 +82,18 @@ async function main() {
   assert.equal(forbidden.status, 403);
   assert.equal(forbidden.headers.get("access-control-allow-origin"), "http://localhost:49543");
   assert.equal(typeof (await forbidden.json()).error, "string");
+
+  for (const [method, handler] of [["GET", getCollections], ["POST", postCollection]] as const) {
+    const collection = await handler(new NextRequest("https://app.example.test/api/collections", {
+      method, headers: { Origin: "http://localhost:49543" },
+    }));
+    assert.equal(collection.status, 403);
+    assert.equal(collection.headers.get("access-control-allow-origin"), "http://localhost:49543");
+  }
+  for (const file of ["src/app/salesman/collections/page.tsx", "src/app/manager/collections/page.tsx", "src/app/manager/page.tsx"]) {
+    assert.match(read(file), /cloudFetch\("\/api\/collections/);
+    assert.doesNotMatch(read(file), /authorizedFetch\("\/api\/collections/);
+  }
 
   const employee = read("src/components/fsm/EmployeeManagement.tsx");
   assert.match(employee, /\/api\/identity\/employees\?cards=1/);
@@ -95,14 +110,14 @@ async function main() {
   for (const route of [
     "/api/customers", "/api/customers/assignment-options", "/api/identity/employees",
     "/api/identity/employees/summaries", "/api/identity/employees/[id]",
-    "/api/identity/employees/[id]/assignment", "/api/identity/staff/invite",
+    "/api/identity/employees/[id]/assignment", "/api/identity/staff/invite", "/api/collections",
   ]) {
     assert.equal(manifest.routes[route].classification, "CLOUD");
     assert.equal(manifest.routes[route].migrated, true);
   }
   assert.deepEqual(manifest.routes["/api/customers"].local_methods, ["POST"]);
   assert.equal(manifest.routes["/api/identity/employees/[id]/ledger"].migrated, true);
-  assert.equal(manifest.routes["/api/identity/employees/[id]/reset-password"].migrated, undefined);
+  assert.equal(manifest.routes["/api/identity/employees/[id]/reset-password"].migrated, true);
   console.log("Employees desktop CLOUD routing, authorization, preflight and local POST checks passed");
 }
 
