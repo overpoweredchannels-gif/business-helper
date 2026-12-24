@@ -118,9 +118,10 @@ import type { SuggestionStatus } from "@/components/search/SuggestionPopover";
 import { MyPendingSales } from "@/components/salesman/MyPendingSales";
 import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
-import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
+import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, Wallet, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import AppearanceSetting from "@/components/settings/AppearanceSetting";
+import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
 import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
@@ -32872,6 +32873,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                 [t('settings.general'), [
                   ["regional", t('settings.regional'), t('settings.regionalHint'), Languages, ({ en: "English", es: "Español", it: "Italiano", ur: "اردو" } as Record<string, string>)[language] ?? language],
                   ["currency", t('settings.currency'), t('settings.currencyHint'), Coins, booksCurrency],
+                  ["payment-accounts", t('settings.paymentAccounts'), t('settings.paymentAccountsHint'), Wallet, ""],
                 ]],
                 [t('settings.operations'), [
                   ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote, ""],
@@ -32958,6 +32960,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   {settingsPage === "profile" ? t('settings.profile')
                     : settingsPage === "regional" ? t('settings.regional')
                     : settingsPage === "currency" ? t('settings.currency')
+                    : settingsPage === "payment-accounts" ? t('settings.paymentAccounts')
                     : t('settings.drawer')}
                 </h3>
                 {businessSettingsName && (
@@ -32973,6 +32976,10 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   <RegionalSettingsPanel key={searchScopeKey} variant="currency" request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
                   {currentProfile?.role === 'owner' && currentProfile?.is_active === true && <FxRatesPanel />}
                 </>
+              )}
+
+              {settingsPage === "payment-accounts" && (
+                <PaymentAccountsPanel key={searchScopeKey} request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} />
               )}
 
               {settingsPage === "profile" && (
