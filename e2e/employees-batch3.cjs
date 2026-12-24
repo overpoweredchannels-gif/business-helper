@@ -9,11 +9,97 @@ const tailwind = require("@tailwindcss/postcss");
 const { chromium, expect } = require("@playwright/test");
 
 const root = path.resolve(__dirname, "..");
+const proofDir = process.env.AANKH_THEME_PROOF_DIR;
 const joined = { id: "field", profile_id: "identity", full_name: "Field employee", login_id: "FIELD27", designation: "salesman", status: "active", is_active: true, cnic: "98765-4321098-7", assigned_territory_id: "pk" };
 const pending = { id: "new", full_name: "Pending hire", designation: "salesman", status: "inactive", invite_status: "pending", invite_expires_at: "2098-12-24T00:00:00Z", cnic: "•••• 1234" };
 const calendar = { month: "2026-12", today: "2026-12-23", attendance: [], leave: [{ start_date: "2026-12-01", end_date: "2026-12-02" }] };
 const point = { latitude: 32.5, longitude: 73.9, captured_at: "2026-12-02T05:00:00Z" };
 const territory = { id: "pk", name: "Pakistan" };
+
+function builtStyles() {
+  const html = fs.readFileSync(path.join(root, ".next/server/app/index.html"), "utf8");
+  const links = [...new Set([...html.matchAll(/href="\/_next\/(static\/chunks\/[^"]+\.css)"/g)].map(match => match[1]))];
+  assert.ok(links.length > 0, "Use npm run build to generate the production styles first");
+  const css = links.map(link => fs.readFileSync(path.join(root, ".next", link), "utf8")).join("\n");
+  assert.match(css, /\.aankh-workspace-sidebar\{[^}]*background-color:var\(--color-panel\)/);
+  assert.match(css, /\.aankh-workspace-header\{[^}]*background-color:var\(--color-card\)/);
+  assert.match(css, /-webkit-text-fill-color:var\(--color-foreground\)/);
+  assert.doesNotMatch(css, /-webkit-text-fill-color:#172b4d/i);
+  console.log(`Compiled CSS validated using ${links.join(", ")}`);
+  return css;
+}
+
+function contrast(foreground, background) {
+  const luminance = color => {
+    const [r, g, b] = color.match(/\d+/g).slice(0, 3).map(Number).map(channel => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+  return (values[1] + 0.05) / (values[0] + 0.05);
+}
+
+async function captureThemes(browser, base) {
+  fs.mkdirSync(proofDir, { recursive: true });
+  for (const view of ["owner-desktop", "employee-desktop", "employee-mobile"]) {
+    const owner = view.startsWith("owner");
+    const mobile = view.endsWith("mobile");
+    const page = await browser.newPage({
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 },
+      colorScheme: "light",
+      reducedMotion: "reduce",
+    });
+    await page.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await page.goto(`${base}${owner ? "/" : "/salesman"}?theme-proof`);
+    const heading = page.getByRole("heading", { name: owner ? "Employees" : "FIELD27", exact: true });
+    await expect(heading).toBeVisible();
+    const field = page.getByRole("searchbox", { name: owner ? "Search employees" : "Search assigned customers", exact: owner });
+    const card = owner ? page.getByRole("button", { name: /Field employee/ }) : page.locator("#customers");
+    const header = page.locator(".aankh-workspace-header:visible");
+    const sidebar = page.locator(".aankh-workspace-sidebar:visible");
+    const readStyle = locator => locator.evaluate(element => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, text: style.color, placeholder: getComputedStyle(element, "::placeholder").color };
+    });
+    for (const theme of ["light", "dark"]) {
+      const dark = theme === "dark";
+      const panelColor = dark ? "rgb(14, 22, 38)" : "rgb(255, 255, 255)";
+      const cardColor = dark ? "rgb(22, 35, 58)" : "rgb(255, 255, 255)";
+      const titleColor = dark ? "rgb(232, 238, 246)" : "rgb(13, 16, 20)";
+      await page.evaluate(value => window.dispatchEvent(new CustomEvent("fixture-appearance", { detail: value })), theme);
+      await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+      await expect(heading).toHaveCSS("color", titleColor);
+      await expect(card).toHaveCSS("background-color", cardColor);
+      if (owner || mobile) await expect(header).toHaveCSS("background-color", cardColor);
+      if (mobile) await page.getByRole("button", { name: "Open navigation menu" }).click();
+      await expect(sidebar).toHaveCSS("background-color", panelColor);
+      await expect(sidebar).toHaveCSS("color", titleColor);
+      if (mobile) await page.keyboard.press("Escape");
+      const fieldStyle = await readStyle(field);
+      assert.ok(contrast(fieldStyle.text, fieldStyle.background) >= 4.5, `${view} ${theme} field text`);
+      const placeholderContrast = contrast(fieldStyle.placeholder, fieldStyle.background);
+      assert.ok(placeholderContrast >= 4.5, `${view} ${theme} placeholder`);
+      assert.ok(contrast(titleColor, cardColor) >= 4.5);
+      if (owner) {
+        const headerSearch = header.locator(".aankh-header-search:visible");
+        const sidebarSearch = sidebar.locator('input[type="search"]');
+        const headerInput = await readStyle(headerSearch.locator("input"));
+        const headerSurface = await readStyle(headerSearch);
+        const sidebarInput = await readStyle(sidebarSearch);
+        assert.ok(contrast(headerInput.placeholder, headerSurface.background) >= 4.5, `${theme} header search placeholder`);
+        assert.ok(contrast(sidebarInput.placeholder, sidebarInput.background) >= 4.5, `${theme} sidebar placeholder`);
+      }
+      console.log(`${view} ${theme}: heading/card ${contrast(titleColor, cardColor).toFixed(2)}:1, sidebar ${contrast(titleColor, panelColor).toFixed(2)}:1, placeholder ${placeholderContrast.toFixed(2)}:1`);
+      if (mobile) await field.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(proofDir, `${view}-${theme}.png`), fullPage: !mobile, animations: "disabled" });
+    }
+    await page.reload();
+    await expect(heading).toHaveCSS("color", "rgb(232, 238, 246)");
+    await page.close();
+  }
+}
 
 async function main() {
   const fixtureModule = {
@@ -44,13 +130,20 @@ async function main() {
   };
   const bundle = await build({ absWorkingDir: root, entryPoints: ["e2e/fixtures/employees-batch3.tsx"], bundle: true, write: false, jsx: "automatic", plugins: [fixtureModule], define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_SUPABASE_URL": '"http://127.0.0.1:1"', "process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY": '"fixture-only"' } });
   const style = path.join(root, "src/app/globals.css");
-  const css = await postcss([tailwind({ base: root })]).process(fs.readFileSync(style, "utf8"), { from: style });
+  const css = proofDir ? builtStyles() : (await postcss([tailwind({ base: root })]).process(fs.readFileSync(style, "utf8"), { from: style })).css;
+  if (proofDir) require("tsx/cjs");
+  const bootstrap = proofDir ? require("../src/lib/preferences/appearance.ts").APPEARANCE_BOOTSTRAP_SCRIPT : "";
   const history = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     const json = value => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(value)); };
     if (url.pathname === "/bundle.js") { res.setHeader("Content-Type", "text/javascript; charset=utf-8"); return res.end(bundle.outputFiles[0].contents); }
-    if (url.pathname === "/styles.css") { res.setHeader("Content-Type", "text/css"); return res.end(css.css); }
+    if (url.pathname === "/styles.css") { res.setHeader("Content-Type", "text/css"); return res.end(css); }
+    if (url.pathname === "/aankh-app-eye.png") { res.setHeader("Content-Type", "image/png"); return res.end(fs.readFileSync(path.join(root, "public/aankh-app-eye.png"))); }
+    if (/^\/_next\/static\/media\/[\w.-]+\.woff2$/.test(url.pathname)) {
+      const font = path.join(root, ".next", url.pathname.slice("/_next/".length));
+      if (fs.existsSync(font)) { res.setHeader("Content-Type", "font/woff2"); return res.end(fs.readFileSync(font)); }
+    }
     if (url.pathname === "/api/identity/employees") return json({ employees: [joined, pending], territories: [territory] });
     if (url.pathname === "/api/identity/employees/field") return json({ employee: joined });
     if (url.pathname === "/api/identity/employees/field/card") {
@@ -73,13 +166,14 @@ async function main() {
     } });
     if (url.pathname.startsWith("/api/")) return json({ ok: true });
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    return res.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script>window.process={env:{}}</script><script src="/bundle.js"></script></body></html>');
+    return res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script>${bootstrap}</script><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script>window.process={env:{}}</script><script src="/bundle.js"></script></body></html>`);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   let browser;
   try {
     browser = await chromium.launch({ executablePath: process.env.POS_CHROME_PATH || undefined, headless: true });
+    if (proofDir) return await captureThemes(browser, base);
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
     await page.goto(`${base}/login`);
