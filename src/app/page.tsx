@@ -5643,7 +5643,7 @@ export default function Home() {
       const isRestoredRetry = restoredPendingSaleRef.current;
       restoredPendingSaleRef.current = false;
       const saved = await createAtomicSale(supabase, scope, input, { isRetry: isRestoredRetry });
-      if ("queued" in saved || "parked" in saved) {
+      if ("queued" in saved || "parked" in saved || "approval" in saved) {
         // Offline (or still unconfirmed): the basket is safe in the queue.
         // Show a provisional receipt, clear the form like a confirmed save,
         // and let the queue sync it when the connection returns. No drawer
@@ -5653,7 +5653,7 @@ export default function Home() {
         // provisional number — so it gets the same receipt and form
         // clear, but the message names Sync issues instead of "offline".
         const queuedCustomer = customers.find((c) => String(c.id) === String(input.customer_id));
-        setLastPOSReceipt(buildOfflineSaleReceipt(input, {
+        if (!("approval" in saved)) setLastPOSReceipt(buildOfflineSaleReceipt(input, {
           scope,
           business: currentOrganization?.name || "Aankh",
           pendingLabel: t('offline.pendingLabel'),
@@ -5674,7 +5674,8 @@ export default function Home() {
           fetchProducts();
         }
         setSalesMessage(
-          "parked" in saved
+          "approval" in saved ? `${saved.approval.orderNumber} was submitted for approval.`
+            : "parked" in saved
             ? t('syncIssues.saleParked')
                 .replace('{number}', saved.attempt.provisionalNumber ?? t('offline.pendingLabel'))
                 .replace('{reason}', saved.reason)

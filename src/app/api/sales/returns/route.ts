@@ -4,7 +4,6 @@ import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { buildOrganizationContext } from "@/lib/identity/api-context";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
-import { canViewAllSales } from "@/lib/sales/access";
 import { validateSalesReturnInput } from "@/lib/sales/validation";
 import { generateInvoiceNumberWithClient } from "@/lib/invoices/invoice-number-service";
 
@@ -73,15 +72,20 @@ export async function POST(request: NextRequest) {
     const supabase = createSupabaseUserClient(getAccessToken(request));
     const salesTransactionId = body?.salesTransactionId || null;
     const customerId = String(body?.customerId ?? "");
-    if (employeeActionCutoverEnabled() && !actor.isOwner && permission.settings?.customer_scope !== "all") {
-      const assigned = await supabase.rpc("may_read_assigned_customer", { p_organization_id: organizationId, p_customer_id: customerId });
-      if (assigned.error) return NextResponse.json({ ok: false, error: "Customer assignments are unavailable." }, { status: 503 });
-      if (assigned.data !== true) {
-        return NextResponse.json({ ok: false, error: "This customer is outside your sales return scope." }, { status: 403 });
-      }
-    }
     const requestKey =
       typeof body?.requestKey === "string" && body.requestKey.length > 0 ? body.requestKey : null;
+    if (employeeActionCutoverEnabled()) {
+      const { data, error } = await supabase.rpc("post_employee_sales_return", {
+        p_request: requestKey, p_customer: customerId, p_invoice: salesTransactionId,
+        p_date: body.returnDate, p_reason: typeof body.reason === "string" ? body.reason : null,
+        p_lines: lines.map(line => ({ ...line, batch_number: line.batch_number || null, expiry_date: line.expiry_date || null })),
+      });
+      if (!error) return NextResponse.json(data);
+      if (error.code === "42501") return NextResponse.json({ ok: false, error: "Sales return access required." }, { status: 403 });
+      if (error.code === "22023") return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+      if (error.code?.startsWith("22")) return NextResponse.json({ ok: false, error: "Check the sales return details." }, { status: 400 });
+      return NextResponse.json({ ok: false, error: "Could not save the sales return." }, { status: 503 });
+    }
     // A PostgREST error for a column that does not exist yet
     // (Postgres 42703): the `request_key` column lands with the S7
     // SQL (`src/lib/migrations/returns_expenses_idempotency.sql`,

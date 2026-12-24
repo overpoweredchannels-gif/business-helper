@@ -70,7 +70,9 @@ export type PendingSale = {
    */
   createdAt?: string;
 };
-type SaleStatus = { status: "unknown" | "confirmed"; result?: AtomicSaleResult };
+type SaleApprovalSubmission = { status: "submitted_for_approval"; orderId: string; orderNumber: string };
+type SaleStatus = { status: "unknown" | "confirmed" | "access_revoked"; result?: AtomicSaleResult } | SaleApprovalSubmission;
+type SaleSubmission = { result: AtomicSaleResult } | { approval: SaleApprovalSubmission };
 
 /** A server rejection is final: the attempt is dropped, never retried. */
 class SaleRejectedError extends Error {}
@@ -224,16 +226,15 @@ async function submitAtomicSale(
   supabase: SupabaseClient,
   scope: string,
   attempt: PendingSale,
-  isRecovery: boolean,
-): Promise<{ result: AtomicSaleResult; previousPendingConfirmed: boolean }> {
-  let data: AtomicSaleResult | null = null;
+): Promise<SaleSubmission> {
+  let data: AtomicSaleResult | SaleApprovalSubmission | null = null;
   let error: { code?: string; message?: string } | null = null;
   try {
     const outcome = await withSaleRequestTimeout(
       supabase.rpc("create_sales_invoice_atomic", {
         p_request_id: attempt.requestId,
         p_input: attempt.input,
-      }) as unknown as Promise<{ data: AtomicSaleResult | null; error: { code?: string; message?: string } | null }>,
+      }) as unknown as Promise<{ data: AtomicSaleResult | SaleApprovalSubmission | null; error: { code?: string; message?: string } | null }>,
     );
     if (outcome === "timeout") {
       error = { message: "Sale request timed out" };
@@ -244,7 +245,11 @@ async function submitAtomicSale(
     error = { message: caught instanceof Error ? caught.message : "Sale request connection failed" };
   }
 
-  if (!error && data?.transaction) {
+  if (!error && data && "status" in data && data.status === "submitted_for_approval") {
+    await removeAttempt(scope, attempt.requestId);
+    return { approval: data };
+  }
+  if (!error && data && "transaction" in data && data.transaction) {
     await removeAttempt(scope, attempt.requestId);
     // Slice S3: link the provisional number to the confirmed cloud row
     // and resolve the issue when a retried parked sale confirms. Never
@@ -261,8 +266,12 @@ async function submitAtomicSale(
     await attachSalePaymentAccount(supabase, attempt, status.data.result);
     return { result: status.data.result, previousPendingConfirmed: isRecovery };
   }
-
-  if (!status.error && status.data?.status === "unknown" && /^[0-9A-Z]{5}$/.test(error?.code ?? "")) {
+  if (!status.error && status.data?.status === "submitted_for_approval") {
+    await removeAttempt(scope, attempt.requestId);
+    return { approval: status.data };
+  }
+  if (!status.error && (status.data?.status === "access_revoked" ||
+    status.data?.status === "unknown" && /^[0-9A-Z]{5}$/.test(error?.code ?? ""))) {
     await removeAttempt(scope, attempt.requestId);
     throw new SaleRejectedError(error?.message || "Sale was rejected. Correct the sale details and try again.");
   }
@@ -272,6 +281,7 @@ async function submitAtomicSale(
 
 type QueueOutcome = {
   ownResult: { result: AtomicSaleResult; previousPendingConfirmed: boolean } | null;
+  ownApproval: SaleApprovalSubmission | null;
   ownQueued: PendingSale | null;
   ownPosition: number;
   /** Slice S3 (desktop only): the own sale was refused and parked in
@@ -331,6 +341,7 @@ async function processQueueLocked(
   const confirmedResults: AtomicSaleResult[] = [];
   let confirmedCount = 0;
   let ownResult: QueueOutcome["ownResult"] = null;
+  let ownApproval: SaleApprovalSubmission | null = null;
   let parkedOwn: PendingSale | null = null;
   let parkedReason: string | null = null;
   // Walk from the head; an ambiguous head stops the drain and keeps the
@@ -355,10 +366,24 @@ async function processQueueLocked(
         }
         continue;
       }
+      if (!status.error && status.data?.status === "submitted_for_approval") {
+        await removeAttempt(scope, head.requestId);
+        queue = await readQueue(scope);
+        if (head.requestId === own?.requestId) { ownApproval = status.data; break; }
+        addQueueNotice(scope, `${status.data.orderNumber} was submitted for approval.`);
+        continue;
+      }
       if (status.error) break;
     }
     try {
-      const { result } = await submitAtomicSale(supabase, scope, head, isRecovery);
+      const submission = await submitAtomicSale(supabase, scope, head);
+      if ("approval" in submission) {
+        queue = await readQueue(scope);
+        if (head.requestId === own?.requestId) { ownApproval = submission.approval; break; }
+        addQueueNotice(scope, `${submission.approval.orderNumber} was submitted for approval.`);
+        continue;
+      }
+      const { result } = submission;
       confirmedCount += 1;
       confirmedResults.push(result);
       queue = await readQueue(scope);
@@ -397,6 +422,7 @@ async function processQueueLocked(
   const ownPosition = own ? queue.findIndex(item => item.requestId === own!.requestId) + 1 : 0;
   return {
     ownResult,
+    ownApproval,
     ownQueued: own && ownPosition > 0 ? own : null,
     ownPosition,
     parkedOwn,
@@ -410,6 +436,7 @@ async function processQueueLocked(
 
 export type CreateAtomicSaleResult =
   | { result: AtomicSaleResult; previousPendingConfirmed: boolean }
+  | { approval: SaleApprovalSubmission; confirmedCount: number }
   | { queued: true; attempt: PendingSale; position: number; confirmedCount: number; rejectedMessages: string[] }
   /** Slice S3 (desktop only): the server refused the sale and it was
    * parked in Sync issues. The sale is safe on this device with its
@@ -425,6 +452,7 @@ export async function createAtomicSale(
 ): Promise<CreateAtomicSaleResult> {
   const outcome = await runSerialized(scope, () => processQueueLocked(supabase, scope, input, false, opts?.isRetry ?? false));
   if (outcome.ownResult) return outcome.ownResult;
+  if (outcome.ownApproval) return { approval: outcome.ownApproval, confirmedCount: outcome.confirmedCount };
   if (outcome.parkedOwn) {
     return {
       parked: true,

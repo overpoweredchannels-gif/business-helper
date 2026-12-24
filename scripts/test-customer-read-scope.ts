@@ -9,8 +9,23 @@ import { customerReadScope, intersectCustomerIds, readCustomerBatches } from "..
 import { routeCustomersForAssignmentScope } from "../src/lib/sales/salesman-workspace-service";
 import { newEmployeeGrant, parseEmployeeGrants } from "../src/lib/identity/employee-access-grants";
 import { delegableActions } from "../src/lib/identity/permission-actions";
+import { assignmentRepairOptions, resolveDirectoryTerritories, effectiveEmployeeTerritory } from "../src/lib/sales/employee-territory";
 
 async function main() {
+  const kharian = { id: "k", name: "KHARIAN CHOWK" };
+  const lalamusa = { id: "l", name: "Lalamusa" };
+  const route = { id: "r", territory_id: lalamusa.id, assigned_salesman_id: "employee", is_active: true };
+  const assignment = { id: "employee", assigned_territory_id: kharian.id, assigned_route_id: route.id };
+  const directoryArea = (row: typeof assignment & { customer_assignment_mode?: string }, routes = [route]) =>
+    resolveDirectoryTerritories([row], [kharian, lalamusa], routes).get(row.id);
+  assert.deepEqual(directoryArea(assignment), effectiveEmployeeTerritory(kharian, lalamusa));
+  assert.deepEqual(assignmentRepairOptions(kharian.id, route, lalamusa), { mismatch: true, matchingTerritory: lalamusa });
+  assert.equal(assignmentRepairOptions(lalamusa.id, route, lalamusa).mismatch, false);
+  assert.equal(assignmentRepairOptions(kharian.id, undefined, undefined).mismatch, false);
+  assert.equal(assignmentRepairOptions("", route, lalamusa).mismatch, true);
+  assert.deepEqual(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "" }), lalamusa);
+  assert.equal(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "", customer_assignment_mode: "selected" }), null);
+  assert.equal(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "" }, [route, { ...route, id: "another" }]), null);
   assert.deepEqual(routeCustomersForAssignmentScope([], ["two", "seven"], "selected"), []);
   assert.deepEqual(routeCustomersForAssignmentScope([], ["two", "seven"]), ["two", "seven"]);
   assert.deepEqual(parseEmployeeGrants(delegableActions().map(action => newEmployeeGrant(action)))?.length, delegableActions().length);

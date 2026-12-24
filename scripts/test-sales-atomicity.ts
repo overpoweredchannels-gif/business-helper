@@ -23,6 +23,143 @@ const otherProduct = "40000000-0000-4000-8000-000000000003";
 const cashProduct = "40000000-0000-4000-8000-000000000004";
 const fractionalProduct = "40000000-0000-4000-8000-000000000005";
 
+async function testOfflineApprovalSubmission() {
+  const values = new Map<string, string>();
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  } } });
+  try {
+    const input: AtomicSaleInput = {
+      customer_id: cashCustomer, sale_date: "2026-09-26", payment_type: "cash",
+      invoice_discount: 0, invoice_discount_type: "flat", tax_rate: 0, cash_received: 10,
+      credit_override_confirmed: false,
+      lines: [{ product_id: cashProduct, quantity: 1, selling_price: 10, discount: 0, bonus: 0, unit_mode: "main" }],
+    };
+    const scope = `${org}:${employee}`;
+    const approval = { status: "submitted_for_approval", orderId: "draft", orderNumber: "SO-000001" };
+    let createCalls = 0;
+    let nextStatus: Record<string, unknown> = { status: "unknown" };
+    const client = { rpc: async (name: string) => {
+      if (name === "create_sales_invoice_atomic") {
+        createCalls += 1;
+        if (createCalls === 1) return { data: approval, error: null };
+        throw new Error("response lost");
+      }
+      return { data: nextStatus, error: null };
+    } } as unknown as SupabaseClient;
+    assert.deepEqual(await createAtomicSale(client, scope, input), { approval, confirmedCount: 0 });
+    assert.deepEqual(await readPendingSalesQueue(scope), []);
+    assert.ok("queued" in await createAtomicSale(client, scope, input));
+    nextStatus = approval;
+    assert.equal(await reconcilePendingAtomicSale(client, scope), null, "Approval recovery never creates a paid receipt");
+    assert.equal(createCalls, 2, "Replay was reconciled without another posting call");
+    assert.deepEqual(await readPendingSalesQueue(scope), []);
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
+async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
+  const employeeRow = "50000000-0000-4000-8000-000000000007";
+  await db.exec(`
+    alter table audit_logs add column old_values jsonb;
+    alter function next_invoice_number(uuid,text) set search_path = public, pg_temp;
+    create table staff_permissions(profile_id uuid,organization_id uuid,granted_sections text[]);
+    create table employees(id uuid primary key,organization_id uuid,profile_id uuid,status text,is_active boolean);
+    insert into employees values('${employeeRow}','${org}','${employee}','active',true);
+    create table expenses(id int,organization_id uuid);
+    create table sales_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,so_number text,customer_id uuid,
+      order_date date,notes text,status text,payment_type text,invoice_discount numeric,invoice_discount_type text,tax_rate numeric,
+      cash_received numeric,created_by_profile_id uuid);
+    create table sales_order_items(sales_order_id uuid, product_id uuid, quantity_ordered numeric, quantity_delivered numeric,
+      unit_price numeric,discount numeric,unit_mode text,bonus numeric);
+    create table sales_returns(id uuid primary key default gen_random_uuid(),organization_id uuid,customer_id uuid,return_number text,
+      sales_transaction_id uuid,return_date date,reason text,status text,created_by_profile_id uuid,updated_at timestamptz,request_key uuid,request_fingerprint text);
+    alter table sales_return_items add column sales_return_id uuid, add column organization_id uuid, add column product_id uuid,
+      add column unit_price numeric, add column discount numeric, add column unit_mode text, add column batch_number text, add column expiry_date date;
+    create table notifications(organization_id uuid,recipient_profile_id uuid,category text,title text,body text,entity_type text,
+      entity_id text,channel text,is_read boolean);
+    create function employee_may_read_customer(uuid,uuid,uuid) returns boolean language sql stable as $$
+      select $1='${org}' and $2='${cashCustomer}' and $3='${employee}'
+    $$;
+    create policy sales_access_read on sales_transactions as restrictive for select to authenticated using(true);
+    create policy sales_access_read on sales_orders as restrictive for select to authenticated using(true);
+    create policy sales_access_scope on sales_returns as restrictive for all to authenticated using(true) with check(true);
+    alter table sales_transactions enable row level security;
+    alter table sales_returns enable row level security;
+    create policy test_sales_base on sales_transactions for select to authenticated using(organization_id='${org}');
+    create policy test_legacy_sales_insert on sales_transactions for insert to authenticated with check(organization_id='${org}');
+    create policy test_returns_base on sales_returns for all to authenticated using(organization_id='${org}') with check(organization_id='${org}');
+    grant usage on schema auth to authenticated;
+    grant select,insert on sales_transactions to authenticated;
+    grant select,insert,update,delete on sales_returns to authenticated;
+    update products set is_active=true, current_stock=50 where id='${cashProduct}';
+    update customers set is_active=true where id='${cashCustomer}';
+  `);
+  const cancelMigration = readFileSync("src/lib/migrations/production_phase20_returns_cancel.sql", "utf8");
+  const statusMigration = readFileSync("src/lib/migrations/returns_expenses_idempotency.sql", "utf8");
+  await db.exec(cancelMigration.slice(cancelMigration.indexOf("create or replace function public.cancel_sales_return_atomic"), cancelMigration.indexOf("-- Cancel a confirmed purchase return:")));
+  await db.exec(statusMigration.slice(statusMigration.indexOf("create or replace function public.get_sales_return_request_status"), statusMigration.indexOf("create or replace function public.get_purchase_return_request_status")));
+  for (const file of ["20261213_employee_action_permissions", "20261226_employee_action_route_cutover", "20261227_employee_action_sales_cutover"]) {
+    await db.exec(readFileSync(`src/lib/migrations/${file}.sql`, "utf8"));
+  }
+  const asEmployee = () => db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${employee}',false)`);
+  const request = "78000000-0000-4000-8000-000000000091";
+  const post = (payload = input, requestId = request) => db.query<{ result: Record<string, unknown> }>(
+    "select create_sales_invoice_atomic($1,$2::jsonb) as result", [requestId, JSON.stringify(payload)],
+  ).then(out => out.rows[0].result);
+  await asEmployee();
+  await assert.rejects(post(), { code: "42501" });
+  await db.exec(`reset role; insert into employee_action_cutover_orgs values('${org}');`);
+  await asEmployee();
+  await assert.rejects(post(), { code: "42501" });
+  assert.deepEqual((await db.query("select id from sales_transactions")).rows, []);
+  await db.exec(`reset role; insert into employee_action_grants values
+    ('${org}','${employeeRow}','sales.create','{"customer_scope":"assigned","auto_approve":false}'),
+    ('${org}','${employeeRow}','sales.view_own','{"customer_scope":"assigned"}'),
+    ('${org}','${employeeRow}','sales.return','{"customer_scope":"assigned"}');`);
+  await asEmployee();
+  await assert.rejects(post({ ...input, customer_id: creditCustomer }), { code: "42501" });
+  await assert.rejects(db.query(`insert into sales_transactions(organization_id,customer_id,invoice_number) values('${org}','${cashCustomer}','DIRECT')`), { code: "42501" });
+  const pending = await post();
+  assert.equal(pending.status, "submitted_for_approval");
+  assert.deepEqual(await post(), pending);
+  assert.deepEqual((await db.query("select get_sales_invoice_request_status($1) as result", [request])).rows, [{ result: pending }]);
+  await assert.rejects(post({ ...input, notes: "changed basket" }), { code: "22023" });
+  await assert.rejects(db.query("select * from employee_sale_approval_requests"), { code: "42501" });
+  await db.exec("reset role");
+  assert.deepEqual((await db.query("select status from sales_orders where id=$1", [pending.orderId])).rows, [{ status: "pending_approval" }]);
+  assert.deepEqual((await db.query("select id from sales_transactions where request_id=$1", [request])).rows, []);
+  assert.deepEqual((await db.query("select recipient_profile_id from notifications where entity_id=$1", [pending.orderId])).rows, [{ recipient_profile_id: owner }]);
+  await db.exec(`update employee_action_grants set settings='{"customer_scope":"assigned","auto_approve":true}' where action_id='sales.create'`);
+  await asEmployee();
+  assert.deepEqual(await post(), pending, "Grant changes cannot post a sale awaiting review");
+  const confirmed = await post(input, "78000000-0000-4000-8000-000000000092");
+  const invoice = (confirmed.transaction as { id: string }).id;
+  assert.deepEqual((await db.query("select id from sales_transactions order by id")).rows, [{ id: invoice }]);
+  const returnRequest = "78000000-0000-4000-8000-000000000093";
+  const submitReturn = (quantity: number, key = returnRequest) => db.query<{ result: Record<string, unknown> }>(
+    "select post_employee_sales_return($1,$2,$3,'2026-09-27',null,$4) as result", [key, cashCustomer, invoice, JSON.stringify([{ product_id: cashProduct, quantity, unit_mode: "main" }])],
+  ).then(out => out.rows[0].result);
+  await assert.rejects(db.query(`insert into sales_returns(organization_id,customer_id,created_by_profile_id) values('${org}','${cashCustomer}','${employee}')`), { code: "42501" });
+  const returned = await submitReturn(0.375);
+  assert.equal(returned.ok, true);
+  assert.equal((await submitReturn(0.375)).replayed, true);
+  await assert.rejects(submitReturn(0.75, "78000000-0000-4000-8000-000000000094"), { code: "22023" });
+  await db.query("select cancel_sales_return_atomic($1)", [returned.returnId]);
+  assert.deepEqual((await db.query("select status from sales_returns where id=$1", [returned.returnId])).rows, [{ status: "cancelled" }]);
+  await db.exec("reset role; delete from employee_action_grants");
+  await asEmployee();
+  await assert.rejects(submitReturn(0.375), { code: "42501" });
+  assert.deepEqual((await db.query("select get_sales_return_request_status($1) as result", [returnRequest])).rows, [{ result: { status: "unknown" } }]);
+  assert.deepEqual((await db.query("select get_sales_invoice_request_status($1) as result", [request])).rows, [{ result: { status: "access_revoked" } }]);
+  await db.exec("reset role");
+}
+
 async function testAtomicSaleClientRetry() {
   const values = new Map<string, string>();
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -748,7 +885,10 @@ async function main() {
     await setActor(employee);
     await assert.rejects(db.query("select public.create_sales_invoice_atomic($1,$2::jsonb)", ["70000000-0000-4000-8000-000000000080", JSON.stringify(base())]), /Owner sales permission/);
     await db.exec("reset role");
+    await testWizardSales(db, { ...base(), customer_id: cashCustomer, cash_received: 10,
+      lines: [{ product_id: cashProduct, quantity: 1, selling_price: 10, discount: 0, bonus: 0, unit_mode: "main" }] });
     await testAtomicSaleClientRetry();
+    await testOfflineApprovalSubmission();
     await testAtomicSaleClientRejectionSurfacesReason();
     await testOfflineQueueOrder();
     await testOfflineIdenticalFreshSaleQueues();

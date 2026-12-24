@@ -4,6 +4,7 @@ import { calendarDayOfRecord } from "@/lib/regional/dates";
 import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 import { isConfirmedEmployeeSale } from "@/lib/sales/performance";
 import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
+import { effectiveEmployeeTerritory } from "./employee-territory";
 
 export type AssignedCustomer = {
   id: string;
@@ -134,7 +135,7 @@ export async function loadSalesmanAssignmentScope(input: {
   const customerTerritoryById = new Map(
     candidateCustomers.map((customer) => [String(customer.id), customer.assigned_territory_id ? String(customer.assigned_territory_id) : null]),
   );
-  const effectiveTerritory = territoryResult.data ?? routeTerritory.data;
+  const effectiveTerritory = effectiveEmployeeTerritory(territoryResult.data, routeTerritory.data);
   const eligibleCustomerIds = resolveEligibleCustomerIds({
     assignedTerritoryId: employee.assigned_territory_id ?? route?.territory_id ?? null,
     directCustomerIds,

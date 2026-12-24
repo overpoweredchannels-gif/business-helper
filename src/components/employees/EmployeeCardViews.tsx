@@ -15,6 +15,7 @@ import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/Save
 import type { Customer, Employee, SalesRoute, SalesRouteStop, Territory } from "@/lib/tradeos/types";
 import { actionDefinition, delegableActions, type ActionId, type GrantSettings } from "@/lib/identity/permission-actions";
 import { newEmployeeGrant, type EmployeeGrant } from "@/lib/identity/employee-access-grants";
+import { assignmentRepairOptions } from "@/lib/sales/employee-territory";
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
 
@@ -251,7 +252,14 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const customerSelectionChanged = selected.length !== savedSelection.length || selected.some(id => !savedSelection.includes(id));
   const assignmentChanged = territoryId !== savedArea.territoryId || routeId !== savedArea.routeId || customerSelectionChanged;
   const selectedRoute = routes.find((route) => route.id === routeId);
-  const assignmentMismatch = Boolean(selectedRoute && selectedRoute.territory_id !== territoryId);
+  const { mismatch: assignmentMismatch, matchingTerritory } = assignmentRepairOptions(territoryId, selectedRoute,
+    territories.find(territory => territory.id === selectedRoute?.territory_id));
+  const chooseTerritory = (id: string, keepRoute = false) => {
+    clear();
+    setTerritory(id);
+    if (!keepRoute) setRoute("");
+    setMember("");
+  };
   const candidates = customers.filter((customer) => customer.is_active !== false && (routeId
     ? customer.assigned_territory_id === territoryId && !routeStops.has(customer.id)
     : !customer.assigned_territory_id));
@@ -301,19 +309,25 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
     <div className="space-y-4">
       {toast}
       {assignmentMismatch && <div className="space-y-2 rounded-xl bg-warning/10 p-3 text-sm text-warning-text">
-        <p>The assigned route belongs to a different territory. Choose a matching territory and route before saving.</p>
+        <p>The current territory and route do not match. Choose how to correct the assignment, then save.</p>
+        {!customersOnly && <div className="flex flex-wrap gap-2">
+          {matchingTerritory && <button type="button" className={control} disabled={busy} onClick={() => chooseTerritory(matchingTerritory.id, true)}>
+            Use {matchingTerritory.name} and keep route
+          </button>}
+          <button type="button" className={control} disabled={busy} onClick={() => chooseTerritory(territoryId)}>Remove route from employee</button>
+        </div>}
         {onOpenArea && <button type="button" className={control} onClick={onOpenArea}>Open Area &amp; routes</button>}
       </div>}
       {!customersOnly && <>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-medium">Territory
-            <select className={input} value={territoryId} onChange={(event) => { clear(); setTerritory(event.target.value); setRoute(""); setMember(""); }}>
+            <select className={input} value={territoryId} onChange={(event) => chooseTerritory(event.target.value)}>
               <option value="">Unassigned</option>
               {territories.filter((territory) => territory.is_active !== false || territory.id === territoryId).map((territory) => <option value={territory.id} key={territory.id}>{territory.name}</option>)}
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">Route
-            <select aria-label="Route" className={input} disabled={!territoryId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
+            <select aria-label="Route" className={input} disabled={!territoryId && !routeId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
               <option value="">Unassigned</option>
               {routes.filter((route) => route.id === routeId || (route.territory_id === territoryId && route.is_active !== false)).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
             </select>
@@ -331,7 +345,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
           <button type="button" className={control} onClick={() => setCreating(null)}>Cancel</button>
         </form>}
       </>}
-      {!customersOnly && territoryId && !!candidates.length && (
+      {!customersOnly && !assignmentMismatch && territoryId && !!candidates.length && (
         <form className="flex flex-wrap items-end gap-2 rounded-xl border border-border p-3" onSubmit={(event) => { event.preventDefault(); if (member) void addMember(); }}>
           <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">{routeId ? "Customer stop" : "Unassigned customer"}
             <select className={input} value={member} onChange={(event) => { clear(); setMember(event.target.value); }}>

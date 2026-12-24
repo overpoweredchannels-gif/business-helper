@@ -711,6 +711,7 @@ export interface Employee {
   assigned_supervisor_id: string | null;
   assigned_territory_id: string | null;
   assigned_route_id: string | null;
+  customer_assignment_mode?: "selected" | "route_only" | "route_all" | null;
   photo_url: string | null;
   emergency_contact: {
     name?: string | null;

@@ -25,12 +25,16 @@ export class EmployeeRepository {
 
   async findByOrganization(organizationId: string, archived = false): Promise<Employee[]> {
     const supabase = createSupabaseService();
-    const { data, error } = await allPages((from, to) => supabase
+    const read = (fields: string) => allPages((from, to) => supabase
       .from("employees")
-      .select(EMPLOYEE_COLUMNS)
+      .select(fields)
       .eq("organization_id", organizationId)
       .filter("status", archived ? "eq" : "neq", "archived")
       .order("created_at", { ascending: false }).order("id").range(from, to));
+    let { data, error } = await read(EMPLOYEE_COLUMNS + ", customer_assignment_mode");
+    if (error?.code === "42703" && error.message.includes("customer_assignment_mode")) {
+      ({ data, error } = await read(EMPLOYEE_COLUMNS));
+    }
 
     if (error) {
       throw error;
