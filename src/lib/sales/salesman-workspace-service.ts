@@ -174,12 +174,13 @@ export async function buildSalesmanWorkspace(input: {
   organizationId: string;
   profileId?: string;
   employeeId?: string;
+  salesCustomerScope?: "none" | "assigned" | "all";
 }) {
   const scope = await loadSalesmanAssignmentScope(input);
   if (!scope) return null;
   const employeeProfileId = String(scope.employee.profile_id ?? "");
   const supabase = createSupabaseService();
-  const { data: salesData, error: salesError } = employeeProfileId
+  const { data: salesData, error: salesError } = employeeProfileId && input.salesCustomerScope !== "none"
     ? await allPages((from, to) => supabase
         .from("sales_transactions")
         .select("id, customer_id, invoice_number, total_amount, status, sale_date, created_at, payment_type, customers(customer_name, shop_name)")
@@ -190,9 +191,9 @@ export async function buildSalesmanWorkspace(input: {
     : { data: [], error: null };
   if (salesError) throw new Error(`Sales overview failed: ${salesError.message}`);
 
-  const sales = ((salesData ?? []) as unknown as SalesTransaction[]).filter(
-    (sale) => isConfirmedEmployeeSale(sale.status),
-  );
+  const eligible = input.salesCustomerScope === "assigned" ? new Set(scope.eligibleCustomerIds) : null;
+  const sales = ((salesData ?? []) as unknown as SalesTransaction[]).filter((sale) =>
+    isConfirmedEmployeeSale(sale.status) && (!eligible || (sale.customer_id !== null && eligible.has(sale.customer_id))));
   const saleIds = sales.map((sale) => sale.id);
   const itemData = [];
   for (let start = 0; start < saleIds.length; start += 100) {

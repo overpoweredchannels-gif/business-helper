@@ -23,6 +23,7 @@ import {
 
 type Workspace = {
   salesAccess?: SalesAccess;
+  canCreateDraft?: boolean;
   canViewVisits?: boolean;
   employee: {
     id: string; employee_id?: string | null; login_id?: string | null; full_name: string; phone?: string | null;
@@ -117,7 +118,9 @@ export default function SalesmanDashboard() {
   const visibleCustomers = workspace.customers.filter(customer => [customer.customer_name, customer.shop_name, customer.area, customer.city, customer.phone].some(value => value?.toLocaleLowerCase().includes(query)));
   const completedVisits = visits.filter((visit) => visit.visit_status === "completed").length;
   const pendingDrafts = drafts.filter((draft) => draft.status === "pending_approval").length;
-  const canCreateDraft = hasSalesTool(workspace.salesAccess ?? {}, "invoice") || hasSalesTool(workspace.salesAccess ?? {}, "orders");
+  const legacyInvoice = hasSalesTool(workspace.salesAccess ?? {}, "invoice");
+  const canCreateInvoice = workspace.canCreateDraft ?? legacyInvoice;
+  const canCreateDraft = workspace.canCreateDraft ?? (legacyInvoice || hasSalesTool(workspace.salesAccess ?? {}, "orders"));
 
   return (
     <div className="grid gap-6">
@@ -128,7 +131,7 @@ export default function SalesmanDashboard() {
       </p>}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div><p className="text-sm text-body">{t('salesman.dash.welcome')}</p><h1 className="font-heading font-bold text-2xl text-foreground"><bdi>{employeeName}</bdi></h1><p className="text-xs text-light-text mt-1">{t('salesman.dash.subtitle')}</p></div>
-        {hasSalesTool(workspace.salesAccess ?? {}, "invoice") && <Link href="/#sales" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-90"><Plus className="size-5" /> {t('salesman.dash.newInvoice')}</Link>}
+        {canCreateInvoice && <Link href="/#sales" className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm hover:opacity-90"><Plus className="size-5" /> {t('salesman.dash.newInvoice')}</Link>}
       </header>
 
       <section className="rounded-2xl border border-border bg-card p-5 flex flex-col sm:flex-row sm:items-center gap-4">

@@ -32,3 +32,15 @@ export async function requireSaleRead(request: Request, tool: SalesTool) {
 export function saleCustomerIds(actor: ActorContext, scope?: GrantSettings["customer_scope"]) {
   return scope === "all" ? Promise.resolve(null) : customerReadScope(actor);
 }
+
+/** Personal dashboards stay restricted to the caller's sales even with a team grant. */
+export async function personalSalesCustomerScope(request: Request, actor: ActorContext): Promise<"none" | "assigned" | "all"> {
+  if (!employeeActionCutoverEnabled() || actor.isOwner) return "all";
+  const ownScope = { customerRange: "assigned" } as const;
+  const grants = await Promise.all([
+    readWizardGrant(request, actor, "sales.view_own", ownScope),
+    readWizardGrant(request, actor, "sales.view_all", ownScope),
+  ]);
+  if (grants.some(grant => grant.allowed && grant.settings?.customer_scope === "all")) return "all";
+  return grants.some(grant => grant.allowed) ? "assigned" : "none";
+}

@@ -1,5 +1,9 @@
 import "./validation-environment";
 import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
+import { GET as getEmployeePerformance } from "../src/app/api/identity/staff/performance/route";
+import { GET as getEmployeeOverview } from "../src/app/api/identity/staff/overview/route";
+import { personalSalesCustomerScope } from "../src/lib/sales/authorization";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { can, evaluateAction, type ActionActor } from "../src/lib/identity/action-authorization";
@@ -171,7 +175,7 @@ async function checkHttpGrants() {
   const previousFetch = globalThis.fetch;
   const previousFlag = process.env.EMPLOYEE_ACTION_CUTOVER;
   const legacy = async () => { throw new Error("Enforced routes must not fall back to legacy permissions."); };
-  let mode: "no-grant" | "granted" | "owner" | "unavailable" = "no-grant";
+  let mode: "no-grant" | "granted" | "owner" | "unavailable" | "all-customers" = "no-grant";
   process.env.EMPLOYEE_ACTION_CUTOVER = "1";
   try {
     globalThis.fetch = async (input, init) => {
@@ -187,7 +191,8 @@ async function checkHttpGrants() {
       const payload = await req.json() as { p_org: string; p_action: ActionId };
       assert.equal(payload.p_org, org);
       if (mode === "unavailable") return Response.json({ code: "PGRST202", message: "Fixture RPC unavailable" }, { status: 404 });
-      const grant = mode === "granted" ? newEmployeeGrant(payload.p_action) : null;
+      const grant = mode === "granted" ? newEmployeeGrant(payload.p_action) :
+        mode === "all-customers" && payload.p_action === "sales.view_own" ? { settings: { customer_scope: "all" } } : null;
       return Response.json({ employee, grant });
     };
     for (const action of all) {
@@ -204,6 +209,15 @@ async function checkHttpGrants() {
     }), "customers.view", legacy);
     assert.equal(missing.allowed, false);
     assert.equal(missing.status, 503);
+    const request = (path: string) => new NextRequest(`https://example.test${path}`, { headers: { Authorization: "Bearer fixture-token" } });
+    mode = "no-grant";
+    assert.deepEqual(await (await getEmployeeOverview(request("/api/identity/staff/overview?view=customers"))).json(), { ok: true, customers: [] });
+    assert.deepEqual(await (await getEmployeePerformance(request("/api/identity/staff/performance"))).json(), { ok: true, sales: [], customers: [] });
+    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), actor), "none");
+    mode = "granted";
+    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), actor), "assigned");
+    mode = "all-customers";
+    assert.equal(await personalSalesCustomerScope(request("/api/identity/staff/overview"), actor), "all");
   } finally {
     globalThis.fetch = previousFetch;
     if (previousFlag === undefined) delete process.env.EMPLOYEE_ACTION_CUTOVER;
