@@ -309,10 +309,10 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
   const routed = routeAuthError(message, method, { email: t('auth.email'), profileId: t('auth.profileId') });
 
   return (
-    <form onSubmit={handleSubmit} autoComplete="on" className="animate-slideUp">
-      <h1 className="mb-5 text-2xl font-semibold text-foreground">{t('auth.signInToTradeOs')}</h1>
+    <form onSubmit={handleSubmit} autoComplete="on" className="auth-signin animate-slideUp">
+      <h1 className="mb-3 text-2xl font-semibold text-foreground">{t('auth.signInToTradeOs')}</h1>
 
-      <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-1 mb-4">
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-1 mb-3">
         {([
           { key: "email", label: copy.owner },
           { key: "staff", label: copy.employee },
@@ -334,7 +334,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
         ))}
       </div>
 
-      <div className="grid gap-4">
+      <div className="grid gap-3">
         {method === "email" ? (
           <Field
             label={t('auth.email')}
@@ -401,7 +401,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
       </div>
 
       {method === "email" && <>
-      <div className="relative my-4">
+      <div className="relative my-2">
         <div className="absolute inset-0 flex items-center">
           <div className="w-full border-t border-border" />
         </div>
@@ -412,7 +412,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
 
       <GoogleButton />
 
-      <p className="text-center text-sm text-body mt-3">
+      <p className="text-center text-sm text-body mt-1">
         {t('auth.signin.noAccount')}{" "}
         <button type="button" onClick={() => onNavigate("signup")} className="text-primary hover:text-primary-hover font-medium transition-colors">
           {t('auth.signUp')}

@@ -1,0 +1,213 @@
+@reference "../globals.css";
+
+/* Resolve the base palette locally when the workspace and sign-in themes differ. */
+:root.dark .aankh-auth-frame:not(.dark) {
+  --color-background: theme(colors.background);
+  --color-card: theme(colors.card);
+  --color-card-foreground: theme(colors.card-foreground);
+  --color-primary: theme(colors.primary);
+  --color-primary-foreground: theme(colors.primary-foreground);
+  --color-primary-hover: theme(colors.primary-hover);
+  --color-primary-light: theme(colors.primary-light);
+  --color-secondary: theme(colors.secondary);
+  --color-muted: theme(colors.muted);
+  --color-muted-foreground: theme(colors.muted-foreground);
+  --color-destructive: theme(colors.destructive);
+  --color-destructive-bg: theme(colors.destructive-bg);
+  --color-success: theme(colors.success);
+  --color-warning-text: theme(colors.warning-text);
+  --color-body: theme(colors.body);
+  --color-light-text: theme(colors.light-text);
+  --color-border: theme(colors.border);
+  --color-input: theme(colors.input);
+  --color-ring: theme(colors.ring);
+}
+
+.aankh-auth-frame {
+  color-scheme: light;
+  --color-foreground: var(--color-auth-navy);
+  --auth-canvas: var(--color-secondary);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr;
+  background: var(--auth-canvas);
+  color: var(--color-foreground);
+  min-height: 100dvh;
+  overflow-wrap: anywhere;
+}
+.aankh-auth-frame.dark {
+  color-scheme: dark;
+  --color-foreground: var(--color-card-foreground);
+  --auth-canvas: var(--color-auth-navy);
+  --color-primary: var(--color-primary-on-dark);
+  --color-primary-hover: var(--color-foreground);
+}
+/* Keep the form readable even if a parent workspace has a different theme. */
+.aankh-auth-frame {
+  & .text-foreground { color: var(--color-foreground); }
+  & .text-body { color: var(--color-body); }
+  & .text-muted-foreground, & input::placeholder { color: var(--color-muted-foreground); }
+  & .text-light-text { color: var(--color-light-text); }
+  & .text-primary { color: var(--color-primary); }
+  & button.text-primary:hover { color: var(--color-primary-hover); text-decoration: underline; }
+  & .text-destructive { color: var(--color-destructive); }
+  & .text-success { color: var(--color-success); }
+  & .text-warning-text { color: var(--color-warning-text); }
+  & .bg-destructive-bg { background: var(--color-destructive-bg); }
+  & .bg-primary-light { background: var(--color-primary-light); }
+  & .bg-card { background: var(--color-card); }
+  & .bg-muted { background: var(--color-muted); }
+  & .bg-background { background: var(--color-background); }
+  & button.bg-background:hover { background: var(--color-muted); }
+  & .border-border { border-color: var(--color-border); }
+  & .border-input { border-color: var(--color-input); }
+  & .border-destructive { border-color: var(--color-destructive); }
+  & input:focus-visible { --tw-ring-color: var(--color-ring); }
+  & label:has(input:focus-visible) { outline-color: var(--color-ring); }
+}
+body:has(.auth-language[open]) { overflow: hidden; }
+.aankh-auth-frame:has(~ .auth-contact) {
+  flex: 1 0 auto;
+  min-height: auto;
+}
+.auth-contact {
+  background: var(--color-auth-navy);
+  color: color-mix(in srgb, var(--color-auth-white) 78%, var(--color-auth-navy));
+  border-top: 1px solid color-mix(in srgb, var(--color-auth-white) 16%, var(--color-auth-navy));
+}
+.auth-contact a:is(:hover, :focus-visible, :active) { color: var(--color-auth-white); }
+.auth-contact a:active { background: var(--color-auth-hover); }
+.auth-brand {
+  display: grid;
+  grid-area: 1 / 1;
+  align-items: center;
+  padding: 12px 16px;
+  min-width: 0;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--color-auth-navy);
+  color: var(--color-auth-white);
+}
+.auth-tools {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  padding-inline-end: 12px;
+  color: var(--color-auth-white);
+  background: var(--color-auth-navy);
+}
+.aankh-auth-frame > main { grid-area: 2 / 1 / 3 / -1; }
+@media (max-width: 63.999rem) {
+  .aankh-auth-frame > main { padding-block: 8px; }
+  .auth-tools > .auth-tool { padding-inline: 8px; }
+  .auth-tools > .auth-tool:hover { background: var(--color-auth-hover); }
+  .auth-tools > .auth-tool:focus-visible { outline-color: var(--color-auth-white); }
+}
+@media (min-width: 64rem) {
+  .aankh-auth-frame { grid-template-columns: 55% 45%; grid-template-rows: auto 1fr; }
+  .auth-tools {
+    background: transparent;
+    color: var(--color-foreground);
+    padding: 8px 24px 0;
+    gap: 8px;
+  }
+  .aankh-auth-frame > main { grid-area: 2 / 2; }
+  .auth-brand {
+    grid-area: 1 / 1 / -1 / 2;
+    justify-items: center;
+    border-inline-end: 1px solid var(--color-border);
+    background-image: radial-gradient(ellipse at center, color-mix(in srgb, var(--color-auth-action) 18%, var(--color-auth-navy)), var(--color-auth-navy) 72%);
+  }
+  .auth-brand::before, .auth-brand::after {
+    content: "";
+    position: absolute;
+    width: 135%;
+    aspect-ratio: 1;
+    border: 1px solid color-mix(in srgb, var(--color-gold) 24%, transparent);
+    border-radius: 50%;
+    z-index: -1;
+    bottom: 73%;
+    inset-inline-start: -42%;
+  }
+  .auth-brand::after { top: 73%; inset-inline-start: 7%; }
+}
+.aankh-auth-frame .aankh-auth-card, .auth-language {
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-card);
+  box-shadow: var(--shadow-workspace-card);
+  padding: 16px;
+}
+@media (min-width: 32rem) {
+  .aankh-auth-frame .aankh-auth-card { padding: 24px 32px; }
+}
+.auth-language {
+  margin: auto;
+  width: min(360px, 100% - 40px);
+  max-height: calc(100dvh - 40px);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-overlay);
+}
+.auth-language::backdrop { background: color-mix(in srgb, var(--color-auth-navy) 64%, transparent); }
+.auth-tool, .auth-option, .auth-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.auth-option {
+  min-height: 56px;
+  justify-content: space-between;
+  border: 1px solid var(--color-input);
+}
+.auth-tool:hover, .auth-option:hover { background: var(--color-muted); }
+.auth-option[aria-pressed=true] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.aankh-auth-frame .auth-submit {
+  color: var(--color-auth-white);
+  background: var(--color-auth-action);
+  font-size: 16px;
+  font-weight: 600;
+  min-height: 48px;
+}
+.aankh-auth-frame .auth-submit:hover { background: var(--color-auth-hover); }
+.aankh-auth-frame button:disabled { opacity: 1; cursor: not-allowed; }
+.aankh-auth-frame button:enabled:active { transform: scale(.98); }
+.aankh-auth-frame button { transition: background-color 160ms ease-out, transform 160ms ease-out; }
+.aankh-auth-card :where(button, a, input:not([type="checkbox"]), select) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.aankh-auth-frame .aankh-auth-card :where(input:not([type="checkbox"]),button.w-full) { min-height: 48px; }
+.aankh-auth-frame :where(button, a, input, select):focus-visible,
+.aankh-auth-card :where(button, a, input, select):focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+.aankh-auth-frame:dir(rtl) { line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) {
+  .aankh-auth-frame * { transition: none; animation: none; }
+  .aankh-auth-frame button:enabled:active { transform: none; }
+}
+
+.aankh-auth-frame .auth-submit:disabled {
+  color: var(--color-body);
+  background: var(--color-muted);
+  box-shadow: none;
+}
+.auth-signin .grid.gap-2 { gap: 4px; }
+@media (max-height: 47rem) {
+  .auth-signin > .grid.gap-3 { gap: 8px; }
+  .aankh-auth-frame .aankh-auth-card { padding-block: 12px; }
+  .aankh-auth-frame > main { padding-block: 8px; }
+}
