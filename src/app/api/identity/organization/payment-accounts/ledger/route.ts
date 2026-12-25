@@ -66,7 +66,7 @@ async function handleGet(request: NextRequest) {
     (orgRow as { regional_preferences?: unknown } | null)?.regional_preferences,
   );
 
-  const [accountsQ, customerQ, supplierQ, expensesQ, transfersQ, purchasesQ, allocQ] = await Promise.all([
+  const [accountsQ, customerQ, supplierQ, expensesQ, transfersQ, purchasesQ] = await Promise.all([
     supabase.from("payment_accounts")
       .select("id,display_name,currency,opening_balance,opening_balance_as_of")
       .eq("organization_id", org).order("display_order").order("created_at"),
@@ -76,7 +76,7 @@ async function handleGet(request: NextRequest) {
       .order("payment_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
     allRows((from, to) => supabase.from("supplier_payments")
-      .select("id,payment_account_id,account_amount,amount,payment_date,voided_at")
+      .select("id,payment_account_id,account_amount,amount,payment_date,voided_at,notes")
       .eq("organization_id", org).is("voided_at", null)
       .order("payment_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
@@ -95,12 +95,33 @@ async function handleGet(request: NextRequest) {
       .eq("organization_id", org)
       .order("purchase_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
-    allRows((from, to) => supabase.from("supplier_payment_allocations")
-      .select("purchase_transaction_id")
-      .eq("organization_id", org)
-      .order("purchase_transaction_id").range(from, to) as PromiseLike<PageResult>),
   ]);
-  const allocatedPurchases = new Set((allocQ.data ?? []).map((r) => String(r.purchase_transaction_id)));
+  // Only split-tender supplier payments REPLACE the purchase header
+  // (split_purchase_tender writes them and clears the header account).
+  // A normal/partial/voided supplier-payment allocation does not: the
+  // paid-at-entry header is still a real outflow and the supplier
+  // payment is counted separately above. PR #49 skipped the header for
+  // ANY allocation, which made Dec 23-25 Cash money-out entries vanish
+  // (EUR 1,367.33 in OP TRADERS). Voided split rows are already
+  // excluded from supplierQ, so their share falls back to the header.
+  const splitPaymentIds = (supplierQ.data ?? [])
+    .filter((r) => r.notes === "Split purchase tender")
+    .map((r) => String(r.id));
+  const splitAllocated = new Map<string, number>();
+  if (splitPaymentIds.length > 0) {
+    const allocQ = await allRows((from, to) => supabase.from("supplier_payment_allocations")
+      .select("purchase_transaction_id,amount")
+      .eq("organization_id", org)
+      .in("supplier_payment_id", splitPaymentIds)
+      .order("purchase_transaction_id").range(from, to) as PromiseLike<PageResult>);
+    if (allocQ.error && !missing(allocQ.error)) {
+      return NextResponse.json({ error: "Could not load account ledger." }, { status: 500 });
+    }
+    for (const r of allocQ.data ?? []) {
+      const key = String(r.purchase_transaction_id);
+      splitAllocated.set(key, (splitAllocated.get(key) ?? 0) + Number(r.amount ?? 0));
+    }
+  }
   // 06E columns may not exist yet (migration pending): the ledger keeps
   // working without purchase postings instead of failing whole, and says
   // so via purchasesSetupNeeded. Any other purchase read error is real.
@@ -159,10 +180,17 @@ async function handleGet(request: NextRequest) {
       const paymentType = typeof r.payment_type === "string" ? r.payment_type.toLowerCase() : "cash";
       if (paymentType === "credit") continue;
       if (r.status === "cancelled" || r.status === "void") continue;
-      // Split/settled purchase: supplier payment rows already counted;
-      // counting the header too double-counts (extra Cash, P-50040).
-      if (allocatedPurchases.has(String(r.id))) continue;
-      post(r.payment_account_id, r.account_amount, r.total_amount, r.purchase_date, "purchase", "out");
+      // Split purchase: the split supplier-payment rows are already
+      // counted, so only the header share they do not cover posts here
+      // (full split = nothing; a voided split row = its share returns).
+      const total = Number(r.total_amount ?? 0);
+      const covered = splitAllocated.get(String(r.id)) ?? 0;
+      const residual = total - covered;
+      if (covered > 0 && residual <= 0.005) continue;
+      const native = covered > 0 && total > 0 && r.account_amount != null
+        ? Number(r.account_amount) * (residual / total)
+        : r.account_amount;
+      post(r.payment_account_id, native, covered > 0 ? residual : r.total_amount, r.purchase_date, "purchase", "out");
     }
   }
   for (const r of transfersQ.data ?? []) {

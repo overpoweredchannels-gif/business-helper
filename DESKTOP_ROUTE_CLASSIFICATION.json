@@ -3,7 +3,7 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 73,
+    "CLOUD": 76,
     "LOCAL": 16,
     "USER-JWT": 45
   },
@@ -1286,6 +1286,16 @@
       "purpose": "Verified web backup export incl. payment_accounts (Slice 09)",
       "desktop_today": "cloud endpoint via cloudFetch() in page.tsx backup download; server verifies the token itself (resolveActor, owner-only); loopback-only CORS; offline -> export error surfaces, no partial file.",
       "notes": "Slice 09: manifest + SHA-256 verified server-side before return; user-owned copy (Umair approved recommended defaults 2026-12-24).",
+      "migrated": true
+    },
+    "/api/identity/organization/backup/restore": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "resolveActor + createSupabaseService (direct); owner-only",
+      "purpose": "Web backup restore, replace model with auto-backup + owner confirm (Slice 10)",
+      "desktop_today": "cloud endpoint via cloudFetch() in page.tsx restore; server verifies the token itself (resolveActor, owner-only, confirmReplace + confirmExportedAt re-checked); loopback-only CORS; offline -> restore error surfaces, nothing changed.",
+      "notes": "Slice 10: fail-closed validation (corrupt/cross-tenant rejected before any change), pre-restore snapshot + audit log, single-transaction replace via restore_organization_backup RPC with rollback on failure (Umair approved replace model 2026-12-25).",
       "migrated": true
     },
     "/api/books/convert/preview": {
