@@ -384,7 +384,8 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
         const fullCode = payload?.code ?? "";
         const code = fullCode.split(":")[0];
         const column = fullCode.split(":")[1];
-        if (code === "books.migrationMissing") setError(ui("header.currencySwitchMigration"));
+        if (code === "books.conversionInProgress") setError(ui("header.currencySwitchInProgress"));
+        else if (code === "books.migrationMissing") setError(ui("header.currencySwitchMigration"));
         else if (code === "books.forbidden") setError(ui("header.currencySwitchForbidden"));
         else if (code === "books.invalidRate") setError(ui("header.currencySwitchRateError"));
         else if (
@@ -557,6 +558,7 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
                       .replace("{to}", target)}
                   </p>
                   <p className="text-sm text-light-text">{ui("header.currencySwitchRecords")}</p>
+                  <p className="text-sm text-light-text">{ui("header.currencySwitchPauseNotice")}</p>
                   {preview && preview.length > 0 && (
                     <ul className="space-y-1 rounded-lg bg-muted p-3 text-xs tabular-nums">
                       {preview.map(([name, before, after]) => (

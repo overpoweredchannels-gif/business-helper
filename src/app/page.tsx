@@ -6,6 +6,8 @@ import { initKeyboardModality, wasLastInputKeyboard } from "@/lib/keyboard-modal
 import { RegionalSettingsPanel } from "@/components/regional/RegionalSettingsPanel";
 import { FxRatesPanel } from "@/components/regional/FxRatesPanel";
 import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
+import { ConversionPauseBanner } from "@/components/regional/ConversionPauseBanner";
+import { extractMapsPin, isGoogleMapsShortLink } from "@/lib/maps/maps-pin";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
 import type { MessageKey } from "@/lib/regional/messages";
@@ -236,7 +238,6 @@ import {
   downloadCsv,
   escapeHtml,
   formatBooksMoney,
-  formatCurrency,
   formatDate,
   formatDateTime,
   formatNumber,
@@ -493,17 +494,15 @@ async function authorizedFetch(input: string, init: RequestInit = {}): Promise<R
   return fetch(input, { ...init, headers });
 }
 
-// Dashboard overview amounts are books amounts. The display currency only
-// converts when a stale display cookie still differs from books (the
-// pre-snap window on organization load); once the snap runs, display
-// equals books and no conversion applies — converting books amounts a
-// second time would mislabel them. Module-level (not a render-scope
-// closure): a closure here tripped the React Compiler's
-// preserve-manual-memoization check on an unrelated memo. Transactional
-// surfaces (POS, invoices, receipts, ledgers) always use formatBooksMoney
-// directly and are unaffected by this helper.
-function formatDashboardMoney(displayCurrency: string, displayFxRate: number | null, value: unknown) {
-  return displayCurrency !== getActiveBooksCurrency() && displayFxRate ? formatCurrency(value) : formatBooksMoney(value);
+// Dashboard overview amounts are books amounts, formatted in the
+// books currency like every other surface. There is no display
+// currency conversion any more: a stale display cookie must never
+// divide or relabel a books amount (the old formatCurrency path did
+// exactly that in the pre-snap window). Module-level (not a
+// render-scope closure): a closure here tripped the React Compiler's
+// preserve-manual-memoization check on an unrelated memo.
+function formatDashboardMoney(value: unknown) {
+  return formatBooksMoney(value);
 }
 
 // AI Insight freshness label — module-level (not a render-scope closure):
@@ -557,7 +556,7 @@ function useNextInvoicePreview(sales: readonly SalesTransaction[]) {
 
 export default function Home() {
   const router = useRouter();
-  const { t, language, currency: displayCurrency, fxRate: displayFxRate, setCurrency, setLanguage } = useRegional();
+  const { t, language, setCurrency, setLanguage } = useRegional();
   // Auth-guard error lines, translated once per render and reused by the
   // 60+ handlers below (keeps the t() calls out of the handler bodies).
   const orgNotLoadedMessage = t('page.orgNotLoaded');
@@ -861,6 +860,11 @@ export default function Home() {
   const [businessSettingsMapsUrl, setBusinessSettingsMapsUrl] = useState("");
   const [businessSettingsLatitude, setBusinessSettingsLatitude] = useState("");
   const [businessSettingsLongitude, setBusinessSettingsLongitude] = useState("");
+  // Maps pin auto-extract status: "extracted" after the link filled
+  // the coordinates, "resolving" while a short share link is being
+  // resolved server-side, null otherwise.
+  const [mapsPinStatus, setMapsPinStatus] = useState<"extracted" | "resolving" | null>(null);
+  const mapsUrlLatestRef = useRef("");
   const [businessSettingsNtn, setBusinessSettingsNtn] = useState("");
   const [businessSettingsStrn, setBusinessSettingsStrn] = useState("");
   const [profileExtrasAvailable, setProfileExtrasAvailable] = useState(true);
@@ -5500,7 +5504,13 @@ export default function Home() {
 
     // Slice 06E: a foreign-currency account needs its native amount +
     // that day's rate before the sale can save (never silently converted).
-    if (salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
+    if (saleSplitRows && salesPaymentType !== "credit") {
+      const rowError = saleSplitRows.find((row) => row.error)?.error;
+      const check = validateSplitLines(String(roundMoney(currentSalesInvoiceTotal ?? 0)), saleSplitRows.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })), booksCurrency);
+      const err = rowError ?? ("error" in check ? check.error : null);
+      if (err) { setSalesError(err); setSalesMessage(null); return; }
+    }
+    if (!saleSplitRows && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
       setSalesError(saleAccountError);
       setSalesMessage(null);
       return;
@@ -5704,6 +5714,11 @@ export default function Home() {
       }
       const { result, previousPendingConfirmed } = saved;
       const transaction = result.transaction;
+      if (saleSplitRows && transaction.id) {
+        const { error: splitErr } = await supabase.rpc("split_sale_tender", { p_sale_id: transaction.id, p_rows: saleSplitRows.map((row) => ({ amount: roundMoney(Number(row.amount)), method: row.selection?.paymentAccountId ? "card" : "cash", paymentAccountId: row.selection?.paymentAccountId ?? null, accountCurrency: row.selection?.accountCurrency ?? null, accountAmount: row.selection?.accountAmount ?? null, exchangeRate: row.selection?.exchangeRate ?? null })) });
+        if (splitErr) setSalesError(splitErr.message);
+        setSaleSplitRows(null);
+      }
       // AI Insight cache sync: the confirmed sale changed this customer's
       // overdue figures — invalidate the stale alerts (regenerate if owner).
       // The queued/parked branch above returns before this line, so an
@@ -7785,6 +7800,8 @@ export default function Home() {
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
   const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
   const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
+  const [saleSplitRows, setSaleSplitRows] = useState<SplitRow[] | null>(null);
+  const [purchaseSplitRows, setPurchaseSplitRows] = useState<SplitRow[] | null>(null);
   // Per-row attempt keys for a split save: kept across a partial failure
   // so a retry replays saved rows instead of duplicating them.
   const customerSplitKeysRef = useRef<string[]>([]);
@@ -11714,7 +11731,13 @@ export default function Home() {
     // Slice 06E: foreign-currency account needs native amount + rate.
     const purchaseTotalForAccount = invoiceLines.reduce(
       (sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0);
-    if (purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
+    if (purchaseSplitRows && purchasePaymentType !== "credit") {
+      const rowError = purchaseSplitRows.find((row) => row.error)?.error;
+      const check = validateSplitLines(String(roundMoney(purchaseTotalForAccount)), purchaseSplitRows.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })), booksCurrency);
+      const err = rowError ?? ("error" in check ? check.error : null);
+      if (err) { setInvoiceError(err); setInvoiceMessage(null); return; }
+    }
+    if (!purchaseSplitRows && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
       setInvoiceError(purchaseAccountError);
       setInvoiceMessage(null);
       return;
@@ -11817,6 +11840,11 @@ export default function Home() {
         throw caught;
       }
       const transactionId = result.transaction.id;
+      if (purchaseSplitRows) {
+        const { error: splitErr } = await supabase.rpc("split_purchase_tender", { p_purchase_id: transactionId, p_rows: purchaseSplitRows.map((row) => ({ amount: roundMoney(Number(row.amount)), method: row.selection?.paymentAccountId ? "bank" : "cash", paymentAccountId: row.selection?.paymentAccountId ?? null, accountCurrency: row.selection?.accountCurrency ?? null, accountAmount: row.selection?.accountAmount ?? null, exchangeRate: row.selection?.exchangeRate ?? null })) });
+        if (splitErr) setInvoiceError(splitErr.message);
+        setPurchaseSplitRows(null);
+      }
       const systemInvoiceNumber = result.transaction.invoice_number;
 
       setInvoiceMessage(t('page.purchaseInvoiceCreated')
@@ -21290,6 +21318,54 @@ export default function Home() {
       </div>
     ) : null;
 
+  // Maps pin auto-extract: pasting a full Google Maps link fills
+  // latitude/longitude from the pin inside the URL immediately; a
+  // short share link (maps.app.goo.gl) carries no coordinates, so it
+  // is resolved server-side (redirect follow) and the pin fills when
+  // it returns — only if the link in the box is still that link.
+  // Manual coordinate edits afterwards always stand.
+  const handleBusinessSettingsMapsUrlChange = (value: string) => {
+    mapsUrlLatestRef.current = value;
+    setBusinessSettingsMapsUrl(value);
+    const pin = extractMapsPin(value);
+    if (pin) {
+      setBusinessSettingsLatitude(String(pin.latitude));
+      setBusinessSettingsLongitude(String(pin.longitude));
+      setMapsPinStatus("extracted");
+      return;
+    }
+    setMapsPinStatus(null);
+    if (!isGoogleMapsShortLink(value)) return;
+    setMapsPinStatus("resolving");
+    void (async () => {
+      try {
+        const response = await cloudFetch("/api/maps/resolve-pin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: value.trim() }),
+        });
+        const result = await response.json().catch(() => null);
+        const resolved = result?.pin as { latitude?: unknown; longitude?: unknown } | null;
+        if (
+          response.ok && result?.ok &&
+          typeof resolved?.latitude === "number" &&
+          typeof resolved?.longitude === "number"
+        ) {
+          // Apply only if the box still holds this exact link.
+          if (mapsUrlLatestRef.current === value) {
+            setBusinessSettingsLatitude(String(resolved.latitude));
+            setBusinessSettingsLongitude(String(resolved.longitude));
+            setMapsPinStatus("extracted");
+          }
+          return;
+        }
+        setMapsPinStatus((current) => (current === "resolving" ? null : current));
+      } catch {
+        setMapsPinStatus((current) => (current === "resolving" ? null : current));
+      }
+    })();
+  };
+
   const handleSaveSettingsPage = async (page: "profile" | "drawer") => {
     if (businessSettingsLoading || settingsSaveInFlightRef.current || !settingsReady || !settingsPageDirty(page)) return;
     setBusinessSettingsError(null);
@@ -21778,7 +21854,7 @@ export default function Home() {
     return buildTopProductRows(products.flatMap(product => {
       const total = totals.get(String(product.id));
       return total ? [{ name: product.name, unitType: product.unit_type ?? null, ...total }] : [];
-    }), value => formatDashboardMoney(displayCurrency, displayFxRate, value));
+    }), value => formatDashboardMoney(value));
   };
   const dashboardPeriodMetrics = (range: DashboardRange) => {
     const ids = new Set(salesTransactions.filter(tx =>
@@ -21798,7 +21874,7 @@ export default function Home() {
         else profit += revenue - cogs;
       }
     }
-    const money = (value: number) => formatDashboardMoney(displayCurrency, displayFxRate, value);
+    const money = (value: number) => formatDashboardMoney(value);
     return {
       sales: dashboardSalesGrant ? { value: money(sales) } : undefined,
       profit: dashboardProfitGrant ? { value: money(profit), unknownCostLines, unknownCostAmount: money(unknownCostRevenue) } : undefined,
@@ -22485,6 +22561,11 @@ export default function Home() {
       )}
           <div>
 
+        {/* Books-currency conversion pause: visible on every section
+            while a conversion runs, so nobody fills a sale/purchase
+            only to hit the server pause. Renders nothing otherwise. */}
+        <ConversionPauseBanner organizationId={currentOrganizationId} />
+
         {!activeSectionAllowed && staffPermissionsResolved && (
         <section className="rounded border border-destructive/20 bg-destructive/5 p-5">
           <h2 className="text-xl font-medium text-destructive/90">{t('sections.permissionRequired')}</h2>
@@ -22560,17 +22641,17 @@ export default function Home() {
             key={dashboardPeriodScope}
             userName={workspaceUserName}
             restricted
-            currencyCode={displayCurrency}
+            currencyCode={booksCurrency}
             periodToday={dashboardToday}
             periodScope={dashboardPeriodScope}
             periodMetrics={dashboardSalesGrant || dashboardProfitGrant ? dashboardPeriodMetrics : undefined}
             metricReadStates={dashboardMetricReadStates}
             todaySales={dashboardSalesGrant ? { value: "" } : undefined}
             todayProfit={dashboardProfitGrant ? { value: "" } : undefined}
-            inventoryValue={dashboardInventoryGrant ? { value: formatDashboardMoney(displayCurrency, displayFxRate, inventoryValue) } : undefined}
-            outstandingReceivables={dashboardReceivablesGrant ? { value: formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables) } : undefined}
-            outstandingPayables={dashboardPayablesGrant ? { value: formatDashboardMoney(displayCurrency, displayFxRate, totalPayables) } : undefined}
-            cashFlow={dashboardReceivablesGrant && dashboardPayablesGrant ? formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables - totalPayables) : undefined}
+            inventoryValue={dashboardInventoryGrant ? { value: formatDashboardMoney(inventoryValue) } : undefined}
+            outstandingReceivables={dashboardReceivablesGrant ? { value: formatDashboardMoney(totalReceivables) } : undefined}
+            outstandingPayables={dashboardPayablesGrant ? { value: formatDashboardMoney(totalPayables) } : undefined}
+            cashFlow={dashboardReceivablesGrant && dashboardPayablesGrant ? formatDashboardMoney(totalReceivables - totalPayables) : undefined}
           />
         )}
         {activeSection === "dashboard" && !staffDashboardData.isStaff && (
@@ -22580,8 +22661,8 @@ export default function Home() {
             periodScope={dashboardPeriodScope}
             periodMetrics={dashboardPeriodMetrics}
             exportActivity={dashboardActivityReady ? exportDashboardActivity : undefined}
-            cashFlow={formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables - totalPayables)}
-            currencyCode={displayCurrency}
+            cashFlow={formatDashboardMoney(totalReceivables - totalPayables)}
+            currencyCode={booksCurrency}
             metricReadStates={dashboardMetricReadStates}
             metricLastSuccessfulAt={dashboardMetricLastSuccessfulAt}
             onRetryFailedReads={retryFailedDashboardReads}
@@ -22599,15 +22680,15 @@ export default function Home() {
             onToggleCustomize={() => homeWidgets.setCustomizing((value) => !value)}
             droppedCards={droppedSectionCards}
             userName={workspaceUserName}
-            todaySales={{ value: formatDashboardMoney(displayCurrency, displayFxRate, todaySalesAmount) }}
-            todayProfit={{ value: formatDashboardMoney(displayCurrency, displayFxRate, todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoney(displayCurrency, displayFxRate, todayProfitTotals.unknownCostRevenue) }}
-            inventoryValue={{ value: formatDashboardMoney(displayCurrency, displayFxRate, inventoryValue) }}
-            outstandingReceivables={{ value: formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables) }}
-            outstandingPayables={{ value: formatDashboardMoney(displayCurrency, displayFxRate, totalPayables) }}
+            todaySales={{ value: formatDashboardMoney(todaySalesAmount) }}
+            todayProfit={{ value: formatDashboardMoney(todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoney(todayProfitTotals.unknownCostRevenue) }}
+            inventoryValue={{ value: formatDashboardMoney(inventoryValue) }}
+            outstandingReceivables={{ value: formatDashboardMoney(totalReceivables) }}
+            outstandingPayables={{ value: formatDashboardMoney(totalPayables) }}
             lowStockAlerts={{ value: String(reorderRecommendationSummary.urgentReorderCount), count: reorderRecommendationSummary.urgentReorderCount }}
             healthScore={businessHealthScore.score}
             healthMetrics={[
-              { label: t('dashboard.cashFlow'), readStatus: dashboardMetricReadStates["cash-flow"], value: formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables - totalPayables), status: businessHealthCashFlowStatus(totalReceivables, totalPayables) },
+              { label: t('dashboard.cashFlow'), readStatus: dashboardMetricReadStates["cash-flow"], value: formatDashboardMoney(totalReceivables - totalPayables), status: businessHealthCashFlowStatus(totalReceivables, totalPayables) },
               { label: t('dashboard.inventoryHealth'), value: t('dashboard.lowStockCount').replace('{count}', String(lowStockProducts.length)), status: lowStockProducts.length > 5 ? "critical" as const : lowStockProducts.length > 2 ? "warning" as const : "good" as const },
               { label: t('dashboard.profitMargin'), value: businessIntelligenceAnalytics.overview.totalSalesAmount > 0 ? `${((businessIntelligenceAnalytics.overview.estimatedNetProfit / businessIntelligenceAnalytics.overview.totalSalesAmount) * 100).toFixed(1)}%` : "0%", status: businessHealthProfitMarginStatus(businessIntelligenceAnalytics.overview.totalSalesAmount > 0 ? (businessIntelligenceAnalytics.overview.estimatedNetProfit / businessIntelligenceAnalytics.overview.totalSalesAmount) * 100 : 0) },
               { label: t('dashboard.stockHealth'), value: t('dashboard.outOfStockCount').replace('{count}', String(reorderRecommendationSummary.outOfStockCount)), status: reorderRecommendationSummary.outOfStockCount > 3 ? "critical" as const : "good" as const },
@@ -22716,15 +22797,15 @@ export default function Home() {
             revenueData={buildRevenueTrendData(businessIntelligenceAnalytics.dailyTrends)}
             profitData={profitTrend.points}
             profitUnknownCostLines={profitTrend.unknownCostLines}
-            profitUnknownCostAmount={formatDashboardMoney(displayCurrency, displayFxRate, profitTrend.unknownCostRevenue)}
-            formatChartValue={(value: number) => formatDashboardMoney(displayCurrency, displayFxRate, value)}
+            profitUnknownCostAmount={formatDashboardMoney(profitTrend.unknownCostRevenue)}
+            formatChartValue={(value: number) => formatDashboardMoney(value)}
             topCustomers={buildTopCustomerRows(
               businessIntelligenceAnalytics.topCustomersBySales.map((c) => ({
                 name: c.customerName,
                 totalSales: c.totalSales,
                 previousTotalSales: previousBiRange ? c.previousTotalSales : null,
               })),
-              (value) => formatDashboardMoney(displayCurrency, displayFxRate, value),
+              (value) => formatDashboardMoney(value),
             )}
             onViewAllActivity={() => handleSectionChange("activity-logs")}
             topProducts={dashboardTopProductRows()}
@@ -24512,13 +24593,21 @@ export default function Home() {
             </div>
 
 
-            {salesPaymentType !== "credit" && (
-              <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
-                booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
-                selectedId={saleAccountId}
-                onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
-                onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
-            )}
+            {salesPaymentType !== "credit" && (saleSplitRows ? (
+              <div className="flex flex-col gap-3">
+                <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={setSaleSplitRows} />
+                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                  booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
+                  selectedId={saleAccountId}
+                  onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
+                  onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
+                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
+              </div>
+            ))}
 
             {salesPaymentType === "credit" && selectedSalesCustomer && (
               <div className="rounded border border-primary/10 bg-primary/5 p-4 text-sm text-primary/90">
@@ -29290,12 +29379,20 @@ export default function Home() {
                     : t('buy.paymentTypeCashHint')}
                 </span>
               </label>
-              {purchasePaymentType !== "credit" && (
-                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
-                  label={t('settings.paPaidFromAccount')}
-                  booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
-                  onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
-              )}
+              {purchasePaymentType !== "credit" && (purchaseSplitRows ? (
+                <div className="flex flex-col gap-3">
+                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={purchaseSplitRows} onChange={setPurchaseSplitRows} accountLabel={t('settings.paPaidFromAccount')} />
+                  <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setPurchaseSplitRows(null)}>{t('common.cancel')}</button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                    label={t('settings.paPaidFromAccount')}
+                    booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
+                    onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
+                  <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setPurchaseSplitRows([newSplitRow(), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
+                </div>
+              ))}
             </div>
 
             <div className="document-lines">
@@ -33436,8 +33533,14 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       </div>
                       <label className="flex min-w-0 flex-col gap-2 text-sm">
                         <span className="font-medium text-foreground">{t('settings.googleMapsLink')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
-                        <input type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={businessSettingsMapsUrl} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.google_maps_url)} onChange={(e) => setBusinessSettingsMapsUrl(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                        <input type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={businessSettingsMapsUrl} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.google_maps_url)} onChange={(e) => handleBusinessSettingsMapsUrlChange(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                         <span className="text-xs text-muted-foreground">{t('settings.googleMapsHint')}</span>
+                        {mapsPinStatus === "extracted" && (
+                          <span role="status" className="text-xs font-medium text-success">{t('settings.mapsPinExtracted')}</span>
+                        )}
+                        {mapsPinStatus === "resolving" && (
+                          <span role="status" className="text-xs text-muted-foreground">{t('settings.mapsPinResolving')}</span>
+                        )}
                         {settingsFieldErrors.google_maps_url && (
                           <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.google_maps_url}</span>
                         )}

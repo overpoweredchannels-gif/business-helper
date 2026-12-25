@@ -4,6 +4,7 @@ import { requirePermission } from "@/lib/identity/authorization";
 import { PurchaseService } from "@/lib/purchases/services/purchase-service";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
+import { conversionPauseRejection } from "@/lib/books/conversion-pause-route";
 
 export const runtime = "nodejs";
 
@@ -38,6 +39,17 @@ export async function POST(request: NextRequest) {
   if (!auth.allowed || !auth.actor) {
     return applyCors(
       NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 }),
+      corsHeadersFor(request),
+    );
+  }
+
+  // Books-currency conversion pause: purchases entered mid-conversion
+  // would be denominated in the old currency. The database trigger is
+  // the backstop; this check answers a clean 409 first.
+  const pauseRejection = await conversionPauseRejection(auth.actor.organizationId);
+  if (pauseRejection) {
+    return applyCors(
+      NextResponse.json(pauseRejection.body, { status: pauseRejection.status }),
       corsHeadersFor(request),
     );
   }

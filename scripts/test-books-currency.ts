@@ -65,6 +65,14 @@ import {
   setActiveFxRate,
 } from "../src/lib/tradeos/formatters";
 import {
+  assertEntryNotPaused,
+  claimConversionPause,
+  isConversionPausedFlag,
+  readConversionPause,
+  releaseConversionPause,
+  type ConversionPauseClient,
+} from "../src/lib/books/conversion-pause";
+import {
   heldSaleCurrencyStatus,
   parseHeldSales,
   stampLegacyHeldSales,
@@ -95,7 +103,7 @@ setActiveCurrency("EUR", "en-US");
 setActiveFxRate(312.45);
 setActiveBooksCurrency("EUR");
 assert.equal(norm(formatBooksMoney(312.45)), "€312.45", "books formatter never divides by the display rate");
-assert.equal(norm(formatPKR(312.45)), "€1.00", "control: formatPKR DOES divide under the same state");
+assert.equal(norm(formatPKR(312.45)), "€312.45", "formatPKR is now a books alias: it must NOT divide by the display rate or relabel");
 setActiveBooksCurrency("PKR");
 assert.equal(norm(formatBooksMoney(312.45)), "PKR 312.45");
 setActiveFxRate(null);
@@ -184,6 +192,8 @@ const OWNER = "33333333-3333-4333-8333-333333333333";
 function fakeDeps(overrides: Partial<BooksConversionDeps>): BooksConversionDeps {
   return {
     loadState: async () => ({ kind: "ready", currency: "PKR" }),
+    claimPause: async () => "claim-token",
+    releasePause: async () => undefined,
     execute: async () => {
       throw new Error("execute must not be called");
     },
@@ -263,8 +273,11 @@ async function main() {
       groups: { salesTotal: ["100000.00", "250.50"] },
       executions: 0,
     };
+    const pauseEvents: string[] = [];
     const deps: BooksConversionDeps = {
       loadState: async () => ({ kind: "ready", currency: store.currency as never }),
+      claimPause: async () => { pauseEvents.push("claim"); return "claim-1"; },
+      releasePause: async (_org, claim) => { pauseEvents.push(`release:${claim}`); },
       execute: async (input) => {
         store.executions += 1;
         const before = computeControlTotals(store.groups);
@@ -289,6 +302,7 @@ async function main() {
       toCurrency: "EUR",
       rate: "0.0032",
     });
+    assert.deepEqual(pauseEvents, ["claim", "release:claim-1"], "pause claimed before execute and released after");
     assert.equal(event.fromCurrency, "PKR");
     assert.equal(event.toCurrency, "EUR");
     assert.deepEqual(store.groups.salesTotal, ["320.00", "0.80"]);
@@ -342,7 +356,6 @@ async function main() {
     const allowlist = new Map<string, string>([
       ["src/lib/tradeos/formatters.ts", "the definition itself (formatPKR + formatCurrency alias) and the books-wrapper docs"],
       ["src/lib/books/format.ts", "doc comment contrasting the books formatter with formatPKR — no call"],
-      ["src/components/regional/FxRatesPanel.tsx", "doc comment only — the panel edits FX rates for the EUR-invoicing/display legacy"],
     ]);
     const migratedFiles = [
       "src/app/page.tsx",
@@ -545,6 +558,120 @@ async function main() {
     assert.equal(parseBasketTemplates(JSON.stringify([{ id: 7 }, null, stamped])).length, 1);
     assert.equal(parseBasketTemplates(null).length, 0);
     assert.throws(() => parseBasketTemplates("{}"));
+  }
+
+  // -------------------------------------------------------------------------
+  // Conversion pause guard: flag reading, claim compare-and-set,
+  // release-by-token, pre-migration tolerance, fail-closed reads, and
+  // service-level claim/release ordering on failure paths.
+  // -------------------------------------------------------------------------
+  {
+    assert.equal(isConversionPausedFlag(null), false);
+    assert.equal(isConversionPausedFlag(""), false);
+    assert.equal(isConversionPausedFlag("not-a-date"), false);
+    assert.equal(isConversionPausedFlag("2026-12-25T10:00:00.000Z"), true);
+    assert.equal(isConversionPausedFlag(true), true);
+
+    // In-memory organizations row behind the structural client seam.
+    const makeClient = (row: { flag: string | null }, opts: { missingColumn?: boolean; readError?: boolean } = {}) => {
+      const missing = { code: "42703", message: "column organizations.books_conversion_started_at does not exist" };
+      const client: ConversionPauseClient = {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => {
+                if (opts.missingColumn) return { data: null, error: missing };
+                if (opts.readError) return { data: null, error: { code: "XX000", message: "boom" } };
+                return { data: { books_conversion_started_at: row.flag }, error: null };
+              },
+            }),
+          }),
+          update: (values) => ({
+            eq: () => ({
+              is: () => ({
+                select: async () => {
+                  if (opts.missingColumn) return { data: null, error: missing };
+                  if (row.flag !== null) return { data: [], error: null };
+                  row.flag = values.books_conversion_started_at as string;
+                  return { data: [{ id: ORG }], error: null };
+                },
+              }),
+              eq: async (_col, value) => {
+                if (row.flag === value) row.flag = values.books_conversion_started_at as string | null;
+                return { data: null, error: null };
+              },
+            }),
+          }),
+        }),
+      };
+      return client;
+    };
+
+    // Claim -> entry paused -> second claim refused -> release -> entry flows.
+    const row = { flag: null as string | null };
+    const client = makeClient(row);
+    assert.deepEqual(await readConversionPause(client, ORG), { paused: false, startedAt: null });
+    await assertEntryNotPaused(client, ORG);
+    const claim = await claimConversionPause(client, ORG, new Date("2026-12-25T10:00:00.000Z"));
+    assert.equal(claim, "2026-12-25T10:00:00.000Z");
+    assert.equal((await readConversionPause(client, ORG)).paused, true);
+    await expectCode(assertEntryNotPaused(client, ORG), "books.conversionInProgress");
+    await expectCode(claimConversionPause(client, ORG), "books.conversionInProgress");
+    // A stale release token must not clear someone else's claim.
+    await releaseConversionPause(client, ORG, "2026-12-25T09:00:00.000Z");
+    assert.equal((await readConversionPause(client, ORG)).paused, true, "wrong-token release is a no-op");
+    await releaseConversionPause(client, ORG, claim);
+    assert.equal((await readConversionPause(client, ORG)).paused, false);
+    await assertEntryNotPaused(client, ORG);
+
+    // Pre-migration: entry flows (no column, no pause possible), but a
+    // conversion must refuse to start unguarded.
+    const preMigration = makeClient({ flag: null }, { missingColumn: true });
+    assert.equal((await readConversionPause(preMigration, ORG)).paused, false);
+    await assertEntryNotPaused(preMigration, ORG);
+    await expectCode(claimConversionPause(preMigration, ORG), "books.migrationMissing");
+
+    // Genuine read failure fails closed.
+    const broken = makeClient({ flag: null }, { readError: true });
+    await expectCode(readConversionPause(broken, ORG), "books.conversionStateUnknown");
+    await expectCode(assertEntryNotPaused(broken, ORG), "books.conversionStateUnknown");
+
+    // Service: claim refusal prevents execute; execute failure still releases.
+    {
+      let executed = false;
+      const deps = fakeDeps({
+        claimPause: async () => { throw new BooksConversionError("books.conversionInProgress"); },
+        execute: async () => { executed = true; throw new Error("unreachable"); },
+      });
+      await expectCode(
+        runBooksConversion(deps, { organizationId: ORG, actorProfileId: OWNER, toCurrency: "EUR", rate: "0.0032" }),
+        "books.conversionInProgress",
+      );
+      assert.equal(executed, false, "paused conversion never executes");
+    }
+    {
+      const events: string[] = [];
+      const deps = fakeDeps({
+        claimPause: async () => { events.push("claim"); return "c1"; },
+        releasePause: async () => { events.push("release"); },
+        execute: async () => { events.push("execute"); throw new BooksConversionError("books.reconciliationFailed"); },
+      });
+      await expectCode(
+        runBooksConversion(deps, { organizationId: ORG, actorProfileId: OWNER, toCurrency: "EUR", rate: "0.0032" }),
+        "books.reconciliationFailed",
+      );
+      assert.deepEqual(events, ["claim", "execute", "release"], "pause released even when conversion fails");
+    }
+    // Refused requests (same-currency / bad rate) never claim the pause.
+    {
+      let claimed = false;
+      const deps = fakeDeps({ claimPause: async () => { claimed = true; return "c"; } });
+      await expectCode(
+        runBooksConversion(deps, { organizationId: ORG, actorProfileId: OWNER, toCurrency: "PKR", rate: "1" }),
+        "books.sameCurrency",
+      );
+      assert.equal(claimed, false, "same-currency refusal does not pause entry");
+    }
   }
 
   console.log("test-books-currency: all assertions passed");
