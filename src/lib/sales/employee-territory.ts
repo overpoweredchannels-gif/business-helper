@@ -1,5 +1,23 @@
 type NamedTerritory = { id: string; name: string };
 
+export function groupCustomersByArea<T extends { area?: string | null; city?: string | null }>(customers: readonly T[]) {
+  const groups = new Map<string, { name: string | null; customers: T[] }>();
+  for (const customer of customers) {
+    const name = [customer.area?.trim(), customer.city?.trim()].filter(Boolean).join(", ") || null;
+    const key = name?.toLowerCase() ?? "";
+    const group = groups.get(key);
+    if (group) group.customers.push(customer);
+    else groups.set(key, { name, customers: [customer] });
+  }
+  return [...groups.values()].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+}
+
+export function savedCustomerPin(latitude?: number | null, longitude?: number | null) {
+  if (latitude == null || longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${latitude}%2C${longitude}`;
+}
+
 export function effectiveEmployeeTerritory<T extends NamedTerritory>(assigned: T | null | undefined, route: NamedTerritory | null | undefined) {
   return assigned ?? route ?? null;
 }

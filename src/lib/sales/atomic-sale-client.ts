@@ -256,7 +256,7 @@ async function submitAtomicSale(
     // throws — the sale is confirmed either way.
     await afterSaleConfirmed(supabase, scope, attempt, data);
     await attachSalePaymentAccount(supabase, attempt, data);
-    return { result: data, previousPendingConfirmed: isRecovery };
+    return { result: data };
   }
 
   const status = await readSaleStatus(supabase, attempt.requestId);
@@ -264,7 +264,7 @@ async function submitAtomicSale(
     await removeAttempt(scope, attempt.requestId);
     await afterSaleConfirmed(supabase, scope, attempt, status.data.result);
     await attachSalePaymentAccount(supabase, attempt, status.data.result);
-    return { result: status.data.result, previousPendingConfirmed: isRecovery };
+    return { result: status.data.result };
   }
   if (!status.error && status.data?.status === "submitted_for_approval") {
     await removeAttempt(scope, attempt.requestId);

@@ -14,6 +14,7 @@ import { formatCalendarDate, formatRecordedDate } from "@/lib/regional/dates";
 import { EmployeeAnchor } from "@/components/salesman/EmployeeAnchor";
 import { useEmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
 import { employeeDisplayName } from "@/lib/identity/employee-card";
+import { AssignedCustomerAreas } from "@/components/employees/AssignedCustomerAreas";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
 import {
   AlertCircle, ArrowUpRight, BarChart3, Bell, Briefcase, CalendarDays, ChevronRight,
@@ -34,6 +35,7 @@ type Workspace = {
   customers: Array<{
     id: string; customer_name: string; shop_name?: string | null; contact_person?: string | null;
     phone?: string | null; area?: string | null; city?: string | null; address?: string | null;
+    latitude?: number | null; longitude?: number | null;
   }>;
   stops: Array<{ id: string; customer_id?: string | null; label?: string | null; stop_order?: number; address?: string | null }>;
   sales: {
@@ -176,7 +178,12 @@ export default function SalesmanDashboard() {
       <section id="customers" tabIndex={-1} className="rounded-2xl border border-border bg-card p-5 scroll-mt-20 focus-visible:outline-ring">
         <div className="flex items-center justify-between mb-4"><div><h2 className="font-semibold text-foreground">{t('salesman.dash.myCustomers')}</h2><p className="text-xs text-body mt-0.5">{t('salesman.dash.customersSub')}</p></div>{canCreateDraft && <Link href="/salesman/drafts?new=1" className="inline-flex items-center gap-1 text-xs font-medium text-primary">{t('salesman.dash.newSale')} <ArrowUpRight className="size-3 rtl:rotate-180" /></Link>}</div>
         {!!workspace.customers.length && <label className="mb-3 grid gap-1 text-sm">Search assigned customers<input type="search" value={customerSearch} placeholder={t('customers.searchPlaceholder')} onChange={event => setCustomerSearch(event.target.value)} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring" /><span role="status" className="text-xs text-muted-foreground">{visibleCustomers.length} of {workspace.customers.length} assigned customers</span></label>}
-        {visibleCustomers.length === 0 ? <Empty text={workspace.customers.length ? "No assigned customers match your search." : t('salesman.dash.noCustomers')} /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{visibleCustomers.map((customer) => <div key={customer.id} className="rounded-xl border border-border p-4"><div className="font-medium text-sm text-foreground"><bdi>{customer.shop_name ?? customer.customer_name}</bdi></div>{customer.shop_name && <div className="text-xs text-body"><bdi>{customer.customer_name}</bdi></div>}<div className="text-xs text-light-text mt-2"><bdi>{[customer.area, customer.city].filter(Boolean).join(", ") || customer.address || t('salesman.dash.noAddress')}</bdi></div>{customer.phone && <div className="text-xs text-light-text mt-1"><bdi>{customer.phone}</bdi></div>}{canCreateDraft && <Link href={`/salesman/drafts?new=1&customer=${customer.id}`} className="mt-3 inline-flex items-center gap-1 text-xs text-primary">{t('salesman.dash.createSale')} <ChevronRight className="size-3 rtl:rotate-180" /></Link>}</div>)}</div>}
+        {visibleCustomers.length === 0 ? <Empty text={workspace.customers.length ? "No assigned customers match your search." : t('salesman.dash.noCustomers')} /> :
+          <AssignedCustomerAreas customers={visibleCustomers} noArea={t('team.noArea')} actions={customer => <>
+            {customer.address && <p className="text-xs text-body"><bdi>{customer.address}</bdi></p>}
+            {customer.phone && <p className="text-xs text-body"><bdi>{customer.phone}</bdi></p>}
+            {canCreateDraft && <Link href={`/salesman/drafts?new=1&customer=${customer.id}`} className="inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-xs text-primary focus-visible:ring-2 focus-visible:ring-ring">{t('salesman.dash.createSale')} <ChevronRight className="size-3 rtl:rotate-180" /></Link>}
+          </>} />}
       </section>
 
       <section className="grid gap-4 md:grid-cols-3">

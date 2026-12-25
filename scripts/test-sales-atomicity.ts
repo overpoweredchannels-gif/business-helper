@@ -127,6 +127,9 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     ('${org}','${employeeRow}','sales.return','{"customer_scope":"assigned"}');`);
   await asEmployee();
   await assert.rejects(post({ ...input, customer_id: creditCustomer }), { code: "42501" });
+  const withAccount = { ...input, payment_account_id: "78000000-0000-4000-8000-000000000098" };
+  await assert.rejects(post(withAccount), { code: "22023", message: /Account-backed sales requiring approval/ });
+  assert.deepEqual((await db.query("select id from sales_orders")).rows, []);
   await assert.rejects(db.query(`insert into sales_transactions(organization_id,customer_id,invoice_number) values('${org}','${cashCustomer}','DIRECT')`), { code: "42501" });
   const pending = await post();
   assert.equal(pending.status, "submitted_for_approval");

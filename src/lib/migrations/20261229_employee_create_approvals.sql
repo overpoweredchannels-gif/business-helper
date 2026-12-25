@@ -38,6 +38,10 @@ begin
     or p_key is null or length(p_key) not between 1 and 150 or jsonb_typeof(p_input) is distinct from 'object' then
     raise exception 'Invalid approval request' using errcode='22023';
   end if;
+  if p_action in ('purchases.create','expenses.create') and
+    (nullif(p_input->>'payment_account_id','') is not null or nullif(p_input->>'paymentAccountId','') is not null) then
+    raise exception 'Account-backed purchase or expense requests are not available in the employee pilot' using errcode='22023';
+  end if;
   select g.settings into v_settings from public.employees e
     join public.profiles p on p.id=e.profile_id and p.organization_id=e.organization_id
     join public.employee_action_grants g on g.organization_id=e.organization_id and g.employee_id=e.id and g.action_id=p_action

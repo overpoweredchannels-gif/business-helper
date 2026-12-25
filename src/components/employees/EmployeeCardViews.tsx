@@ -16,6 +16,7 @@ import type { Customer, Employee, SalesRoute, SalesRouteStop, Territory } from "
 import { actionDefinition, delegableActions, type ActionId, type GrantSettings } from "@/lib/identity/permission-actions";
 import { newEmployeeGrant, type EmployeeGrant } from "@/lib/identity/employee-access-grants";
 import { assignmentRepairOptions } from "@/lib/sales/employee-territory";
+import { AssignedCustomerAreas } from "./AssignedCustomerAreas";
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
 
@@ -283,7 +284,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const [customers, setCustomers] = useState(() => [...new Map(options.customers.map((customer) => [customer.id, customer])).values()]);
   const [stops, setStops] = useState(options.routeStops);
   const assignedRoute = options.routes.find(({ id }) => id === (options.assignment ? options.assignment.routeId : employee.assigned_route_id));
-  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (assignedRoute?.territory_id || employee.assigned_territory_id);
+  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (employee.assigned_territory_id ?? assignedRoute?.territory_id);
   const [territoryId, setTerritory] = useState(savedTerritoryId ?? "");
   const [routeId, setRoute] = useState(assignedRoute?.id ?? "");
   const [savedArea, setSavedArea] = useState({ territoryId, routeId });
@@ -366,6 +367,10 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   return (
     <div className="space-y-4">
       {toast}
+      {!customersOnly && savedSelection.length > 0 && <details className="rounded-xl border border-border px-3 pb-2">
+        <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">Saved customers and map pins</summary>
+        <AssignedCustomerAreas customers={customers.filter(customer => savedSelection.includes(customer.id))} noArea="Area unspecified" />
+      </details>}
       {assignmentMismatch && <div className="space-y-2 rounded-xl bg-warning/10 p-3 text-sm text-warning-text">
         <p>The current territory and route do not match. Choose how to correct the assignment, then save.</p>
         {!customersOnly && <div className="flex flex-wrap gap-2">

@@ -45,10 +45,15 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => ({}));
+  const pilot = employeeActionCutoverEnabled() && !auth.actor.isOwner;
+  if (pilot && [body.paymentAccountId, body.accountCurrency, body.accountAmount, body.exchangeRate]
+    .some(value => value != null && value !== "")) {
+    return applyCors(NextResponse.json({ error: "Account-backed purchases are not available in the employee pilot." }, { status: 409 }), corsHeadersFor(request));
+  }
   const service = PurchaseService.withSupabase(createSupabaseService());
 
   try {
-    const result = employeeActionCutoverEnabled() && !auth.actor.isOwner
+    const result = pilot
       ? await submitEmployeeCreate(auth.actor, "purchases.create", await service.preparePurchase(auth.actor, body),
         typeof body.request_key === "string" ? body.request_key : undefined)
       : await service.createPurchase(auth.actor, body);

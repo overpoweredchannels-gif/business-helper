@@ -140,6 +140,11 @@ async function main() {
       await db.exec("reset role");
       await db.query(`insert into employee_action_grants values($1,$2,$3,'{"auto_approve":false}')`, [org, employee, action]);
       await become(actor, "service_role");
+      if (action === "purchases.create" || action === "expenses.create") {
+        await assert.rejects(result("select submit_employee_create_request($1,$2,$3,$4,$5) data",
+          [org, actor, action, key, JSON.stringify({ ...payload, payment_account_id: uid(400) })]),
+        { code: "22023", message: /Account-backed purchase or expense/ });
+      }
       const receipt = await submit();
       assert.equal(receipt.status, "pending_approval");
       assert.deepEqual(await submit(), receipt);

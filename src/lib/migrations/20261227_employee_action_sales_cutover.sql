@@ -64,6 +64,9 @@ declare
   v_number text;
   v_order uuid;
 begin
+  if nullif(p_input->>'payment_account_id','') is not null then
+    raise exception 'Account-backed sales requiring approval are not available in the employee pilot' using errcode='22023';
+  end if;
   v_number := public.next_invoice_number(p_org,'sales_order')::text;
   v_number := 'SO-' || lpad(v_number,greatest(6,length(v_number)),'0');
   insert into public.sales_orders(organization_id,so_number,customer_id,order_date,expected_date,notes,status,payment_type,

@@ -16,8 +16,12 @@ export type AssignedCustomer = {
   area: string | null;
   city: string | null;
   address: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   assigned_territory_id: string | null;
 };
+
+const assignmentCustomerColumns = "id, customer_name, shop_name, contact_person, phone, whatsapp, area, city, address, assigned_territory_id, latitude, longitude";
 
 export type SalesmanAssignmentScope = {
   employee: Record<string, unknown>;
@@ -89,7 +93,7 @@ export async function loadSalesmanAssignmentScope(input: {
           })),
     allPages((from, to) => supabase
       .from("customers")
-      .select("id, customer_name, shop_name, contact_person, phone, whatsapp, area, city, address, assigned_territory_id")
+      .select(assignmentCustomerColumns)
       .eq("organization_id", input.organizationId)
       .eq("assigned_salesman_id", employee.id)
       .eq("is_active", true)
@@ -123,7 +127,7 @@ export async function loadSalesmanAssignmentScope(input: {
   const { data: routeCustomers, error: routeCustomersError } = missingRouteIds.length
     ? await supabase
         .from("customers")
-        .select("id, customer_name, shop_name, contact_person, phone, whatsapp, area, city, address, assigned_territory_id")
+        .select(assignmentCustomerColumns)
         .eq("organization_id", input.organizationId)
         .eq("is_active", true)
         .in("id", missingRouteIds)
