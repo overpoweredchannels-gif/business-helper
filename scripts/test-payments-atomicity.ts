@@ -772,9 +772,9 @@ async function main() {
       const first = await submit();
       assert.equal(first.parts.length, 2);
       await assert.rejects(db.query("select * from payment_split_requests"), /permission denied/);
-      assert.equal((await db.query("select get_payment_split_status($1) as found", [attempt])).rows[0].found, true);
+      assert.equal((await db.query<{ found: boolean }>("select get_payment_split_status($1) as found", [attempt])).rows[0].found, true);
       await setActor(owner2);
-      assert.equal((await db.query("select get_payment_split_status($1) as found", [attempt])).rows[0].found, false);
+      assert.equal((await db.query<{ found: boolean }>("select get_payment_split_status($1) as found", [attempt])).rows[0].found, false);
       await assert.rejects(submit(), /another user/);
       await db.exec("reset role");
       const read = async () => (await db.query(`select id,payment_account_id,amount::float8,
