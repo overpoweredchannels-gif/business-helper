@@ -22333,6 +22333,11 @@ export default function Home() {
         onSearchChange={handleGlobalSearchChange}
         canSwitchCurrency={currentProfile?.role === "owner"}
         searchScopeKey={searchScopeKey}
+        navigationBadges={isOwner() ? {
+          Home: { count: dashboardMetricReadStates["pending-approvals"] === "successful-populated" ? salesOrders.filter(order => order.status === "pending_approval").length : 0, label: t("task.pendingApprovals") },
+          "Stock & products": { count: dashboardMetricReadStates["urgent-reorders"] === "successful-populated" ? reorderRecommendationSummary.urgentReorderCount : 0, label: t("task.urgentReorders") },
+          Money: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
+        } : undefined}
         // Restricted users get no productStatus: they must not see
         // product-source status, names, or the Products destination.
         productStatus={canViewProducts ? headerProductStatus : undefined}

@@ -60,6 +60,7 @@ interface DashboardLayoutProps {
   dragSectionsToDashboard?: boolean;
   /** Owner-only: forwarded to the header currency switch. */
   canSwitchCurrency?: boolean;
+  navigationBadges?: React.ComponentProps<typeof Sidebar>["badges"];
 }
 
 export function DashboardLayout({
@@ -92,6 +93,7 @@ customizeMode,
   onResetNavOrder,
   dragSectionsToDashboard,
   canSwitchCurrency,
+  navigationBadges,
 }: DashboardLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -126,6 +128,8 @@ customizeMode,
         onToggleHidden={onToggleNavHidden}
         onResetOrder={onResetNavOrder}
         dragToDashboard={dragSectionsToDashboard}
+        shortcutScope={searchScopeKey}
+        badges={navigationBadges}
       />
 
       {/* Mobile sidebar overlay */}
@@ -153,6 +157,8 @@ customizeMode,
               onToggleHidden={onToggleNavHidden}
               onResetOrder={onResetNavOrder}
               dragToDashboard={dragSectionsToDashboard}
+              shortcutScope={searchScopeKey}
+              badges={navigationBadges}
             />
       </MobileNavigation>
 

@@ -10,13 +10,13 @@ const { chromium } = require('@playwright/test');
 
 (async () => {
   const root = path.resolve(__dirname, '..');
-  const bundle = await build({ entryPoints: [path.join(__dirname, 'fixtures/navigation.tsx')], bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', banner: { js: 'var process = { env: {} };' }, define: { 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_SUPABASE_URL': '"https://example.invalid"', 'process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY': '"local-navigation-fixture"' } });
+  const bundle = await build({ entryPoints: [path.join(__dirname, 'fixtures/navigation.tsx')], bundle: true, outdir: 'navigation-fixture', loader: { '.png': 'dataurl' }, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', banner: { js: 'var process = { env: {} };' }, define: { 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_SUPABASE_URL': '"https://example.invalid"', 'process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY': '"local-navigation-fixture"' } });
   const css = await postcss([tailwind({ base: root })]).process(fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8'), { from: path.join(root, 'src/app/globals.css') });
   const output = path.join(__dirname, 'test-results/navigation');
   fs.mkdirSync(output, { recursive: true });
   const server = http.createServer((req, res) => {
-    if (req.url === '/bundle.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles[0].text); }
-    else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css.css); }
+    if (req.url === '/bundle.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles.find(file => file.path.endsWith('.js')).text); }
+    else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css.css + fs.readFileSync(path.join(root, 'src/app/workspace.css'), 'utf8') + bundle.outputFiles.find(file => file.path.endsWith('.css')).text); }
     else if (req.url === '/aankh-app-eye.png') { res.setHeader('Content-Type', 'image/png'); res.end(fs.readFileSync(path.join(root, 'public/aankh-app-eye.png'))); }
     else { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>'); }
   });
@@ -31,24 +31,29 @@ const { chromium } = require('@playwright/test');
       await page.goto(`http://127.0.0.1:${server.address().port}`);
       const nav = page.getByRole('navigation', { name: 'Main navigation' });
       await nav.waitFor();
-      assert.equal(await nav.locator('.aankh-nav-group').count(), 10);
-      const visibleRows = nav.locator('[data-nav-id]');
-      assert.equal(await visibleRows.count(), 35, 'one hidden destination is excluded');
-      const ids = await visibleRows.evaluateAll(rows => rows.map(row => row.dataset.navId));
-      for (const id of ids) {
-        const destination = nav.locator(`[data-nav-id="${id}"] > button`);
-        await destination.click();
-        assert.equal(await destination.getAttribute('aria-current'), 'page');
-        assert.ok((await destination.boundingBox()).height >= 44);
+      assert.equal(await nav.locator('.aankh-nav-group').count(), 7);
+      const ids = new Set(["dashboard"]);
+      for (const group of await nav.locator('.hybrid-group-toggle').all()) {
+        if (await group.getAttribute('aria-expanded') !== 'true') await group.click();
+        const rows = group.locator('..').locator('[data-nav-id]');
+        for (const row of await rows.all()) {
+          const id = await row.getAttribute('data-nav-id');
+          ids.add(id);
+          const destination = row.locator('button.aankh-nav-item');
+          await destination.click();
+          assert.equal(await destination.getAttribute('aria-current'), 'page');
+          assert.ok((await destination.boundingBox()).height >= (width >= 1024 ? 24 : 44));
+        }
       }
-      await nav.getByRole('button', { name: 'Inventory', exact: true }).click();
-      assert.equal(await nav.getByRole('button', { name: 'Inventory', exact: true }).getAttribute('aria-current'), 'page');
+      assert.equal(ids.size, 24, 'one hidden destination excluded; all others reachable');
+      await nav.locator('[data-shortcut-id="inventory"] button').click();
+      assert.equal(await nav.locator('[data-nav-id="inventory"] button').getAttribute('aria-current'), 'page');
       assert.equal(await nav.locator('[data-nav-id="brands"]').count(), 0);
       const search = page.getByRole('searchbox', { name: 'Find a page' });
-      await search.fill('Business Settings');
-      await nav.getByRole('button', { name: 'Business Settings', exact: true }).click();
+      await search.fill('Settings');
+      await nav.locator('[data-nav-id="business-settings"] button.aankh-nav-item').click();
       await search.fill('');
-      assert.ok(await nav.getByRole('button', { name: 'Business Settings', exact: true }).isVisible(), 'selected group is open after clearing search');
+      assert.ok(await nav.locator('[data-nav-id="business-settings"] button.aankh-nav-item').isVisible(), 'selected group is open after clearing search');
       await search.fill('no-such-page');
       assert.ok(await nav.getByRole('status').isVisible());
       await search.fill('');
@@ -79,6 +84,8 @@ const { chromium } = require('@playwright/test');
     await dialog.waitFor({ state: 'visible' });
     assert.equal(await opener.getAttribute('aria-expanded'), 'true');
     await mobile.screenshot({ path: path.join(output, 'owner-shell-drawer.png'), animations: 'disabled' });
+    assert.equal((await dialog.locator('aside').boundingBox()).width, 390);
+    assert.ok(await dialog.locator('aside').evaluate(el => el.scrollWidth <= el.clientWidth));
     const close = dialog.getByRole('button', { name: 'Close navigation menu' });
     assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Close navigation menu', 'opening places focus on the dialog close button');
     await mobile.keyboard.press('Shift+Tab');
@@ -90,19 +97,16 @@ const { chromium } = require('@playwright/test');
     assert.equal(await opener.getAttribute('aria-expanded'), 'false');
     assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open navigation menu', 'Escape restores focus to the opener');
 
-    await opener.click();
+    const more = mobile.getByRole('button', { name: 'More', exact: true });
+    await more.click();
+    assert.equal(await more.getAttribute('aria-expanded'), 'true');
     await close.click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open navigation menu', 'close button restores focus to the opener');
-
-    await opener.click();
-    await dialog.click({ position: { x: 380, y: 500 } });
-    await dialog.waitFor({ state: 'hidden' });
-    assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open navigation menu', 'backdrop click restores focus to the opener');
+    assert.ok(await more.evaluate(element => document.activeElement === element), 'close button restores focus to More');
 
     await opener.click();
     const nav = dialog.getByRole('navigation', { name: 'Main navigation' });
-    await nav.getByRole('button', { name: 'Inventory', exact: true }).click();
+    await nav.locator('[data-shortcut-id="inventory"] button').click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await opener.getAttribute('aria-expanded'), 'false', 'choosing a destination closes the mobile menu');
     assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open navigation menu', 'destination selection restores focus to the opener');
@@ -118,14 +122,15 @@ const { chromium } = require('@playwright/test');
     const compact = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await compact.goto(`http://127.0.0.1:${server.address().port}/?layout=1`);
     const desktopSidebar = compact.locator('.aankh-sidebar:visible');
-    assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 232);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 36);
+    assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 252);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 1);
+    await desktopSidebar.getByRole('button', {name:'Stock & products'}).click();
     const brands = desktopSidebar.getByRole('button', { name: 'Brands', exact: true });
     await brands.click();
     assert.equal(await brands.getAttribute('aria-current'), 'page');
     await compact.getByRole('banner').getByRole('button', { name: 'Notifications', exact: true }).click();
     await compact.getByRole('button', { name: 'Inventory notice' }).click();
-    assert.equal(await desktopSidebar.getByRole('button', { name: 'Inventory', exact: true }).getAttribute('aria-current'), 'page');
+    assert.equal(await desktopSidebar.locator('[data-nav-id="inventory"] button.aankh-nav-item').getAttribute('aria-current'), 'page');
     await compact.getByRole('link', { name: 'A product by OPPRESSO' }).waitFor();
     await compact.screenshot({ path: path.join(output, 'owner-shell-desktop.png') });
     await desktopSidebar.getByText('Customize your workspace', { exact: true }).click();
@@ -134,23 +139,32 @@ const { chromium } = require('@playwright/test');
     await desktopSidebar.getByLabel('Suggested zoom ratio').selectOption('80');
     await desktopSidebar.getByRole('button', { name: 'Okay', exact: true }).click();
     assert.equal(await compact.evaluate(() => document.documentElement.style.getPropertyValue('--app-zoom')), '0.8');
+    assert.ok((await brands.boundingBox()).height >= 24, 'reducing workspace zoom preserves sidebar hit areas');
     await zoom.click();
     await desktopSidebar.getByLabel('Suggested zoom ratio').selectOption('100');
     await desktopSidebar.getByRole('button', { name: 'Okay', exact: true }).click();
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 72);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 36);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 25);
+    assert.ok(await desktopSidebar.locator('nav').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await desktopSidebar.locator('summary').click();
+    await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 252);
+    await zoom.click();
+    assert.ok(await desktopSidebar.getByLabel('Suggested zoom ratio').isVisible());
     await compact.keyboard.press('Meta+k');
     const desktopSearch = compact.getByRole('combobox', { name: 'Search sections and products' });
     assert.ok(await desktopSearch.evaluate(element => document.activeElement === element));
     await desktopSearch.fill('fixture product');
     await compact.getByRole('option', { name: 'Fixture product' }).waitFor();
     await desktopSearch.press('Enter');
-    assert.equal(await desktopSidebar.getByRole('button', { name: 'Products', exact: true }).getAttribute('aria-current'), 'page');
+    assert.equal(await desktopSidebar.locator('[data-nav-id="products"] button.aankh-nav-item').getAttribute('aria-current'), 'page');
     await compact.goto(`http://127.0.0.1:${server.address().port}/?layout=1&restricted=1`);
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 3);
     assert.equal(await desktopSidebar.locator('[data-nav-id="business-settings"]').count(), 0);
+    await compact.setViewportSize({ width: 1366, height: 480 });
+    assert.equal(await desktopSidebar.locator('nav').evaluate(el => getComputedStyle(el).overflowY), 'visible',
+      'short screens scroll the whole sidebar instead of trapping the list');
     await compact.close();
     await mobile.screenshot({ path: path.join(output, 'navigation-mobile-menu-closed.png'), fullPage: true });
     await mobile.close();
