@@ -915,7 +915,7 @@ export default function Home() {
   const [backupLegacyPending, setBackupLegacyPending] = useState(false);
   // Slice 10 — web restore (replace model, Umair 25 Dec): picked backup
   // awaiting the owner's explicit replace confirmation.
-  const [webRestorePending, setWebRestorePending] = useState<{ backup: any; exportedAt: string; totalRows: number } | null>(null);
+  const [webRestorePending, setWebRestorePending] = useState<{ backup: unknown; exportedAt: string; totalRows: number } | null>(null);
   const [webRestoreConfirmed, setWebRestoreConfirmed] = useState(false);
   // Audit fix 25 Dec: last 3 web backups downloaded on THIS device
   // (date, size, verified). Local record only — the files themselves
@@ -33646,7 +33646,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                               try {
                                 const parsed = JSON.parse(await file.text());
                                 const tables = parsed?.tables ?? {};
-                                const totalRows = Object.values(tables).reduce((n: number, rows: any) => n + (Array.isArray(rows) ? rows.length : 0), 0);
+                                const totalRows = Object.values(tables).reduce((n: number, rows: unknown) => n + (Array.isArray(rows) ? rows.length : 0), 0);
                                 if (parsed?.format !== "aankh-web-backup-v1" || parsed?.verified !== true
                                   || typeof parsed?.exportedAt !== "string" || !parsed?.organization?.id) {
                                   setBusinessSettingsError(t('backup.restoreInvalid')); return;
@@ -33700,8 +33700,9 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                                 if (!res.ok) throw new Error(data?.error || "restore");
                                 showSettingsToast("success", t('backup.restoredWeb'));
                                 window.setTimeout(() => window.location.reload(), 1200);
-                              } catch (err: any) {
-                                setBusinessSettingsError(err?.message && err.message !== "restore" && err.message !== "auto-backup" ? err.message : t('backup.restoreFailed'));
+                              } catch (err: unknown) {
+                                const msg = err instanceof Error ? err.message : "";
+                                setBusinessSettingsError(msg && msg !== "restore" && msg !== "auto-backup" ? msg : t('backup.restoreFailed'));
                                 setBackupBusy(false);
                               }
                             })(); }}
