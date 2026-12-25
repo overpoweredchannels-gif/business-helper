@@ -128,7 +128,8 @@ import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
 import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
-import { distributeSplitAllocations, validateSplitLines, type PostingSelection } from "@/features/business-settings/payment-posting";
+import { type PostingSelection } from "@/features/business-settings/payment-posting";
+import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
 import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
@@ -5856,7 +5857,8 @@ export default function Home() {
         // Rounded like the payment amount, for the same reason: the RPC
         // rejects allocations with more than two decimals, and the
         // total-vs-payment check below must compare the values sent.
-        const allocationAmount = roundMoney(Number(customerPaymentAllocationsByInvoice[invoice.transaction.id] || 0));
+        const entered = Number(customerPaymentAllocationsByInvoice[invoice.transaction.id] || 0);
+        const allocationAmount = customerSplitRows ? entered : roundMoney(entered);
         return {
           invoice,
           allocationAmount,
@@ -5883,29 +5885,14 @@ export default function Home() {
       (sum, row) => sum + row.allocationAmount,
       0
     );
-    if (totalAllocationAmount > paymentAmount) {
+    if (!customerSplitRows && totalAllocationAmount > paymentAmount) {
       setCustomerPaymentError(t('page.allocationExceeds'));
       setCustomerPaymentMessage(null);
       return;
     }
 
-    // Slice 06E split tender: rows must sum exactly to the total and a
-    // foreign row must carry its native amount + rate (row.error).
     const activeCustomerSplit = editingPayment?.kind === "customer" ? null : customerSplitRows;
-    if (activeCustomerSplit) {
-      const rowError = activeCustomerSplit.find((row) => row.error)?.error;
-      const splitCheck = validateSplitLines(
-        String(paymentAmount),
-        activeCustomerSplit.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })),
-        booksCurrency,
-      );
-      const splitError = rowError ?? ("error" in splitCheck ? splitCheck.error : null);
-      if (splitError) {
-        setCustomerPaymentError(splitError);
-        setCustomerPaymentMessage(null);
-        return;
-      }
-    } else if (customerPaymentAccountError) {
+    if (!activeCustomerSplit && customerPaymentAccountError) {
       setCustomerPaymentError(customerPaymentAccountError);
       setCustomerPaymentMessage(null);
       return;
@@ -5980,65 +5967,15 @@ export default function Home() {
         return true;
       };
       let customerPaymentSavedOffline = false;
+      if (!activeCustomerSplit && !isEditingCustomerPayment && currentOrganizationId && currentProfile?.id) {
+        await checkPendingSplitBeforeSinglePayment(supabase, `${currentOrganizationId}:${currentProfile.id}`, "customer");
+      }
       if (activeCustomerSplit) {
-        // One payment per split row, each with its own attempt key kept
-        // across a partial failure so a retry replays saved rows instead
-        // of duplicating them. Allocations distribute across rows.
-        const rowAllocations = distributeSplitAllocations(
-          activeCustomerSplit.map((row) => String(roundMoney(Number(row.amount)))),
-          customerAllocationsPayload,
-          booksCurrency,
+        if (!currentOrganizationId || !currentProfile?.id) throw new Error(t('page.savePaymentFailed'));
+        const parts = prepareSplitPayment(
+          customerPaymentAmount, activeCustomerSplit, customerAllocationsPayload, booksCurrency,
         );
-        while (customerSplitKeysRef.current.length < activeCustomerSplit.length) {
-          customerSplitKeysRef.current.push(createPaymentAttemptKey());
-        }
-        let savedRows = 0;
-        try {
-          for (let i = 0; i < activeCustomerSplit.length; i++) {
-            const row = activeCustomerSplit[i];
-            const rowInput = {
-              ...customerPaymentInput,
-              amount: roundMoney(Number(row.amount)),
-              allocations: rowAllocations[i],
-              paymentAccountId: row.selection?.paymentAccountId ?? null,
-              accountCurrency: row.selection?.accountCurrency ?? null,
-              accountAmount: row.selection?.accountAmount ?? null,
-              exchangeRate: row.selection?.exchangeRate ?? null,
-            };
-            const rowKey = customerSplitKeysRef.current[i];
-            const parkRowLocally = async (): Promise<boolean> => {
-              if (!isDesktopApp() || !currentOrganizationId || !currentProfile?.id) return false;
-              try {
-                const localRow = newLocalPaymentRow(rowInput as unknown as Record<string, unknown>);
-                localRow.id = rowKey;
-                await getLocalPaymentsBackend().upsert(`${currentOrganizationId}:${currentProfile.id}`, localRow);
-              } catch {
-                return false;
-              }
-              notifyLocalPaymentsChanged();
-              return true;
-            };
-            if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
-              if (!(await parkRowLocally())) throw new Error(t('page.savePaymentFailed'));
-              customerPaymentSavedOffline = true;
-            } else {
-              try {
-                await submitPaymentAtomic(supabase, rowInput, rowKey);
-              } catch (caught) {
-                if (isDesktopApp() && isUncertainPaymentError(caught) && (await parkRowLocally())) {
-                  customerPaymentSavedOffline = true;
-                } else {
-                  throw caught;
-                }
-              }
-            }
-            savedRows += 1;
-          }
-        } catch (caught) {
-          if (savedRows > 0) throw new Error(t('settings.paSplitPartial'));
-          throw caught;
-        }
-        customerSplitKeysRef.current = [];
+        await submitSplitPayment(supabase, `${currentOrganizationId}:${currentProfile.id}`, customerPaymentInput, parts);
         setCustomerSplitRows(null);
       } else if (isEditingCustomerPayment && editingPayment) {
         if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
@@ -6143,7 +6080,8 @@ export default function Home() {
         // Rounded like the payment amount, for the same reason: the RPC
         // rejects allocations with more than two decimals, and the
         // total-vs-payment check below must compare the values sent.
-        const allocationAmount = roundMoney(Number(supplierPaymentAllocationsByInvoice[invoice.transaction.id] || 0));
+        const entered = Number(supplierPaymentAllocationsByInvoice[invoice.transaction.id] || 0);
+        const allocationAmount = supplierSplitRows ? entered : roundMoney(entered);
         return {
           invoice,
           allocationAmount,
@@ -6170,27 +6108,14 @@ export default function Home() {
       (sum, row) => sum + row.allocationAmount,
       0
     );
-    if (totalAllocationAmount > paymentAmount) {
+    if (!supplierSplitRows && totalAllocationAmount > paymentAmount) {
       setSupplierPaymentError(t('page.allocationExceeds'));
       setSupplierPaymentMessage(null);
       return;
     }
 
     const activeSupplierSplit = editingPayment?.kind === "supplier" ? null : supplierSplitRows;
-    if (activeSupplierSplit) {
-      const rowError = activeSupplierSplit.find((row) => row.error)?.error;
-      const splitCheck = validateSplitLines(
-        String(paymentAmount),
-        activeSupplierSplit.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })),
-        booksCurrency,
-      );
-      const splitError = rowError ?? ("error" in splitCheck ? splitCheck.error : null);
-      if (splitError) {
-        setSupplierPaymentError(splitError);
-        setSupplierPaymentMessage(null);
-        return;
-      }
-    } else if (supplierPaymentAccountError) {
+    if (!activeSupplierSplit && supplierPaymentAccountError) {
       setSupplierPaymentError(supplierPaymentAccountError);
       setSupplierPaymentMessage(null);
       return;
@@ -6262,62 +6187,15 @@ export default function Home() {
         return true;
       };
       let supplierPaymentSavedOffline = false;
+      if (!activeSupplierSplit && !isEditingSupplierPayment && currentOrganizationId && currentProfile?.id) {
+        await checkPendingSplitBeforeSinglePayment(supabase, `${currentOrganizationId}:${currentProfile.id}`, "supplier");
+      }
       if (activeSupplierSplit) {
-        const rowAllocations = distributeSplitAllocations(
-          activeSupplierSplit.map((row) => String(roundMoney(Number(row.amount)))),
-          supplierAllocationsPayload,
-          booksCurrency,
+        if (!currentOrganizationId || !currentProfile?.id) throw new Error(t('page.savePaymentFailed'));
+        const parts = prepareSplitPayment(
+          supplierPaymentAmount, activeSupplierSplit, supplierAllocationsPayload, booksCurrency,
         );
-        while (supplierSplitKeysRef.current.length < activeSupplierSplit.length) {
-          supplierSplitKeysRef.current.push(createPaymentAttemptKey());
-        }
-        let savedRows = 0;
-        try {
-          for (let i = 0; i < activeSupplierSplit.length; i++) {
-            const row = activeSupplierSplit[i];
-            const rowInput = {
-              ...supplierPaymentInput,
-              amount: roundMoney(Number(row.amount)),
-              allocations: rowAllocations[i],
-              paymentAccountId: row.selection?.paymentAccountId ?? null,
-              accountCurrency: row.selection?.accountCurrency ?? null,
-              accountAmount: row.selection?.accountAmount ?? null,
-              exchangeRate: row.selection?.exchangeRate ?? null,
-            };
-            const rowKey = supplierSplitKeysRef.current[i];
-            const parkRowLocally = async (): Promise<boolean> => {
-              if (!isDesktopApp() || !currentOrganizationId || !currentProfile?.id) return false;
-              try {
-                const localRow = newLocalPaymentRow(rowInput as unknown as Record<string, unknown>);
-                localRow.id = rowKey;
-                await getLocalPaymentsBackend().upsert(`${currentOrganizationId}:${currentProfile.id}`, localRow);
-              } catch {
-                return false;
-              }
-              notifyLocalPaymentsChanged();
-              return true;
-            };
-            if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
-              if (!(await parkRowLocally())) throw new Error(t('page.savePaymentFailed'));
-              supplierPaymentSavedOffline = true;
-            } else {
-              try {
-                await submitPaymentAtomic(supabase, rowInput, rowKey);
-              } catch (caught) {
-                if (isDesktopApp() && isUncertainPaymentError(caught) && (await parkRowLocally())) {
-                  supplierPaymentSavedOffline = true;
-                } else {
-                  throw caught;
-                }
-              }
-            }
-            savedRows += 1;
-          }
-        } catch (caught) {
-          if (savedRows > 0) throw new Error(t('settings.paSplitPartial'));
-          throw caught;
-        }
-        supplierSplitKeysRef.current = [];
+        await submitSplitPayment(supabase, `${currentOrganizationId}:${currentProfile.id}`, supplierPaymentInput, parts);
         setSupplierSplitRows(null);
       } else if (isEditingSupplierPayment && editingPayment) {
         if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
@@ -6409,7 +6287,6 @@ export default function Home() {
     setCustomerPaymentMethod("cash");
     setCustomerPaymentAllocationsByInvoice({});
     setCustomerSplitRows(null);
-    customerSplitKeysRef.current = [];
     customerPaymentAttemptKeyRef.current = null;
   };
 
@@ -6422,7 +6299,6 @@ export default function Home() {
     setSupplierPaymentMethod("cash");
     setSupplierPaymentAllocationsByInvoice({});
     setSupplierSplitRows(null);
-    supplierSplitKeysRef.current = [];
     supplierPaymentAttemptKeyRef.current = null;
   };
 
@@ -6456,7 +6332,11 @@ export default function Home() {
     setCustomerPaymentNotes(payment.notes ?? "");
     setCustomerPaymentAllocationsByInvoice(allocations);
     customerPaymentAttemptKeyRef.current = null;
-    setEditingPayment({ kind: "customer", id: String(payment.id), allocations: originalAllocations });
+    const saved = savedPaymentSelection(payment);
+    setCustomerSplitRows(null);
+    setCustomerPaymentAccount(null);
+    setCustomerPaymentAccountError(saved ? t('settings.paAccountChecking') : null);
+    setEditingPayment({ kind: "customer", id: String(payment.id), allocations: originalAllocations, saved, pickerKey: crypto.randomUUID() });
     setCustomerPaymentMessage(null);
     setCustomerPaymentError(null);
     scrollPaymentFormIntoView();
@@ -6492,7 +6372,11 @@ export default function Home() {
     setSupplierPaymentNotes(payment.notes ?? "");
     setSupplierPaymentAllocationsByInvoice(allocations);
     supplierPaymentAttemptKeyRef.current = null;
-    setEditingPayment({ kind: "supplier", id: String(payment.id), allocations: originalAllocations });
+    const saved = savedPaymentSelection(payment);
+    setSupplierSplitRows(null);
+    setSupplierPaymentAccount(null);
+    setSupplierPaymentAccountError(saved ? t('settings.paAccountChecking') : null);
+    setEditingPayment({ kind: "supplier", id: String(payment.id), allocations: originalAllocations, saved, pickerKey: crypto.randomUUID() });
     setSupplierPaymentMessage(null);
     setSupplierPaymentError(null);
     scrollPaymentFormIntoView();
@@ -7828,10 +7712,6 @@ export default function Home() {
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
   const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
   const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
-  // Per-row attempt keys for a split save: kept across a partial failure
-  // so a retry replays saved rows instead of duplicating them.
-  const customerSplitKeysRef = useRef<string[]>([]);
-  const supplierSplitKeysRef = useRef<string[]>([]);
   const [customerPaymentLoading, setCustomerPaymentLoading] = useState(false);
   const [customerPaymentMessage, setCustomerPaymentMessage] = useState<string | null>(null);
   const [customerPaymentError, setCustomerPaymentError] = useState<string | null>(null);
@@ -7882,6 +7762,8 @@ export default function Home() {
   const [editingPayment, setEditingPayment] = useState<{
     kind: "customer" | "supplier";
     id: string;
+    saved?: ReturnType<typeof savedPaymentSelection>;
+    pickerKey: string;
     allocations: Record<string, number>;
   } | null>(null);
   const [customerReconcileRows, setCustomerReconcileRows] = useState<ReconcileRow[]>([]);
@@ -10077,7 +9959,7 @@ export default function Home() {
         try {
           const { data, error } = await supabase
             .from("customer_payments")
-            .select("id, customer_id, amount, notes, created_at, payment_date, payment_method, reference, voided_at, void_reason, edited_at, request_key")
+            .select("id, customer_id, amount, notes, created_at, payment_date, payment_method, reference, voided_at, void_reason, edited_at, request_key, payment_account_id, account_currency, account_amount, exchange_rate")
             .eq("organization_id", orgId)
             .order("id", { ascending: true });
           if (error) throw error;
@@ -10212,7 +10094,7 @@ export default function Home() {
         try {
           const { data, error } = await supabase
             .from("supplier_payments")
-            .select("id, supplier_id, amount, notes, payment_date, created_at, payment_method, reference, voided_at, void_reason, edited_at, request_key")
+            .select("id, supplier_id, amount, notes, payment_date, created_at, payment_method, reference, voided_at, void_reason, edited_at, request_key, payment_account_id, account_currency, account_amount, exchange_rate")
             .eq("organization_id", orgId)
             .order("id", { ascending: true });
           if (error) throw error;
@@ -26436,6 +26318,8 @@ export default function Home() {
              </label>
              {!customerSplitRows && (
                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={customerPaymentAmount}
+                 key={editingPayment?.kind === "customer" ? editingPayment.pickerKey : "new-customer"}
+                 saved={editingPayment?.kind === "customer" ? editingPayment.saved : undefined}
                  onChange={(sel, err) => { setCustomerPaymentAccount(sel); setCustomerPaymentAccountError(err); }} />
              )}
            </div>
@@ -26447,7 +26331,7 @@ export default function Home() {
                  <div>
                    <button type="button"
                      className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                     onClick={() => { setCustomerSplitRows(null); customerSplitKeysRef.current = []; }}>
+                     onClick={() => setCustomerSplitRows(null)}>
                      {t('common.cancel')}
                    </button>
                  </div>
@@ -26456,7 +26340,7 @@ export default function Home() {
                <div className="mt-4">
                  <button type="button"
                    className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                   onClick={() => setCustomerSplitRows([newSplitRow(customerPaymentAmount), newSplitRow()])}>
+                   onClick={() => setCustomerSplitRows([newSplitRow(customerPaymentAmount, customerPaymentAccount), newSplitRow()])}>
                    {t('settings.paSplitTitle')}
                  </button>
                </div>
@@ -26895,6 +26779,8 @@ export default function Home() {
              </label>
              {!supplierSplitRows && (
                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={supplierPaymentAmount}
+                 key={editingPayment?.kind === "supplier" ? editingPayment.pickerKey : "new-supplier"}
+                 saved={editingPayment?.kind === "supplier" ? editingPayment.saved : undefined}
                  label={t('settings.paPaidFromAccount')}
                  onChange={(sel, err) => { setSupplierPaymentAccount(sel); setSupplierPaymentAccountError(err); }} />
              )}
@@ -26908,7 +26794,7 @@ export default function Home() {
                  <div>
                    <button type="button"
                      className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                     onClick={() => { setSupplierSplitRows(null); supplierSplitKeysRef.current = []; }}>
+                     onClick={() => setSupplierSplitRows(null)}>
                      {t('common.cancel')}
                    </button>
                  </div>
@@ -26917,7 +26803,7 @@ export default function Home() {
                <div className="mt-4">
                  <button type="button"
                    className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                   onClick={() => setSupplierSplitRows([newSplitRow(supplierPaymentAmount), newSplitRow()])}>
+                   onClick={() => setSupplierSplitRows([newSplitRow(supplierPaymentAmount, supplierPaymentAccount), newSplitRow()])}>
                    {t('settings.paSplitTitle')}
                  </button>
                </div>

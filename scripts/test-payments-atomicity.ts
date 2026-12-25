@@ -746,6 +746,70 @@ async function main() {
     assert.ok(ownVisible.rows[0].n >= 0, "Same-org SELECT still works after the revoke");
     await db.exec("reset role");
 
+    // Exercise the real account-aware posting/edit RPCs and split transaction.
+    await db.exec("create table public.expenses (id uuid primary key, organization_id uuid not null, expense_date date)");
+    for (const file of ["20261223_payment_accounts.sql", "20261224_payment_posting_foundation.sql",
+      "20261224_payment_account_rpcs.sql", "20270101_atomic_split_settlements.sql"]) {
+      await db.exec(readFileSync(`src/lib/migrations/${file}`, "utf8"));
+    }
+    const accountA = key(201), accountB = key(202), foreignAccount = key(203);
+    await db.query(`insert into payment_accounts(id,organization_id,account_type,display_name,currency) values
+      ($1,$3,'bank','Local account','PKR'),($2,$3,'bank','Euro account','EUR'),($4,$5,'bank','Other org','EUR')`,
+      [accountA, accountB, org, foreignAccount, otherOrg]);
+    const parts = [
+      { amount: "6.01", payment_account_id: accountA, account_currency: "PKR", account_amount: "6.01", exchange_rate: "1", allocations: [] },
+      { amount: "4.02", payment_account_id: accountB, account_currency: "EUR", account_amount: "2.01", exchange_rate: "2", allocations: [] },
+    ];
+    for (const [index, kind] of (["customer", "supplier"] as const).entries()) {
+      const party = kind === "customer" ? creditCustomer : supplier;
+      const attempt = key(204 + index);
+      const submit = async (requestKey = attempt, input = parts, total = "10.03") => (await db.query<{
+        result: { parts: PaymentResult[]; replayed: boolean };
+      }>(`select create_payment_split_atomic($1,$2,$3,$4,current_date,'bank',null,null,$5) result`,
+        [requestKey, kind, party, total, JSON.stringify(input)])).rows[0].result;
+      await setActor(owner);
+      await db.exec("set role authenticated");
+      const first = await submit();
+      assert.equal(first.parts.length, 2);
+      await assert.rejects(db.query("select * from payment_split_requests"), /permission denied/);
+      assert.equal((await db.query<{ found: boolean }>("select get_payment_split_status($1) as found", [attempt])).rows[0].found, true);
+      await setActor(owner2);
+      assert.equal((await db.query<{ found: boolean }>("select get_payment_split_status($1) as found", [attempt])).rows[0].found, false);
+      await assert.rejects(submit(), /another user/);
+      await db.exec("reset role");
+      const read = async () => (await db.query(`select id,payment_account_id,amount::float8,
+        account_currency,account_amount::float8,exchange_rate::float8 from ${kind}_payments
+        where id=any($1::uuid[]) order by amount desc`, [first.parts.map(part => part.payment_id)])).rows;
+      const saved = await read();
+      assert.deepEqual(saved, [
+        { id: first.parts[0].payment_id, payment_account_id: accountA, amount: 6.01, account_currency: "PKR", account_amount: 6.01, exchange_rate: 1 },
+        { id: first.parts[1].payment_id, payment_account_id: accountB, amount: 4.02, account_currency: "EUR", account_amount: 2.01, exchange_rate: 2 },
+      ]);
+      await setActor(owner);
+      await db.exec("set role authenticated");
+      await db.query(`select edit_payment_atomic($1,$2,$3,$4,4.02,current_date,'bank','Updated note','[]',null,$5,'EUR',2.01,2)`,
+        [key(210 + index), kind, first.parts[1].payment_id, party, accountB]);
+      await assert.rejects(db.query(`select edit_payment_atomic($1,$2,$3,$4,4,current_date,'bank','Edit amount','[]',null,$5,'EUR',2.01,2)`,
+        [key(240 + index), kind, first.parts[1].payment_id, party, accountB]), /keep the original amount and party/i);
+      assert.deepEqual(await read(), saved, "Editing one reloaded part preserves both accounts and the full total");
+      await db.exec("reset role");
+      const before = await snapshot();
+      await db.query("update payment_accounts set is_enabled=false where id=$1", [accountB]);
+      await db.exec("set role authenticated");
+      assert.deepEqual(await submit(), { ...first, replayed: true }, "Replay remains safe after an account is disabled");
+      await assert.rejects(submit(key(220 + index)), /enabled account.*line 2/);
+      await assert.rejects(submit(key(224 + index), [parts[0], { ...parts[1], payment_account_id: foreignAccount }]), /enabled account.*line 2/);
+      await assert.rejects(submit(key(228 + index), [parts[0], { ...parts[1], amount: "4.021" }]), /invalid.*amount/);
+      await db.exec("reset role");
+      await db.query("update payment_accounts set is_enabled=true where id=$1", [accountB]);
+      await db.exec("set role authenticated");
+      await assert.rejects(submit(key(236 + index), [parts[0], { ...parts[1], exchange_rate: "2.01" }]), /do not reconcile.*line 2/);
+      await assert.rejects(submit(key(232 + index), [parts[0], { ...parts[1], payment_account_id: accountA,
+        account_currency: "PKR", account_amount: "4.02", exchange_rate: "1" }], "10.00"), /do not match/);
+      await db.exec("reset role");
+      assert.deepEqual(await snapshot(), before, "Failed and replayed splits write no payments, allocations, balances or audit rows");
+    }
+    console.log("Customer and supplier split SQL passed: two saved accounts, reload, part edit, replay and whole-batch rollback.");
     console.log("Atomic payment PostgreSQL tests passed: authorization, tenant scope, validation, remaining-balance rules, idempotency, replay, rollback, status, supplier RLS, edit, kind-scoping, and the direct-write revoke.");
   } finally {
     await db.close();

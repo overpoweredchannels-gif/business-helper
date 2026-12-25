@@ -91,3 +91,11 @@ For a lost response on the product, purchase-order or expense form, retry the sa
 Pause writes and keep queued data. Unset `EMPLOYEE_ACTION_CUTOVER` and deploy the prior enforcement mode. Remove the matching organization IDs from `employee_action_cutover_orgs` in the same window. Leave schema, grant records, approvals and posted transactions in place. Reconcile pending approval and offline request IDs with the owner before retrying or reopening writes. Verify sign-in and scoped customer views again.
 
 The enrollment statement for an approved organization is `insert into public.employee_action_cutover_orgs (organization_id) values ('<approved-org-uuid>'::uuid);`. The matching rollback statement is `delete from public.employee_action_cutover_orgs where organization_id = '<approved-org-uuid>'::uuid;`. Substitute the ID from the approved rollout record and verify the resulting enrollment list before resuming writes.
+
+## Customer and supplier settlement splits
+
+`20270101_atomic_split_settlements.sql` requires the Business Settings account catalog, posting foundation, and account-aware settlement RPCs (1–3 above). If included in an Employees rollout, install it after the six Employees files while the switch is off. It requires a separate review before production execution. Existing settlement edits and offline single payments keep their current entry points.
+
+New splits commit as one transaction. Every line keeps its own payment ID, account, books amount, native amount, exchange rate, and invoice allocations. A replay returns the original receipt. The browser keeps the pending request key across reload and requires the same inputs to retry. A split needs an online connection. Without the new RPC, saving a split shows an explicit error.
+
+History edits one part at a time. For new atomic splits, edits preserve the original amount and party so the full books total remains intact. The account and native fields load from the saved record, and a missing account requires a deliberate replacement. Editing the total, reallocating amounts between parts, and voiding a whole split as one operation need a reviewed correction workflow. Historical independent rows have no reliable split membership and receive no backfill. This settlement path does not change the separate single-account contract for POS sales, salesman drafts, purchases, or expenses.
