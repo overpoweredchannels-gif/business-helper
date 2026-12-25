@@ -10,13 +10,13 @@ const { chromium } = require('@playwright/test');
 
 (async () => {
   const root = path.resolve(__dirname, '..');
-  const bundle = await build({ entryPoints: [path.join(__dirname, 'fixtures/navigation.tsx')], bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', banner: { js: 'var process = { env: {} };' }, define: { 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_SUPABASE_URL': '"https://example.invalid"', 'process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY': '"local-navigation-fixture"' } });
+  const bundle = await build({ entryPoints: [path.join(__dirname, 'fixtures/navigation.tsx')], bundle: true, outdir: 'navigation-fixture', loader: { '.png': 'dataurl' }, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', banner: { js: 'var process = { env: {} };' }, define: { 'process.env.NODE_ENV': '"development"', 'process.env.NEXT_PUBLIC_SUPABASE_URL': '"https://example.invalid"', 'process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY': '"local-navigation-fixture"' } });
   const css = await postcss([tailwind({ base: root })]).process(fs.readFileSync(path.join(root, 'src/app/globals.css'), 'utf8'), { from: path.join(root, 'src/app/globals.css') });
   const output = path.join(__dirname, 'test-results/navigation');
   fs.mkdirSync(output, { recursive: true });
   const server = http.createServer((req, res) => {
-    if (req.url === '/bundle.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles[0].text); }
-    else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css.css); }
+    if (req.url === '/bundle.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.outputFiles.find(file => file.path.endsWith('.js')).text); }
+    else if (req.url === '/styles.css') { res.setHeader('Content-Type', 'text/css'); res.end(css.css + fs.readFileSync(path.join(root, 'src/app/workspace.css'), 'utf8') + bundle.outputFiles.find(file => file.path.endsWith('.css')).text); }
     else if (req.url === '/aankh-app-eye.png') { res.setHeader('Content-Type', 'image/png'); res.end(fs.readFileSync(path.join(root, 'public/aankh-app-eye.png'))); }
     else { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>'); }
   });
@@ -33,7 +33,7 @@ const { chromium } = require('@playwright/test');
       await nav.waitFor();
       assert.equal(await nav.locator('.aankh-nav-group').count(), 10);
       const visibleRows = nav.locator('[data-nav-id]');
-      assert.equal(await visibleRows.count(), 35, 'one hidden destination is excluded');
+      assert.equal(await visibleRows.count(), 24, 'one hidden destination is excluded');
       const ids = await visibleRows.evaluateAll(rows => rows.map(row => row.dataset.navId));
       for (const id of ids) {
         const destination = nav.locator(`[data-nav-id="${id}"] > button`);
@@ -45,10 +45,10 @@ const { chromium } = require('@playwright/test');
       assert.equal(await nav.getByRole('button', { name: 'Inventory', exact: true }).getAttribute('aria-current'), 'page');
       assert.equal(await nav.locator('[data-nav-id="brands"]').count(), 0);
       const search = page.getByRole('searchbox', { name: 'Find a page' });
-      await search.fill('Business Settings');
-      await nav.getByRole('button', { name: 'Business Settings', exact: true }).click();
+      await search.fill('Settings');
+      await nav.getByRole('button', { name: 'Settings', exact: true }).click();
       await search.fill('');
-      assert.ok(await nav.getByRole('button', { name: 'Business Settings', exact: true }).isVisible(), 'selected group is open after clearing search');
+      assert.ok(await nav.getByRole('button', { name: 'Settings', exact: true }).isVisible(), 'selected group is open after clearing search');
       await search.fill('no-such-page');
       assert.ok(await nav.getByRole('status').isVisible());
       await search.fill('');
@@ -79,6 +79,8 @@ const { chromium } = require('@playwright/test');
     await dialog.waitFor({ state: 'visible' });
     assert.equal(await opener.getAttribute('aria-expanded'), 'true');
     await mobile.screenshot({ path: path.join(output, 'owner-shell-drawer.png'), animations: 'disabled' });
+    assert.equal((await dialog.locator('aside').boundingBox()).width, 320);
+    assert.ok(await dialog.locator('aside').evaluate(el => el.scrollWidth <= el.clientWidth));
     const close = dialog.getByRole('button', { name: 'Close navigation menu' });
     assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Close navigation menu', 'opening places focus on the dialog close button');
     await mobile.keyboard.press('Shift+Tab');
@@ -90,10 +92,12 @@ const { chromium } = require('@playwright/test');
     assert.equal(await opener.getAttribute('aria-expanded'), 'false');
     assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open navigation menu', 'Escape restores focus to the opener');
 
-    await opener.click();
+    const more = mobile.getByRole('button', { name: 'More', exact: true });
+    await more.click();
+    assert.equal(await more.getAttribute('aria-expanded'), 'true');
     await close.click();
     await dialog.waitFor({ state: 'hidden' });
-    assert.equal(await mobile.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open navigation menu', 'close button restores focus to the opener');
+    assert.ok(await more.evaluate(element => document.activeElement === element), 'close button restores focus to More');
 
     await opener.click();
     await dialog.click({ position: { x: 380, y: 500 } });
@@ -118,8 +122,8 @@ const { chromium } = require('@playwright/test');
     const compact = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await compact.goto(`http://127.0.0.1:${server.address().port}/?layout=1`);
     const desktopSidebar = compact.locator('.aankh-sidebar:visible');
-    assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 232);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 36);
+    assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 272);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 25);
     const brands = desktopSidebar.getByRole('button', { name: 'Brands', exact: true });
     await brands.click();
     assert.equal(await brands.getAttribute('aria-current'), 'page');
@@ -139,7 +143,12 @@ const { chromium } = require('@playwright/test');
     await desktopSidebar.getByRole('button', { name: 'Okay', exact: true }).click();
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 72);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 36);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 25);
+    assert.ok(await desktopSidebar.locator('nav').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await desktopSidebar.locator('summary').click();
+    await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 272);
+    await zoom.click();
+    assert.ok(await desktopSidebar.getByLabel('Suggested zoom ratio').isVisible());
     await compact.keyboard.press('Meta+k');
     const desktopSearch = compact.getByRole('combobox', { name: 'Search sections and products' });
     assert.ok(await desktopSearch.evaluate(element => document.activeElement === element));
