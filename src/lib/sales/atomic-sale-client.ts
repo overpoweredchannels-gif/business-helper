@@ -273,6 +273,14 @@ async function submitAtomicSale(
   if (!status.error && (status.data?.status === "access_revoked" ||
     status.data?.status === "unknown" && /^[0-9A-Z]{5}$/.test(error?.code ?? ""))) {
     await removeAttempt(scope, attempt.requestId);
+    // Books-currency conversion pause (database trigger): name the
+    // pause plainly instead of surfacing the raw books.* code. The
+    // basket stays in the UI, so the cashier retries after the switch.
+    if ((error?.message ?? "").includes("books.conversionInProgress")) {
+      throw new SaleRejectedError(
+        "Sales are paused while the business currency is being converted. Please wait a moment and save again.",
+      );
+    }
     throw new SaleRejectedError(error?.message || "Sale was rejected. Correct the sale details and try again.");
   }
 

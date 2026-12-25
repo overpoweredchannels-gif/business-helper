@@ -5,6 +5,7 @@ import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identit
 import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
+import { conversionPauseRejection } from "@/lib/books/conversion-pause-route";
 
 export const runtime = "nodejs";
 
@@ -48,6 +49,12 @@ async function runPost(request: NextRequest, context: DraftContext): Promise<Nex
     // service validates it covers the invoice total.
     if (cashReceived !== undefined && cashReceived !== null && (!Number.isFinite(cashReceived) || cashReceived < 0)) {
       return NextResponse.json({ ok: false, error: "Invalid cash received amount." }, { status: 400 });
+    }
+    // Books-currency conversion pause: approving mid-conversion would
+    // post an old-currency invoice into converting books.
+    const pauseRejection = await conversionPauseRejection(permission.actor.organizationId);
+    if (pauseRejection) {
+      return NextResponse.json(pauseRejection.body, { status: pauseRejection.status });
     }
     if (employeeActionCutoverEnabled()) {
       const token = (request.headers.get("authorization") ?? "").slice(7).trim();

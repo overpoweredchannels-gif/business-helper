@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
+import { conversionPauseRejection } from "@/lib/books/conversion-pause-route";
 
 export const runtime = "nodejs";
 
@@ -104,6 +105,13 @@ async function handlePost(request: NextRequest) {
   }
 
   const { customerId, visitId, routeId, items, notes, expectedDate, saleDate, paymentType, creditDays, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived, paymentAccountId, accountCurrency, accountAmount, exchangeRate } = body;
+
+  // Books-currency conversion pause: a draft entered mid-conversion
+  // carries old-currency prices. Database trigger is the backstop.
+  const pauseRejection = await conversionPauseRejection(context.actor.organizationId);
+  if (pauseRejection) {
+    return NextResponse.json(pauseRejection.body, { status: pauseRejection.status });
+  }
 
   if (!customerId || !items || !Array.isArray(items) || items.length === 0) {
     return NextResponse.json({ ok: false, error: "customerId and items are required" }, { status: 400 });

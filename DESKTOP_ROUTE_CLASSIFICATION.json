@@ -213,6 +213,16 @@
       "notes": "Slice 1: service-backed; desktop calls use the cloud endpoint.",
       "migrated": true
     },
+    "/api/maps/resolve-pin": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes",
+      "access_today": "requireOrganization Bearer auth; server-side redirect follow on Google Maps host allowlist (no keys)",
+      "purpose": "Resolve a short Google Maps share link to its pin coordinates for Business Profile auto-extract",
+      "desktop_today": "Authenticated cloudFetch with loopback CORS.",
+      "notes": "Short links cannot be resolved cross-origin in the renderer; the cloud route follows redirects server-side.",
+      "migrated": true
+    },
     "/api/auth/mobile-session": {
       "methods": "POST",
       "classification": "LOCAL",
