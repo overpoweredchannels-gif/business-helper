@@ -133,12 +133,12 @@ async function main() {
     assert.match(customerHandler, /const paymentAmount = roundMoney\(Number\(customerPaymentAmount\)\);/);
     assert.match(
       customerHandler,
-      /const allocationAmount = roundMoney\(Number\(customerPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\)\);/
+      /const entered = Number\(customerPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\);\s*const allocationAmount = customerSplitRows \? entered : roundMoney\(entered\);/
     );
     assert.match(supplierHandler, /const paymentAmount = roundMoney\(Number\(supplierPaymentAmount\)\);/);
     assert.match(
       supplierHandler,
-      /const allocationAmount = roundMoney\(Number\(supplierPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\)\);/
+      /const entered = Number\(supplierPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\);\s*const allocationAmount = supplierSplitRows \? entered : roundMoney\(entered\);/
     );
     assert.ok(
       customerHandler.indexOf("roundMoney(Number(customerPaymentAmount))") <
