@@ -19,9 +19,10 @@ const control =
   "min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** Owner-facing FX rate manager. Rates are stored server-side (fx_quotes) as
- * PKR per 1 unit of the selected currency. When a rate exists, every amount
- * formatted through formatPKR converts at display time; without a rate the
- * app keeps plain denomination display — a rate is never invented. */
+ * PKR per 1 unit of the selected currency. A saved rate prices the
+ * books-currency switch (and foreign-currency payment accounts); it never
+ * converts amounts at display time — books amounts always render in the
+ * books currency, and a rate is never invented. */
 export function FxRatesPanel() {
   const { t, currency: displayCurrency, refreshFxRate } = useRegional();
   const [target, setTarget] = useState<Currency>(displayCurrency !== "PKR" ? displayCurrency : "EUR");
