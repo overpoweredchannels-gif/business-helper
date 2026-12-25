@@ -138,6 +138,7 @@ const { chromium } = require('@playwright/test');
     await desktopSidebar.getByLabel('Suggested zoom ratio').selectOption('80');
     await desktopSidebar.getByRole('button', { name: 'Okay', exact: true }).click();
     assert.equal(await compact.evaluate(() => document.documentElement.style.getPropertyValue('--app-zoom')), '0.8');
+    assert.ok((await brands.boundingBox()).height >= 44, 'reducing workspace zoom preserves sidebar hit areas');
     await zoom.click();
     await desktopSidebar.getByLabel('Suggested zoom ratio').selectOption('100');
     await desktopSidebar.getByRole('button', { name: 'Okay', exact: true }).click();
@@ -160,6 +161,9 @@ const { chromium } = require('@playwright/test');
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 3);
     assert.equal(await desktopSidebar.locator('[data-nav-id="business-settings"]').count(), 0);
+    await compact.setViewportSize({ width: 1366, height: 480 });
+    assert.equal(await desktopSidebar.locator('nav').evaluate(el => getComputedStyle(el).overflowY), 'visible',
+      'short screens scroll the whole sidebar instead of trapping the list');
     await compact.close();
     await mobile.screenshot({ path: path.join(output, 'navigation-mobile-menu-closed.png'), fullPage: true });
     await mobile.close();

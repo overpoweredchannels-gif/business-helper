@@ -295,9 +295,14 @@ body {
   margin-inline-end: auto;
 }
 .aankh-sidebar {
-  height: calc(100dvh / var(--app-zoom, 1));
+  /* Keep controls at least 44 physical CSS pixels when the workspace is reduced. */
+  zoom: max(1, calc(1 / var(--app-zoom, 1)));
+  height: calc(100dvh / max(1, var(--app-zoom, 1)));
+  container: sidebar / size;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
+.mobile-navigation-panel .aankh-sidebar { zoom: 1; }
 .aankh-sidebar [data-nav-id] button { min-width: 44px; display: flex; align-items: center; }
 .aankh-sidebar [data-nav-id] button:not(.aankh-nav-item) { justify-content: center; }
 .aankh-sidebar [data-nav-id].flex-wrap .aankh-nav-item { order: -1; }
@@ -309,8 +314,7 @@ body {
 .aankh-sidebar .sidebar-utilities > div { overflow-wrap: anywhere; }
 .aankh-sidebar .sidebar-utilities button { min-width: 44px; }
 .mobile-navigation-panel aside > div:first-child { padding-inline-end: 60px; }
-@media (max-height: 35rem) {
-  .aankh-sidebar { overflow-y: auto; }
+@container sidebar (max-height: 35rem) {
   .aankh-sidebar > div:first-child {
     position: sticky;
     top: 0;
@@ -390,7 +394,8 @@ body {
   margin: 0;
   width: 100%;
   max-width: none;
-  height: calc(100dvh / var(--app-zoom, 1));
+  zoom: max(1, calc(1 / var(--app-zoom, 1)));
+  height: calc(100dvh / max(1, var(--app-zoom, 1)));
   max-height: none;
   border: 0;
   padding: 0;
