@@ -4,6 +4,7 @@ import { DashboardLayout } from "../../src/components/dashboard/DashboardLayout"
 import { DashboardView } from "../../src/components/dashboard/DashboardView";
 import { AppFooter } from "../../src/components/branding/AppFooter";
 import { HelpCenter } from "../../src/components/help/HelpCenter";
+import AppearanceSetting from "../../src/components/settings/AppearanceSetting";
 import { RegionalProvider, useRegional } from "../../src/components/regional/RegionalProvider";
 import { navigationItems } from "../../src/lib/tradeos/constants";
 import { navigationLabel } from "../../src/lib/regional/navigation";
@@ -63,7 +64,7 @@ function Fixture() {
       hiddenWidgets={home.hidden} widgetOrder={order.order} customizingWidgets={home.customizing}
       onToggleCustomize={()=>home.setCustomizing(value=>!value)} onRemoveWidget={home.removeWidget} onMoveWidget={order.move}
       droppedCards={home.added.map(id=>({id:`section:${id}` as DashboardWidgetId,label:id,node:card(id)}))}
-    /> : <div className="p-5"><h1 data-testid="destination">{active}</h1></div>}
+    /> : <div className="p-5"><h1 data-testid="destination">{active}</h1>{active === "business-settings" && <AppearanceSetting />}</div>}
   </DashboardLayout><AppFooter /><HelpCenter userId="v3-fixture" /></>;
 }
 const language = query.get("lang") === "ur" ? "ur" : "en";

@@ -193,24 +193,38 @@ export function DashboardView({
   const [mobilePanel, setMobilePanel] = useState<DashboardPanel>("Overview");
   const [detailPanel, setDetailPanel] = useState<DashboardPanel | null>(null);
   const detailDialog = useRef<HTMLDialogElement>(null);
-  const detailOpener = useRef<HTMLElement | null>(null);
+  const compact = !restricted && !customizingWidgets && Boolean(periodMetrics);
+  const modalVisible = compact && desktop && detailPanel !== null;
   useEffect(() => {
     const dialog = detailDialog.current;
-    if (!dialog || detailPanel === null || !desktop) return;
+    if (!dialog || !modalVisible) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!dialog.open) dialog.showModal();
-    return () => { if (dialog.open) dialog.close(); };
-  }, [detailPanel, desktop]);
+    return () => {
+      if (dialog.open) dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [modalVisible]);
+  const selectMobilePanel = (panel: DashboardPanel) => {
+    setMobilePanel(panel);
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
   const openPanel = (panel: DashboardPanel) => {
-    if (desktop) {
-      detailOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setDetailPanel(panel);
-    } else setMobilePanel(panel);
+    if (desktop) setDetailPanel(panel);
+    else selectMobilePanel(panel);
   };
-  const closePanel = () => {
-    setDetailPanel(null);
-    requestAnimationFrame(() => detailOpener.current?.focus());
-  };
-  const compact = !restricted && !customizingWidgets && Boolean(periodMetrics);
+  const closePanel = () => setDetailPanel(null);
+  useEffect(() => {
+    const media = window.matchMedia(desktopQuery);
+    const transferPanel = () => {
+      if (!media.matches && detailPanel !== null) {
+        setMobilePanel(detailPanel);
+        setDetailPanel(null);
+      }
+    };
+    media.addEventListener("change", transferPanel);
+    return () => media.removeEventListener("change", transferPanel);
+  }, [detailPanel]);
   const balancesLabel = { en: "Current balances", ur: "موجودہ بیلنس", it: "Saldi attuali", es: "Saldos actuales" }[language];
   const now = new Date();
   const hour = now.getHours();
@@ -531,7 +545,7 @@ export function DashboardView({
 
       {!hero && controls}
       {compact && <div className="v3-mobile-tabs" role="group" aria-label={navigationText("Navigation and workspace",language)}>
-        {dashboardPanels.map(panel => { const Icon = panelIcons[panel]; return <button key={panel} type="button" aria-pressed={mobilePanel === panel} onClick={() => setMobilePanel(panel)}><Icon className="size-4" />{navigationText(panel,language)}</button>; })}
+        {dashboardPanels.map(panel => { const Icon = panelIcons[panel]; return <button key={panel} type="button" aria-pressed={mobilePanel === panel || (mobilePanel === "All widgets" && panel === "Overview")} onClick={() => selectMobilePanel(panel)}><Icon className="size-4" />{navigationText(panel,language)}</button>; })}
       </div>}
       <h2 id="dashboard-today-heading" className="sr-only">{t('dashboard.todayBalances')}</h2>
       {compact ? <>
@@ -543,14 +557,20 @@ export function DashboardView({
           <div className="v3-detail-nav flex flex-wrap items-center justify-end gap-2">
             <button type="button" className="text-xs font-semibold text-primary" onClick={() => openPanel("All widgets")}>{navigationText("All widgets",language)}</button>
           </div>
-        </> : <div className="dashboard-grid v3-full-grid">{renderCards(detailsFor(mobilePanel))}</div>}
+        </> : <>
+          {mobilePanel === "All widgets" && <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="text-sm font-semibold">{navigationText("All widgets", language)}</h2>
+            <button type="button" className="min-h-11 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-primary focus-visible:ring-2 focus-visible:ring-ring" onClick={() => selectMobilePanel("Overview")}>{navigationText("Back to overview", language)}</button>
+          </div>}
+          <div className="dashboard-grid v3-full-grid">{renderCards(detailsFor(mobilePanel))}</div>
+        </>}
         {desktop && detailPanel && <dialog ref={detailDialog} className="v3-detail-dialog rounded-xl border border-border bg-card text-foreground" aria-label={navigationText(detailPanel,language)} onCancel={event => { event.preventDefault(); closePanel(); }} onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
           <div className="v3-detail-content">
             <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card p-4">
               <h2 className="text-lg font-semibold">{navigationText(detailPanel,language)}</h2>
               <button type="button" className="workspace-icon-button" aria-label={t("common.close")} onClick={closePanel}><X className="size-5" /></button>
               <div className="flex w-full flex-wrap gap-2">
-                {[...dashboardPanels, "All widgets" as const].map(panel => <button type="button" key={panel} aria-pressed={detailPanel === panel} onClick={() => setDetailPanel(panel)} className={cn("rounded-lg border border-border px-3 text-sm", detailPanel === panel && "bg-primary text-primary-foreground")}>{navigationText(panel,language)}</button>)}
+                {[...dashboardPanels, "All widgets" as const].map(panel => <button type="button" key={panel} aria-pressed={detailPanel === panel} onClick={() => { setDetailPanel(panel); detailDialog.current?.scrollTo({ top: 0 }); }} className={cn("rounded-lg border border-border px-3 text-sm", detailPanel === panel && "bg-primary text-primary-foreground")}>{navigationText(panel,language)}</button>)}
               </div>
             </header>
             <div className="dashboard-grid v3-full-grid p-4">{renderCards(detailsFor(detailPanel))}</div>

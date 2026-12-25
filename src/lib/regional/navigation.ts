@@ -29,6 +29,7 @@ const chrome:Record<string,readonly [string,string,string]>={
   Activity:['Actividad','Attività','سرگرمی'],
   Tools:['Herramientas','Strumenti','ٹولز'],
   'All widgets':['Todos los widgets','Tutti i widget','تمام ویجٹس'],
+  'Back to overview':['Volver al resumen','Torna alla panoramica','جائزے پر واپس جائیں'],
   'Open details':['Abrir detalles','Apri dettagli','تفصیلات کھولیں'],
   'More details':['Más detalles','Altri dettagli','مزید تفصیلات'],
   'Navigation and workspace':['Navegación y espacio','Navigazione e spazio','نیویگیشن اور ورک اسپیس'],

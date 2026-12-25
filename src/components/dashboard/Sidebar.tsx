@@ -72,6 +72,8 @@ export function Sidebar({
   // canonical group; a user can still browse one other group at a time.
   useEffect(() => {
     setMenuSearch("");
+    setSearchFocused(false);
+    setEditingPins(false);
     if (items.some(item => item.id === activeSection) && !hiddenIds?.includes(activeSection)) shortcuts.visit(activeSection);
     setOpenGroup(groupNavigationItems(items).find(group => group.label !== "Home" && group.items.some(item => item.id === activeSection))?.label ?? null);
     // The current destination, rather than a reorder or translation, drives expansion.
@@ -84,6 +86,15 @@ export function Sidebar({
   const favourites = shortcuts.favourites.map(id => displayItems.find(item => item.id === id)).filter((item): item is SidebarProps["items"][number] => Boolean(item));
   const recent = shortcuts.recent.map(id => displayItems.find(item => item.id === id)).filter((item): item is SidebarProps["items"][number] => item !== undefined && !shortcuts.favourites.includes(item.id)).slice(0, 3);
   const groupIcons = { "Sales & customers": Receipt, "Stock & products": Warehouse, Purchasing: ShoppingCart, Money: Banknote, "Reports & insights": TrendingUp, "AI tools": Sparkles, "Team & admin": Settings, More: LayoutGrid };
+  const selectDestination = (id: SectionId) => {
+    setMenuSearch("");
+    setSearchFocused(false);
+    setEditingPins(false);
+    // Reopen the canonical group even when choosing the already-active page.
+    setOpenGroup(groupNavigationItems(displayItems).find(group => group.label !== "Home" && group.items.some(item => item.id === id))?.label ?? null);
+    shortcuts.visit(id);
+    onSectionChange(id);
+  };
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const dragPointerStart = useRef<number | null>(null);
@@ -136,7 +147,7 @@ export function Sidebar({
     const viewport = nav.getBoundingClientRect();
     if (row.top < viewport.top) nav.scrollTop += row.top - viewport.top;
     else if (row.bottom > viewport.bottom) nav.scrollTop += row.bottom - viewport.bottom;
-  }, [activeSection, menuSearch, collapsed, customizing]);
+  }, [activeSection, menuSearch, collapsed, customizing, openGroup]);
   const renderItem = (item: SidebarProps["items"][number], index: number, kind: "page" | "child" | "pin" | "recent" = "page") => {
           const Icon = navIconMap[item.id];
           const isHidden = hiddenSet.has(item.id);
@@ -184,7 +195,7 @@ export function Sidebar({
                 type="button"
                 aria-label={item.label}
                 aria-current={activeSection === item.id ? "page" : undefined}
-                onClick={() => { setMenuSearch(""); setSearchFocused(false); shortcuts.visit(item.id); onSectionChange(item.id); }}
+                onClick={() => selectDestination(item.id)}
                 draggable={canDropOnDashboard(item.id)}
                 onDragStart={(event) => {
                   if (!canDropOnDashboard(item.id)) return;
@@ -235,15 +246,19 @@ export function Sidebar({
           );
   };
   const query = menuSearch.trim().toLocaleLowerCase();
+  const pinEditor = editingPins && !customizing && !collapsed && !dragToDashboard && !query;
   const groups = groupNavigationItems(displayItems)
     .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query)) }))
     .filter(group => group.items.length > 0);
+  const searchResults = groups.flatMap(group => group.items);
+  const exactSearchResults = searchResults.filter(item => item.label.toLocaleLowerCase() === query || item.id.replace(/-/g, " ") === query);
+  const keyboardSearchResult = exactSearchResults.length === 1 ? exactSearchResults[0] : searchResults.length === 1 ? searchResults[0] : undefined;
   const toggleFavourite = (id: SectionId) => shortcuts.setFavourites(shortcuts.favourites.includes(id)
     ? shortcuts.favourites.filter(value => value !== id)
     : [...shortcuts.favourites.filter(value => displayItems.some(item => item.id === value)), id]);
 
   return (
-    <aside data-compact={collapsed} data-hybrid-normal={!collapsed && !customizing && !editingPins && !query && !searchFocused && !dragToDashboard} className={cn(forceVisible ? "flex" : "hidden lg:flex", "aankh-workspace-sidebar aankh-sidebar hybrid-sidebar shrink-0 flex-col bg-panel border-e border-nav-border text-panel-foreground transition-[width] duration-200 h-dvh sticky top-0", collapsed ? "w-[72px]" : "w-[252px]")}>
+    <aside data-compact={collapsed} data-hybrid-normal={!collapsed && !customizing && !pinEditor && !dragToDashboard} className={cn(forceVisible ? "flex" : "hidden lg:flex", "aankh-workspace-sidebar aankh-sidebar hybrid-sidebar shrink-0 flex-col bg-panel border-e border-nav-border text-panel-foreground transition-[width] duration-200 h-dvh sticky top-0", collapsed ? "w-[72px]" : "w-[252px]")}>
       <div className={cn("hybrid-workspace flex shrink-0 items-center gap-2 px-3", collapsed && "justify-center")}>
         {!collapsed && <button type="button" onClick={onOpenAccount} aria-label={organizationName || "Aankh"} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark">
           <img src="/aankh-app-eye.png" alt="" width={28} height={28} className="size-7 shrink-0" />
@@ -270,14 +285,24 @@ export function Sidebar({
         <label className="relative block">
           <span className="sr-only">{navigationText('Find a page',language)}</span>
           <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-nav-muted" />
-          <input type="search" value={menuSearch} onFocus={() => setSearchFocused(true)} onBlur={event => { if (!event.relatedTarget?.closest('[data-recent-shortcuts]')) setSearchFocused(false); }} onChange={event => setMenuSearch(event.target.value)} placeholder={navigationText('Find a page',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-base lg:text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
+          <input type="search" value={menuSearch} onFocus={() => setSearchFocused(true)} onBlur={event => { if (!event.relatedTarget?.closest('[data-recent-shortcuts]')) setSearchFocused(false); }} onChange={event => { setEditingPins(false); setMenuSearch(event.target.value); }} onKeyDown={event => {
+            if (event.key === "Enter" && query && keyboardSearchResult) {
+              event.preventDefault();
+              selectDestination(keyboardSearchResult.id);
+              event.currentTarget.blur();
+            } else if (event.key === "Escape" && query) {
+              event.preventDefault();
+              event.stopPropagation();
+              setMenuSearch("");
+            }
+          }} placeholder={navigationText('Find a page',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-base lg:text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
         </label>
       </div>}
       <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
         {!collapsed && !customizing && !dragToDashboard && !query && <>
-          <div className="hybrid-section-label flex items-center justify-between px-2 text-xs font-semibold text-nav-muted">
+          <div className={cn("hybrid-section-label flex items-center justify-between px-2 text-xs font-semibold text-nav-muted", pinEditor && "sticky top-0 z-10 bg-panel py-1")}>
             {navigationText('Favourites',language)}
-            <button type="button" onClick={() => setEditingPins(value => !value)} aria-expanded={editingPins} aria-label={navigationText('Edit favourites',language)} className="rounded px-2 text-xs focus-visible:ring-2 focus-visible:ring-primary-on-dark">{editingPins ? navigationText('Done customizing',language) : <Pencil className="size-3.5" />}</button>
+            <button type="button" onClick={() => setEditingPins(value => !value)} aria-expanded={editingPins} aria-label={navigationText(editingPins ? 'Done customizing' : 'Edit favourites',language)} className="rounded px-2 text-xs focus-visible:ring-2 focus-visible:ring-primary-on-dark">{editingPins ? navigationText('Done customizing',language) : <Pencil className="size-3.5" />}</button>
           </div>
           {editingPins ? <div className="space-y-1 px-1">
             <p className="px-2 text-xs text-nav-muted">{navigationText('Choose up to 3 favourites',language)}</p>
@@ -285,13 +310,13 @@ export function Sidebar({
               <input type="checkbox" checked={shortcuts.favourites.includes(item.id)} disabled={!shortcuts.favourites.includes(item.id) && favourites.length >= 3} onChange={() => toggleFavourite(item.id)} className="size-4 shrink-0" />{item.label}
             </label>)}
           </div> : favourites.map((item, index) => renderItem(item, index, "pin"))}
-          {searchFocused && recent.length > 0 && <div data-recent-shortcuts className="rounded-lg border border-nav-border bg-nav-surface">
+          {!pinEditor && searchFocused && recent.length > 0 && <div data-recent-shortcuts className="rounded-lg border border-nav-border bg-nav-surface">
             <p className="hybrid-section-label px-2 text-xs text-nav-muted">{navigationText('Recent',language)}</p>
             {recent.map((item,index) => renderItem(item,index,"recent"))}
           </div>}
-          <p className="hybrid-section-label px-2 text-xs font-semibold text-nav-muted">{navigationText('Workspace',language)}</p>
+          {!pinEditor && <p className="hybrid-section-label px-2 text-xs font-semibold text-nav-muted">{navigationText('Workspace',language)}</p>}
         </>}
-        {showPersonalEmployeeLinks && [
+        {!pinEditor && showPersonalEmployeeLinks && [
           { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), Icon: Clock },
           { href: "/salesman/leave", label: ui('salesman.nav.leave'), Icon: CalendarClock },
         ].map(({ href, label, Icon }) => (
@@ -310,20 +335,22 @@ export function Sidebar({
             {!collapsed && <span>{label}</span>}
           </a>
         ))}
-        {customizing || collapsed || dragToDashboard ? displayItems.map((item,index) => renderItem(item,index)) : groups.map(group => {
+        {!pinEditor && (customizing || collapsed || dragToDashboard ? displayItems.map((item,index) => renderItem(item,index)) : groups.map(group => {
           if (group.label === "Home") return group.items.map((item,index) => renderItem(item,index));
           const isOpen = Boolean(query) || openGroup === group.label;
           const GroupIcon = groupIcons[group.label as keyof typeof groupIcons] ?? LayoutGrid;
           const badge = badges?.[group.label as keyof NonNullable<SidebarProps["badges"]>];
           return <div key={group.label} className={cn("aankh-nav-group hybrid-group", group.label === "Team & admin" && "hybrid-admin")}>
-            <button type="button" className={cn("hybrid-group-toggle relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm font-semibold text-panel-foreground hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", isOpen && "bg-nav-surface")} aria-expanded={isOpen} onClick={() => setOpenGroup(isOpen ? null : group.label)}>
+            {query ? <div className="hybrid-search-heading flex min-h-11 items-center gap-3 px-3 py-2 text-sm font-semibold text-nav-muted">
+              <GroupIcon className="size-4 shrink-0" /><span className="min-w-0 flex-1">{navigationText(group.label, language)}</span>
+            </div> : <button type="button" className={cn("hybrid-group-toggle relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm font-semibold text-panel-foreground hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", isOpen && "bg-nav-surface")} aria-expanded={isOpen} onClick={() => setOpenGroup(isOpen ? null : group.label)}>
               <GroupIcon className="size-4 shrink-0 text-nav-muted" /><span className="min-w-0 flex-1">{navigationText(group.label,language)}</span>
               {badge && badge.count > 0 && <span className="hybrid-badge" title={badge.label} aria-label={badge.label}>{badge.count}</span>}
               {isOpen ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0 rtl:rotate-180" />}
-            </button>
+            </button>}
             {isOpen && <div className="hybrid-children ms-4 border-s border-nav-border">{group.items.map((item,index) => renderItem(item,index,"child"))}</div>}
           </div>;
-        })}
+        }))}
         {!customizing && !collapsed && groups.length === 0 && <p role="status" className="px-3 py-2 text-sm text-nav-muted">{navigationText(query ? 'No matching pages. Try another name.' : 'No menu sections to show.',language)}</p>}
         {customizing && displayItems.length === 0 && (
           <p className="px-3 py-2 text-xs text-panel-foreground/70">{navigationText('No menu sections to show.',language)}</p>

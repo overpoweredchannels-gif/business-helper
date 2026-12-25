@@ -193,6 +193,7 @@ customizeMode,
         <button type="button" onClick={() => onSectionChange("dashboard")} aria-current="page"><House />{dock[0]}</button>
         {navigationItems.some(item => item.id === "sales") && !hiddenNavIds?.includes("sales") &&
           <button type="button" onClick={() => onSectionChange("sales")}><Receipt />{dock[1]}</button>}
+        <div data-workspace-help-slot data-workspace-help-compact="" className="v3-dock-help" />
         <FloatingAI onVoice={onAiVoice} onChat={onAiChat} />
         <button type="button" onClick={() => setMobileMenuOpen(true)} aria-expanded={mobileMenuOpen}><Menu />{dock[2]}</button>
       </div>
