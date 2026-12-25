@@ -6,6 +6,12 @@ import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-serv
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { collectionAccess } from "@/lib/identity/collection-access";
 import { allPages } from "@/lib/supabase/all-pages";
+import {
+  attachSelectionToCustomerPayment,
+  extractPostingSelection,
+  postingColumns,
+  resolvePostingSelection,
+} from "@/features/business-settings/posting-server";
 
 export const runtime = "nodejs";
 
@@ -90,6 +96,10 @@ async function recordCollection(request: NextRequest) {
     chequeBank?: string;
     bankTransferRef?: string;
     notes?: string;
+    paymentAccountId?: string | null;
+    accountCurrency?: string | null;
+    accountAmount?: string | number | null;
+    exchangeRate?: string | number | null;
   };
   try {
     body = await request.json();
@@ -147,6 +157,17 @@ async function recordCollection(request: NextRequest) {
     if (!visit) return NextResponse.json({ ok: false, error: "Visit does not match this employee and customer" }, { status: 400 });
   }
 
+  // Slice 06E: account the collection was received into (Cash = null).
+  // Validated server-side: org-owned, enabled, native amount/rate exact.
+  const resolvedSelection = await resolvePostingSelection(
+    supabase, permission.actor.organizationId, extractPostingSelection(body));
+  if ("error" in resolvedSelection) {
+    return NextResponse.json(
+      { ok: false, error: resolvedSelection.error, ...(resolvedSelection.setupNeeded ? { setupNeeded: true } : {}) },
+      { status: resolvedSelection.status });
+  }
+  const selection = resolvedSelection.selection;
+
   const record = {
       organization_id: permission.actor.organizationId,
       employee_id: employeeId,
@@ -163,7 +184,9 @@ async function recordCollection(request: NextRequest) {
   };
   const { data: collection, error } = access.configured
     ? await supabase.rpc("record_granted_collection", { p_actor: actor.profileId, p_row: record })
-    : await supabase.from("collections").insert(record).select().single();
+    : await supabase.from("collections")
+        .insert(selection ? { ...record, ...postingColumns(selection) } : record)
+        .select().single();
 
   if (error) {
     if (error.code === "42501") return NextResponse.json({ ok: false, error: "The collection is outside your access scope." }, { status: 403 });
@@ -171,5 +194,39 @@ async function recordCollection(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Could not record the collection." }, { status: 500 });
   }
 
-  return NextResponse.json({ ok: true, collection: collection ?? null });
+  // record_granted_collection inserts an explicit column list, so the
+  // account columns are attached after it returns; an auto-approved
+  // collection also copies the selection onto the customer_payments
+  // settlement row the approval created (found by its fixed note format).
+  // Best-effort: the collection is already recorded, so a failure is an
+  // honest warning, never a reason to record it twice.
+  let accountWarning: string | null = null;
+  const collectionRow = collection as { id?: string; status?: string } | null;
+  if (selection && collectionRow?.id) {
+    if (access.configured) {
+      const { error: attachError } = await supabase.from("collections")
+        .update(postingColumns(selection))
+        .eq("id", collectionRow.id)
+        .eq("organization_id", permission.actor.organizationId);
+      if (attachError) accountWarning = "Collection recorded, but the payment account could not be attached to it.";
+    }
+    if (collectionRow.status === "approved") {
+      const { data: payment } = await supabase.from("customer_payments")
+        .select("id")
+        .eq("organization_id", permission.actor.organizationId)
+        .like("notes", `Approved collection ${collectionRow.id}%`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const paymentId = (payment as { id?: string } | null)?.id;
+      if (paymentId) {
+        accountWarning = (await attachSelectionToCustomerPayment(
+          supabase, permission.actor.organizationId, paymentId, selection)) ?? accountWarning;
+      } else if (!accountWarning) {
+        accountWarning = "Collection approved, but its payment record was not found to attach the account to.";
+      }
+    }
+  }
+
+  return NextResponse.json({ ok: true, collection: collection ?? null, ...(accountWarning ? { accountWarning } : {}) });
 }

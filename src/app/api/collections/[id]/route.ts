@@ -7,6 +7,8 @@ import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveBooksCurrency } from "@/lib/books/currency";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
+import { attachSelectionToCustomerPayment } from "@/features/business-settings/posting-server";
+import type { PostingSelection } from "@/features/business-settings/payment-posting";
 
 export const runtime = "nodejs";
 
@@ -75,10 +77,27 @@ async function handlePatch(request: NextRequest, { params }: { params: Promise<{
   const result = (Array.isArray(data) ? data[0] : data) as {
     collection?: Record<string, unknown>;
     employee_profile_id?: string | null;
+    payment_id?: string | null;
   } | null;
   const updated = result?.collection;
   if (!updated) {
     return NextResponse.json({ ok: false, error: "Collection decision returned no result." }, { status: 500 });
+  }
+
+  // Slice 06E: copy the collection's account selection onto the
+  // customer_payments settlement row approval created, so the
+  // per-account ledger counts it once, in the right account.
+  // Best-effort with an honest warning — approval already committed.
+  let accountWarning: string | null = null;
+  if (body.action === "approve" && result?.payment_id && updated.payment_account_id) {
+    const selection: PostingSelection = {
+      paymentAccountId: String(updated.payment_account_id),
+      accountCurrency: (updated.account_currency as PostingSelection["accountCurrency"]) ?? null,
+      accountAmount: updated.account_amount != null ? String(updated.account_amount) : null,
+      exchangeRate: updated.exchange_rate != null ? String(updated.exchange_rate) : null,
+    };
+    accountWarning = await attachSelectionToCustomerPayment(
+      supabase, permission.actor.organizationId, result.payment_id, selection);
   }
 
   // Notifications and audit logs are follow-up records; the financial state is
@@ -115,5 +134,5 @@ async function handlePatch(request: NextRequest, { params }: { params: Promise<{
     success: true,
   });
 
-  return NextResponse.json({ ok: true, collection: updated });
+  return NextResponse.json({ ok: true, collection: updated, ...(accountWarning ? { accountWarning } : {}) });
 }

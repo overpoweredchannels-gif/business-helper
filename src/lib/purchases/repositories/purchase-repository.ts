@@ -51,6 +51,12 @@ export class PurchaseRepository {
     this.supabase = supabase;
   }
 
+  /** Service client for sibling writes in the purchase service layer
+   * (e.g. attaching a payment account after the atomic create). */
+  get supabaseClient(): SupabaseClient {
+    return this.supabase;
+  }
+
   async createAtomic(organizationId: string, actorProfileId: string, input: Record<string, unknown>) {
     const { data, error } = await this.supabase.rpc("create_purchase_atomic", {
       p_organization_id: organizationId, p_actor_profile_id: actorProfileId, p_input: input,

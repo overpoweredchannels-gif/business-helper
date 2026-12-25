@@ -27,6 +27,13 @@ export interface PaymentSubmitInput {
   allocations: PaymentAllocationInput[];
   /** Optional reference: cheque no., card last 4 digits, or bank ref. */
   reference: string | null;
+  /** Slice 06C/06D: account money moved through; null/absent = Cash.
+   * accountAmount/accountCurrency/exchangeRate are the actual native
+   * movement (dual amounts, never silently converted). */
+  paymentAccountId?: string | null;
+  accountCurrency?: string | null;
+  accountAmount?: string | null;
+  exchangeRate?: string | null;
 }
 
 export interface PaymentSubmitResult {
@@ -106,6 +113,10 @@ export async function submitPaymentAtomic(
       p_notes: input.notes,
       p_allocations: input.allocations,
       p_reference: input.reference,
+      p_payment_account_id: input.paymentAccountId ?? null,
+      p_account_currency: input.accountCurrency ?? null,
+      p_account_amount: input.accountAmount ?? null,
+      p_exchange_rate: input.exchangeRate ?? null,
     });
     if (error) throw new Error(error.message || "Payment could not be saved. Please retry.");
     const result = data as PaymentSubmitResult | null;
@@ -134,6 +145,13 @@ export interface EditPaymentInput {
   allocations: PaymentAllocationInput[];
   /** Optional reference: cheque no., card last 4 digits, or bank ref. */
   reference: string | null;
+  /** Slice 06C/06D: account money moved through; null/absent = Cash.
+   * accountAmount/accountCurrency/exchangeRate are the actual native
+   * movement (dual amounts, never silently converted). */
+  paymentAccountId?: string | null;
+  accountCurrency?: string | null;
+  accountAmount?: string | null;
+  exchangeRate?: string | null;
 }
 
 // One in-flight edit per attempt key, same contract as the payment submit.
@@ -165,6 +183,10 @@ export async function editPaymentAtomic(
       p_notes: input.notes,
       p_allocations: input.allocations,
       p_reference: input.reference,
+      p_payment_account_id: input.paymentAccountId ?? null,
+      p_account_currency: input.accountCurrency ?? null,
+      p_account_amount: input.accountAmount ?? null,
+      p_exchange_rate: input.exchangeRate ?? null,
     });
     if (error) throw new Error(error.message || "Payment could not be edited. Please retry.");
     const result = data as EditPaymentResult | null;

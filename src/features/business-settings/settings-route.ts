@@ -8,7 +8,8 @@ export type SettingsPage =
   | "regional"
   | "currency"
   | "payment-accounts"
-  | "drawer";
+  | "drawer"
+  | "backup";
 
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
   "home",
@@ -17,6 +18,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   "currency",
   "payment-accounts",
   "drawer",
+  "backup",
 ];
 
 /** Parse a location hash into a settings page.

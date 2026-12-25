@@ -4,6 +4,12 @@ import { logAuditEvent } from "@/lib/identity/audit";
 import { calculateSaleAmounts, roundMoney } from "@/lib/sales/sale-amounts";
 import type { ActorContext } from "@/lib/identity/types";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
+import {
+  extractPostingSelection,
+  postingColumns,
+  resolvePostingSelection,
+} from "@/features/business-settings/posting-server";
+import type { PostingSelection } from "@/features/business-settings/payment-posting";
 
 export interface DraftSaleItemInput {
   productId: string;
@@ -31,6 +37,11 @@ export interface CreateDraftSaleInput {
   taxRate?: number;
   /** Cash tendered in POS (cash sales only). Null/undefined = not tendered at POS. */
   cashReceived?: number | null;
+  /** Slice 06E: account the cash/card tender was received into (null = Cash). */
+  paymentAccountId?: string | null;
+  accountCurrency?: string | null;
+  accountAmount?: string | number | null;
+  exchangeRate?: string | number | null;
 }
 
 export interface DraftSaleResult {
@@ -237,10 +248,23 @@ export class DraftSaleService {
     }
     totalAmount = approvalAmounts.total;
 
-    // Insert draft order
+    // Slice 06E: account selection for a cash/card draft (Cash = null).
+    // Validated server-side like every other posting; a credit draft has
+    // received no money yet, so a selection there is rejected.
+    const rawSelection = extractPostingSelection(input);
+    if (rawSelection && (input.paymentType ?? "credit") === "credit") {
+      return { ok: false, error: "Credit sales have no payment account until payment is received." };
+    }
+    const resolvedSelection = await resolvePostingSelection(supabase, actor.organizationId, rawSelection);
+    if ("error" in resolvedSelection) return { ok: false, error: resolvedSelection.error };
+    const selection = resolvedSelection.selection;
+
+    // Insert draft order. Account columns are only sent when an account
+    // was picked, so Cash drafts keep working before the 06E migration.
     const { data: draft, error: draftError } = await supabase
       .from("sales_orders")
       .insert({
+        ...(selection ? postingColumns(selection) : {}),
         organization_id: actor.organizationId,
         so_number: soNumber,
         customer_id: input.customerId,
@@ -390,18 +414,31 @@ export class DraftSaleService {
 
     const supabase = createSupabaseService();
 
-    // Load draft with items
-    const { data: draft } = await supabase
-      .from("sales_orders")
-      .select(`
+    // Load draft with items. Account columns (06E) are read when present;
+    // before that migration the select falls back without them so draft
+    // approval never breaks on a missing column.
+    const draftColumns = (withAccount: boolean) => `
         id, organization_id, so_number, customer_id, order_date, expected_date, notes,
         status, payment_type, credit_days, invoice_discount, invoice_discount_type,
         tax_rate, cash_received, created_by_profile_id, created_at,
+        ${withAccount ? "payment_account_id, account_currency, account_amount, exchange_rate," : ""}
         sales_order_items(product_id, quantity_ordered, unit_price, discount, unit_mode, bonus)
-      `)
+      `;
+    let draftResult = await supabase
+      .from("sales_orders")
+      .select(draftColumns(true))
       .eq("id", draftId)
       .eq("organization_id", actor.organizationId)
       .maybeSingle();
+    if (draftResult.error && (draftResult.error.code === "42703" || draftResult.error.code === "PGRST205")) {
+      draftResult = await supabase
+        .from("sales_orders")
+        .select(draftColumns(false))
+        .eq("id", draftId)
+        .eq("organization_id", actor.organizationId)
+        .maybeSingle();
+    }
+    const draft = draftResult.data as any;
 
     if (!draft) {
       return { ok: false, error: "Draft not found" };
@@ -507,10 +544,37 @@ export class DraftSaleService {
         .eq("id", draftId).eq("organization_id", actor.organizationId).eq("status", "approved");
     };
 
+    // Slice 06E: the draft's account selection copies onto the invoice
+    // (choice at entry) and the tender payment below (settlement record
+    // the ledger counts) — only for paid tenders, never credit.
+    const draftSelection: PostingSelection | null =
+      paymentType !== "credit" && draft.payment_account_id
+        ? {
+            paymentAccountId: String(draft.payment_account_id),
+            accountCurrency: draft.account_currency ?? null,
+            accountAmount: draft.account_amount != null ? String(draft.account_amount) : null,
+            exchangeRate: draft.exchange_rate != null ? String(draft.exchange_rate) : null,
+          }
+        : null;
+
+    if (draftSelection) {
+      const { data: account } = await supabase.from("payment_accounts")
+        .select("id,is_enabled,archived_at")
+        .eq("id", draftSelection.paymentAccountId)
+        .eq("organization_id", actor.organizationId)
+        .maybeSingle();
+      const accountRow = account as { is_enabled: boolean; archived_at: string | null } | null;
+      if (!accountRow || accountRow.archived_at || !accountRow.is_enabled) {
+        await restorePending();
+        return { ok: false, error: "The payment account on this draft is archived or disabled. Reject the draft and re-enter the sale with a current account." };
+      }
+    }
+
     // Create sales_transaction (invoice)
     const { data: invoice, error: invoiceError } = await supabase
       .from("sales_transactions")
       .insert({
+        ...(draftSelection ? postingColumns(draftSelection) : {}),
         organization_id: actor.organizationId,
         customer_id: draft.customer_id,
         invoice_number: invoiceNumber,
@@ -570,6 +634,7 @@ export class DraftSaleService {
         const { data: payment, error: paymentError } = await supabase
           .from("customer_payments")
           .insert({
+            ...(draftSelection ? postingColumns(draftSelection) : {}),
             organization_id: actor.organizationId,
             customer_id: draft.customer_id,
             amount: totalAmount,
