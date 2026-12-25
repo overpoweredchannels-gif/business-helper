@@ -1,4 +1,5 @@
 import { createSupabaseService } from "@/lib/supabase/server";
+import { allPages } from "@/lib/supabase/all-pages";
 import { SalesRoute, SalesRouteStop } from "@/lib/tradeos/types";
 
 export type SalesRouteInput = Partial<SalesRoute>;
@@ -72,15 +73,13 @@ export class SalesRouteRepository {
 
   async listStops(routeId: string): Promise<SalesRouteStop[]> {
     const supabase = createSupabaseService();
-    const { data, error } = await supabase
+    const { data, error } = await allPages((from, to) => supabase
       .from("sales_route_stops")
       .select(STOP_COLUMNS)
       .eq("route_id", routeId)
-      .order("stop_order", { ascending: true });
+      .order("stop_order", { ascending: true }).order("id").range(from, to));
 
-    if (error) {
-      return [];
-    }
+    if (error) throw new Error(error.message);
 
     return (data ?? []) as SalesRouteStop[];
   }

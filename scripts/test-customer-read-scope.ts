@@ -150,12 +150,18 @@ async function main() {
     assert.deepEqual(pins.map(pin => pin.id), [id(2), id(7)]);
     for (const excluded of [[], [id(2)], [id(2), id(7)]]) {
       const payload = pinAssignment(pins, excluded);
-      assert.equal(payload.assignment_scope, excluded.length ? "selected" : "route_all");
+      assert.equal(payload.assignment_scope, "selected");
       await db.query("select save_employee_assignment($1,$2,$3,$4,$5,$6::uuid[])",
         [id(200), id(401), id(500), id(501), payload.assignment_scope, payload.customer_ids]);
       assert.deepEqual((await db.query("select id from customers where assigned_salesman_id=$1 and organization_id=$2 order by id",
         [id(401), id(200)])).rows, pins.filter(pin => !excluded.includes(pin.id)).map(({ id }) => ({ id })));
       assert.equal((await db.query("select * from sales_route_stops")).rows.length, 2);
+      await db.exec(`set local role authenticated; set local test.uid='${id(301)}'`);
+      for (const table of ["customers", "customer_payments", "customer_payment_allocations"]) {
+        assert.deepEqual((await db.query(`select id from ${table} order by id`)).rows,
+          payload.customer_ids.map(id => ({ id })), "Hamza must only read checked customers in " + table);
+      }
+      await db.exec("reset role");
     }
     await db.exec("rollback");
     const assign = (customers: string[]) => db.query("select save_employee_assignment($1,$2,$3,$4,'selected',$5::uuid[])",

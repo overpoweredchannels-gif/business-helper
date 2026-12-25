@@ -12,8 +12,7 @@ export function routePins(
 }
 
 export function pinAssignment(pins: readonly { id: string }[], exclusions: readonly string[]) {
-  const included = pins.filter(pin => !exclusions.includes(pin.id));
-  return included.length === pins.length
-    ? { assignment_scope: "route_all", customer_ids: [] }
-    : { assignment_scope: "selected", customer_ids: included.map(pin => pin.id) };
+  // route_all would also grant stops added after the owner reviewed the list.
+  const omitted = new Set(exclusions);
+  return { assignment_scope: "selected", customer_ids: pins.filter(pin => !omitted.has(pin.id)).map(pin => pin.id) };
 }

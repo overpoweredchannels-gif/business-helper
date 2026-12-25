@@ -47,6 +47,7 @@ export default function TerritoriesManager() {
   const [isOwner, setIsOwner] = useState(true);
   const [geoSelection, setGeoSelection] = useState<TerritoryGeoSelection | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
   const [useGeoName, setUseGeoName] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [expandedTerritoryId, setExpandedTerritoryId] = useState<string | null>(null);
@@ -92,7 +93,7 @@ export default function TerritoriesManager() {
   }, [load]);
 
   const create = async () => {
-    if (!geoSelection) {
+    if (!geoSelection && !mapUnavailable) {
       setMessage({ type: "error", text: t('fsm.routes.areaRequired') });
       return;
     }
@@ -106,7 +107,7 @@ export default function TerritoriesManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
-          description: description.trim() || geoSelection.description,
+          description: description.trim() || geoSelection?.description || "",
           center_lat: geoSelection?.centerLat ?? null,
           center_lng: geoSelection?.centerLng ?? null,
           radius_km: geoSelection?.radiusKm ?? null,
@@ -118,6 +119,7 @@ export default function TerritoriesManager() {
         setName("");
         setDescription("");
         setGeoSelection(null);
+        setMapUnavailable(false);
         setMapVersion(version => version + 1);
         setUseGeoName(false);
         await load();
@@ -217,8 +219,8 @@ export default function TerritoriesManager() {
             <input style={inputStyle} value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
           <div style={{ gridColumn: "1 / -1" }}>
-            <p className="text-sm">{t('fsm.routes.areaHint')}</p>
-            <TerritoryMapPicker key={mapVersion} onSelect={handleGeoSelect} />
+            {!mapUnavailable && <p className="text-sm">{t('fsm.routes.areaHint')}</p>}
+            <TerritoryMapPicker key={mapVersion} onSelect={handleGeoSelect} onUnavailable={() => setMapUnavailable(true)} />
           </div>
           <button style={{ ...buttonStyle, ...overlayInputCss }} onClick={create}>
             {t('fsm.territories.addTerritory')}

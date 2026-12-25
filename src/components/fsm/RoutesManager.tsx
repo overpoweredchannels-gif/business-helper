@@ -68,7 +68,8 @@ export default function RoutesManager() {
   const [stops, setStops] = useState<SalesRouteStop[]>([]);
   const [draft, setDraft] = useState<StopDraft>({ ...emptyStopDraft });
   const [loadingStops, setLoadingStops] = useState(false);
-  const [salesmanByRoute, setSalesmanByRoute] = useState<Record<string, string>>({});
+  const [employeeDraft, setEmployeeDraft] = useState<string | null>(null);
+  const [directoryReady, setDirectoryReady] = useState(false);
   const [selectedRouteCustomerIds, setSelectedRouteCustomerIds] = useState<string[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
   const [savingRouteCustomers, setSavingRouteCustomers] = useState(false);
@@ -81,6 +82,7 @@ export default function RoutesManager() {
 
   const load = async () => {
     setLoading(true);
+    setDirectoryReady(false);
     try {
       const [routeRes, territoryRes, employeeRes, customerRes] = await Promise.all([
         cloudFetch("/api/routes"),
@@ -112,11 +114,6 @@ export default function RoutesManager() {
       }
       if (employeeRes.ok && Array.isArray(employeeData.employees)) {
         setSalesmen(employeeData.employees);
-        const map: Record<string, string> = {};
-        for (const route of loadedRoutes) {
-          if (route.assigned_salesman_id) map[route.id] = route.assigned_salesman_id;
-        }
-        setSalesmanByRoute(map);
       }
       if (customerRes.ok && Array.isArray(customerData.customers)) {
         setCustomers(customerData.customers);
@@ -127,6 +124,11 @@ export default function RoutesManager() {
         [customerRes, customerData, "customers"],
       ] as const;
       const failed = failedDependency.find(([response, data, key]) => !response.ok || !Array.isArray(data[key]));
+      if (routeRes.ok && Array.isArray(routeData.routes) && !failed) {
+        setDirectoryReady(true);
+        setEmployeeDraft(null);
+        setExcluded(null);
+      }
       if (routeRes.ok && failed) {
         const [response, data] = failed;
         setMessage({ type: "error", text: data.error || `${t('tracking.networkError')} (HTTP ${response.status})` });
@@ -266,7 +268,7 @@ export default function RoutesManager() {
     try {
       const res = await cloudFetch(`/api/routes/${routeId}`);
       const data = await readApiResponse(res, t('fsm.routes.loadStopsFailed'));
-      if (Array.isArray(data.stops)) {
+      if (Array.isArray(data.stops) && data.stops.every((stop: SalesRouteStop) => stop.route_id === routeId)) {
         setLoadedRoute(routeId);
         setStops(data.stops);
         setSelectedRouteCustomerIds(data.stops.filter((stop: SalesRouteStop) => stop.customer_id).map((stop: SalesRouteStop) => String(stop.customer_id)));
@@ -304,6 +306,7 @@ export default function RoutesManager() {
       setStops([]);
       return;
     }
+    setEmployeeDraft(null);
     setExcluded(null);
     setExpandedRouteId(routeId);
     setDraft({ ...emptyStopDraft });
@@ -312,6 +315,16 @@ export default function RoutesManager() {
 
   const setDraftField = (key: keyof StopDraft, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  // Keep the expanded route and the assignment checklist stable during stop writes.
+  const writeStop = async (write: () => Promise<void>) => {
+    setSavingRouteCustomers(true);
+    try {
+      await write();
+    } finally {
+      setSavingRouteCustomers(false);
+    }
   };
 
   const addStop = async (routeId: string) => {
@@ -407,14 +420,26 @@ export default function RoutesManager() {
   };
 
   const activeRoute = routes.find(route => route.id === expandedRouteId);
-  const employee = expandedRouteId ? salesmanByRoute[expandedRouteId] : undefined;
+  const employee = employeeDraft ?? activeRoute?.assigned_salesman_id ?? "";
   const pins = activeRoute ? routePins(activeRoute.id, activeRoute.territory_id, stops, customers) : [];
-  const savedMode = salesmen.find(person => person.id === employee)?.customer_assignment_mode;
-  const omitted = excluded ?? (employee && employee === activeRoute?.assigned_salesman_id && savedMode !== "route_all" && savedMode !== "route_only"
+  const assignee = salesmen.find(person => person.id === employee);
+  const savedMode = assignee?.customer_assignment_mode;
+  // PR #36 resolves selected and route_all from current direct assignments.
+  // Only route_only and legacy employees without direct assignments inherit every stop.
+  const inheritsRoute = savedMode === "route_only" || (!savedMode &&
+    !customers.some(customer => customer.is_active && customer.assigned_salesman_id === employee));
+  const omitted = excluded ?? (employee && employee === activeRoute?.assigned_salesman_id && !inheritsRoute
     ? pins.filter(pin => pin.assigned_salesman_id !== employee).map(pin => pin.id)
     : []);
+  const savedCustomerIds = new Set(stops.flatMap(stop => stop.customer_id ? [stop.customer_id] : []));
+  const membershipDirty = savedCustomerIds.size !== selectedRouteCustomerIds.length ||
+    selectedRouteCustomerIds.some(id => !savedCustomerIds.has(id));
+  const assignmentBlocked = !directoryReady || loading || loadingStops || assigning || savingRouteCustomers ||
+    !activeRoute?.territory_id || loadedRoute !== activeRoute.id || membershipDirty ||
+    (employee ? !assignee : !activeRoute.assigned_salesman_id);
 
   const assignSalesman = async (route: SalesRoute, employeeId: string) => {
+    if (assignmentBlocked || route.id !== loadedRoute) return;
     const routeId = route.id;
     const previousEmployeeId = route.assigned_salesman_id ?? "";
     try {
@@ -437,14 +462,11 @@ export default function RoutesManager() {
       if (data.ok) {
         setMessage({ type: "ok", text: employeeId ? t('fsm.routes.employeeAssigned').replace('{count}', String(data.customer_ids?.length ?? 0)) : t('fsm.routes.employeeRemoved') });
         await load();
-        setExcluded(null);
       } else {
         setMessage({ type: "error", text: data.error || t('fsm.routes.assignSalesmanFailed') });
-        setSalesmanByRoute((current) => ({ ...current, [routeId]: previousEmployeeId }));
       }
     } catch (err) {
       setMessage({ type: "error", text: err instanceof Error ? err.message : t('tracking.networkError') });
-      setSalesmanByRoute((current) => ({ ...current, [routeId]: previousEmployeeId }));
     } finally {
       setAssigning(false);
     }
@@ -550,7 +572,8 @@ export default function RoutesManager() {
             {t('fsm.routes.subtitle')}
           </p>
         </div>
-        <button style={smallButtonStyle} onClick={load}>
+        <button style={smallButtonStyle} disabled={loading || loadingStops || assigning || savingRouteCustomers}
+          onClick={() => { void load(); if (expandedRouteId) void loadStops(expandedRouteId); }}>
           {t('fsm.routes.refresh')}
         </button>
       </div>
@@ -755,7 +778,7 @@ export default function RoutesManager() {
               )}
 
               {expandedRouteId === route.id && (
-                <div style={{ borderTop: "1px solid #e5e7eb", padding: "1rem", background: "#fafafa" }}>
+                <fieldset className="min-w-0 border-t border-border bg-muted p-4" disabled={loading || loadingStops || assigning || savingRouteCustomers || loadedRoute !== route.id}>
                   <div style={{ border: "1px solid #e5e7eb", background: "#fff", borderRadius: "0.375rem", padding: "0.75rem", marginBottom: "0.75rem" }}>
                     <div style={{ fontSize: "0.82rem", fontWeight: 600 }}>{t('fsm.routes.customersOnRoute')}</div>
                     <div style={{ fontSize: "0.7rem", color: "#6b7280", marginBottom: "0.5rem" }}>{t('fsm.routes.onlyAssignedCustomers').replace('{territory}', territories.find((territory) => territory.id === route.territory_id)?.name ?? t('fsm.routes.thisTerritory'))}</div>
@@ -767,17 +790,17 @@ export default function RoutesManager() {
                         </label>
                       ))}
                     </div>
-                    <button style={{ ...smallButtonStyle, marginTop: "0.6rem" }} disabled={savingRouteCustomers || loadedRoute !== route.id} onClick={() => saveRouteCustomers(route)}>{savingRouteCustomers ? t('fsm.routes.saving') : t('fsm.routes.saveRouteCustomers').replace('{count}', String(selectedRouteCustomerIds.length))}</button>
+                    <button style={{ ...smallButtonStyle, marginTop: "0.6rem" }} disabled={!directoryReady || assigning || savingRouteCustomers || loadedRoute !== route.id} onClick={() => saveRouteCustomers(route)}>{savingRouteCustomers ? t('fsm.routes.saving') : t('fsm.routes.saveRouteCustomers').replace('{count}', String(selectedRouteCustomerIds.length))}</button>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap" }}>
                     <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.routes.assignedEmployee')}</label>
                     <select
                       style={{ ...inputStyle, padding: "0.375rem 0.75rem", fontSize: "0.75rem" }}
-                      disabled={assigning}
-                      value={salesmanByRoute[route.id] ?? ""}
+                      disabled={assigning || !directoryReady}
+                      value={employee}
                       onChange={(e) => {
                         setExcluded(null);
-                        setSalesmanByRoute(current => ({ ...current, [route.id]: e.target.value }));
+                        setEmployeeDraft(e.target.value);
                       }}
                     >
                       <option value="">{t('fsm.routes.unassigned')}</option>
@@ -789,7 +812,7 @@ export default function RoutesManager() {
                       </option>
                     ))}
                     </select>
-                    {employee && <fieldset disabled={assigning} className="basis-full rounded border border-border bg-card p-4 text-sm">
+                    {employee && <fieldset disabled={assignmentBlocked} className="basis-full rounded border border-border bg-card p-4 text-sm">
                       <legend>{t('fsm.routes.customerAssignment')}</legend>
                       <p>{t('fsm.routes.pinExclude')}</p>
                       {pins.map(pin => <label key={pin.id} className="flex min-h-11 items-center gap-3">
@@ -798,7 +821,8 @@ export default function RoutesManager() {
                         {pin.customer_name}
                       </label>)}
                     </fieldset>}
-                    <button style={smallButtonStyle} disabled={assigning || loadedRoute !== route.id || savingRouteCustomers} onClick={() => assignSalesman(route, salesmanByRoute[route.id] ?? "")}>{t('fsm.routes.saveAssignment')}</button>
+                    {membershipDirty && <span role="status">{t('fsm.routes.saveRouteCustomers').replace('{count}', String(selectedRouteCustomerIds.length))}</span>}
+                    <button style={smallButtonStyle} disabled={assignmentBlocked} onClick={() => assignSalesman(route, employee)}>{t('fsm.routes.saveAssignment')}</button>
                   </div>
 
                   <h4 style={{ fontSize: "0.875rem", fontWeight: 600, margin: "0 0 0.5rem" }}>{t('fsm.routes.stops')}</h4>
@@ -842,15 +866,15 @@ export default function RoutesManager() {
                               <button style={smallButtonStyle} onClick={() => navigateStop(stop)} disabled={!hasCoords}>
                                 {t('fsm.routes.navigate')}
                               </button>
-                              <button style={smallButtonStyle} onClick={() => moveStop(route.id, stopIndex, -1)} disabled={stopIndex === 0}>
+                              <button style={smallButtonStyle} onClick={() => writeStop(() => moveStop(route.id, stopIndex, -1))} disabled={stopIndex === 0}>
                                 ↑
                               </button>
-                              <button style={smallButtonStyle} onClick={() => moveStop(route.id, stopIndex, 1)} disabled={stopIndex === stops.length - 1}>
+                              <button style={smallButtonStyle} onClick={() => writeStop(() => moveStop(route.id, stopIndex, 1))} disabled={stopIndex === stops.length - 1}>
                                 ↓
                               </button>
                               <button
                                 style={{ ...smallButtonStyle, background: "#fee2e2", color: "#991b1b", border: "1px solid #fecaca" }}
-                                onClick={() => removeStop(route.id, stop.id)}
+                                onClick={() => writeStop(() => removeStop(route.id, stop.id))}
                               >
                                 {t('fsm.routes.remove')}
                               </button>
@@ -924,11 +948,11 @@ export default function RoutesManager() {
                         placeholder="e.g. 74.3587"
                       />
                     </div>
-                    <button style={{ ...buttonStyle, padding: "0.375rem 0.75rem", fontSize: "0.8rem" }} onClick={() => addStop(route.id)}>
+                    <button style={{ ...buttonStyle, padding: "0.375rem 0.75rem", fontSize: "0.8rem" }} onClick={() => writeStop(() => addStop(route.id))}>
                       {t('fsm.routes.addStop')}
                     </button>
                   </div>
-                </div>
+                </fieldset>
               )}
             </div>
           ))}

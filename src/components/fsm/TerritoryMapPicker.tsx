@@ -13,6 +13,7 @@ export interface TerritoryGeoSelection {
 }
 
 interface TerritoryMapPickerProps {
+  onUnavailable?: () => void;
   onSelect?: (selection: TerritoryGeoSelection | null) => void;
   initialCenter?: { lat: number; lng: number } | null;
   initialRadiusKm?: number;
@@ -33,6 +34,7 @@ const MIN_RADIUS_KM = 1;
  * get an infinite re-render loop. We guard programmatic writes with a ref flag.
  */
 export default function TerritoryMapPicker({
+  onUnavailable,
   onSelect,
   initialCenter,
   initialRadiusKm,
@@ -79,6 +81,7 @@ export default function TerritoryMapPicker({
       const google = await getGoogleMaps();
       if (cancelled) return;
       if (!google) {
+        onUnavailable?.();
         setStatus("error");
         setLoadError(
           t('fsm.territories.mapApiKeyMissing'),
