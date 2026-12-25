@@ -230,16 +230,12 @@ function main(): void {
     new URL("../src/components/dashboard/FloatingAI.tsx", import.meta.url),
     "utf8",
   );
-  const voiceItemStart = floatingSource.indexOf("Voice Command");
-  const chatItemStart = floatingSource.indexOf("AI Chat");
-  check(voiceItemStart >= 0 && chatItemStart > voiceItemStart, "FloatingAI has Voice Command and AI Chat items");
-  const onVoiceAt = floatingSource.indexOf("onVoice?.()");
-  const onChatAt = floatingSource.indexOf("onChat?.()");
-  check(onVoiceAt >= 0 && onVoiceAt < voiceItemStart, "Voice Command item calls onVoice");
-  check(
-    onChatAt > voiceItemStart && onChatAt < chatItemStart,
-    "AI Chat item calls onChat (and the Voice Command item does not)",
-  );
+  check(/en: \["AI", "Voice Command", "AI Chat"\]/.test(floatingSource), "FloatingAI has Voice Command and AI Chat labels");
+  const actions = Array.from(floatingSource.matchAll(/<button\b[\s\S]*?<\/button>/g), ([button]) => button);
+  const voiceAction = actions.find(button => button.includes("{labels[1]}"));
+  const chatAction = actions.find(button => button.includes("{labels[2]}"));
+  check(Boolean(voiceAction?.includes("onVoice?.()") && !voiceAction?.includes("onChat?.()")), "Voice Command item calls only onVoice");
+  check(Boolean(chatAction?.includes("onChat?.()") && !chatAction?.includes("onVoice?.()")), "AI Chat item calls only onChat");
 
   // --- Source assertions on the real AiVoiceOperator component. ---
   console.log("AiVoiceOperator component:");

@@ -3,9 +3,9 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 73,
-    "LOCAL": 16,
-    "USER-JWT": 45
+    "CLOUD": 76,
+    "LOCAL": 15,
+    "USER-JWT": 43
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 4,
