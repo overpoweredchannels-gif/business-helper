@@ -205,9 +205,20 @@ async function walkthrough(browser, url, output) {
         const ai=dock.locator('div:not(.v3-dock-help) > button[aria-expanded]').first();
         await ai.click();
         await expect(ai).toHaveAttribute("aria-expanded","true");
-        await expect(dock.getByRole("button",{name:lang==="ur"?"اے آئی چیٹ":"AI Chat"})).toBeVisible();
+        const voice=dock.getByRole("button",{name:lang==="ur"?"صوتی حکم":"Voice Command"});
+        await expect(voice).toBeVisible();
+        await voice.click();
+        await expect(page.getByTestId("destination")).toHaveText("ai-voice-operator");
+        const returnHome=async()=>{
+          await page.locator("header button[aria-expanded]").first().click();
+          await page.locator('dialog.mobile-navigation[open] [data-nav-id="dashboard"] button').click();
+          await expect(page.locator(".dashboard-v3-compact")).toBeVisible();
+        };
+        await returnHome();
         await ai.click();
-        await expect(ai).toHaveAttribute("aria-expanded","false");
+        await dock.getByRole("button",{name:lang==="ur"?"اے آئی چیٹ":"AI Chat"}).click();
+        await expect(page.getByTestId("destination")).toHaveText("ai-assistant");
+        await returnHome();
         await page.locator("header button[aria-expanded]").first().click();
         const menu=page.locator("dialog.mobile-navigation[open]");
         await menu.waitFor();

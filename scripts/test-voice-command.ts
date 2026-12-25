@@ -230,15 +230,23 @@ function main(): void {
     new URL("../src/components/dashboard/FloatingAI.tsx", import.meta.url),
     "utf8",
   );
-  const voiceItemStart = floatingSource.indexOf("Voice Command");
-  const chatItemStart = floatingSource.indexOf("AI Chat");
-  check(voiceItemStart >= 0 && chatItemStart > voiceItemStart, "FloatingAI has Voice Command and AI Chat items");
-  const onVoiceAt = floatingSource.indexOf("onVoice?.()");
-  const onChatAt = floatingSource.indexOf("onChat?.()");
-  check(onVoiceAt >= 0 && onVoiceAt < voiceItemStart, "Voice Command item calls onVoice");
   check(
-    onChatAt > voiceItemStart && onChatAt < chatItemStart,
-    "AI Chat item calls onChat (and the Voice Command item does not)",
+    /en:\s*\["AI", "Voice Command", "AI Chat"\]/.test(floatingSource),
+    "FloatingAI has Voice Command and AI Chat labels",
+  );
+  // The labels are defined in a translation table, not inline in each button.
+  // Inspect the actual button bodies so each translated label remains wired
+  // to its own callback, irrespective of the table's position in the file.
+  const buttons = Array.from(floatingSource.matchAll(/<button\b[\s\S]*?<\/button>/g), match => match[0]);
+  const voiceButton = buttons.find(button => button.includes("{labels[1]}"));
+  const chatButton = buttons.find(button => button.includes("{labels[2]}"));
+  check(
+    Boolean(voiceButton?.includes("onVoice?.()") && !voiceButton.includes("onChat?.()")),
+    "Voice Command item calls onVoice only",
+  );
+  check(
+    Boolean(chatButton?.includes("onChat?.()") && !chatButton.includes("onVoice?.()")),
+    "AI Chat item calls onChat only",
   );
 
   // --- Source assertions on the real AiVoiceOperator component. ---
