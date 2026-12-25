@@ -153,7 +153,20 @@ assert.ok(!/(^|\n)Cash(\n|$)/.test(emptyCard), "untick-all must not fall back to
 const ledgerRoute = readFileSync("src/app/api/identity/organization/payment-accounts/ledger/route.ts", "utf8");
 assert.ok(!ledgerRoute.includes(".limit(1000)"), "ledger must not cap sources at 1000 rows");
 assert.ok(ledgerRoute.includes("openingBalanceAsOf"), "ledger respects opening balance date");
-const backupRoute = readFileSync("src/app/api/identity/organization/backup/route.ts", "utf8");
+// OP retest 25 Dec: only split-tender allocations replace the purchase
+// header. Skipping for ANY allocation (PR #49) erased paid-at-entry
+// Cash money-out entries whose purchase also had a normal/partial/
+// voided supplier-payment allocation.
+assert.ok(ledgerRoute.includes('r.notes === "Split purchase tender"'), "ledger dedupes split tender only");
+assert.ok(!ledgerRoute.includes("allocatedPurchases"), "ledger must not skip header for any allocation");
+assert.ok(ledgerRoute.includes("residual"), "uncovered header share still posts");
+// Panel renders accounts without waiting for the full-history ledger,
+// and populates the revisit cache from the accounts response alone.
+const panel = readFileSync("src/components/settings/PaymentAccountsPanel.tsx", "utf8");
+assert.ok(!panel.includes("Promise.all([\n        request('/api/identity/organization/payment-accounts')"), "panel must not await accounts+ledger together");
+assert.ok(panel.includes("cachedPanel = { accounts: data.accounts"), "panel caches accounts on arrival");
+const backupRoute = readFileSync("src/app/api/identity/organization/backup/route.ts", "utf8")
+  + readFileSync("src/lib/backup/web-backup.ts", "utf8");
 for (const table of ["employees", "collections", "customer_payment_allocations", "supplier_payment_allocations", "sales_transactions", "sales_items", "purchase_transactions", "purchase_items"]) {
   assert.ok(backupRoute.includes(`"${table}"`), `backup missing ${table}`);
 }
