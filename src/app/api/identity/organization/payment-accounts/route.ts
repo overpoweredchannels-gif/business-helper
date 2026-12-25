@@ -57,6 +57,7 @@ function toRow(v: PaymentAccountInput) {
     opening_balance: v.openingBalance,
     opening_balance_as_of: v.openingBalanceAsOf,
     is_enabled: v.isEnabled,
+    include_in_payment_messages: v.includeInPaymentMessages,
   };
 }
 

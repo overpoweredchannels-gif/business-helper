@@ -34,12 +34,13 @@ export interface PaymentAccountInput {
   openingBalance: string;
   openingBalanceAsOf: string;
   isEnabled: boolean;
+  includeInPaymentMessages: boolean;
 }
 
 const ALLOWED_KEYS = new Set([
   "accountType", "displayName", "accountTitle", "providerName",
   "accountNumber", "iban", "walletNumber", "currency",
-  "openingBalance", "openingBalanceAsOf", "isEnabled",
+  "openingBalance", "openingBalanceAsOf", "isEnabled", "includeInPaymentMessages",
   "id", "expectedUpdatedAt", "action",
 ]);
 
@@ -124,6 +125,7 @@ export function parsePaymentAccountInput(
       openingBalance,
       openingBalanceAsOf,
       isEnabled: b.isEnabled !== false,
+      includeInPaymentMessages: b.includeInPaymentMessages !== false,
     },
   };
 }

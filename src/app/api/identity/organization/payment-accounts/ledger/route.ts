@@ -14,7 +14,16 @@ import { resolveBooksCurrency } from "@/lib/books/currency";
  * settlement record); transfers move between
  * accounts (null side = built-in Cash). Voided payments never count.
  * Cash row aggregates NULL-account postings in books currency — this is
- * the cashbook view, no separate page. */
+ * the cashbook view, no separate page.
+ *
+ * Audit fix (25 Dec): every source is paged through in full before
+ * aggregating — the old 1,000-row cap silently produced a wrong balance
+ * once an org passed 1,000 rows in any source. Entries returned are
+ * the 50 most recent per account after a global date sort.
+ * opening_balance_as_of is the start-of-day balance date: movements
+ * dated before it are already inside the opening balance and are not
+ * counted again; movements on/after it count. Cash has no opening
+ * balance, so all Cash movements count. */
 
 const missing = (e: { code?: string } | null) =>
   e?.code === "42P01" || e?.code === "PGRST205" || e?.code === "42703";
@@ -22,8 +31,25 @@ const missing = (e: { code?: string } | null) =>
 interface Entry { date: string; kind: string; amount: number; direction: "in" | "out" }
 interface Summary {
   accountId: string | null; displayName: string; currency: string;
-  openingBalance: number; totalIn: number; totalOut: number; balance: number;
+  openingBalance: number; openingBalanceAsOf: string | null;
+  totalIn: number; totalOut: number; balance: number;
   entries: Entry[];
+}
+
+type Row = Record<string, unknown>;
+type PageResult = { data: Row[] | null; error: { code?: string } | null };
+
+/** Read every row of a source, 1,000 at a time, in a stable order. */
+async function allRows(
+  page: (from: number, to: number) => PromiseLike<PageResult>,
+): Promise<PageResult> {
+  const rows: Row[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) return { data: rows, error: null };
+  }
 }
 
 async function handleGet(request: NextRequest) {
@@ -44,26 +70,31 @@ async function handleGet(request: NextRequest) {
     supabase.from("payment_accounts")
       .select("id,display_name,currency,opening_balance,opening_balance_as_of")
       .eq("organization_id", org).order("display_order").order("created_at"),
-    supabase.from("customer_payments")
-      .select("payment_account_id,account_amount,amount,payment_date,voided_at")
+    allRows((from, to) => supabase.from("customer_payments")
+      .select("id,payment_account_id,account_amount,amount,payment_date,voided_at")
       .eq("organization_id", org).is("voided_at", null)
-      .order("payment_date", { ascending: false }).limit(1000),
-    supabase.from("supplier_payments")
-      .select("payment_account_id,account_amount,amount,payment_date,voided_at")
+      .order("payment_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>),
+    allRows((from, to) => supabase.from("supplier_payments")
+      .select("id,payment_account_id,account_amount,amount,payment_date,voided_at")
       .eq("organization_id", org).is("voided_at", null)
-      .order("payment_date", { ascending: false }).limit(1000),
-    supabase.from("expenses")
-      .select("payment_account_id,account_amount,amount,expense_date")
+      .order("payment_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>),
+    allRows((from, to) => supabase.from("expenses")
+      .select("id,payment_account_id,account_amount,amount,expense_date")
       .eq("organization_id", org)
-      .order("expense_date", { ascending: false }).limit(1000),
-    supabase.from("payment_account_transfers")
-      .select("from_account_id,to_account_id,amount,currency,transfer_date")
+      .order("expense_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>),
+    allRows((from, to) => supabase.from("payment_account_transfers")
+      .select("id,from_account_id,to_account_id,amount,currency,transfer_date")
       .eq("organization_id", org)
-      .order("transfer_date", { ascending: false }).limit(1000),
-    supabase.from("purchase_transactions")
-      .select("payment_account_id,account_amount,total_amount,purchase_date,payment_type,status")
+      .order("transfer_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>),
+    allRows((from, to) => supabase.from("purchase_transactions")
+      .select("id,payment_account_id,account_amount,total_amount,purchase_date,payment_type,status")
       .eq("organization_id", org)
-      .order("purchase_date", { ascending: false }).limit(1000),
+      .order("purchase_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>),
   ]);
   // 06E columns may not exist yet (migration pending): the ledger keeps
   // working without purchase postings instead of failing whole, and says
@@ -83,13 +114,15 @@ async function handleGet(request: NextRequest) {
   const summaries = new Map<string, Summary>();
   const cash: Summary = {
     accountId: null, displayName: "Cash", currency: books,
-    openingBalance: 0, totalIn: 0, totalOut: 0, balance: 0, entries: [],
+    openingBalance: 0, openingBalanceAsOf: null,
+    totalIn: 0, totalOut: 0, balance: 0, entries: [],
   };
   summaries.set("cash", cash);
   for (const a of (accountsQ.data ?? []) as Array<Record<string, unknown>>) {
     summaries.set(String(a.id), {
       accountId: String(a.id), displayName: String(a.display_name),
       currency: String(a.currency), openingBalance: Number(a.opening_balance ?? 0),
+      openingBalanceAsOf: typeof a.opening_balance_as_of === "string" ? a.opening_balance_as_of.slice(0, 10) : null,
       totalIn: 0, totalOut: 0, balance: Number(a.opening_balance ?? 0), entries: [],
     });
   }
@@ -98,22 +131,23 @@ async function handleGet(request: NextRequest) {
     const key = typeof accountId === "string" && accountId ? accountId : "cash";
     const summary = summaries.get(key);
     if (!summary) return;
+    const day = typeof date === "string" ? date.slice(0, 10) : "";
+    // Opening balance already contains everything before its date.
+    if (summary.openingBalanceAsOf && day && day < summary.openingBalanceAsOf) return;
     const amount = key === "cash" ? Number(booksAmount ?? 0) : Number(native ?? booksAmount ?? 0);
     if (!Number.isFinite(amount) || amount <= 0) return;
     if (direction === "in") { summary.totalIn += amount; summary.balance += amount; }
     else { summary.totalOut += amount; summary.balance -= amount; }
-    if (summary.entries.length < 50) {
-      summary.entries.push({ date: String(date ?? ""), kind, amount, direction });
-    }
+    summary.entries.push({ date: String(date ?? ""), kind, amount, direction });
   };
-  for (const r of (customerQ.data ?? []) as Array<Record<string, unknown>>)
+  for (const r of customerQ.data ?? [])
     post(r.payment_account_id, r.account_amount, r.amount, r.payment_date, "customer_payment", "in");
-  for (const r of (supplierQ.data ?? []) as Array<Record<string, unknown>>)
+  for (const r of supplierQ.data ?? [])
     post(r.payment_account_id, r.account_amount, r.amount, r.payment_date, "supplier_payment", "out");
-  for (const r of (expensesQ.data ?? []) as Array<Record<string, unknown>>)
+  for (const r of expensesQ.data ?? [])
     post(r.payment_account_id, r.account_amount, r.amount, r.expense_date, "expense", "out");
   if (!purchasesSetupNeeded) {
-    for (const r of (purchasesQ.data ?? []) as Array<Record<string, unknown>>) {
+    for (const r of purchasesQ.data ?? []) {
       // Paid at entry only: credit purchases are payables, settled later
       // through supplier payments (counted above). Null payment_type is
       // the purchase service's cash default.
@@ -123,12 +157,14 @@ async function handleGet(request: NextRequest) {
       post(r.payment_account_id, r.account_amount, r.total_amount, r.purchase_date, "purchase", "out");
     }
   }
-  for (const r of (transfersQ.data ?? []) as Array<Record<string, unknown>>) {
+  for (const r of transfersQ.data ?? []) {
     post(r.from_account_id, r.amount, r.amount, r.transfer_date, "transfer_out", "out");
     post(r.to_account_id, r.amount, r.amount, r.transfer_date, "transfer_in", "in");
   }
-  for (const s of summaries.values())
+  for (const s of summaries.values()) {
     s.entries.sort((a, b) => b.date.localeCompare(a.date));
+    s.entries = s.entries.slice(0, 50);
+  }
 
   return NextResponse.json({ booksCurrency: books, accounts: [...summaries.values()], ...(purchasesSetupNeeded ? { purchasesSetupNeeded: true } : {}) });
 }

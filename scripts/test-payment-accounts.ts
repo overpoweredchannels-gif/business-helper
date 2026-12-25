@@ -98,4 +98,10 @@ for (const needle of [
   "revoke all on public.payment_accounts from anon, authenticated",
 ]) assert.ok(migration.includes(needle), needle);
 
+// Audit 25 Dec — include-in-payment-messages is editable, default on.
+r = parsePaymentAccountInput({ accountType: "bank", displayName: "B" }, "PKR", TODAY);
+assert.ok("value" in r && r.value.includeInPaymentMessages === true);
+r = parsePaymentAccountInput({ accountType: "bank", displayName: "B", includeInPaymentMessages: false }, "PKR", TODAY);
+assert.ok("value" in r && r.value.includeInPaymentMessages === false);
+
 console.log("payment-accounts: all assertions passed");

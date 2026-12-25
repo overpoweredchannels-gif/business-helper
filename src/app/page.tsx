@@ -5,6 +5,7 @@ import { PhoneWithCode } from "@/components/customers/PhoneWithCode";
 import { initKeyboardModality, wasLastInputKeyboard } from "@/lib/keyboard-modality";
 import { RegionalSettingsPanel } from "@/components/regional/RegionalSettingsPanel";
 import { FxRatesPanel } from "@/components/regional/FxRatesPanel";
+import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
 import type { MessageKey } from "@/lib/regional/messages";
@@ -908,6 +909,16 @@ export default function Home() {
   // Sunday small fix — a legacy (unstamped) backup was picked for
   // restore: the warning is shown and the user confirms explicitly.
   const [backupLegacyPending, setBackupLegacyPending] = useState(false);
+  // Audit fix 25 Dec: last 3 web backups downloaded on THIS device
+  // (date, size, verified). Local record only — the files themselves
+  // live wherever the owner saved them; nothing is uploaded.
+  const [backupHistory, setBackupHistory] = useState<Array<{ at: string; size: number; verified: boolean }>>(() => {
+    try {
+      const raw = typeof window !== "undefined" ? window.localStorage.getItem("aankh-backup-history") : null;
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 3) : [];
+    } catch { return []; }
+  });
   const [currentUser, setCurrentUser] = useState<any | null>(null);
   const [authResolving, setAuthResolving] = useState(true);
   const signingOut = useRef(false);
@@ -33282,6 +33293,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                     : settingsPage === "regional" ? t('settings.regional')
                     : settingsPage === "currency" ? t('settings.currency')
                     : settingsPage === "payment-accounts" ? t('settings.paymentAccounts')
+                    : settingsPage === "backup" ? t('settings.backup')
                     : t('settings.drawer')}
                 </h3>
                 {businessSettingsName && (
@@ -33294,13 +33306,20 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
               )}
               {settingsPage === "currency" && (
                 <>
+                  {currentProfile?.role === 'owner' && currentProfile?.is_active === true && (
+                    <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+                      <h4 className="text-base font-bold text-foreground">{t('settings.currency')} · {booksCurrency}</h4>
+                      <p className="mb-3 mt-1 text-sm text-muted-foreground">{t('settings.currencySwitchHint')}</p>
+                      <CurrencySwitcher canSwitch align="left" />
+                    </div>
+                  )}
                   <RegionalSettingsPanel key={searchScopeKey} variant="currency" request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
                   {currentProfile?.role === 'owner' && currentProfile?.is_active === true && <FxRatesPanel />}
                 </>
               )}
 
               {settingsPage === "payment-accounts" && (
-                <PaymentAccountsPanel key={searchScopeKey} request={cloudFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} />
+                <PaymentAccountsPanel key={searchScopeKey} request={cloudFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} businessName={businessSettingsName} />
               )}
 
               {settingsPage === "profile" && (
@@ -33477,6 +33496,20 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                               const res = await cloudFetch("/api/identity/organization/backup");
                               if (!res.ok) throw new Error("backup");
                               const blob = await res.blob();
+                              // Read the manifest back so the last-3 list
+                              // shows the file's real verified state
+                              // (skipped tables mean not fully verified).
+                              let verified = false;
+                              try {
+                                const parsed = JSON.parse(await blob.text()) as { verified?: unknown; skippedTables?: unknown };
+                                verified = parsed.verified === true
+                                  && (!Array.isArray(parsed.skippedTables) || parsed.skippedTables.length === 0);
+                              } catch { verified = false; }
+                              setBackupHistory((prev) => {
+                                const next = [{ at: new Date().toISOString(), size: blob.size, verified }, ...prev].slice(0, 3);
+                                try { window.localStorage.setItem("aankh-backup-history", JSON.stringify(next)); } catch { /* list is best-effort */ }
+                                return next;
+                              });
                               const url = URL.createObjectURL(blob);
                               const a = document.createElement("a");
                               a.href = url; a.download = `aankh-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -33505,6 +33538,24 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         className="mt-3 min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.restoreLegacyConfirm')}</button>
                     )}
                     {backupBusy && <p className="mt-3 text-sm text-muted-foreground">{t('backup.working')}</p>}
+                  </div>
+                  <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+                    <h4 className="text-base font-bold text-foreground">{t('backup.recent')}</h4>
+                    {backupHistory.length === 0 ? (
+                      <p className="mt-1 text-sm text-muted-foreground">{t('backup.recentEmpty')}</p>
+                    ) : (
+                      <ul className="mt-2 space-y-1">
+                        {backupHistory.map((entry) => (
+                          <li key={entry.at} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
+                            <span className="text-foreground">{new Date(entry.at).toLocaleString()}</span>
+                            <span className="tabular-nums text-muted-foreground">
+                              {entry.size >= 1048576 ? `${(entry.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(entry.size / 1024))} KB`}
+                              {" · "}{entry.verified ? t('backup.verified') : t('backup.notVerified')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
               )}

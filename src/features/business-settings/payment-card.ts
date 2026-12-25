@@ -34,7 +34,10 @@ export function buildPaymentCardText(
   accounts: PaymentCardAccount[],
   selectedIds: string[],
 ): string {
-  const chosen = accounts.filter((a) => selectedIds.includes(a.id) && !a.archivedAt);
+  // Disabled accounts never go on the card, even if a stale selection
+  // still holds their id; unticking everything yields no account lines
+  // (never a silent "Cash" fallback the owner did not choose).
+  const chosen = accounts.filter((a) => selectedIds.includes(a.id) && a.isEnabled && !a.archivedAt);
   const lines: string[] = [];
   if (businessName.trim()) lines.push(businessName.trim());
   lines.push("Payment details:");
@@ -48,7 +51,6 @@ export function buildPaymentCardText(
     if (a.iban) lines.push(`IBAN: ${a.iban}`);
     lines.push(`Currency: ${a.currency}`);
   }
-  if (chosen.length === 0) lines.push("Cash");
   return lines.join("\n");
 }
 

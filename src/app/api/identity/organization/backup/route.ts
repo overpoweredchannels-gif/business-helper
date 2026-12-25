@@ -13,12 +13,43 @@ import { createSupabaseService } from "@/lib/supabase/server";
  * export is the user-owned copy and decides nothing about that. */
 
 export const BACKUP_TABLES = [
+  // Parties, catalog and people
   "customers", "suppliers", "products", "brands", "categories",
-  "sales_orders", "sales_order_items", "purchase_orders", "purchase_order_items",
-  "customer_payments", "supplier_payments", "expenses",
-  "sales_returns", "purchase_returns", "payment_accounts",
+  "customer_product_prices", "employees", "territories", "sales_routes",
+  "sales_route_stops", "employee_action_grants", "role_definitions",
+  "staff_permissions",
+  // Sales and purchases, headers and lines
+  "sales_transactions", "sales_items", "sales_orders", "sales_order_items",
+  "purchase_transactions", "purchase_items", "purchase_orders",
+  "purchase_order_items",
+  // Money: payments, allocations, collections, expenses, accounts
+  "customer_payments", "customer_payment_allocations",
+  "supplier_payments", "supplier_payment_allocations",
+  "collections", "expenses", "payment_accounts",
   "payment_account_transfers", "drawer_events",
+  // Returns and stock movement
+  "sales_returns", "sales_return_items", "purchase_returns",
+  "purchase_return_items", "inventory_transactions",
+  // Operations history
+  "attendance_records", "leave_requests", "customer_visits",
+  "sales_targets", "tasks", "notifications", "customer_feedback",
+  "historical_records", "print_templates", "audit_logs",
 ] as const;
+
+/** Deliberately NOT in the web backup, named in the file so the owner
+ * is never told a partial copy is complete: auth-linked profiles and
+ * sessions (credentials must not travel in a downloadable file), live
+ * location points (volume + privacy), and AI/import working tables. */
+export const BACKUP_EXCLUDED_TABLES = [
+  "profiles", "device_sessions", "login_attempts", "staff_location_points",
+  "staff_duty_sessions", "historical_archive_files",
+] as const;
+
+/** Tables without an id column need their own stable page order. */
+const BACKUP_TABLE_ORDER: Record<string, string[]> = {
+  employee_action_grants: ["employee_id", "action_id"],
+  staff_permissions: ["profile_id"],
+};
 
 async function handleGet(request: NextRequest) {
   const { actor } = await resolveActor(request);
@@ -37,10 +68,14 @@ async function handleGet(request: NextRequest) {
     const rows: unknown[] = [];
     let missingTable = false;
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from(table)
-        .select("*").eq("organization_id", org).range(from, from + 999);
+      let query = supabase.from(table).select("*").eq("organization_id", org);
+      for (const column of BACKUP_TABLE_ORDER[table] ?? ["id"]) query = query.order(column);
+      const { data, error } = await query.range(from, from + 999);
       if (error) {
-        if (error.code === "42P01" || error.code === "PGRST205") { missingTable = true; break; }
+        // Missing table, or a table without organization_id in this
+        // environment: skip it and name it in skippedTables rather than
+        // failing the whole backup — or worse, reading it unscoped.
+        if (error.code === "42P01" || error.code === "PGRST205" || error.code === "42703") { missingTable = true; break; }
         return NextResponse.json({ error: `Backup failed reading ${table}.` }, { status: 500 });
       }
       rows.push(...(data ?? []));
@@ -64,8 +99,9 @@ async function handleGet(request: NextRequest) {
     organization,
     manifest,
     skippedTables: skipped,
+    excludedTables: [...BACKUP_EXCLUDED_TABLES],
     checksumSha256: checksum,
-    verified: true,
+    verified: skipped.length === 0,
     tables,
   };
   const date = new Date().toISOString().slice(0, 10);
