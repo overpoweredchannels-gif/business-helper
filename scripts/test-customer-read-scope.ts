@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
+import { pinAssignment, routePins } from "../src/lib/sales/route-pins";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readCustomerCredit } from "../src/lib/accounting/customer-credit-read";
 import { scopeBusinessCustomerData } from "../src/lib/brain/supabase-loader";
@@ -136,6 +137,27 @@ async function main() {
       "production_phase9_atomic_collections.sql", "20261225_employee_access_wizard.sql"]) {
       await db.exec(readFileSync(`src/lib/migrations/${path}`, "utf8"));
     }
+    // Kotla Arab Ali Khan / 15 villages. Hamza can lose one or all customers
+    // without removing any pins from the owner's route.
+    await db.exec("begin");
+    const pins = routePins(id(501), id(500), [
+      ...[2, 7, 7, 8, 9].map(n => ({ route_id: id(501), customer_id: id(n) })),
+      { route_id: id(501), customer_id: null }, { route_id: id(502), customer_id: id(3) },
+    ], [2, 3, 7, 8, 9].map(n => ({
+      id: id(n), customer_name: String(n), assigned_salesman_id: null,
+      assigned_territory_id: id(n === 8 ? 502 : 500), is_active: n !== 9,
+    })));
+    assert.deepEqual(pins.map(pin => pin.id), [id(2), id(7)]);
+    for (const excluded of [[], [id(2)], [id(2), id(7)]]) {
+      const payload = pinAssignment(pins, excluded);
+      assert.equal(payload.assignment_scope, excluded.length ? "selected" : "route_all");
+      await db.query("select save_employee_assignment($1,$2,$3,$4,$5,$6::uuid[])",
+        [id(200), id(401), id(500), id(501), payload.assignment_scope, payload.customer_ids]);
+      assert.deepEqual((await db.query("select id from customers where assigned_salesman_id=$1 and organization_id=$2 order by id",
+        [id(401), id(200)])).rows, pins.filter(pin => !excluded.includes(pin.id)).map(({ id }) => ({ id })));
+      assert.equal((await db.query("select * from sales_route_stops")).rows.length, 2);
+    }
+    await db.exec("rollback");
     const assign = (customers: string[]) => db.query("select save_employee_assignment($1,$2,$3,$4,'selected',$5::uuid[])",
       [id(200), id(401), id(500), id(501), customers]);
     // Hamza-shaped mismatch fixture. Territory 502 models KHARIAN CHOWK,
