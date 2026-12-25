@@ -10,6 +10,7 @@ import {
   distributeSplitAllocations,
 } from "../src/features/business-settings/payment-posting";
 import { extractPostingSelection, postingColumns } from "../src/features/business-settings/posting-server";
+import { buildPaymentCardText, preTickedAccountIds, type PaymentCardAccount } from "../src/features/business-settings/payment-card";
 
 const ID = "123e4567-e89b-12d3-a456-426614174000";
 const ID2 = "123e4567-e89b-12d3-a456-426614174001";
@@ -132,5 +133,30 @@ for (const table of ["sales_transactions", "purchase_transactions", "collections
   assert.ok(currencySql.includes(`('${table}','account_amount')`), `currency guard missing ${table}.account_amount`);
   assert.ok(currencySql.includes(`('${table}','exchange_rate')`), `currency guard missing ${table}.exchange_rate`);
 }
+
+// Audit 25 Dec — WhatsApp card: business name on the card, disabled
+// accounts never included, untick-all is NOT a silent "Cash" card.
+const cardAccounts: PaymentCardAccount[] = [
+  { id: "a1", accountType: "bank", displayName: "Meezan Main", accountTitle: "OP TRADERS", providerName: "Meezan Bank", accountNumber: "001234", iban: null, walletNumber: null, currency: "PKR", isEnabled: true, archivedAt: null, includeInPaymentMessages: true },
+  { id: "a2", accountType: "easypaisa", displayName: "EP", accountTitle: null, providerName: null, accountNumber: null, iban: null, walletNumber: "03001234567", currency: "PKR", isEnabled: false, archivedAt: null, includeInPaymentMessages: true },
+  { id: "a3", accountType: "jazzcash", displayName: "JC", accountTitle: null, providerName: null, accountNumber: null, iban: null, walletNumber: "03007654321", currency: "PKR", isEnabled: true, archivedAt: null, includeInPaymentMessages: false },
+];
+assert.deepEqual(preTickedAccountIds(cardAccounts), ["a1"], "pre-tick = enabled + opted in only");
+const cardText = buildPaymentCardText("OP TRADERS", cardAccounts, ["a1", "a2"]);
+assert.ok(cardText.startsWith("OP TRADERS"), "business name heads the card");
+assert.ok(cardText.includes("Meezan Main") && !cardText.includes("03001234567"), "disabled account excluded even when selected");
+const emptyCard = buildPaymentCardText("OP TRADERS", cardAccounts, []);
+assert.ok(!/(^|\n)Cash(\n|$)/.test(emptyCard), "untick-all must not fall back to Cash");
+
+// Audit 25 Dec — ledger aggregates every row (no silent 1,000 cap) and
+// respects opening_balance_as_of; backup covers employees/allocations.
+const ledgerRoute = readFileSync("src/app/api/identity/organization/payment-accounts/ledger/route.ts", "utf8");
+assert.ok(!ledgerRoute.includes(".limit(1000)"), "ledger must not cap sources at 1000 rows");
+assert.ok(ledgerRoute.includes("openingBalanceAsOf"), "ledger respects opening balance date");
+const backupRoute = readFileSync("src/app/api/identity/organization/backup/route.ts", "utf8");
+for (const table of ["employees", "collections", "customer_payment_allocations", "supplier_payment_allocations", "sales_transactions", "sales_items", "purchase_transactions", "purchase_items"]) {
+  assert.ok(backupRoute.includes(`"${table}"`), `backup missing ${table}`);
+}
+assert.ok(backupRoute.includes("BACKUP_EXCLUDED_TABLES"), "backup names excluded tables honestly");
 
 console.log("test-payment-posting: PASS");

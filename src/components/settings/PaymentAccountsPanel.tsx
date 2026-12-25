@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRegional } from '@/components/regional/RegionalProvider';
 import { SaveFeedbackToast, type SaveFeedback } from './SaveFeedbackToast';
 import { CREATABLE_PAYMENT_ACCOUNT_TYPES, type PaymentAccountType } from '@/features/business-settings/payment-accounts';
@@ -7,24 +7,34 @@ import { buildPaymentCardText, buildPaymentCardShareLink, preTickedAccountIds, t
 import { currencies } from '@/lib/regional/settings';
 
 /** Slice 06A — Payment Accounts management (owner). Compact list + add/edit
- * form. Balances shown are OPENING balances only (R04) — never current;
- * live per-account in/out arrives with posting (06B+) and reporting (07A).
- * Cash is built in and not addable here (R05). Archive, never delete (R08). */
+ * form. Cash is built in and not addable here (R05). Archive, never delete
+ * (R08). Balances are owner-only (default #5): an employee (canEdit false)
+ * sees the masked pick-list only — no balance, no WhatsApp card, no
+ * transfers, no history. Audit fixes 25 Dec: transfer form wired to
+ * /payment-transfers, per-account ledger history, WhatsApp card carries
+ * the business name and hides disabled accounts, and the
+ * include-in-payment-messages choice is editable in the account form. */
 
 interface Account {
   id: string; accountType: PaymentAccountType; displayName: string;
   accountTitle: string | null; providerName: string | null;
   accountNumber: string | null; iban: string | null; walletNumber: string | null;
+  maskedIdentifier?: string | null;
   currency: string; openingBalance: number | string; openingBalanceAsOf: string;
   isEnabled: boolean; archivedAt: string | null; includeInPaymentMessages?: boolean; updatedAt: string;
 }
-type Props = { request: (url: string, init?: RequestInit) => Promise<Response>; canEdit: boolean; booksCurrency: string };
+interface LedgerEntry { date: string; kind: string; amount: number; direction: 'in' | 'out' }
+interface LedgerRow { currency: string; totalIn: number; totalOut: number; balance: number; entries?: LedgerEntry[] }
+type Props = {
+  request: (url: string, init?: RequestInit) => Promise<Response>;
+  canEdit: boolean; booksCurrency: string; businessName?: string;
+};
 
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 const label = 'mb-1 block text-sm font-semibold text-foreground';
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props) {
+export function PaymentAccountsPanel({ request, canEdit, booksCurrency, businessName = '' }: Props) {
   const { t } = useRegional();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [setupNeeded, setSetupNeeded] = useState(false);
@@ -33,8 +43,12 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
   const [toast, setToast] = useState<SaveFeedback | null>(null);
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
   const [cardSelected, setCardSelected] = useState<string[] | null>(null);
-  const [ledger, setLedger] = useState<Record<string, { currency: string; totalIn: number; totalOut: number; balance: number }>>({});
-  const blank = { accountType: 'bank' as PaymentAccountType, displayName: '', accountTitle: '', providerName: '', accountNumber: '', iban: '', walletNumber: '', currency: booksCurrency, openingBalance: '', openingBalanceAsOf: today(), isEnabled: true };
+  const [ledger, setLedger] = useState<Record<string, LedgerRow>>({});
+  const [historyOpen, setHistoryOpen] = useState<string | null>(null);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transfer, setTransfer] = useState({ from: '', to: '', amount: '', date: today(), notes: '' });
+  const transferKeyRef = useRef<string | null>(null);
+  const blank = { accountType: 'bank' as PaymentAccountType, displayName: '', accountTitle: '', providerName: '', accountNumber: '', iban: '', walletNumber: '', currency: booksCurrency, openingBalance: '', openingBalanceAsOf: today(), isEnabled: true, includeInPaymentMessages: true };
   const [form, setForm] = useState(blank);
 
   const load = useCallback(async () => {
@@ -44,6 +58,8 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
       if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); setAccounts([]); return; }
       if (!res.ok) throw new Error(data.error || 'load');
       setAccounts(data.accounts ?? []); setError(null);
+      // Balances/history are owner-only; employees never call the ledger.
+      if (!canEdit) { setLedger({}); return; }
       try {
         const lr = await request('/api/identity/organization/payment-accounts/ledger');
         const ld = await lr.json().catch(() => ({}));
@@ -54,7 +70,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
         }
       } catch { /* opening balances still shown */ }
     } catch { setError(t('settings.paLoadError')); }
-  }, [request, t]);
+  }, [request, t, canEdit]);
   useEffect(() => { void load(); }, [load]);
 
   const openNew = () => { setForm({ ...blank, currency: booksCurrency, openingBalanceAsOf: today() }); setEditing('new'); };
@@ -65,6 +81,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
       accountNumber: a.accountNumber ?? '', iban: a.iban ?? '', walletNumber: a.walletNumber ?? '',
       currency: a.currency, openingBalance: String(a.openingBalance ?? 0),
       openingBalanceAsOf: a.openingBalanceAsOf ?? today(), isEnabled: a.isEnabled,
+      includeInPaymentMessages: a.includeInPaymentMessages !== false,
     });
     setEditing(a);
   };
@@ -105,6 +122,47 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
     finally { setBusy(false); }
   };
 
+  const sideCurrency = (side: string) =>
+    side === '' ? booksCurrency : accounts?.find((a) => a.id === side)?.currency ?? booksCurrency;
+  const saveTransfer = async () => {
+    if (busy || !canEdit) return;
+    setError(null);
+    if (transfer.from === transfer.to) { setError(t('settings.paTransferDifferent')); return; }
+    const fromCurrency = sideCurrency(transfer.from);
+    const toCurrency = sideCurrency(transfer.to);
+    if (fromCurrency !== toCurrency) {
+      setError(t('settings.paTransferSameCurrency').replaceAll('{currency}', booksCurrency));
+      return;
+    }
+    setBusy(true);
+    try {
+      if (!transferKeyRef.current) {
+        transferKeyRef.current = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID() : `transfer-${Date.now()}-${Math.random()}`;
+      }
+      const res = await request('/api/identity/organization/payment-transfers', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromAccountId: transfer.from || null,
+          toAccountId: transfer.to || null,
+          amount: transfer.amount, currency: fromCurrency,
+          transferDate: transfer.date, notes: transfer.notes || null,
+          requestKey: transferKeyRef.current,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); return; }
+      if (!res.ok) throw new Error(data.error || 'transfer');
+      transferKeyRef.current = null;
+      setTransferOpen(false);
+      setTransfer({ from: '', to: '', amount: '', date: today(), notes: '' });
+      setToast({ id: Date.now(), kind: 'success', message: t('settings.paTransferSaved') });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error && e.message !== 'transfer' ? e.message : t('settings.paTransferError'));
+    } finally { setBusy(false); }
+  };
+
   if (setupNeeded) return <p role="note" className="rounded-xl border border-border bg-muted px-4 py-3 text-sm font-medium text-muted-foreground">{t('settings.paSetupNeeded')}</p>;
   const typeLabel = (type: PaymentAccountType) => type === 'easypaisa' ? 'Easypaisa' : type === 'jazzcash' ? 'JazzCash' : t(`settings.paType.${type}` as never);
   const isWallet = form.accountType === 'easypaisa' || form.accountType === 'jazzcash';
@@ -116,6 +174,46 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
         ? { accountNumber: '', iban: '' }
         : { walletNumber: '' }),
     });
+  const kindLabel = (kind: string) => ({
+    customer_payment: t('settings.paLedgerCustomerPayment'),
+    supplier_payment: t('settings.paLedgerSupplierPayment'),
+    expense: t('settings.paLedgerExpense'),
+    purchase: t('settings.paLedgerPurchase'),
+    transfer_in: t('settings.paLedgerTransferIn'),
+    transfer_out: t('settings.paLedgerTransferOut'),
+  } as Record<string, string>)[kind] ?? kind;
+  const renderHistory = (key: string) => {
+    if (!canEdit || historyOpen !== key) return null;
+    const entries = ledger[key]?.entries ?? [];
+    return (
+      <div className="w-full border-t border-border pt-3">
+        {entries.length === 0
+          ? <p className="text-sm text-muted-foreground">{t('settings.paHistoryEmpty')}</p>
+          : (
+            <ul className="space-y-1">
+              {entries.map((entry, index) => (
+                <li key={`${entry.date}-${entry.kind}-${index}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="min-w-0 text-foreground">{kindLabel(entry.kind)}
+                    <span className="ms-2 text-muted-foreground">{entry.date?.slice(0, 10)}</span>
+                  </span>
+                  <span className={`shrink-0 font-semibold tabular-nums ${entry.direction === 'in' ? 'text-success' : 'text-destructive'}`}>
+                    {entry.direction === 'in' ? '+' : '−'} {ledger[key]?.currency} {entry.amount.toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+      </div>
+    );
+  };
+  const historyButton = (key: string) => canEdit && ledger[key] ? (
+    <button type="button" aria-expanded={historyOpen === key}
+      onClick={() => setHistoryOpen(historyOpen === key ? null : key)}
+      className="min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {t('settings.paHistory')}
+    </button>
+  ) : null;
+  const transferSides = (accounts ?? []).filter((a) => a.isEnabled && !a.archivedAt);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -130,31 +228,38 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
               <span className="block truncate text-[15px] font-semibold text-foreground">{t('settings.paType.cash')}</span>
               <span className="mt-0.5 block truncate text-sm text-muted-foreground">{t('settings.paCashBuiltIn')}</span>
             </span>
-            {ledger.cash && (
+            {canEdit && ledger.cash && (
               <span className="shrink-0 text-end">
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('settings.paBalance')}</span>
                 <span className="block text-sm font-semibold tabular-nums text-foreground">{ledger.cash.currency} {ledger.cash.balance.toLocaleString()}</span>
                 <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {ledger.cash.totalIn.toLocaleString()} · {t('settings.paMoneyOut')} {ledger.cash.totalOut.toLocaleString()}</span>
               </span>
             )}
+            {historyButton('cash')}
+            {renderHistory('cash')}
           </li>
           {accounts.map((a) => (
             <li key={a.id} className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0 sm:px-5">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-semibold text-foreground">{a.displayName}
-                  {a.archivedAt
+                  {canEdit && (a.archivedAt
                     ? <span className="ms-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">{t('settings.paArchived')}</span>
-                    : !a.isEnabled && <span className="ms-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">{t('settings.paDisabled')}</span>}
+                    : !a.isEnabled && <span className="ms-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">{t('settings.paDisabled')}</span>)}
                 </span>
                 <span className="mt-0.5 block truncate text-sm text-muted-foreground">
-                  {[typeLabel(a.accountType), a.providerName, a.walletNumber || a.iban || a.accountNumber, a.currency].filter(Boolean).join(' · ')}
+                  {canEdit
+                    ? [typeLabel(a.accountType), a.providerName, a.walletNumber || a.iban || a.accountNumber, a.currency].filter(Boolean).join(' · ')
+                    : [typeLabel(a.accountType), a.maskedIdentifier, a.currency].filter(Boolean).join(' · ')}
                 </span>
               </span>
-              <span className="shrink-0 text-end">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{ledger[a.id] ? t('settings.paBalance') : t('settings.paOpening')}</span>
-                <span className="block text-sm font-semibold tabular-nums text-foreground">{a.currency} {(ledger[a.id]?.balance ?? Number(a.openingBalance ?? 0)).toLocaleString()}</span>
-                {ledger[a.id] && <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {ledger[a.id].totalIn.toLocaleString()} · {t('settings.paMoneyOut')} {ledger[a.id].totalOut.toLocaleString()}</span>}
-              </span>
+              {canEdit && (
+                <span className="shrink-0 text-end">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{ledger[a.id] ? t('settings.paBalance') : t('settings.paOpening')}</span>
+                  <span className="block text-sm font-semibold tabular-nums text-foreground">{a.currency} {(ledger[a.id]?.balance ?? Number(a.openingBalance ?? 0)).toLocaleString()}</span>
+                  {ledger[a.id] && <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {ledger[a.id].totalIn.toLocaleString()} · {t('settings.paMoneyOut')} {ledger[a.id].totalOut.toLocaleString()}</span>}
+                </span>
+              )}
+              {historyButton(a.id)}
               {canEdit && (
                 <span className="flex shrink-0">
                   <button type="button" onClick={() => openEdit(a)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paEdit')}</button>
@@ -163,20 +268,57 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
                   </button>
                 </span>
               )}
+              {renderHistory(a.id)}
             </li>
           ))}
         </ul>
       )}
-      {accounts !== null && accounts.length > 0 && editing === null && (() => {
+      {canEdit && accounts !== null && editing === null && !transferOpen && (
+        <div className="flex flex-wrap gap-3">
+          <button type="button" onClick={openNew} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paAdd')}</button>
+          <button type="button" onClick={() => { setError(null); setTransferOpen(true); }} className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paTransfer')}</button>
+        </div>
+      )}
+      {canEdit && transferOpen && editing === null && (
+        <form className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5" onSubmit={(e) => { e.preventDefault(); void saveTransfer(); }}>
+          <h4 className="text-base font-bold text-foreground">{t('settings.paTransfer')}</h4>
+          <p className="text-sm text-muted-foreground">{t('settings.paTransferHint')}</p>
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
+            <div><label className={label} htmlFor="pa-transfer-from">{t('settings.paTransferFrom')}</label>
+              <select id="pa-transfer-from" className={control} value={transfer.from} onChange={(e) => setTransfer({ ...transfer, from: e.target.value })}>
+                <option value="">{t('settings.paType.cash')} · {booksCurrency}</option>
+                {transferSides.map((a) => <option key={a.id} value={a.id}>{a.displayName} · {a.currency}</option>)}
+              </select></div>
+            <div><label className={label} htmlFor="pa-transfer-to">{t('settings.paTransferTo')}</label>
+              <select id="pa-transfer-to" className={control} value={transfer.to} onChange={(e) => setTransfer({ ...transfer, to: e.target.value })}>
+                <option value="">{t('settings.paType.cash')} · {booksCurrency}</option>
+                {transferSides.map((a) => <option key={a.id} value={a.id}>{a.displayName} · {a.currency}</option>)}
+              </select></div>
+            <div><label className={label} htmlFor="pa-transfer-amount">{t('settings.paTransferAmount')} ({sideCurrency(transfer.from)})</label>
+              <input id="pa-transfer-amount" className={control} dir="ltr" inputMode="decimal" required value={transfer.amount} placeholder="0" onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })} /></div>
+            <div><label className={label} htmlFor="pa-transfer-date">{t('settings.paTransferDate')}</label>
+              <input id="pa-transfer-date" type="date" className={control} dir="ltr" required max={today()} value={transfer.date} onChange={(e) => setTransfer({ ...transfer, date: e.target.value })} /></div>
+            <div className="sm:col-span-2"><label className={label} htmlFor="pa-transfer-notes">{t('settings.paTransferNotes')}</label>
+              <input id="pa-transfer-notes" className={control} value={transfer.notes} maxLength={500} onChange={(e) => setTransfer({ ...transfer, notes: e.target.value })} /></div>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button type="submit" disabled={busy} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paTransferSave')}</button>
+            <button type="button" onClick={() => setTransferOpen(false)} className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.discard')}</button>
+          </div>
+        </form>
+      )}
+      {canEdit && accounts !== null && accounts.length > 0 && editing === null && (() => {
         const cardAccounts = accounts as unknown as PaymentCardAccount[];
-        const selected = cardSelected ?? preTickedAccountIds(cardAccounts);
-        const text = buildPaymentCardText('', cardAccounts, selected);
+        const selectable = cardAccounts.filter((a) => a.isEnabled && !a.archivedAt);
+        const selected = (cardSelected ?? preTickedAccountIds(cardAccounts))
+          .filter((id) => selectable.some((a) => a.id === id));
+        const text = buildPaymentCardText(businessName, cardAccounts, selected);
         return (
           <section className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
             <h4 className="text-base font-bold text-foreground">{t('settings.paCardTitle')}</h4>
             <p className="text-sm text-muted-foreground">{t('settings.paCardHint')}</p>
             <div className="space-y-1">
-              {cardAccounts.filter((a) => !a.archivedAt).map((a) => (
+              {selectable.map((a) => (
                 <label key={a.id} className="flex min-h-11 items-center gap-3 text-sm font-semibold text-foreground">
                   <input type="checkbox" className="size-5 accent-primary" checked={selected.includes(a.id)}
                     onChange={(e) => setCardSelected(e.target.checked ? [...selected, a.id] : selected.filter((id) => id !== a.id))} />
@@ -184,19 +326,18 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
                 </label>
               ))}
             </div>
-            <pre className="whitespace-pre-wrap rounded-xl bg-muted p-3 text-sm text-foreground">{text}</pre>
+            {selected.length === 0
+              ? <p role="note" className="text-sm font-medium text-muted-foreground">{t('settings.paCardNone')}</p>
+              : <pre className="whitespace-pre-wrap rounded-xl bg-muted p-3 text-sm text-foreground">{text}</pre>}
             <div className="flex flex-wrap gap-3">
-              <a href={buildPaymentCardShareLink(text)} target="_blank" rel="noreferrer"
-                className="flex min-h-11 items-center rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paCardShare')}</a>
-              <button type="button" onClick={() => { void navigator.clipboard?.writeText(text); setToast({ id: Date.now(), kind: 'success', message: t('settings.paCardCopied') }); }}
-                className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paCardCopy')}</button>
+              <a href={selected.length ? buildPaymentCardShareLink(text) : undefined} target="_blank" rel="noreferrer" aria-disabled={selected.length === 0}
+                className={`flex min-h-11 items-center rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected.length === 0 ? 'pointer-events-none opacity-50' : ''}`}>{t('settings.paCardShare')}</a>
+              <button type="button" disabled={selected.length === 0} onClick={() => { void navigator.clipboard?.writeText(text); setToast({ id: Date.now(), kind: 'success', message: t('settings.paCardCopied') }); }}
+                className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paCardCopy')}</button>
             </div>
           </section>
         );
       })()}
-      {canEdit && editing === null && (
-        <button type="button" onClick={openNew} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paAdd')}</button>
-      )}
       {canEdit && editing !== null && (
         <form className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <h4 className="text-base font-bold text-foreground">{editing === 'new' ? t('settings.paAdd') : t('settings.paEdit')}</h4>
@@ -229,11 +370,16 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency }: Props)
             <div><label className={label} htmlFor="pa-opening">{t('settings.paOpening')}</label>
               <input id="pa-opening" className={control} dir="ltr" inputMode="decimal" value={form.openingBalance} placeholder="0" onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} /></div>
             <div><label className={label} htmlFor="pa-opening-asof">{t('settings.paOpeningAsOf')}</label>
-              <input id="pa-opening-asof" type="date" className={control} dir="ltr" max={today()} value={form.openingBalanceAsOf} onChange={(e) => setForm({ ...form, openingBalanceAsOf: e.target.value })} /></div>
+              <input id="pa-opening-asof" type="date" className={control} dir="ltr" max={today()} value={form.openingBalanceAsOf} onChange={(e) => setForm({ ...form, openingBalanceAsOf: e.target.value })} />
+              <p className="mt-1 text-xs text-muted-foreground">{t('settings.paOpeningAsOfHint')}</p></div>
           </div>
           <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-foreground">
             <input type="checkbox" className="size-5 accent-primary" checked={form.isEnabled} onChange={(e) => setForm({ ...form, isEnabled: e.target.checked })} />
             {t('settings.paEnabled')}
+          </label>
+          <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-foreground">
+            <input type="checkbox" className="size-5 accent-primary" checked={form.includeInPaymentMessages} onChange={(e) => setForm({ ...form, includeInPaymentMessages: e.target.checked })} />
+            {t('settings.paIncludeInMessages')}
           </label>
           <div className="flex flex-wrap gap-3">
             <button type="submit" disabled={busy} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.saveChanges')}</button>

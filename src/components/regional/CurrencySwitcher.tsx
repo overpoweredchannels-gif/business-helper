@@ -82,8 +82,9 @@ async function saveStoredRate(
 }
 
 /**
- * Header currency switcher — the currency twin of LanguageSwitcher, and
- * the ONLY currency control in the app.
+ * Currency switcher — the currency twin of LanguageSwitcher. Rendered
+ * in the header and on the Business Settings currency page (audit
+ * 25 Dec: switching must be possible from Settings, not only header).
  *
  * Picking a currency really switches the whole business to it at the
  * owner's saved rate: the popup shows the saved PKR-per-unit rate, then
@@ -101,7 +102,7 @@ async function saveStoredRate(
  * not render for anyone else. Staff see amounts in the books currency
  * natively and need no control.
  */
-export function CurrencySwitcher({ canSwitch, className }: { canSwitch?: boolean; className?: string }) {
+export function CurrencySwitcher({ canSwitch, className, align = "right" }: { canSwitch?: boolean; className?: string; align?: "left" | "right" }) {
   // `currency` is the provider's reactive value (cookie-backed, correct
   // from the first render). The local booksCurrency state is only
   // refreshed when the popup opens, so after a switch + reload it
@@ -446,7 +447,7 @@ export function CurrencySwitcher({ canSwitch, className }: { canSwitch?: boolean
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-72 rounded-lg border border-border bg-background shadow-lg z-50 overflow-hidden">
+        <div className={`absolute ${align === "left" ? "left-0" : "right-0"} mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-background shadow-lg z-50 overflow-hidden`}>
           {target === null ? (
             SWITCH_CURRENCIES.map((code) => (
               <button

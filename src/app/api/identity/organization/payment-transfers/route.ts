@@ -3,6 +3,7 @@ import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { parseTransferInput } from "@/features/business-settings/payment-posting";
+import { resolveBooksCurrency } from "@/lib/books/currency";
 
 /** Slice 06B — internal transfers (Cash <-> account, account <-> account).
  * Owner-only: transfers move balances (default #5). Identity/org from
@@ -44,6 +45,25 @@ async function handlePost(request: NextRequest) {
   const requestKey = typeof body?.requestKey === "string" && body.requestKey ? body.requestKey : null;
   const supabase = createSupabaseService();
 
+  // Same-currency rule: Cash is denominated in the books currency, so a
+  // Cash-side transfer in any other currency would corrupt the cashbook
+  // units. Reject it clearly instead of recording mixed units.
+  if (!parsed.value.fromAccountId || !parsed.value.toAccountId) {
+    const { data: orgRow } = await supabase.from("organizations")
+      .select("books_currency, regional_preferences")
+      .eq("id", actor.organizationId).maybeSingle();
+    const books = resolveBooksCurrency(
+      (orgRow as { books_currency?: unknown } | null)?.books_currency,
+      (orgRow as { regional_preferences?: unknown } | null)?.regional_preferences,
+    );
+    if (parsed.value.currency !== books) {
+      return NextResponse.json(
+        { error: `Cash transfers must be in ${books} (the business currency). Both sides of a transfer must be the same currency.` },
+        { status: 400 },
+      );
+    }
+  }
+
   // Both sides must be this org's enabled, unarchived accounts in the
   // transfer currency (Cash side is null and always available).
   for (const id of [parsed.value.fromAccountId, parsed.value.toAccountId]) {
@@ -61,7 +81,7 @@ async function handlePost(request: NextRequest) {
       return NextResponse.json({ error: "Payment account is archived or disabled." }, { status: 400 });
     }
     if (row.currency !== parsed.value.currency) {
-      return NextResponse.json({ error: "Transfer currency must match both accounts." }, { status: 400 });
+      return NextResponse.json({ error: "Both sides of a transfer must be the same currency, and it must match both accounts." }, { status: 400 });
     }
   }
 
