@@ -23,14 +23,19 @@ type Props = {
    * money-in label. Native label keeps its {currency} placeholder. */
   label?: string;
   nativeLabel?: string;
+  /** Controlled selection ('' = Cash) so the parent can keep the
+   * payment type and the account in agreement. */
+  selectedId?: string;
+  onUserSelect?: (id: string) => void;
 };
 
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, nativeLabel }: Props) {
+export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, nativeLabel, selectedId: controlledId, onUserSelect }: Props) {
   const { t } = useRegional();
   const [accounts, setAccounts] = useState<Selectable[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [ownSelectedId, setOwnSelectedId] = useState('');
+  const selectedId = controlledId ?? ownSelectedId;
   const [nativeAmount, setNativeAmount] = useState('');
   const [rate, setRate] = useState('');
 
@@ -73,7 +78,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
         <span>{label ?? t('settings.paSelectAccount')}</span>
         <select
           value={selectedId}
-          onChange={(e) => { setSelectedId(e.target.value); setNativeAmount(''); setRate(''); }}
+          onChange={(e) => { setOwnSelectedId(e.target.value); onUserSelect?.(e.target.value); setNativeAmount(''); setRate(''); }}
           className={control}
         >
           <option value="">{t('money.cash')}</option>

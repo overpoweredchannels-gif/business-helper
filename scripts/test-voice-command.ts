@@ -230,12 +230,24 @@ function main(): void {
     new URL("../src/components/dashboard/FloatingAI.tsx", import.meta.url),
     "utf8",
   );
-  check(/en: \["AI", "Voice Command", "AI Chat"\]/.test(floatingSource), "FloatingAI has Voice Command and AI Chat labels");
-  const actions = Array.from(floatingSource.matchAll(/<button\b[\s\S]*?<\/button>/g), ([button]) => button);
-  const voiceAction = actions.find(button => button.includes("{labels[1]}"));
-  const chatAction = actions.find(button => button.includes("{labels[2]}"));
-  check(Boolean(voiceAction?.includes("onVoice?.()") && !voiceAction?.includes("onChat?.()")), "Voice Command item calls only onVoice");
-  check(Boolean(chatAction?.includes("onChat?.()") && !chatAction?.includes("onVoice?.()")), "AI Chat item calls only onChat");
+  check(
+    /en:\s*\["AI", "Voice Command", "AI Chat"\]/.test(floatingSource),
+    "FloatingAI has Voice Command and AI Chat labels",
+  );
+  // The labels are defined in a translation table, not inline in each button.
+  // Inspect the actual button bodies so each translated label remains wired
+  // to its own callback, irrespective of the table's position in the file.
+  const buttons = Array.from(floatingSource.matchAll(/<button\b[\s\S]*?<\/button>/g), match => match[0]);
+  const voiceButton = buttons.find(button => button.includes("{labels[1]}"));
+  const chatButton = buttons.find(button => button.includes("{labels[2]}"));
+  check(
+    Boolean(voiceButton?.includes("onVoice?.()") && !voiceButton.includes("onChat?.()")),
+    "Voice Command item calls onVoice only",
+  );
+  check(
+    Boolean(chatButton?.includes("onChat?.()") && !chatButton.includes("onVoice?.()")),
+    "AI Chat item calls onChat only",
+  );
 
   // --- Source assertions on the real AiVoiceOperator component. ---
   console.log("AiVoiceOperator component:");

@@ -14,6 +14,8 @@ assert.equal(decimalToMinor('1.5','JPY'),BigInt(2));
 assert.equal(decimalToMinor('1.2345','KWD'),BigInt(1235));
 assert.equal(decimalToMinor('-0.001','PKR'),BigInt(0));
 assert.ok(formatMinor(BigInt(-1),'EUR','es-ES').includes('-0,01'));
+// Currency code never glues to the amount (OP check: EUR1,234.56).
+assert.match(formatDocumentMoney({ amount: '1234.56', currency: 'EUR' }, 'en-PK'), /^EUR\s1,234\.56$/);
 assert.ok(formatMinor(BigInt('123456789012345678901'),'USD','en-US').includes('1,234,567,890,123,456,789.01'));
 for (const invalid of ['NaN','Infinity','1,25','1e2','', ' 1.0', '--1']) assert.throws(()=>decimalToMinor(invalid,'EUR'));
 for(const language of ['en','es','it','ur'] as const) {

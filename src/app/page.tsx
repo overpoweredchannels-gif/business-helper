@@ -3282,6 +3282,9 @@ export default function Home() {
 
   const handleSalesPaymentTypeChange = (paymentType: "cash" | "card" | "credit") => {
     setSalesPaymentType(paymentType);
+    // Payment type and account must agree: Cash type means the built-in
+    // Cash account, never a named account left selected underneath.
+    if (paymentType === "cash") setSaleAccountId("");
     clearCreditOverrideState();
     // A credit sale needs a real customer: the Walk-in customer is cash-only,
     // so switching to credit while it is selected clears the selection and
@@ -7819,6 +7822,7 @@ export default function Home() {
   // purchase was paid from (null = Cash), plus split-tender rows for the
   // customer/supplier payment forms (null = single-account default).
   const [saleAccount, setSaleAccount] = useState<PostingSelection | null>(null);
+  const [saleAccountId, setSaleAccountId] = useState("");
   const [saleAccountError, setSaleAccountError] = useState<string | null>(null);
   const [purchaseAccount, setPurchaseAccount] = useState<PostingSelection | null>(null);
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
@@ -22456,6 +22460,11 @@ export default function Home() {
         onSearchChange={handleGlobalSearchChange}
         canSwitchCurrency={currentProfile?.role === "owner"}
         searchScopeKey={searchScopeKey}
+        navigationBadges={isOwner() ? {
+          Home: { count: dashboardMetricReadStates["pending-approvals"] === "successful-populated" ? salesOrders.filter(order => order.status === "pending_approval").length : 0, label: t("task.pendingApprovals") },
+          "Stock & products": { count: dashboardMetricReadStates["urgent-reorders"] === "successful-populated" ? reorderRecommendationSummary.urgentReorderCount : 0, label: t("task.urgentReorders") },
+          Money: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
+        } : undefined}
         // Restricted users get no productStatus: they must not see
         // product-source status, names, or the Products destination.
         productStatus={canViewProducts ? headerProductStatus : undefined}
@@ -24629,6 +24638,8 @@ export default function Home() {
             {salesPaymentType !== "credit" && (
               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
                 booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
+                selectedId={saleAccountId}
+                onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
                 onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
             )}
 
@@ -33638,7 +33649,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                               const a = document.createElement("a");
                               a.href = url; a.download = `aankh-backup-${new Date().toISOString().slice(0, 10)}.json`;
                               a.click(); URL.revokeObjectURL(url);
-                              showSettingsToast("success", t('backup.downloaded'));
+                              showSettingsToast("success", t(verified ? 'backup.downloaded' : 'backup.downloadedNotVerified'));
                             } catch { setBusinessSettingsError(t('backup.exportFailed')); }
                             setBackupBusy(false);
                           })(); }}

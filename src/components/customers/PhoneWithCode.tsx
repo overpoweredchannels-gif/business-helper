@@ -16,6 +16,10 @@ function splitPhone(value: string): { code: string; national: string } {
     if (best) return { code: best, national: digits.slice(best.length) };
     return { code: "", national: value };
   }
+  // Local trunk form (0300...): show the default country code instead of
+  // the bare "Code" placeholder; the stored value is untouched until edit,
+  // when joinPhone writes the international form.
+  if (/^0\d/.test(value)) return { code: DEFAULT_DIAL_CODE, national: value.slice(1) };
   return { code: "", national: value };
 }
 
