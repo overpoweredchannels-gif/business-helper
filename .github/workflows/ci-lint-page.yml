@@ -50,7 +50,8 @@ jobs:
       - name: Lint src/app/page.tsx
         id: lint
         env:
-          NODE_OPTIONS: --max-old-space-size=6144
+          # The large page requires more heap for the unchanged React lint rules.
+          NODE_OPTIONS: --max-old-space-size=8192
         run: |
           set +e
           npx eslint --format json --output-file lint-report.json src/app/page.tsx

@@ -1,6 +1,6 @@
 "use client";
 import { OverviewTrend } from "./OverviewTrend";
-import { useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { dashboardRange, type DashboardPeriod, type DashboardRange } from "@/lib/dashboard/period";
 
 import {
@@ -15,7 +15,7 @@ import {
   TopProductsCard,
   TopCustomersCard,
 } from "./widgets";
-import { TrendingUp, TrendingDown, DollarSign, Package, Users, Receipt, AlertTriangle, Pencil, Check, Info, ChevronRight, ClipboardCheck, PackageOpen } from "lucide-react";
+import { TrendingUp, TrendingDown, DollarSign, Package, Users, Receipt, AlertTriangle, Pencil, Check, Info, ChevronRight, ClipboardCheck, PackageOpen, X, Sparkles, ChartNoAxesCombined, LayoutDashboard, List, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_DASHBOARD_ORDER } from "@/lib/preferences/dashboard-order";
 import { DashboardWidget } from "./DashboardWidget";
@@ -23,6 +23,23 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import type { DashboardWidgetId } from "@/lib/preferences/dashboard-widgets";
 import type { BusinessHealthMetric } from "./widgets/BusinessHealthCard";
 import type { DashboardMetricKey, DashboardMetricStates, DashboardReadStatus } from "@/lib/dashboard/data-read-state";
+import { navigationText } from "@/lib/regional/navigation";
+
+type DashboardPanel = "Overview" | "Activity" | "Insights" | "Tools" | "All widgets";
+const dashboardPanels = ["Overview", "Activity", "Insights", "Tools"] as const;
+const panelIcons = { Overview: LayoutDashboard, Activity: List, Insights: ChartNoAxesCombined, Tools: Wrench };
+const desktopQuery = "(min-width: 1024px)";
+function subscribeDesktop(callback: () => void) {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener("change", callback);
+  return () => media.removeEventListener("change", callback);
+}
+function cardPanel(id: DashboardWidgetId): DashboardPanel {
+  if (id === "recent-activity" || id === "needs-attention") return "Activity";
+  if (id.startsWith("chart-") || id === "business-health" || id === "ai-insight") return "Insights";
+  if (id.startsWith("kpi-") || id === "greeting") return "Overview";
+  return "Tools";
+}
 
 interface SmartModuleConfig {
   id: string;
@@ -172,6 +189,42 @@ export function DashboardView({
   const { t, ui, language } = useRegional();
   const [showDefinitions, setShowDefinitions] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const desktop = useSyncExternalStore(subscribeDesktop, () => window.matchMedia(desktopQuery).matches, () => true);
+  const [mobilePanel, setMobilePanel] = useState<DashboardPanel>("Overview");
+  const [detailPanel, setDetailPanel] = useState<DashboardPanel | null>(null);
+  const detailDialog = useRef<HTMLDialogElement>(null);
+  const compact = !restricted && !customizingWidgets && Boolean(periodMetrics);
+  const modalVisible = compact && desktop && detailPanel !== null;
+  useEffect(() => {
+    const dialog = detailDialog.current;
+    if (!dialog || !modalVisible) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [modalVisible]);
+  const selectMobilePanel = (panel: DashboardPanel) => {
+    setMobilePanel(panel);
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+  const openPanel = (panel: DashboardPanel) => {
+    if (desktop) setDetailPanel(panel);
+    else selectMobilePanel(panel);
+  };
+  const closePanel = () => setDetailPanel(null);
+  useEffect(() => {
+    const media = window.matchMedia(desktopQuery);
+    const transferPanel = () => {
+      if (!media.matches && detailPanel !== null) {
+        setMobilePanel(detailPanel);
+        setDetailPanel(null);
+      }
+    };
+    media.addEventListener("change", transferPanel);
+    return () => media.removeEventListener("change", transferPanel);
+  }, [detailPanel]);
   const balancesLabel = { en: "Current balances", ur: "موجودہ بیلنس", it: "Saldi attuali", es: "Saldos actuales" }[language];
   const now = new Date();
   const hour = now.getHours();
@@ -319,6 +372,38 @@ export function DashboardView({
   ].filter((chart) => !widgetHidden(chart.id));
 
 
+  const renderAttention = (preview = false) => <div className="aankh-card rounded-xl border border-border bg-card p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-foreground">{t('dashboard.needsAttention')}</h2>
+              {taskList.length > (preview ? 3 : previewCount) && <button type="button" className="text-sm font-semibold text-primary" aria-expanded={preview ? undefined : expanded} onClick={() => preview ? openPanel("Activity") : setExpanded(!expanded)}>
+                {!preview && expanded ? t("dashboard.done") : t("dashboard.viewAll")}
+              </button>}
+            </div>
+            <p className="sr-only">{t('dashboard.needsAttentionHint')}</p>
+            {taskList.length === 0 ? (
+              <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">{t('dashboard.noAlerts')}</p>
+            ) : (
+              <div className="overview-tasks">
+                {taskList.slice(0, preview ? 3 : expanded ? taskList.length : previewCount).map((task) => {
+                  const stateLabel = task.status === "failed" ? t('dashboard.unavailable') : task.status === "loading" ? ui('loading') : task.status === "not-loaded" ? t('dashboard.notLoaded') : String(task.value);
+                  const TaskIcon = task.icon;
+                  const content = <>
+                    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted"><TaskIcon className={cn("size-5", task.color)} /></span>
+                    <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground">{task.label}</span>
+                    <span className="text-end text-sm font-semibold tabular-nums text-muted-foreground">{stateLabel}</span>
+                  </>;
+                  return isReadSuccessful(task.status) ? (
+                    <button key={task.key} type="button" onClick={() => onKPIClick?.(task.key)} className={cn("flex min-h-11 items-center gap-2.5 rounded-lg border border-border p-2 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2", task.key === "Pending Approvals" ? "hover:bg-warning/10" : "hover:bg-primary/10")}>{content}<ChevronRight className="size-4 rtl:rotate-180" /></button>
+                  ) : (
+                    <div key={task.key} className="flex min-h-11 flex-wrap items-center gap-2.5 rounded-lg border border-border p-2 text-start">
+                      {content}
+                      {(task.status === "failed" || task.status === "not-loaded") && onRetryFailedReads && <button type="button" onClick={onRetryFailedReads} className="min-h-11 rounded-md px-2 text-xs font-semibold text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('dashboard.retry')}</button>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>;
   type Card = { id: DashboardWidgetId; node: React.ReactNode; width: "full" | "half" | "metric"; label?: string };
   const cards: Card[] = [
     ...(setupContent ? [{ id: "setup-import" as const, node: setupContent, width: "full" as const }] : []),
@@ -329,45 +414,7 @@ export function DashboardView({
     ...chartCards.map(card => ({ ...card, width: "half" as const })),
     ...(recentActivities.length || exportActivity ? [{ id: "recent-activity" as const, node: <RecentActivity activities={recentActivities} onViewAll={onViewAllActivity} onExport={exportActivity && range ? () => exportActivity(range) : undefined} />, width: "full" as const }] : []),
     ...(aiInsight ? [{ id: "ai-insight" as const, node: <AIInsightCard {...aiInsight} />, width: "full" as const }] : []),
-    ...((taskList.length > 0 || allAlertReadsReady) ? [{ id: "needs-attention" as const, node: (<div className="aankh-card rounded-xl border border-border bg-card p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-foreground">{t('dashboard.needsAttention')}</h2>
-              {taskList.length > previewCount && <button type="button" className="text-sm font-semibold text-primary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-                {expanded ? t("dashboard.done") : t("dashboard.viewAll")}
-              </button>}
-            </div>
-            <p className="sr-only">{t('dashboard.needsAttentionHint')}</p>
-            {taskList.length === 0 ? (
-              <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">{t('dashboard.noAlerts')}</p>
-            ) : (
-              <div className="overview-tasks">
-                {taskList.slice(0, expanded ? taskList.length : previewCount).map((task) => {
-                  const stateLabel = task.status === "failed" ? t('dashboard.unavailable') : task.status === "loading" ? ui('loading') : task.status === "not-loaded" ? t('dashboard.notLoaded') : String(task.value);
-                  const TaskIcon = task.icon;
-                  const content = <>
-                    <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted">
-                      <TaskIcon className={cn("size-5", task.color)} />
-                    </span>
-                    <span className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground">{task.label}</span>
-                    <span className="text-end text-sm font-semibold tabular-nums text-muted-foreground">{stateLabel}</span>
-                  </>;
-                  return isReadSuccessful(task.status) ? (
-                    <button
-                      key={task.key}
-                      type="button"
-                      onClick={() => onKPIClick?.(task.key)}
-                      className={cn("flex min-h-11 items-center gap-2.5 rounded-lg border border-border p-2 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2", task.key === "Pending Approvals" ? "hover:bg-warning/10" : "hover:bg-primary/10")}
-                    >{content}<ChevronRight className="size-4 rtl:rotate-180" /></button>
-                  ) : (
-                    <div key={task.key} className="flex min-h-11 flex-wrap items-center gap-2.5 rounded-lg border border-border p-2 text-start">
-                      {content}
-                      {(task.status === "failed" || task.status === "not-loaded") && onRetryFailedReads && <button type="button" onClick={onRetryFailedReads} className="min-h-11 rounded-md px-2 text-xs font-semibold text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('dashboard.retry')}</button>}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>), width: "half" as const }] : []),
+    ...((taskList.length > 0 || allAlertReadsReady) ? [{ id: "needs-attention" as const, node: renderAttention(), width: "half" as const }] : []),
     { id: "business-health", node: <BusinessHealthCard score={healthScore} metrics={healthMetrics} readStatus={effectiveHealthReadStatus} lastSuccessfulAt={healthLastSuccessfulAt ?? metricLastSuccessfulAt?.["business-health"]} onRetry={onRetryFailedReads} />, width: "half" },
     ...(smartModules.length ? [{ id: "smart-modules" as const, node: (<div className="space-y-2">
             <h2 className="text-sm font-semibold text-foreground">{t('dashboard.businessOverview')}</h2>
@@ -411,24 +458,65 @@ export function DashboardView({
   const showTrend = !restricted && range && isReadSuccessful(getMetricStatus(periodReadKey))
     && !widgetHidden(mode === "profit" ? "chart-profit" : "chart-revenue");
   const balances = orderedCards.filter(card => ["kpi-receivables", "kpi-payables", "kpi-cash-flow", "kpi-inventory-value"].includes(card.id));
-  // Never regroup a user’s interleaved widgets. Edit mode exposes each original control.
+  // Full detail preserves the saved widget order. The compact summary groups balances to bound its height.
   const grouped = !customizingWidgets && balances.length > 0 &&
     balances.every((card, i) => orderedCards.indexOf(card) === orderedCards.indexOf(balances[0]) + i);
-  function widget(card: Card) {
+  function widget(card: Card, preview = false) {
     const index = orderedCards.indexOf(card);
     return <DashboardWidget key={card.id} id={card.id} label={card.label} customizing={customizingWidgets} onRemove={onRemoveWidget}
       onMove={onMoveWidget ? direction => onMoveWidget(card.id, direction, visibleIds) : undefined}
       moveUpDisabled={index === 0} moveDownDisabled={index === orderedCards.length - 1}
       className={cn("dashboard-cell", card === hero ? "overview-hero" : "dashboard-cell-" + card.width)}>
       {card === hero && controls}
-      {card.node}
+      {preview && card.id === "recent-activity"
+        ? <RecentActivity activities={recentActivities.slice(0, 3)} onViewAll={() => openPanel("Activity")} onExport={exportActivity && range ? () => exportActivity(range) : undefined} />
+        : preview && card.id === "needs-attention" ? renderAttention(true) : card.node}
       {card === hero && showTrend && trend?.length ? <OverviewTrend key={mode} data={trend} format={formatChartValue}
         label={mode === "profit" ? t("dashboard.profitTrend") : t("dashboard.revenueTrend")} /> : null}
     </DashboardWidget>;
   }
+  const balancesNode = (preview = false) => <section key="balances" className="overview-balances aankh-card" data-definitions={preview ? false : showDefinitions}>
+    <div className="flex justify-between gap-2">
+      <h2 className="font-semibold">{balancesLabel}</h2>
+      <button type="button" aria-label={t("dashboard.todayBalancesHint")} aria-expanded={preview ? undefined : showDefinitions}
+        className="flex items-center justify-center gap-2 text-xs text-body" onClick={() => preview ? openPanel("Overview") : setShowDefinitions(!showDefinitions)}>
+        {currencyCode}<Info className="size-4" />
+      </button>
+    </div>
+    <div className="grid grid-cols-2">{balances.map(card => widget(card,preview))}</div>
+  </section>;
+  const renderCards = (list: Card[], preview = false) => list.map(card => {
+    if ((!grouped && !preview) || !balances.includes(card)) return widget(card, preview);
+    return card === balances[0] ? balancesNode(preview && desktop) : null;
+  });
+  const hasWidget = (id: DashboardWidgetId) => orderedCards.some(card => card.id === id);
+  const primaryIds = new Set<DashboardWidgetId>(["needs-attention", "quick-actions", "recent-activity"]);
+  const summaryCards = orderedCards.filter(card => card === hero || balances.includes(card) || primaryIds.has(card.id))
+    .filter(card => desktop || card === hero || balances.includes(card) || card.id === "needs-attention");
+  // The summary is deliberately bounded. Full cards, read states, controls,
+  // saved order, hidden widgets, and dropped section cards remain available
+  // in the detail panels — not cloned for an invisible second dashboard.
+  const detailsFor = (panel: DashboardPanel) => orderedCards.filter(card => panel === "All widgets" || cardPanel(card.id) === panel);
+  const detailLink = (label: string, panel: DashboardPanel, icon?: React.ReactNode) =>
+    <button type="button" onClick={() => openPanel(panel)} className="v3-detail-link flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 text-start text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
+      {icon}<span className="min-w-0 flex-1">{label}</span><ChevronRight className="size-4 shrink-0 rtl:rotate-180" />
+    </button>;
+  const insightsSummary = <section className="v3-insights-summary aankh-card rounded-xl border border-border bg-card p-4">
+    <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">{navigationText("Insights",language)} &amp; {navigationText("Tools",language)}</h2>
+      <button type="button" className="text-xs font-semibold text-primary" onClick={() => openPanel("Insights")}>{t("dashboard.viewAll")}</button></div>
+    {hasWidget("ai-insight") && aiInsight && <button type="button" onClick={() => openPanel("Insights")} className="v3-insight-preview flex w-full items-center gap-2 rounded-lg bg-primary-light p-2 text-start focus-visible:ring-2 focus-visible:ring-ring">
+      <Sparkles className="size-5 shrink-0 text-primary" /><span className="min-w-0 flex-1"><span className="block text-xs font-semibold text-primary">{t("dashboard.aiRecommendation")}</span><span className="line-clamp-2 text-xs text-foreground">{aiInsight.insight}</span></span><ChevronRight className="size-4 shrink-0 rtl:rotate-180" />
+    </button>}
+    {hasWidget("business-health") && detailLink(t("dashboard.businessHealth"), "Insights", <TrendingUp className="size-4 text-primary" />)}
+    <div className="grid grid-cols-2 gap-2">
+      {hasWidget("chart-top-products") && detailLink(t("dashboard.topProducts"), "Insights", <Package className="size-4 shrink-0 text-primary" />)}
+      {hasWidget("chart-top-customers") && detailLink(t("dashboard.topCustomers"), "Insights", <Users className="size-4 shrink-0 text-primary" />)}
+    </div>
+    {detailLink(navigationText("Tools",language), "Tools")}
+  </section>;
 
   return (
-    <div className="aankh-dashboard mx-auto w-full max-w-[1440px]">
+    <div className={cn("aankh-dashboard mx-auto w-full max-w-[1440px]", compact && "dashboard-v3-compact")}>
       <header className="flex flex-wrap items-start justify-between gap-2 sm:items-center sm:gap-3">
         <DashboardWidget id="greeting" customizing={customizingWidgets} onRemove={onRemoveWidget} className="min-w-0 flex-1 basis-full sm:basis-auto">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-foreground font-heading">
@@ -456,22 +544,39 @@ export function DashboardView({
         {onQuickSale && <button type="button" onClick={onQuickSale} className="overview-sale aankh-action flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Receipt className="size-4" />{t('dashboard.quickSaleTitle')}</button>}
 
       {!hero && controls}
+      {compact && <div className="v3-mobile-tabs" role="group" aria-label={navigationText("Navigation and workspace",language)}>
+        {dashboardPanels.map(panel => { const Icon = panelIcons[panel]; return <button key={panel} type="button" aria-pressed={mobilePanel === panel || (mobilePanel === "All widgets" && panel === "Overview")} onClick={() => selectMobilePanel(panel)}><Icon className="size-4" />{navigationText(panel,language)}</button>; })}
+      </div>}
       <h2 id="dashboard-today-heading" className="sr-only">{t('dashboard.todayBalances')}</h2>
-      <div className="dashboard-grid">
-        {orderedCards.map(card => {
-          if (!grouped || !balances.includes(card)) return widget(card);
-          return card === balances[0] ? <section key="balances" className="overview-balances aankh-card" data-definitions={showDefinitions}>
-            <div className="flex justify-between gap-2">
-              <h2 className="font-semibold">{balancesLabel}</h2>
-              <button type="button" aria-label={t("dashboard.todayBalancesHint")} aria-expanded={showDefinitions}
-                className="flex items-center justify-center gap-2 text-xs text-body" onClick={() => setShowDefinitions(!showDefinitions)}>
-                {currencyCode}<Info className="size-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2">{balances.map(widget)}</div>
-          </section> : null;
-        })}
-      </div>
+      {compact ? <>
+        {desktop || mobilePanel === "Overview" ? <>
+          <div className="dashboard-grid v3-summary-grid" data-definitions={showDefinitions}>
+            {renderCards(summaryCards, true)}
+            {desktop && insightsSummary}
+          </div>
+          <div className="v3-detail-nav flex flex-wrap items-center justify-end gap-2">
+            <button type="button" className="text-xs font-semibold text-primary" onClick={() => openPanel("All widgets")}>{navigationText("All widgets",language)}</button>
+          </div>
+        </> : <>
+          {mobilePanel === "All widgets" && <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="text-sm font-semibold">{navigationText("All widgets", language)}</h2>
+            <button type="button" className="min-h-11 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-primary focus-visible:ring-2 focus-visible:ring-ring" onClick={() => selectMobilePanel("Overview")}>{navigationText("Back to overview", language)}</button>
+          </div>}
+          <div className="dashboard-grid v3-full-grid">{renderCards(detailsFor(mobilePanel))}</div>
+        </>}
+        {desktop && detailPanel && <dialog ref={detailDialog} className="v3-detail-dialog rounded-xl border border-border bg-card text-foreground" aria-label={navigationText(detailPanel,language)} onCancel={event => { event.preventDefault(); closePanel(); }} onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
+          <div className="v3-detail-content">
+            <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card p-4">
+              <h2 className="text-lg font-semibold">{navigationText(detailPanel,language)}</h2>
+              <button type="button" className="workspace-icon-button" aria-label={t("common.close")} onClick={closePanel}><X className="size-5" /></button>
+              <div className="flex w-full flex-wrap gap-2">
+                {[...dashboardPanels, "All widgets" as const].map(panel => <button type="button" key={panel} aria-pressed={detailPanel === panel} onClick={() => { setDetailPanel(panel); detailDialog.current?.scrollTo({ top: 0 }); }} className={cn("rounded-lg border border-border px-3 text-sm", detailPanel === panel && "bg-primary text-primary-foreground")}>{navigationText(panel,language)}</button>)}
+              </div>
+            </header>
+            <div className="dashboard-grid v3-full-grid p-4">{renderCards(detailsFor(detailPanel))}</div>
+          </div>
+        </dialog>}
+      </> : <div className="dashboard-grid">{renderCards(orderedCards)}</div>}
     </div>
   );
 }
