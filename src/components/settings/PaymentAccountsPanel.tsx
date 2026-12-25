@@ -53,22 +53,26 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
 
   const load = useCallback(async () => {
     try {
-      const res = await request('/api/identity/organization/payment-accounts');
+      // Accounts and ledger in parallel: sequential loads left balances
+      // stale and buttons greyed for seconds after every save.
+      const [res, lr] = await Promise.all([
+        request('/api/identity/organization/payment-accounts'),
+        canEdit ? request('/api/identity/organization/payment-accounts/ledger').catch(() => null) : Promise.resolve(null),
+      ]);
       const data = await res.json().catch(() => ({}));
       if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); setAccounts([]); return; }
       if (!res.ok) throw new Error(data.error || 'load');
       setAccounts(data.accounts ?? []); setError(null);
       // Balances/history are owner-only; employees never call the ledger.
       if (!canEdit) { setLedger({}); return; }
-      try {
-        const lr = await request('/api/identity/organization/payment-accounts/ledger');
+      if (lr) {
         const ld = await lr.json().catch(() => ({}));
         if (lr.ok && Array.isArray(ld.accounts)) {
           const map: typeof ledger = {};
           for (const row of ld.accounts) map[row.accountId ?? 'cash'] = row;
           setLedger(map);
         }
-      } catch { /* opening balances still shown */ }
+      }
     } catch { setError(t('settings.paLoadError')); }
   }, [request, t, canEdit]);
   useEffect(() => { void load(); }, [load]);
@@ -92,7 +96,18 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
     const data = await res.json().catch(() => ({}));
     if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); return false; }
     if (!res.ok) throw new Error(data.error || 'save');
-    return true;
+    return (data.account ?? true) as Account | true;
+  };
+  // Apply the server-returned account immediately so the list, archive
+  // state and opening balance are current without waiting for a reload.
+  const upsert = (result: Account | true) => {
+    if (result === true) return;
+    setAccounts((prev) => {
+      const rows = prev ?? [];
+      return rows.some((a) => a.id === result.id)
+        ? rows.map((a) => (a.id === result.id ? result : a))
+        : [...rows, result];
+    });
   };
   const save = async () => {
     if (busy || !canEdit || editing === null) return;
@@ -102,8 +117,10 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
         ? await send({ ...form }, 'POST')
         : await send({ id: editing.id, expectedUpdatedAt: editing.updatedAt, ...form }, 'PATCH');
       if (!ok) return;
+      upsert(ok);
       setEditing(null); setToast({ id: Date.now(), kind: 'success', message: t('settings.paSaved') });
-      await load();
+      setBusy(false);
+      void load();
     } catch (e) { setError(e instanceof Error && e.message !== 'save' ? e.message : t('settings.paSaveError')); }
     finally { setBusy(false); }
   };
@@ -116,8 +133,10 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
         'PATCH',
       );
       if (!ok) return;
+      upsert(ok);
       setToast({ id: Date.now(), kind: 'success', message: t('settings.paSaved') });
-      await load();
+      setBusy(false);
+      void load();
     } catch (e) { setError(e instanceof Error && e.message !== 'save' ? e.message : t('settings.paSaveError')); }
     finally { setBusy(false); }
   };
@@ -156,8 +175,20 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
       transferKeyRef.current = null;
       setTransferOpen(false);
       setTransfer({ from: '', to: '', amount: '', date: today(), notes: '' });
+      // Optimistic balance move so both sides update instantly; the
+      // background load then reconciles with the server ledger.
+      const amount = Number(transfer.amount) || 0;
+      setLedger((prev) => {
+        const next = { ...prev };
+        const fromKey = transfer.from || 'cash';
+        const toKey = transfer.to || 'cash';
+        if (next[fromKey]) next[fromKey] = { ...next[fromKey], balance: next[fromKey].balance - amount, totalOut: next[fromKey].totalOut + amount };
+        if (next[toKey]) next[toKey] = { ...next[toKey], balance: next[toKey].balance + amount, totalIn: next[toKey].totalIn + amount };
+        return next;
+      });
       setToast({ id: Date.now(), kind: 'success', message: t('settings.paTransferSaved') });
-      await load();
+      setBusy(false);
+      void load();
     } catch (e) {
       setError(e instanceof Error && e.message !== 'transfer' ? e.message : t('settings.paTransferError'));
     } finally { setBusy(false); }

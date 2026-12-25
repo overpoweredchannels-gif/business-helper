@@ -28,10 +28,17 @@ export function formatMinor(minor: bigint, currency: Currency, locale: RegionalL
   const fraction = (absolute % factor).toString().padStart(digits, '0');
   const digitFormatter = new Intl.NumberFormat(locale, { useGrouping: false });
   const localizedFraction = [...fraction].map(d => digitFormatter.format(Number(d))).join('');
-  return new Intl.NumberFormat(locale, {
+  const parts = new Intl.NumberFormat(locale, {
     style: 'currency', currency, currencyDisplay: 'code',
     minimumFractionDigits: digits, maximumFractionDigits: digits,
-  }).formatToParts(signed).map(p => p.type === 'fraction' ? localizedFraction : p.value).join('');
+  }).formatToParts(signed);
+  // Some locales render the code glued to the amount (EUR1,234.56);
+  // a code always reads with a separating space (EUR 1,234.56).
+  return parts.map((p, i) => {
+    const value = p.type === 'fraction' ? localizedFraction : p.value;
+    const next = parts[i + 1];
+    return p.type === 'currency' && next && next.type !== 'literal' ? `${value} ` : value;
+  }).join('');
 }
 
 export type DocumentMoney = Readonly<{ amount: string; currency: Currency }>;

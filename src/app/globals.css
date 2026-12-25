@@ -289,7 +289,42 @@ body {
 .aankh-sidebar { scrollbar-color: var(--color-nav-border) var(--color-panel); scrollbar-width: thin; }
 .aankh-sidebar nav { scrollbar-color: var(--color-nav-border) var(--color-panel); scrollbar-width: thin; }
 .aankh-owner-frame { background: var(--color-workspace-canvas); }
-.aankh-owner-frame .mobile-navigation-panel { width: min(232px, calc(100vw - 2rem)); }
+/* Pin search and account controls when there is room for a scrolling list. */
+.aankh-owner-frame .mobile-navigation-panel {
+  width: min(20rem, calc(100% - 40px));
+  margin-inline-end: auto;
+}
+.aankh-sidebar {
+  /* Keep controls at least 44 physical CSS pixels when the workspace is reduced. */
+  zoom: max(1, calc(1 / var(--app-zoom, 1)));
+  height: calc(100dvh / max(1, var(--app-zoom, 1)));
+  container: sidebar / size;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mobile-navigation-panel .aankh-sidebar { zoom: 1; }
+.aankh-sidebar [data-nav-id] button { min-width: 44px; display: flex; align-items: center; }
+.aankh-sidebar [data-nav-id] button:not(.aankh-nav-item) { justify-content: center; }
+.aankh-sidebar [data-nav-id].flex-wrap .aankh-nav-item { order: -1; }
+.aankh-sidebar .sidebar-footer { max-height: 42dvh; overflow-y: auto; overscroll-behavior: contain; }
+.aankh-sidebar[data-compact=true] summary { justify-content: center; padding-inline: 0; }
+.aankh-sidebar[data-compact=true] nav { padding-inline: 4px; }
+.aankh-sidebar[data-compact=true] .sidebar-footer { padding-inline: 4px; }
+.aankh-sidebar nav, .aankh-sidebar .sidebar-footer { scrollbar-width: thin; }
+.aankh-sidebar .sidebar-utilities > div { overflow-wrap: anywhere; }
+.aankh-sidebar .sidebar-utilities button { min-width: 44px; }
+.mobile-navigation-panel aside > div:first-child { padding-inline-end: 60px; }
+@container sidebar (max-height: 35rem) {
+  .aankh-sidebar > div:first-child {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-panel);
+  }
+  .aankh-sidebar :is(button, input, a, summary) { scroll-margin-block-start: 76px; }
+  .aankh-sidebar > nav { flex: none; overflow: visible; }
+  .aankh-sidebar .sidebar-footer { max-height: none; overflow: visible; }
+}
 @keyframes owner-drawer-enter {
   from { transform: translateX(-100%); }
   to { transform: translateX(0); }
@@ -359,7 +394,8 @@ body {
   margin: 0;
   width: 100%;
   max-width: none;
-  height: 100dvh;
+  zoom: max(1, calc(1 / var(--app-zoom, 1)));
+  height: calc(100dvh / max(1, var(--app-zoom, 1)));
   max-height: none;
   border: 0;
   padding: 0;
