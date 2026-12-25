@@ -5720,8 +5720,7 @@ export default function Home() {
       const transaction = result.transaction;
       if (saleSplitRows && transaction.id) {
         const { error: splitErr } = await supabase.rpc("split_sale_tender", { p_sale_id: transaction.id, p_rows: saleSplitRows.map((row) => ({ amount: roundMoney(Number(row.amount)), method: row.selection?.paymentAccountId ? "card" : "cash", paymentAccountId: row.selection?.paymentAccountId ?? null, accountCurrency: row.selection?.accountCurrency ?? null, accountAmount: row.selection?.accountAmount ?? null, exchangeRate: row.selection?.exchangeRate ?? null })) });
-        if (splitErr) setSalesError(splitErr.message);
-        setSaleSplitRows(null);
+        if (splitErr) { setSalesError(splitErr.message); } else setSaleSplitRows(null);
       }
       // AI Insight cache sync: the confirmed sale changed this customer's
       // overdue figures — invalidate the stale alerts (regenerate if owner).
@@ -11846,8 +11845,7 @@ export default function Home() {
       const transactionId = result.transaction.id;
       if (purchaseSplitRows) {
         const { error: splitErr } = await supabase.rpc("split_purchase_tender", { p_purchase_id: transactionId, p_rows: purchaseSplitRows.map((row) => ({ amount: roundMoney(Number(row.amount)), method: row.selection?.paymentAccountId ? "bank" : "cash", paymentAccountId: row.selection?.paymentAccountId ?? null, accountCurrency: row.selection?.accountCurrency ?? null, accountAmount: row.selection?.accountAmount ?? null, exchangeRate: row.selection?.exchangeRate ?? null })) });
-        if (splitErr) setInvoiceError(splitErr.message);
-        setPurchaseSplitRows(null);
+        if (splitErr) { setInvoiceError(splitErr.message); } else setPurchaseSplitRows(null);
       }
       const systemInvoiceNumber = result.transaction.invoice_number;
 

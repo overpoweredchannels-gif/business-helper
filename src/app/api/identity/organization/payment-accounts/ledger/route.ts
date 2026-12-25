@@ -66,7 +66,7 @@ async function handleGet(request: NextRequest) {
     (orgRow as { regional_preferences?: unknown } | null)?.regional_preferences,
   );
 
-  const [accountsQ, customerQ, supplierQ, expensesQ, transfersQ, purchasesQ] = await Promise.all([
+  const [accountsQ, customerQ, supplierQ, expensesQ, transfersQ, purchasesQ, allocQ] = await Promise.all([
     supabase.from("payment_accounts")
       .select("id,display_name,currency,opening_balance,opening_balance_as_of")
       .eq("organization_id", org).order("display_order").order("created_at"),
@@ -95,7 +95,12 @@ async function handleGet(request: NextRequest) {
       .eq("organization_id", org)
       .order("purchase_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
+    allRows((from, to) => supabase.from("supplier_payment_allocations")
+      .select("purchase_transaction_id")
+      .eq("organization_id", org)
+      .order("purchase_transaction_id").range(from, to) as PromiseLike<PageResult>),
   ]);
+  const allocatedPurchases = new Set((allocQ.data ?? []).map((r) => String(r.purchase_transaction_id)));
   // 06E columns may not exist yet (migration pending): the ledger keeps
   // working without purchase postings instead of failing whole, and says
   // so via purchasesSetupNeeded. Any other purchase read error is real.
@@ -154,6 +159,9 @@ async function handleGet(request: NextRequest) {
       const paymentType = typeof r.payment_type === "string" ? r.payment_type.toLowerCase() : "cash";
       if (paymentType === "credit") continue;
       if (r.status === "cancelled" || r.status === "void") continue;
+      // Split/settled purchase: supplier payment rows already counted;
+      // counting the header too double-counts (extra Cash, P-50040).
+      if (allocatedPurchases.has(String(r.id))) continue;
       post(r.payment_account_id, r.account_amount, r.total_amount, r.purchase_date, "purchase", "out");
     }
   }
