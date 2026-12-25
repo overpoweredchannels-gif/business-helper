@@ -32,18 +32,19 @@ type Props = {
 
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 const label = 'mb-1 block text-sm font-semibold text-foreground';
+let cachedPanel: { accounts: Account[]; ledger: Record<string, LedgerRow> } | null = null;
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function PaymentAccountsPanel({ request, canEdit, booksCurrency, businessName = '' }: Props) {
   const { t } = useRegional();
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [accounts, setAccounts] = useState<Account[] | null>(cachedPanel?.accounts ?? null);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<SaveFeedback | null>(null);
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
   const [cardSelected, setCardSelected] = useState<string[] | null>(null);
-  const [ledger, setLedger] = useState<Record<string, LedgerRow>>({});
+  const [ledger, setLedger] = useState<Record<string, LedgerRow>>(cachedPanel?.ledger ?? {});
   const [historyOpen, setHistoryOpen] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transfer, setTransfer] = useState({ from: '', to: '', amount: '', date: today(), notes: '' });
@@ -62,7 +63,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
       const data = await res.json().catch(() => ({}));
       if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); setAccounts([]); return; }
       if (!res.ok) throw new Error(data.error || 'load');
-      setAccounts(data.accounts ?? []); setError(null);
+      setAccounts(data.accounts ?? []); cachedPanel = { accounts: data.accounts ?? [], ledger: cachedPanel?.ledger ?? {} }; setError(null);
       // Balances/history are owner-only; employees never call the ledger.
       if (!canEdit) { setLedger({}); return; }
       if (lr) {
@@ -70,7 +71,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
         if (lr.ok && Array.isArray(ld.accounts)) {
           const map: typeof ledger = {};
           for (const row of ld.accounts) map[row.accountId ?? 'cash'] = row;
-          setLedger(map);
+          setLedger(map); if (cachedPanel) cachedPanel.ledger = map;
         }
       }
     } catch { setError(t('settings.paLoadError')); }

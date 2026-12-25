@@ -29,11 +29,12 @@ type Props = {
   onUserSelect?: (id: string) => void;
 };
 
+let cachedAccounts: Selectable[] | null = null;
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, nativeLabel, selectedId: controlledId, onUserSelect }: Props) {
   const { t } = useRegional();
-  const [accounts, setAccounts] = useState<Selectable[]>([]);
+  const [accounts, setAccounts] = useState<Selectable[]>(cachedAccounts ?? []);
   const [ownSelectedId, setOwnSelectedId] = useState('');
   const selectedId = controlledId ?? ownSelectedId;
   const [nativeAmount, setNativeAmount] = useState('');
@@ -46,7 +47,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
         const data = await res.json().catch(() => ({}));
         if (!live || !res.ok) return;
         const rows = (data.accounts ?? []) as Selectable[];
-        setAccounts(rows.filter((a) => a.isEnabled !== false && !a.archivedAt));
+        cachedAccounts = rows.filter((a) => a.isEnabled !== false && !a.archivedAt); setAccounts(cachedAccounts);
       })
       .catch(() => { /* Cash-only remains available */ });
     return () => { live = false; };
