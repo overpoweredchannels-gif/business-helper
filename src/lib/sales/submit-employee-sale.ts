@@ -6,12 +6,13 @@ import { employeePostingInput } from "@/lib/identity/employee-posting-input";
 export async function submitEmployeeSale(request: Request, requestId: string, input: CreateDraftSaleInput) {
   let posting;
   try {
-    posting = employeePostingInput(input);
+    posting = employeePostingInput(input, true);
   } catch (error) {
     return { ok: false as const, error: error instanceof Error ? error.message : "Invalid payment.", status: 400 };
   }
   const token = (request.headers.get("authorization") ?? "").slice(7).trim();
-  const { data, error } = await createSupabaseUserClient(token).rpc("create_sales_invoice_atomic", {
+  const { data, error } = await createSupabaseUserClient(token).rpc(posting.payment_parts
+    ? "create_sales_invoice_with_parts" : "create_sales_invoice_atomic", {
     p_request_id: requestId,
     p_input: {
       customer_id: input.customerId, sale_date: input.saleDate ?? new Date().toISOString().slice(0, 10),

@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
   const service = PurchaseService.withSupabase(createSupabaseService());
 
   try {
-    const posting = pilot ? employeePostingInput(body) : {};
+    const posting = pilot ? employeePostingInput(body, true) : {};
     const result = pilot
       ? await submitEmployeeCreate(auth.actor, "purchases.create", {
         ...await service.preparePurchase(auth.actor, body), ...posting,
@@ -72,6 +72,7 @@ export async function POST(request: NextRequest) {
     return applyCors(NextResponse.json(result, { status: isCreateApprovalReceipt(result) ? 202 : 201 }), corsHeadersFor(request));
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
-    return applyCors(NextResponse.json({ error: message }, { status: 400 }), corsHeadersFor(request));
+    const status = (err as { status?: number } | null)?.status === 503 ? 503 : 400;
+    return applyCors(NextResponse.json({ error: message }, { status }), corsHeadersFor(request));
   }
 }

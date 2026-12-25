@@ -87,6 +87,7 @@ export interface Supplier {
 }
 
 export interface PurchaseTransaction {
+  split_tender?: unknown;
   id: string;
   supplier_id: string;
   invoice_number: string;
@@ -115,6 +116,7 @@ export interface PurchaseTransaction {
 }
 
 export interface SalesTransaction {
+  split_tender?: unknown;
   id: string;
   customer_id: string;
   invoice_number: string;
@@ -149,6 +151,7 @@ export interface SalesTransaction {
 // Sales Management (Phase 4) — sales orders, their line items, returns.
 
 export interface SalesOrder {
+  split_tender?: unknown;
   id: string;
   organization_id: string;
   so_number: string;

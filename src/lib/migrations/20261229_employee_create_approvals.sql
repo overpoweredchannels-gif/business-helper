@@ -24,17 +24,47 @@ create table public.employee_create_requests (
 alter table public.employee_create_requests enable row level security;
 revoke all on public.employee_create_requests from public,anon,authenticated,service_role;
 
+alter table public.purchase_transactions add column split_tender jsonb;
+
 create function public.write_employee_purchase(p_org uuid,p_actor uuid,p_input jsonb,p_snapshot jsonb default null)
 returns jsonb language plpgsql set search_path='' as $$
 declare
   v_result jsonb;
   v_posting jsonb;
+  v_parts jsonb;
+  v_part jsonb;
+  v_payment uuid;
+  v_purchase uuid;
+  v_supplier uuid;
 begin
+  if p_input?'payment_parts' and nullif(p_input->>'request_key','') is null then
+    raise exception 'A request key is required for multiple payments' using errcode='22023';
+  end if;
   v_result:=public.create_purchase_atomic(p_org,p_actor,p_input);
   if v_result->>'replayed'='true' then return v_result; end if;
-  v_posting:=public.employee_named_posting(p_org,coalesce(p_snapshot,p_input),
+  v_posting:=public.employee_named_posting(p_org,coalesce(p_snapshot,p_input)-'payment_parts',
     coalesce(p_input->>'payment_type','cash')='cash' and (v_result#>>'{transaction,total_amount}')::numeric>0,p_snapshot is not null);
-  if v_posting<>'{}'::jsonb then
+  if p_input?'payment_parts' then
+    if v_posting<>'{}' or coalesce(p_input->>'payment_type','cash')<>'cash' then
+      raise exception 'Multiple payments require a paid purchase without a single account' using errcode='22023';
+    end if;
+    v_parts:=public.invoice_payment_parts(p_org,coalesce(p_snapshot,p_input)->'payment_parts',p_snapshot is not null);
+    perform public.assert_invoice_payment_total(v_parts,(v_result#>>'{transaction,total_amount}')::numeric);
+    v_purchase:=(v_result#>>'{transaction,id}')::uuid;
+    v_supplier:=(p_input->>'supplier_id')::uuid;
+    for v_part in select value from jsonb_array_elements(v_parts) loop
+      insert into public.supplier_payments(organization_id,supplier_id,amount,payment_date,payment_method,notes,
+        created_by_profile_id,payment_account_id,account_currency,account_amount,exchange_rate)
+      values(p_org,v_supplier,(v_part->>'amount')::numeric,(v_result#>>'{transaction,purchase_date}')::date,
+        case when v_part->>'payment_account_id' is null then 'cash' else 'bank' end,'Split purchase tender',p_actor,
+        (v_part->>'payment_account_id')::uuid,v_part->>'account_currency',
+        (v_part->>'account_amount')::numeric,(v_part->>'exchange_rate')::numeric) returning id into v_payment;
+      insert into public.supplier_payment_allocations(organization_id,supplier_payment_id,purchase_transaction_id,amount)
+      values(p_org,v_payment,v_purchase,(v_part->>'amount')::numeric);
+    end loop;
+    update public.purchase_transactions set split_tender=v_parts where organization_id=p_org and id=v_purchase;
+    v_result:=jsonb_set(v_result,'{transaction,split_tender}',v_parts);
+  elsif v_posting<>'{}'::jsonb then
     update public.purchase_transactions set payment_account_id=(v_posting->>'payment_account_id')::uuid,
       account_currency=v_posting->>'account_currency', account_amount=(v_posting->>'account_amount')::numeric,
       exchange_rate=(v_posting->>'exchange_rate')::numeric
@@ -46,6 +76,26 @@ begin
 end;
 $$;
 revoke all on function public.write_employee_purchase(uuid,uuid,jsonb,jsonb) from public,anon,authenticated,service_role;
+
+create function public.create_purchase_with_parts(p_organization_id uuid,p_actor_profile_id uuid,p_input jsonb)
+returns jsonb language sql security definer set search_path='' as $$
+  select public.write_employee_purchase(p_organization_id,p_actor_profile_id,p_input)
+$$;
+revoke all on function public.create_purchase_with_parts(uuid,uuid,jsonb) from public,anon,authenticated;
+grant execute on function public.create_purchase_with_parts(uuid,uuid,jsonb) to service_role;
+
+-- Retire both versions of the unsafe second-write API without modifying
+-- previously posted records. Roll this out with the new clients.
+do $$
+begin
+  if to_regprocedure('public.split_sale_tender(uuid,jsonb)') is not null then
+    execute 'revoke all on function public.split_sale_tender(uuid,jsonb) from public,anon,authenticated,service_role';
+  end if;
+  if to_regprocedure('public.split_purchase_tender(uuid,jsonb)') is not null then
+    execute 'revoke all on function public.split_purchase_tender(uuid,jsonb) from public,anon,authenticated,service_role';
+  end if;
+end
+$$;
 
 -- Only API handlers with validated payloads can submit. The original actor
 -- remains the creator on approved purchases and the review is audited separately.
@@ -94,8 +144,15 @@ begin
   end if;
 
   if p_action in ('purchases.create','expenses.create') then
-    v_posting:=public.employee_named_posting(p_org,p_input,p_action='expenses.create'
+    v_posting:=public.employee_named_posting(p_org,p_input-'payment_parts',p_action='expenses.create'
       or (coalesce(p_input->>'payment_type','cash')='cash' and p_input->>'operation' is distinct from 'purchase_order'));
+    if p_input?'payment_parts' then
+      if p_action<>'purchases.create' or p_input->>'operation'='purchase_order'
+        or coalesce(p_input->>'payment_type','cash')<>'cash' or v_posting<>'{}' then
+        raise exception 'Multiple payments require a paid purchase invoice without a single account' using errcode='22023';
+      end if;
+      v_posting:=jsonb_build_object('payment_parts',public.invoice_payment_parts(p_org,p_input->'payment_parts'));
+    end if;
   end if;
   insert into public.employee_create_requests(organization_id,profile_id,action_id,request_key,input,posting_snapshot)
   values(p_org,p_actor,p_action,p_key,p_input,v_posting) returning * into v_request;

@@ -83,6 +83,7 @@ import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
 import { createScanSubmitter, hasExactBarcodeMatch, isBarcodeShaped, type ScanSubmitter } from "@/lib/invoices/scan-submit";
 import { applyRecentLinePrice } from "@/lib/invoices/recent-price";
 import { createPurchase, shouldParkPurchaseSaveError } from "@/lib/purchases/client";
+import type { PurchaseItemRecord } from "@/lib/purchases/repositories/purchase-repository";
 import { browserCreateAttempt, requestBrowserCreateApproval, type BrowserCreateAttempt } from "@/lib/identity/browser-create-approval";
 import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
 import {
@@ -129,6 +130,8 @@ import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/Save
 import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
+import { InvoiceMultiplePayment, InvoicePaymentBreakdown } from "@/components/settings/InvoiceMultiplePayment";
+import { invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
 import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
 import { type PostingSelection } from "@/features/business-settings/payment-posting";
 import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
@@ -5261,13 +5264,13 @@ export default function Home() {
     setLocationTrackingMessage(t('page.dutyEndedOk'));
   };
 
-  const handleCreateSalesInvoice = async (overrideConfirmed = false) => {
+  const handleCreateSalesInvoice = async (overrideConfirmed = false, printMultiple = true) => {
     if (saleSubmitLock.current) return;
     saleSubmitLock.current = true;
-    try { await saveSalesInvoice(overrideConfirmed); }
+    try { await saveSalesInvoice(overrideConfirmed, printMultiple); }
     finally { saleSubmitLock.current = false; }
   };
-  const saveSalesInvoice = async (overrideConfirmed = false) => {
+  const saveSalesInvoice = async (overrideConfirmed = false, printMultiple = true) => {
     if (!canUseSalesTool("invoice")) { setSalesError(t('page.salesInvoicePermRequired')); return; }
     if (salesInvoiceLoading) {
       return;
@@ -5539,13 +5542,13 @@ export default function Home() {
 
     // Slice 06E: a foreign-currency account needs its native amount +
     // that day's rate before the sale can save (never silently converted).
-    if (saleSplitRows && salesPaymentType !== "credit") {
-      const rowError = saleSplitRows.find((row) => row.error)?.error;
-      const check = validateSplitLines(String(roundMoney(currentSalesInvoiceTotal ?? 0)), saleSplitRows.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })), booksCurrency);
-      const err = rowError ?? ("error" in check ? check.error : null);
-      if (err) { setSalesError(err); setSalesMessage(null); return; }
+    const paymentParts = saleMultiplePayment ? salePartsRef.current : null;
+    if (saleMultiplePayment && (salesPaymentType === "credit" || !paymentParts || paymentParts.error)) {
+      setSalesError(paymentParts?.error ?? "Complete the multiple-payment amounts for a paid invoice.");
+      setSalesMessage(null);
+      return;
     }
-    if (!saleSplitRows && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
+    if (!saleMultiplePayment && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
       setSalesError(saleAccountError);
       setSalesMessage(null);
       return;
@@ -5559,7 +5562,7 @@ export default function Home() {
     // approve/reject before it becomes a confirmed invoice — unless the
     // owner has set staff sales to "direct", in which case staff fall
     // through to the normal save path below, exactly like an owner.
-    if (staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard") {
+    if (staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard" && !paymentParts) {
       setSalesInvoiceLoading(true);
       try {
         const res = await authorizedFetch("/api/sales/drafts", {
@@ -5656,7 +5659,7 @@ export default function Home() {
         // atomic RPC rejects an explicit 0 tender for card ("Cash
         // received is less than the sale total"), so a card sale must
         // send the total, never 0.
-        cash_received: resolveSaleCashReceived(salesPaymentType, posCashReceived, currentSalesInvoiceTotal ?? 0),
+        cash_received: paymentParts ? Number(currentSalesInvoiceTotal) : resolveSaleCashReceived(salesPaymentType, posCashReceived, currentSalesInvoiceTotal ?? 0),
         // Phase A: the sale note travels with the invoice. The atomic
         // RPC stores it in sales_transactions.notes once the Phase A
         // migration (src/lib/migrations/held_sale_notes_atomic_rpc.sql)
@@ -5667,7 +5670,8 @@ export default function Home() {
         // ignores these keys; they travel with the queued sale and are
         // attached after confirmation, so an offline sale keeps its
         // account choice and a failed attach only warns.
-        ...(salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccount?.paymentAccountId
+        ...(paymentParts ? { payment_parts: paymentParts.parts, request_split_review: staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard" } : {}),
+        ...(!paymentParts && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccount?.paymentAccountId
           ? {
               payment_account_id: saleAccount.paymentAccountId,
               account_currency: saleAccount.accountCurrency,
@@ -5692,6 +5696,7 @@ export default function Home() {
       restoredPendingSaleRef.current = false;
       const saved = await createAtomicSale(supabase, scope, input, { isRetry: isRestoredRetry });
       if ("queued" in saved || "parked" in saved || "approval" in saved) {
+        if (paymentParts) setSaleMultiplePayment(false);
         // Offline (or still unconfirmed): the basket is safe in the queue.
         // Show a provisional receipt, clear the form like a confirmed save,
         // and let the queue sync it when the connection returns. No drawer
@@ -5728,7 +5733,9 @@ export default function Home() {
                 .replace('{number}', saved.attempt.provisionalNumber ?? t('offline.pendingLabel'))
                 .replace('{reason}', saved.reason)
               + (saved.confirmedCount > 0 ? " " + t('offline.syncedCount').replace('{count}', String(saved.confirmedCount)) : "")
-            : (isDesktopApp() ? t('offline.savedDesktop') : t('offline.savedOffline'))
+            : (paymentParts && !isDesktopApp()
+                ? "Connection unavailable. The invoice and all payment lines are saved in this browser, pending sync."
+                : isDesktopApp() ? t('offline.savedDesktop') : t('offline.savedOffline'))
               + (saved.confirmedCount > 0 ? " " + t('offline.syncedCount').replace('{count}', String(saved.confirmedCount)) : "")
               + (saved.rejectedMessages.length > 0 ? " " + saved.rejectedMessages.join(" ") : ""),
         );
@@ -5750,10 +5757,7 @@ export default function Home() {
       }
       const { result, previousPendingConfirmed } = saved;
       const transaction = result.transaction;
-      if (saleSplitRows && transaction.id) {
-        const { error: splitErr } = await supabase.rpc("split_sale_tender", { p_sale_id: transaction.id, p_rows: saleSplitRows.map((row) => ({ amount: roundMoney(Number(row.amount)), method: row.selection?.paymentAccountId ? "card" : "cash", paymentAccountId: row.selection?.paymentAccountId ?? null, accountCurrency: row.selection?.accountCurrency ?? null, accountAmount: row.selection?.accountAmount ?? null, exchangeRate: row.selection?.exchangeRate ?? null })) });
-        if (splitErr) { setSalesError(splitErr.message); } else setSaleSplitRows(null);
-      }
+      if (paymentParts) setSaleMultiplePayment(false);
       // AI Insight cache sync: the confirmed sale changed this customer's
       // overdue figures — invalidate the stale alerts (regenerate if owner).
       // The queued/parked branch above returns before this line, so an
@@ -5767,7 +5771,7 @@ export default function Home() {
       // Retail POS — the dialog below auto-opens the preview on save
       // (Phase B: no auto native print, so the tab never wedges).
       const saleCustomer = customers.find((c) => String(c.id) === String(transaction.customer_id));
-      setLastPOSReceipt(buildAtomicSaleReceipt(result, {
+      if (!paymentParts || printMultiple) setLastPOSReceipt(buildAtomicSaleReceipt(result, {
         scope,
         business: currentOrganization?.name || "Aankh",
         fallbackDate: salesInvoiceDate,
@@ -7155,13 +7159,17 @@ export default function Home() {
           throw new Error("Offline and no cached purchase transactions");
         }
         try {
-          const { data, error } = await supabase
+          const readPurchases = (splitColumn: string) => supabase
             .from("purchase_transactions")
-            .select("id, supplier_id, invoice_number, created_at, purchase_date, payment_type, expense_review_status, expense_reviewed_at, total_amount, request_key")
+            .select("id, supplier_id, invoice_number, created_at, purchase_date, payment_type, expense_review_status, expense_reviewed_at, total_amount, request_key" + splitColumn)
             .eq("organization_id", orgId)
             .order("created_at", { ascending: false });
+          let { data, error } = await readPurchases(", split_tender");
+          if (error?.code === "42703" && error.message.includes("split_tender")) {
+            ({ data, error } = await readPurchases(""));
+          }
           if (error) throw error;
-          const rows = data ?? [];
+          const rows = (data ?? []) as unknown as PurchaseTransaction[];
           if (scope && isDesktopApp()) void saveHistoryMirror("purchase_transaction", scope, rows);
           setPurchaseHistoryFromCache(null);
           return rows;
@@ -7389,17 +7397,22 @@ export default function Home() {
       return;
     }
 
-    let query = supabase
-      .from("sales_orders")
-      .select("id, organization_id, so_number, customer_id, order_date, expected_date, notes, status, payment_type, credit_days, invoice_discount, invoice_discount_type, tax_rate, cash_received, created_by_profile_id, created_at, updated_at")
-      .eq("organization_id", orgId)
-      .order("created_at", { ascending: false });
-    if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+    const readOrders = (splitColumn: string) => {
+      let query = supabase.from("sales_orders")
+        .select("id, organization_id, so_number, customer_id, order_date, expected_date, notes, status, payment_type, credit_days, invoice_discount, invoice_discount_type, tax_rate, cash_received, created_by_profile_id, created_at, updated_at" + splitColumn)
+        .eq("organization_id", orgId)
+        .order("created_at", { ascending: false });
+      if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+      return query;
+    };
     await readDashboardSource(
       "sales-orders",
       orgId,
       async () => {
-        const { data, error } = await query;
+        let { data, error } = await readOrders(", split_tender");
+        if (error?.code === "42703" && error.message.includes("split_tender")) {
+          ({ data, error } = await readOrders(""));
+        }
         if (error) throw error;
         return data ?? [];
       },
@@ -7730,8 +7743,16 @@ export default function Home() {
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
   const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
   const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
-  const [saleSplitRows, setSaleSplitRows] = useState<SplitRow[] | null>(null);
-  const [purchaseSplitRows, setPurchaseSplitRows] = useState<SplitRow[] | null>(null);
+  const [saleMultiplePayment, setSaleMultiplePayment] = useState(false);
+  const [purchaseMultiplePayment, setPurchaseMultiplePayment] = useState(false);
+  const salePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
+  const purchasePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
+  const updateSaleParts = useCallback((parts: InvoicePaymentPart[], error: string | null) => {
+    salePartsRef.current = { parts, error };
+  }, []);
+  const updatePurchaseParts = useCallback((parts: InvoicePaymentPart[], error: string | null) => {
+    purchasePartsRef.current = { parts, error };
+  }, []);
   const [customerPaymentLoading, setCustomerPaymentLoading] = useState(false);
   const [customerPaymentMessage, setCustomerPaymentMessage] = useState<string | null>(null);
   const [customerPaymentError, setCustomerPaymentError] = useState<string | null>(null);
@@ -10492,12 +10513,13 @@ export default function Home() {
       "sales-transactions",
       orgId,
       async () => {
-        let query = supabase
-          .from("sales_transactions")
-          .select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number")
-          .eq("organization_id", orgId)
-          .order("created_at", { ascending: false });
-        if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+        const readSales = (splitColumn: string) => {
+          let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number" + splitColumn)
+            .eq("organization_id", orgId)
+            .order("created_at", { ascending: false });
+          if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+          return query;
+        };
         // Slice S4 — desktop history reads the SQLite mirror when the
         // network is gone (or the live fetch fails), exactly like the
         // product catalogue does. A mirrored history is stamped with
@@ -10520,9 +10542,12 @@ export default function Home() {
           throw new Error("Offline and no cached sales history");
         }
         try {
-          const { data, error } = await query;
+          let { data, error } = await readSales(", split_tender");
+          if (error?.code === "42703" && error.message.includes("split_tender")) {
+            ({ data, error } = await readSales(""));
+          }
           if (error) throw error;
-          const rows = data ?? [];
+          const rows = (data ?? []) as unknown as SalesTransaction[];
           setSalesHistoryFromCache(null);
           noteLedgerMirror("sales_transaction", null, false);
           if (scope && isDesktopApp()) void saveHistoryMirror("sales_transaction", scope, rows);
@@ -11632,7 +11657,7 @@ export default function Home() {
     setPurchaseLines(newLines);
   };
 
-  const handleCreatePurchaseInvoice = async () => {
+  const handleCreatePurchaseInvoice = async (printSplit = false) => {
     const invoiceLines = enteredInvoiceLines(purchaseLines);
     if (invoiceLoading) {
       return;
@@ -11665,13 +11690,13 @@ export default function Home() {
     // Slice 06E: foreign-currency account needs native amount + rate.
     const purchaseTotalForAccount = invoiceLines.reduce(
       (sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0);
-    if (purchaseSplitRows && purchasePaymentType !== "credit") {
-      const rowError = purchaseSplitRows.find((row) => row.error)?.error;
-      const check = validateSplitLines(String(roundMoney(purchaseTotalForAccount)), purchaseSplitRows.map((row) => ({ booksAmount: String(roundMoney(Number(row.amount))) })), booksCurrency);
-      const err = rowError ?? ("error" in check ? check.error : null);
-      if (err) { setInvoiceError(err); setInvoiceMessage(null); return; }
+    const paymentParts = purchaseMultiplePayment ? purchasePartsRef.current : null;
+    if (purchaseMultiplePayment && (purchasePaymentType === "credit" || !paymentParts || paymentParts.error)) {
+      setInvoiceError(paymentParts?.error ?? "Complete the multiple-payment amounts for a paid invoice.");
+      setInvoiceMessage(null);
+      return;
     }
-    if (!purchaseSplitRows && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
+    if (!purchaseMultiplePayment && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
       setInvoiceError(purchaseAccountError);
       setInvoiceMessage(null);
       return;
@@ -11694,18 +11719,23 @@ export default function Home() {
         return;
       }
 
+      if (paymentParts && !currentProfile?.id) throw new Error("Sign in before saving a multiple-payment purchase.");
+      const splitScope = paymentParts ? `${currentOrganizationId}:${currentProfile?.id}` : null;
+      const splitKey = paymentParts ? crypto.randomUUID() : undefined;
       const purchaseInput = {
+        ...(splitKey ? { request_key: splitKey } : {}),
         supplier_id: selectedSupplierId,
         supplier_invoice_number: supplierInvoiceNumber.trim() || null,
         purchase_date: toDateInputValue(new Date()),
         payment_type: purchasePaymentType,
+        ...(paymentParts ? { payment_parts: paymentParts.parts } : {}),
         lines: invoiceLines,
         // Slice 06E: account paid from (Cash = nulls). Travels with the
         // offline local row too, so a synced purchase keeps its account.
-        paymentAccountId: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.paymentAccountId ?? null : null,
-        accountCurrency: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountCurrency ?? null : null,
-        accountAmount: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountAmount ?? null : null,
-        exchangeRate: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.exchangeRate ?? null : null,
+        paymentAccountId: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.paymentAccountId ?? null : null,
+        accountCurrency: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountCurrency ?? null : null,
+        accountAmount: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountAmount ?? null : null,
+        exchangeRate: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.exchangeRate ?? null : null,
       };
 
       // Slice S6 — desktop offline (or a POST that never reaches the
@@ -11719,7 +11749,7 @@ export default function Home() {
       // after sync; the synced purchase still lands in the history
       // list for review.)
       const savePurchaseLocally = async (requestKey?: string): Promise<boolean> => {
-        if (!isDesktopApp() || !currentOrganizationId || !currentProfile?.id) return false;
+        if ((!isDesktopApp() && !paymentParts) || !currentOrganizationId || !currentProfile?.id) return false;
         const scope = `${currentOrganizationId}:${currentProfile.id}`;
         try {
           // Slice 4 — reuse the request key the failed online attempt
@@ -11733,7 +11763,10 @@ export default function Home() {
           return false;
         }
         notifyLocalPurchasesChanged();
-        setInvoiceMessage(t('offline.purchaseSavedOffline'));
+        setInvoiceMessage(!isDesktopApp() && paymentParts
+          ? "Connection lost. Purchase and all payment lines are saved in this browser, pending sync."
+          : t('offline.purchaseSavedOffline'));
+        if (paymentParts) setPurchaseMultiplePayment(false);
         setSelectedSupplierId(null);
         setSupplierInvoiceNumber("");
         setPurchaseLines([]);
@@ -11742,7 +11775,7 @@ export default function Home() {
         return true;
       };
       const purchaseOffline =
-        isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine;
+        (isDesktopApp() || !!paymentParts) && typeof navigator !== "undefined" && !navigator.onLine;
       if (purchaseOffline) {
         const savedOffline = await savePurchaseLocally();
         setInvoiceLoading(false);
@@ -11752,6 +11785,9 @@ export default function Home() {
         return;
       }
 
+      if (splitScope && splitKey) {
+        await getLocalPurchasesBackend().upsert(splitScope, newLocalPurchaseRow(purchaseInput, splitKey));
+      }
       let result: Awaited<ReturnType<typeof createPurchase>>;
       try {
         result = await createPurchase(purchaseInput);
@@ -11762,19 +11798,32 @@ export default function Home() {
         // still sync it exactly once with the same request key. A
         // server refusal (a 4xx: validation, fingerprint mismatch,
         // forbidden) is a real error and is never parked.
-        if (shouldParkPurchaseSaveError(caught)) {
+        if (shouldParkPurchaseSaveError(caught, !!paymentParts)) {
           const requestKey = (caught as { requestKey?: string } | null)?.requestKey;
-          const savedOffline = await savePurchaseLocally(requestKey);
+          const savedOffline = await savePurchaseLocally(requestKey ?? splitKey);
           setInvoiceLoading(false);
           if (!savedOffline) {
             setInvoiceError(t('page.failedCreatePurchaseInvoice'));
           }
           return;
         }
+        if (splitScope && splitKey) {
+          await getLocalPurchasesBackend().upsert(splitScope, {
+            ...newLocalPurchaseRow(purchaseInput, splitKey),
+            syncStatus: "rejected",
+            syncError: caught instanceof Error ? caught.message : "Purchase could not be saved.",
+          });
+          notifyLocalPurchasesChanged();
+        }
         throw caught;
+      }
+      if (splitScope && splitKey) {
+        await getLocalPurchasesBackend().remove(splitScope, splitKey).catch(console.error);
+        notifyLocalPurchasesChanged();
       }
       if ("approvalRequestId" in result) {
         setInvoiceMessage("Purchase sent for approval.");
+        if (paymentParts) setPurchaseMultiplePayment(false);
         setSelectedSupplierId(null);
         setSupplierInvoiceNumber("");
         setPurchaseLines([]);
@@ -11782,11 +11831,9 @@ export default function Home() {
         return;
       }
       const transactionId = result.transaction.id;
-      if (purchaseSplitRows) {
-        const { error: splitErr } = await supabase.rpc("split_purchase_tender", { p_purchase_id: transactionId, p_rows: purchaseSplitRows.map((row) => ({ amount: roundMoney(Number(row.amount)), method: row.selection?.paymentAccountId ? "bank" : "cash", paymentAccountId: row.selection?.paymentAccountId ?? null, accountCurrency: row.selection?.accountCurrency ?? null, accountAmount: row.selection?.accountAmount ?? null, exchangeRate: row.selection?.exchangeRate ?? null })) });
-        if (splitErr) { setInvoiceError(splitErr.message); } else setPurchaseSplitRows(null);
-      }
+      if (paymentParts) setPurchaseMultiplePayment(false);
       const systemInvoiceNumber = result.transaction.invoice_number;
+      if (printSplit && paymentParts) handlePrintPurchaseInvoice(result.transaction as PurchaseTransaction, result.items);
 
       setInvoiceMessage(t('page.purchaseInvoiceCreated')
         + ((result as { accountWarning?: string }).accountWarning ? " " + t('settings.paAttachWarning') : ""));
@@ -17219,6 +17266,8 @@ export default function Home() {
         <div><strong>${t('sell.saleDate')}:</strong> ${escapeHtml(formatDate(transaction.sale_date ?? transaction.created_at))}</div>
         <div><strong>${t('sell.customer')}:</strong> ${escapeHtml(customer?.customer_name ?? t('sell.unknownCustomer'))}</div>
         <div><strong>${t('sell.paymentType')}:</strong> ${escapeHtml(transaction.payment_type === "credit" ? t('sell.paymentCredit') : transaction.payment_type === "card" ? t('sell.paymentCard') : t('sell.paymentCash'))}</div>
+        ${invoicePaymentText((transaction as { split_tender?: unknown }).split_tender) ? `<div>${escapeHtml(invoicePaymentText((transaction as { split_tender?: unknown }).split_tender))}</div>` : ""}
+
         ${
           transaction.notes && transaction.notes.trim() !== ""
             ? `<div><strong>${t('sell.notesLabel')}:</strong> ${escapeHtml(transaction.notes)}</div>`
@@ -17266,9 +17315,9 @@ export default function Home() {
     );
   };
 
-  const handlePrintPurchaseInvoice = (transaction: PurchaseTransaction) => {
+  const handlePrintPurchaseInvoice = (transaction: PurchaseTransaction, items?: PurchaseItemRecord[]) => {
     const supplier = suppliers.find((item) => item.id === transaction.supplier_id);
-    const lineItems = purchaseItems.filter((item) => item.purchase_transaction_id === transaction.id);
+    const lineItems = items ?? purchaseItems.filter((item) => item.purchase_transaction_id === transaction.id);
     const linkedPurchaseExpenses = expenses.filter(
       (expense) => expense.purchase_transaction_id === transaction.id
     );
@@ -17320,6 +17369,8 @@ export default function Home() {
         <div><strong>${t('buy.purchaseDate')}:</strong> ${escapeHtml(formatDate(transaction.purchase_date ?? transaction.created_at))}</div>
         <div><strong>${t('buy.supplierPrefix')}</strong> ${escapeHtml(supplier?.supplier_name ?? t('print.unknownSupplier'))}</div>
         <div><strong>${t('buy.paymentStatus')}:</strong> ${escapeHtml(paymentStatus)}</div>
+        ${invoicePaymentText((transaction as { split_tender?: unknown }).split_tender) ? `<div>${escapeHtml(invoicePaymentText((transaction as { split_tender?: unknown }).split_tender))}</div>` : ""}
+
       </div>
       <table>
         <thead>${renderHeaderRows([t('sell.product'), t('sell.quantity'), t('products.purchasePrice'), t('buy.lineTotal'), t('print.batch'), t('print.expiry')])}</thead>
@@ -24481,7 +24532,16 @@ export default function Home() {
             {/* Phase D (user-visit UX): mini-tabs for concurrent invoices.
                 One strip above both sale surfaces — they share the live
                 sale state, so the active tab is the sale in either view. */}
-            <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} disabled={salesInvoiceLoading || productsLoading} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
+            <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} disabled={salesInvoiceLoading || productsLoading || saleMultiplePayment} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
+            {salesPaymentType !== "credit" && <label className="flex min-h-11 items-center gap-2">
+              <input className="size-5 focus-visible:ring-2 focus-visible:ring-ring" type="checkbox" checked={saleMultiplePayment}
+                onChange={event => { salePartsRef.current = null; setSaleMultiplePayment(event.target.checked); }} />
+              Multiple payment
+            </label>}
+            {salesPaymentType !== "credit" && saleMultiplePayment &&
+              <InvoiceMultiplePayment request={cloudFetch} currency={booksCurrency} total={String(roundMoney(currentSalesInvoiceTotal ?? 0))}
+                onChange={updateSaleParts} onSave={() => void handleCreateSalesInvoice(false, false)} onPrint={() => void handleCreateSalesInvoice()}
+                busy={salesInvoiceLoading} />}
             {quickSaleMode && <RetailPOS key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
               sale={{ lines: salesLines, customerId: selectedCustomerIdForSale, date: salesInvoiceDate, paymentType: salesPaymentType, discount: salesDiscountAmount, discountType: salesDiscountType, tax: salesTaxRate, cashReceived: posCashReceived, scanUnit: saleScanUnit, notes: salesNotes }}
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
@@ -24600,21 +24660,12 @@ export default function Home() {
             </div>
 
 
-            {salesPaymentType !== "credit" && (saleSplitRows ? (
-              <div className="flex flex-col gap-3">
-                <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={setSaleSplitRows} />
-                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
-                  booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
-                  selectedId={saleAccountId}
-                  onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
-                  onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
-                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
-              </div>
-            ))}
+            {salesPaymentType !== "credit" && !saleMultiplePayment && (
+              <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                booksAmount={String(currentSalesInvoiceTotal ?? "")} selectedId={saleAccountId}
+                onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
+                onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
+            )}
 
             {salesPaymentType === "credit" && selectedSalesCustomer && (
               <div className="rounded border border-primary/10 bg-primary/5 p-4 text-sm text-primary/90">
@@ -25185,7 +25236,7 @@ export default function Home() {
                   }))
                 );
                 return (
-                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}</div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
+                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="font-medium text-foreground">{t('sell.invoiceLabel')}: {tx.invoice_number}</div>
                       {!isPendingHistory && (
@@ -29391,19 +29442,21 @@ export default function Home() {
                     : t('buy.paymentTypeCashHint')}
                 </span>
               </label>
-              {purchasePaymentType !== "credit" && (purchaseSplitRows ? (
-                <div className="flex flex-col gap-3">
-                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={purchaseSplitRows} onChange={setPurchaseSplitRows} accountLabel={t('settings.paPaidFromAccount')} />
-                  <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setPurchaseSplitRows(null)}>{t('common.cancel')}</button>
-                </div>
+              {purchasePaymentType !== "credit" && <label className="flex min-h-11 items-center gap-2">
+                <input className="size-5 focus-visible:ring-2 focus-visible:ring-ring" type="checkbox" checked={purchaseMultiplePayment}
+                  onChange={event => { purchasePartsRef.current = null; setPurchaseMultiplePayment(event.target.checked); }} />
+                Multiple payment
+              </label>}
+              {purchasePaymentType !== "credit" && (purchaseMultiplePayment ? (
+                <InvoiceMultiplePayment request={cloudFetch} currency={booksCurrency}
+                  total={String(roundMoney(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0)))}
+                  onChange={updatePurchaseParts} onSave={() => void handleCreatePurchaseInvoice()}
+                  onPrint={() => void handleCreatePurchaseInvoice(true)} busy={invoiceLoading} />
               ) : (
-                <div className="flex flex-col gap-3">
-                  <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
-                    label={t('settings.paPaidFromAccount')}
-                    booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
-                    onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
-                  <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setPurchaseSplitRows([newSplitRow(), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
-                </div>
+                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                  label={t('settings.paPaidFromAccount')}
+                  booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
+                  onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
               ))}
             </div>
 
@@ -29544,7 +29597,7 @@ export default function Home() {
 
             <button
               type="button"
-              onClick={handleCreatePurchaseInvoice}
+              onClick={() => void handleCreatePurchaseInvoice()}
               disabled={invoiceLoading}
               className="document-save w-full rounded-lg px-4 py-2 transition disabled:cursor-not-allowed"
             >
@@ -29777,6 +29830,7 @@ export default function Home() {
                     </div>
 
                     <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <InvoicePaymentBreakdown value={(transaction as { split_tender?: unknown }).split_tender} />
                       <button
                         type="button"
                         onClick={() => handlePrintPurchaseInvoice(transaction)}
@@ -34048,7 +34102,8 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   )}
                 </div>
 
-                {order.payment_type === "cash" && draftReviewAction === "approve" && order.status === "pending_approval" && (
+                <InvoicePaymentBreakdown value={order.split_tender} />
+                {!order.split_tender && order.payment_type === "cash" && draftReviewAction === "approve" && order.status === "pending_approval" && (
                   <div className="mt-3">
                     <label className="mb-1 block text-xs font-medium text-foreground/80">{t('pos.cashReceived')}</label>
                     <input

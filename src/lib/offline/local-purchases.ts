@@ -110,7 +110,7 @@ export class LocalStorageLocalPurchasesBackend implements LocalPurchasesBackend 
         : row;
     if (index >= 0) rows[index] = stored;
     else rows.push(stored);
-    this.writeRaw(scope, rows);
+    this.writeRaw(scope, rows, Array.isArray(row.input.payment_parts));
     return stored;
   }
 
@@ -122,11 +122,12 @@ export class LocalStorageLocalPurchasesBackend implements LocalPurchasesBackend 
     );
   }
 
-  private writeRaw(scope: string, rows: LocalPurchaseRow[]): void {
+  private writeRaw(scope: string, rows: LocalPurchaseRow[], durable = false): void {
     try {
       if (rows.length === 0) window.localStorage.removeItem(purchasesStorageKey(scope));
       else window.localStorage.setItem(purchasesStorageKey(scope), JSON.stringify(rows));
-    } catch {
+    } catch (error) {
+      if (durable) throw error;
       /* Storage full or blocked: the caller's in-memory copy still holds the row. */
     }
   }

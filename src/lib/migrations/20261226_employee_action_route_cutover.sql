@@ -229,4 +229,70 @@ $$;
 revoke all on function public.apply_reviewed_legacy_employee_grants(uuid,uuid,integer,text[]) from public, anon, authenticated;
 grant execute on function public.apply_reviewed_legacy_employee_grants(uuid,uuid,integer,text[]) to service_role;
 
+-- Validate and snapshot the ordered invoice tender. The invoice writer
+-- compares the total after computing it from products, discounts and tax.
+create function public.invoice_payment_parts(p_org uuid,p_parts jsonb,p_stored boolean default false)
+returns jsonb language plpgsql set search_path='' as $$
+declare
+  v_part jsonb;
+  v_account jsonb;
+  v_result jsonb:='[]';
+  v_label text;
+  v_method text;
+  v_books text;
+begin
+  if jsonb_typeof(p_parts) is distinct from 'array' then
+    raise exception 'Multiple payment lines are required' using errcode='22023';
+  end if;
+  if jsonb_array_length(p_parts) not between 2 and 50 then
+    raise exception 'Enter between two and fifty payment lines' using errcode='22023';
+  end if;
+  select to_jsonb(o) into v_account from public.organizations o where o.id=p_org;
+  select code into v_books from unnest(array[v_account->>'books_currency',
+    v_account#>>'{regional_preferences,accountingCurrency}',v_account->>'regional_preferences','PKR'])
+    with ordinality as x(code,priority)
+    where code in ('PKR','EUR','USD','GBP','AED','SAR','JPY','KWD') order by priority limit 1;
+  for v_part in select value from jsonb_array_elements(p_parts) loop
+    if jsonb_typeof(v_part) is distinct from 'object' or not (v_part?'payment_account_id')
+      or v_part-array['amount','payment_account_id','account_currency','account_amount','exchange_rate','method','label']<>'{}'
+      or coalesce(v_part->>'amount','') !~ '^[0-9]{1,12}([.][0-9]{1,2})?$'
+      or (v_part->>'amount')::numeric<=0 then
+      raise exception 'Each payment needs an exact positive amount and a selected account' using errcode='22023';
+    end if;
+    v_account:=public.employee_named_posting(p_org,v_part-array['amount','method','label'],true,p_stored);
+    if v_account='{}' then
+      v_account:='{"payment_account_id":null}'::jsonb;
+      v_label:='Cash';
+      v_method:='cash';
+    else
+      select a.display_name,a.account_type into v_label,v_method from public.payment_accounts a
+        where a.organization_id=p_org and a.id=(v_account->>'payment_account_id')::uuid;
+      if not p_stored and round((v_account->>'account_amount')::numeric*(v_account->>'exchange_rate')::numeric,
+        case v_books when 'JPY' then 0 when 'KWD' then 3 else 2 end)<>(v_part->>'amount')::numeric then
+        raise exception 'An account amount and exchange rate do not match its payment line' using errcode='22023';
+      end if;
+    end if;
+    if p_stored then
+      v_label:=v_part->>'label';
+      v_method:=v_part->>'method';
+    end if;
+    v_result:=v_result || jsonb_build_array(v_account || jsonb_build_object('amount',v_part->>'amount',
+      'label',v_label,'method',v_method));
+  end loop;
+  return v_result;
+end;
+$$;
+revoke all on function public.invoice_payment_parts(uuid,jsonb,boolean) from public,anon,authenticated,service_role;
+
+create function public.assert_invoice_payment_total(p_parts jsonb,p_total numeric)
+returns void language plpgsql set search_path='' as $$
+begin
+  if p_total is null or (select sum((part->>'amount')::numeric) from jsonb_array_elements(p_parts) part)
+    is distinct from p_total then
+    raise exception 'Payment lines must match the exact invoice total' using errcode='22023';
+  end if;
+end;
+$$;
+revoke all on function public.assert_invoice_payment_total(jsonb,numeric) from public,anon,authenticated,service_role;
+
 commit;

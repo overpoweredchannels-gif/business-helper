@@ -18,11 +18,11 @@ export type PurchaseSaveError = Error & { status?: number; requestKey?: string }
  * (4xx: validation, fingerprint mismatch, forbidden) is a real error
  * and is never parked — retrying it with the same key can never succeed.
  */
-export function shouldParkPurchaseSaveError(error: unknown): boolean {
-  if (!isDesktopApp()) return false;
+export function shouldParkPurchaseSaveError(error: unknown, multiplePayment = false): boolean {
+  if (!isDesktopApp() && !multiplePayment) return false;
   if (isNetworkError(error)) return true;
   const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" && status >= 500;
+  return typeof status === "number" && (status >= 500 || (multiplePayment && status === 0));
 }
 
 /** Retain the same key after an uncertain network outcome, so retry cannot double stock. */
@@ -55,7 +55,7 @@ export async function createPurchase(input: Record<string, unknown>) {
         ? data.error
         : "Purchase could not be saved. Please retry.",
     ) as PurchaseSaveError;
-    error.status = response.status;
+    error.status = response.ok && input.payment_parts ? 0 : response.status;
     error.requestKey = key;
     throw error;
   }

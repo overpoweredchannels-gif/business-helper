@@ -23,9 +23,10 @@ function hasOtherTender(value: unknown, allowSingle: boolean) {
 
 /** Preserve the submitted selection in the request fingerprint. Database
  * validation stays inside the transaction and runs after a replay lookup. */
-export function employeePostingInput(body: unknown) {
+export function employeePostingInput(body: unknown, allowParts = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return {};
-  const input = body as Record<string, unknown>;
+  const { payment_parts, ...fields } = body as Record<string, unknown>;
+  const input = allowParts ? fields : body as Record<string, unknown>;
   if (hasOtherTender(input, true) || [input.lines, input.items].some(lines =>
     Array.isArray(lines) && lines.some(line => hasOtherTender(line, false)))) {
     throw new Error("Employee payments support one account only. Split or multiple payments are not supported.");
@@ -37,6 +38,12 @@ export function employeePostingInput(body: unknown) {
     }
     const value = input[wire] ?? input[column];
     if (value != null && value !== "") selection[column] = value;
+  }
+  if (allowParts && Object.hasOwn(body, "payment_parts")) {
+    if (!Array.isArray(payment_parts) || Object.keys(selection).length) {
+      throw new Error("Multiple payments cannot be combined with a single payment account.");
+    }
+    selection.payment_parts = payment_parts;
   }
   return selection;
 }
