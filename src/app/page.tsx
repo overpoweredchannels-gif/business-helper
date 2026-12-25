@@ -909,6 +909,10 @@ export default function Home() {
   // Sunday small fix — a legacy (unstamped) backup was picked for
   // restore: the warning is shown and the user confirms explicitly.
   const [backupLegacyPending, setBackupLegacyPending] = useState(false);
+  // Slice 10 — web restore (replace model, Umair 25 Dec): picked backup
+  // awaiting the owner's explicit replace confirmation.
+  const [webRestorePending, setWebRestorePending] = useState<{ backup: any; exportedAt: string; totalRows: number } | null>(null);
+  const [webRestoreConfirmed, setWebRestoreConfirmed] = useState(false);
   // Audit fix 25 Dec: last 3 web backups downloaded on THIS device
   // (date, size, verified). Local record only — the files themselves
   // live wherever the owner saved them; nothing is uploaded.
@@ -22337,6 +22341,11 @@ export default function Home() {
         onSearchChange={handleGlobalSearchChange}
         canSwitchCurrency={currentProfile?.role === "owner"}
         searchScopeKey={searchScopeKey}
+        navigationBadges={isOwner() ? {
+          Home: { count: dashboardMetricReadStates["pending-approvals"] === "successful-populated" ? salesOrders.filter(order => order.status === "pending_approval").length : 0, label: t("task.pendingApprovals") },
+          "Stock & products": { count: dashboardMetricReadStates["urgent-reorders"] === "successful-populated" ? reorderRecommendationSummary.urgentReorderCount : 0, label: t("task.urgentReorders") },
+          Money: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
+        } : undefined}
         // Restricted users get no productStatus: they must not see
         // product-source status, names, or the Products destination.
         productStatus={canViewProducts ? headerProductStatus : undefined}
@@ -33527,6 +33536,25 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                           className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           {t('backup.webExport')}
                         </button>
+                        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
+                          {t('backup.webRestore')}
+                          <input type="file" accept="application/json,.json" className="sr-only" disabled={backupBusy}
+                            onChange={(e) => { void (async () => {
+                              const file = e.target.files?.[0]; e.target.value = "";
+                              if (!file) return;
+                              try {
+                                const parsed = JSON.parse(await file.text());
+                                const tables = parsed?.tables ?? {};
+                                const totalRows = Object.values(tables).reduce((n: number, rows: any) => n + (Array.isArray(rows) ? rows.length : 0), 0);
+                                if (parsed?.format !== "aankh-web-backup-v1" || parsed?.verified !== true
+                                  || typeof parsed?.exportedAt !== "string" || !parsed?.organization?.id) {
+                                  setBusinessSettingsError(t('backup.restoreInvalid')); return;
+                                }
+                                setWebRestoreConfirmed(false);
+                                setWebRestorePending({ backup: parsed, exportedAt: parsed.exportedAt, totalRows });
+                              } catch { setBusinessSettingsError(t('backup.restoreInvalid')); }
+                            })(); }} />
+                        </label>
                         {isDesktopApp() && (
                           <>
                             <button type="button" onClick={() => void handleExportBackup()} disabled={backupBusy}
@@ -33538,6 +33566,54 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       </div>
                     ) : (
                       <p className="mt-3 text-sm text-muted-foreground">{t('settings.readOnlyOwner')}</p>
+                    )}
+                    {webRestorePending && isOwner() && (
+                      <div className="mt-4 rounded-xl border border-input bg-muted p-4">
+                        <p className="text-sm font-semibold text-foreground">
+                          {t('backup.restoreWarning').replace('{date}', new Date(webRestorePending.exportedAt).toLocaleString()).replace('{rows}', String(webRestorePending.totalRows))}
+                        </p>
+                        <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
+                          <input type="checkbox" checked={webRestoreConfirmed} disabled={backupBusy}
+                            onChange={(e) => setWebRestoreConfirmed(e.target.checked)} className="h-5 w-5 shrink-0" />
+                          {t('backup.restoreConfirm')}
+                        </label>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          <button type="button" disabled={backupBusy || !webRestoreConfirmed}
+                            onClick={() => { void (async () => {
+                              setBackupBusy(true);
+                              try {
+                                // Auto-backup current data FIRST; abort if it fails.
+                                const cur = await cloudFetch("/api/identity/organization/backup");
+                                if (!cur.ok) throw new Error("auto-backup");
+                                const blob = await cur.blob();
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = url; a.download = `aankh-before-restore-${new Date().toISOString().slice(0, 10)}.json`;
+                                a.click(); URL.revokeObjectURL(url);
+                                const res = await cloudFetch("/api/identity/organization/backup/restore", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ backup: webRestorePending.backup, confirmReplace: true, confirmExportedAt: webRestorePending.exportedAt }),
+                                });
+                                const data = await res.json().catch(() => null);
+                                if (!res.ok) throw new Error(data?.error || "restore");
+                                showSettingsToast("success", t('backup.restoredWeb'));
+                                window.setTimeout(() => window.location.reload(), 1200);
+                              } catch (err: any) {
+                                setBusinessSettingsError(err?.message && err.message !== "restore" && err.message !== "auto-backup" ? err.message : t('backup.restoreFailed'));
+                                setBackupBusy(false);
+                              }
+                            })(); }}
+                            className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            {t('backup.restoreNow')}
+                          </button>
+                          <button type="button" disabled={backupBusy}
+                            onClick={() => { setWebRestorePending(null); setWebRestoreConfirmed(false); }}
+                            className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            {t('common.cancel')}
+                          </button>
+                        </div>
+                      </div>
                     )}
                     {backupLegacyPending && isOwner() && (
                       <button type="button" onClick={() => void handleRestoreBackup(true)} disabled={backupBusy}
