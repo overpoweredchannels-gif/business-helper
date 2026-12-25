@@ -28,7 +28,7 @@ function Fixture() {
       canCustomize
       onToggleCustomize={() => setCustomizing(value => !value)}
     >
-      <h1>Navigation fixture</h1>
+      <div className="aankh-dashboard"><h1>Navigation fixture</h1></div>
     </DashboardLayout><AppFooter /></>;
   }
   return <Sidebar items={items} activeSection={active} onSectionChange={setActive} forceVisible hiddenIds={["brands"]} canCustomize customizeMode={customizing} onToggleCustomize={() => setCustomizing(value => !value)} />;

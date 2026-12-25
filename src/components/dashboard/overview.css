@@ -159,6 +159,9 @@
   inset-inline-end: 0;
 }
 @media (max-width: 1023px) {
+  /* The five fixed destinations share one viewport, even at custom workspace zoom. */
+  .aankh-owner-frame:has(.aankh-dashboard) .overview-dock,
+  .aankh-dashboard .overview-sale { zoom: calc(1 / var(--app-zoom, 1)); }
   .aankh-owner-frame:has(.aankh-dashboard) .aankh-workspace-header > div:first-child {
     min-height: 56px;
     padding-block: 4px;

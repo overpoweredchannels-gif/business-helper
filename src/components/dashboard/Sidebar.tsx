@@ -57,11 +57,12 @@ export function Sidebar({
   dragToDashboard,
 }: SidebarProps) {
   const { language, ui } = useRegional();
-  const [collapsed, setCollapsed] = useState(false);
+  const [compact, setCollapsed] = useState(false);
   const [menuSearch, setMenuSearch] = useState("");
   useEffect(() => setMenuSearch(""), [activeSection]);
   const hiddenSet = new Set(hiddenIds || []);
   const customizing = Boolean(customizeMode) && Boolean(canCustomize);
+  const collapsed = compact && !customizing && !disableCollapse;
   const displayItems = customizing ? items : items.filter((item) => !hiddenSet.has(item.id));
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -99,6 +100,23 @@ export function Sidebar({
   };
 
   const canDropOnDashboard = (id: SectionId) => Boolean(dragToDashboard) && isDashboardSectionCard(id);
+  const list = useRef<HTMLElement>(null);
+  const utilities = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const nav = list.current;
+    if (!nav) return;
+    if (menuSearch) {
+      nav.scrollTop = 0;
+      return;
+    }
+    // Keep the selected row visible without scrolling the dashboard behind it.
+    const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!active) return;
+    const row = active.getBoundingClientRect();
+    const viewport = nav.getBoundingClientRect();
+    if (row.top < viewport.top) nav.scrollTop += row.top - viewport.top;
+    else if (row.bottom > viewport.bottom) nav.scrollTop += row.bottom - viewport.bottom;
+  }, [activeSection, menuSearch, collapsed, customizing]);
   const renderItem = (item: SidebarProps["items"][number], index: number) => {
           const Icon = navIconMap[item.id];
           const isHidden = hiddenSet.has(item.id);
@@ -163,7 +181,7 @@ export function Sidebar({
                 title={canDropOnDashboard(item.id) ? `${item.label} - ${navigationText('drag onto the home dashboard to add it as a card',language)}` : collapsed ? item.label : undefined}
               >
                 {Icon && <Icon className="size-4.5 shrink-0" />}
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                {!collapsed && <span className="min-w-0 break-words text-start">{item.label}</span>}
               </button>
               {customizing && (
                 <>
@@ -198,18 +216,22 @@ export function Sidebar({
     .filter(group => group.items.length > 0);
 
   return (
-    <aside className={cn(forceVisible ? "flex" : "hidden lg:flex", "aankh-workspace-sidebar aankh-sidebar shrink-0 flex-col bg-panel border-e border-nav-border text-panel-foreground transition-[width] duration-200 h-dvh sticky top-0", collapsed ? "w-[72px]" : "w-[232px]")}>
+    <aside data-compact={collapsed} className={cn(forceVisible ? "flex" : "hidden lg:flex", "aankh-workspace-sidebar aankh-sidebar shrink-0 flex-col bg-panel border-e border-nav-border text-panel-foreground transition-[width] duration-200 h-dvh sticky top-0", collapsed ? "w-[72px]" : "w-64 xl:w-[272px]")}>
       <div className={cn("flex min-h-[72px] shrink-0 items-center gap-2 border-b border-nav-border px-3", collapsed && "justify-center")}>
         {!collapsed && <div className="flex min-w-0 flex-1 items-center gap-2">
           <img src="/aankh-app-eye.png" alt="" width={28} height={28} className="size-7 shrink-0" />
           <span className="font-brand text-base font-bold">Aankh</span>
         </div>}
-        {!disableCollapse && (
+        {!disableCollapse && !customizing && (
           <button
             type="button"
             aria-label={collapsed ? navigationText("Expand sidebar", language) : navigationText("Collapse sidebar", language)}
             aria-expanded={!collapsed}
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => {
+              if (utilities.current) utilities.current.open = false;
+              setMenuSearch("");
+              setCollapsed(!collapsed);
+            }}
             className="grid size-11 shrink-0 place-items-center rounded-lg text-nav-muted hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
             {collapsed ? <PanelLeftOpen aria-hidden="true" className="size-5" /> : <PanelLeftClose aria-hidden="true" className="size-5" />}
@@ -227,10 +249,10 @@ export function Sidebar({
         <label className="relative block">
           <span className="sr-only">{navigationText('Find a page',language)}</span>
           <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-3.5 size-4 text-nav-muted" />
-          <input type="search" value={menuSearch} onChange={event => setMenuSearch(event.target.value)} placeholder={navigationText('Search menu',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
+          <input type="search" value={menuSearch} onChange={event => setMenuSearch(event.target.value)} placeholder={navigationText('Search menu',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-base lg:text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
         </label>
       </div>}
-      <nav aria-label={navigationText('Main navigation',language)} data-context-help-skip={customizing ? "" : undefined} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 space-y-1">
+      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip={customizing ? "" : undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4 space-y-1">
         {showPersonalEmployeeLinks && [
           { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), Icon: Clock },
           { href: "/salesman/leave", label: ui('salesman.nav.leave'), Icon: CalendarClock },
@@ -263,16 +285,16 @@ export function Sidebar({
       </nav>
 
       {/* Footer: workspace utilities and desktop updater */}
-      <div className="max-h-[45dvh] shrink-0 space-y-1 overflow-y-auto border-t border-nav-border p-2">
+      <div className="sidebar-footer shrink-0 space-y-1 border-t border-nav-border p-2">
         {!collapsed && userName && onOpenAccount && (
           <button type="button" onClick={onOpenAccount} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-start text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
             <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-light text-primary">{Array.from(userName.trim())[0]?.toLocaleUpperCase()}</span>
             <span className="min-w-0 truncate"><bdi>{userName}</bdi></span>
           </button>
         )}
-        <details open={customizing} className="sidebar-utilities">
-          <summary aria-label={navigationText('Customize your workspace',language)} className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg px-3 text-sm text-panel-foreground hover:bg-nav-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark"><Pencil className="size-4 shrink-0" />{!collapsed && <span className="flex-1 text-xs">{navigationText('Customize your workspace',language)}</span>}<ChevronDown className="size-3" /></summary>
-          <div className="mt-2 max-h-[40dvh] space-y-1 overflow-y-auto rounded-lg bg-nav-surface p-1">
+        <details ref={utilities} open={customizing} className="sidebar-utilities">
+          <summary onClick={() => { if (collapsed) setCollapsed(false); }} aria-label={navigationText('Customize your workspace',language)} className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg px-3 text-sm text-panel-foreground hover:bg-nav-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark"><Pencil className="size-4 shrink-0" />{!collapsed && <span className="flex-1 text-xs">{navigationText('Customize your workspace',language)}</span>}{!collapsed && <ChevronDown className="size-3" />}</summary>
+          <div className="mt-2 space-y-1 rounded-lg bg-nav-surface p-1">
         {customizing && (
           <div data-context-help-skip className="flex items-center justify-between rounded-lg px-3 py-2 text-xs text-panel-foreground/70">
             <span>{navigationText('Reorder pages within their task groups. Use the eye to show or hide a page.',language)}</span>
