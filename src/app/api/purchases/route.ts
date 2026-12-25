@@ -50,9 +50,10 @@ export async function POST(request: NextRequest) {
   const service = PurchaseService.withSupabase(createSupabaseService());
 
   try {
+    const posting = pilot ? employeePostingInput(body) : {};
     const result = pilot
       ? await submitEmployeeCreate(auth.actor, "purchases.create", {
-        ...await service.preparePurchase(auth.actor, body), ...employeePostingInput(body),
+        ...await service.preparePurchase(auth.actor, body), ...posting,
       },
         typeof body.request_key === "string" ? body.request_key : undefined)
       : await service.createPurchase(auth.actor, body);

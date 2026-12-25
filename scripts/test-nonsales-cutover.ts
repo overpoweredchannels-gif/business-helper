@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
+import { installEmployeePaymentSchema } from "./fixtures/employee-payment-schema";
 
 const uid = (n: number) => `82000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [org, otherOrg, owner, otherOwner, actor, employee, supplier, product, invoice] =
@@ -15,10 +16,11 @@ async function main() {
       create role anon; create role authenticated; create role service_role;
       create schema auth; grant usage on schema auth to authenticated;
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.actor',true),'')::uuid $$;
-      create table organizations(id uuid primary key);
-      create table payment_accounts(id uuid primary key,organization_id uuid,currency text,is_enabled boolean,archived_at timestamptz);
-      insert into payment_accounts values ('${purchaseAccount}','${org}','EUR',true,null), ('${expenseAccount}','${org}','PKR',true,null),
-        ('${uid(402)}','${otherOrg}','EUR',true,null);
+      create table organizations(id uuid primary key,books_currency text default 'PKR');
+      create table customer_payments(id uuid primary key,organization_id uuid,payment_date date);
+      create table supplier_payments(id uuid primary key,organization_id uuid,payment_date date);
+      create table collections(id uuid primary key,organization_id uuid,created_at timestamptz);
+      create table sales_orders(id uuid primary key,organization_id uuid);
       create table profiles(id uuid primary key,organization_id uuid,role text,is_active boolean default true);
       create table employees(id uuid primary key,organization_id uuid,profile_id uuid,status text,is_active boolean,action_access_revision integer);
       alter table employees add column assigned_route_id uuid, add column assigned_territory_id uuid, add column customer_assignment_mode text;
@@ -26,7 +28,7 @@ async function main() {
       create table products(id uuid primary key default gen_random_uuid(),organization_id uuid,name text,unit_type text,is_active boolean default true,
         units_per_pack int,current_stock numeric default 0,updated_at timestamptz default now());
       create table expenses(id uuid primary key default gen_random_uuid(),organization_id uuid,expense_type text,amount numeric,request_key uuid,
-        supplier_id uuid,customer_id uuid,purchase_transaction_id uuid,sales_transaction_id uuid);
+        supplier_id uuid,customer_id uuid,purchase_transaction_id uuid,sales_transaction_id uuid,expense_date date);
       create table suppliers(id uuid primary key default gen_random_uuid(),organization_id uuid,supplier_name text, is_active boolean default true);
       create table brands(id uuid primary key,organization_id uuid);
       create table categories(id uuid primary key,organization_id uuid);
@@ -38,11 +40,9 @@ async function main() {
         order_date date,expected_date date,notes text,status text,created_by_profile_id uuid);
       create table purchase_order_items(id uuid primary key default gen_random_uuid(),purchase_order_id uuid,product_id uuid,
         quantity_ordered numeric,unit_price numeric,unit_mode text,batch_number text,expiry_date date);
-      create table sales_transactions(id uuid primary key,organization_id uuid,customer_id uuid);
+      create table sales_transactions(id uuid primary key,organization_id uuid,customer_id uuid,sale_date date);
       create table purchase_transactions(id uuid primary key default gen_random_uuid(),organization_id uuid,created_by_profile_id uuid,
-        supplier_id uuid,status text, request_key text,total_amount numeric default 1,request_fingerprint text);
-      ${["purchase_transactions","expenses"].map(table => `alter table ${table} add column payment_account_id uuid,
-        add column account_currency text,add column account_amount numeric,add column exchange_rate numeric;`).join("\n")}
+        supplier_id uuid,status text, request_key text,total_amount numeric default 1,request_fingerprint text,purchase_date date);
       create table purchase_items(id uuid primary key default gen_random_uuid(),organization_id uuid,purchase_transaction_id uuid,
         product_id uuid,quantity numeric,unit_mode text);
       create table purchase_returns(id uuid primary key default gen_random_uuid(),organization_id uuid,created_by_profile_id uuid,supplier_id uuid,
@@ -79,10 +79,11 @@ async function main() {
           end if;
           insert into public.purchase_transactions(organization_id,created_by_profile_id,supplier_id,status,request_key,request_fingerprint)
           values(p_org,p_actor,(p_input->>'supplier_id')::uuid,'confirmed',p_input->>'request_key',md5((p_input-'request_key')::text)) returning * into v_row;
+          update public.products set current_stock=current_stock+1 where organization_id=p_org and id=(p_input#>>'{lines,0,product_id}')::uuid;
           return jsonb_build_object('transaction',to_jsonb(v_row),'items','[]'::jsonb);
         end
       $$;
-      insert into organizations values ('${org}'),('${otherOrg}');
+      insert into organizations(id) values ('${org}'),('${otherOrg}');
       insert into profiles values ('${owner}','${org}','owner',true),('${actor}','${org}','employee',true),('${otherOwner}','${otherOrg}','owner',true);
       insert into employees(id,organization_id,profile_id,status,is_active,action_access_revision) values ('${employee}','${org}','${actor}','active',true,1);
       insert into suppliers(id,organization_id,supplier_name) values ('${supplier}','${org}','Supplier');
@@ -94,6 +95,10 @@ async function main() {
       create policy legacy_return on purchase_returns for all to authenticated using(true) with check(true);
       grant select,insert on purchase_returns to authenticated;
     `);
+    await installEmployeePaymentSchema(db);
+    await db.exec(`insert into payment_accounts(id,organization_id,account_type,display_name,currency)
+      values ('${purchaseAccount}','${org}','bank','Purchase account','EUR'),
+        ('${expenseAccount}','${org}','bank','Expense account','PKR'), ('${uid(402)}','${otherOrg}','bank','Other organization','EUR')`);
     const migration = (file: string) => readFileSync(`src/lib/migrations/${file}.sql`, "utf8");
     const stock = migration("production_upgrade_consolidated");
     await db.exec(stock.slice(stock.indexOf("create or replace function public.adjust_inventory("), stock.indexOf("-- 4.6 Relax")));
@@ -148,19 +153,24 @@ async function main() {
     ] as const;
     for (const [index, [action, payload]] of cases.entries()) {
       const key = uid(100 + index);
-      const submit = () => result<{ status: string; approvalRequestId: string }>(
-        "select submit_employee_create_request($1,$2,$3,$4,$5) data", [org, actor, action, key, JSON.stringify(payload)],
-      );
+      const browserExpense = action === "expenses.create";
+      const submit = (input: Record<string, unknown> = payload) => browserExpense
+        ? result<{ status: string; approvalRequestId: string }>(
+          "select request_browser_create_approval($1,'expenses.create',$2,$3) data",
+          [org, key, JSON.stringify({ ...input, organization_id: org })])
+        : result<{ status: string; approvalRequestId: string }>(
+          "select submit_employee_create_request($1,$2,$3,$4,$5) data", [org, actor, action, key, JSON.stringify(input)]);
       await become(actor);
       await assert.rejects(submit(), { code: "42501" });
       await assert.rejects(db.query("select * from employee_create_requests"), { code: "42501" });
       await db.exec("reset role");
       await db.query(`insert into employee_action_grants values($1,$2,$3,'{"auto_approve":false}')`, [org, employee, action]);
-      await become(actor, "service_role");
+      await become(actor, browserExpense ? "authenticated" : "service_role");
       if (action === "purchases.create" || action === "expenses.create") {
-        await assert.rejects(result("select submit_employee_create_request($1,$2,$3,$4,$5) data",
-          [org, actor, action, key, JSON.stringify({ ...payload, payment_account_id: uid(402) })]),
-        { code: "22023", message: /enabled organization account/ });
+        await assert.rejects(submit({ ...payload, payment_account_id: uid(402) }),
+          { code: "22023", message: /enabled organization account/ });
+        await assert.rejects(submit({ ...payload, payment_lines: [{ account: purchaseAccount }, { account: expenseAccount }] }),
+          { code: "22023", message: /Split or multiple payments/ });
       }
       const receipt = await submit();
       assert.equal(receipt.status, "pending_approval");
@@ -176,21 +186,42 @@ async function main() {
       await assert.rejects(review(), { code: "42501" });
       await become(owner);
       assert.equal((await db.query("select id from list_employee_create_requests($1)", [employee])).rows.length, 1);
+      if (action === "purchases.create" || action === "expenses.create") {
+        const account = action === "purchases.create" ? purchaseAccount : expenseAccount;
+        const beforePosting = () => db.query(`select
+          (select count(*) from purchase_transactions) as purchases,
+          (select count(*) from expenses) as expenses,
+          (select count(*) from audit_logs) as audits,
+          (select current_stock from products where id='${product}') as stock`);
+        await db.exec(`reset role; update payment_accounts
+          set ${action === "purchases.create" ? "is_enabled=false" : "archived_at=now()"} where id='${account}'`);
+        const before = await beforePosting();
+        await become(owner);
+        await assert.rejects(review(), { code: "22023", message: /enabled organization account/ });
+        await db.exec("reset role");
+        assert.deepEqual((await beforePosting()).rows, before.rows);
+        assert.deepEqual((await db.query("select status from employee_create_requests where id=$1", [receipt.approvalRequestId])).rows,
+          [{ status: "pending" }]);
+        await db.query("update payment_accounts set is_enabled=true,archived_at=null where id=$1", [account]);
+        await db.query("update organizations set books_currency=$1 where id=$2", [action === "purchases.create" ? "EUR" : "USD", org]);
+        await become(owner);
+      }
       const approved = await review();
       assert.equal(approved.status, "approved");
       assert.deepEqual(await review(false), approved, "A repeated decision reuses the posted result");
       assert.equal((await db.query("select id from list_employee_create_requests($1)", [employee])).rows.length, 0);
       if (action === "purchases.create" || action === "expenses.create") {
-        await become(actor, "service_role");
+        await become(actor, browserExpense ? "authenticated" : "service_role");
         assert.deepEqual(await submit(), approved.result);
         await db.exec("reset role");
+        await db.query("update organizations set books_currency='PKR' where id=$1", [org]);
         if (action === "purchases.create") {
           assert.equal(approved.result.transaction?.payment_account_id, purchaseAccount);
-          assert.deepEqual((await db.query("select payment_account_id,account_amount::float8 from purchase_transactions where request_key=$1", [key])).rows,
-            [{ payment_account_id: purchaseAccount, account_amount: 1.25 }]);
+          assert.deepEqual((await db.query("select payment_account_id,account_currency,account_amount::float8,exchange_rate::float8 from purchase_transactions where request_key=$1", [key])).rows,
+            [{ payment_account_id: purchaseAccount, account_currency: "EUR", account_amount: 1.25, exchange_rate: 10 }]);
         } else {
-          assert.deepEqual((await db.query("select payment_account_id,account_amount::float8 from expenses where request_key=$1", [key])).rows,
-            [{ payment_account_id: expenseAccount, account_amount: 10 }]);
+          assert.deepEqual((await db.query("select payment_account_id,account_currency,account_amount::float8,exchange_rate::float8 from expenses where request_key=$1", [key])).rows,
+            [{ payment_account_id: expenseAccount, account_currency: "PKR", account_amount: 10, exchange_rate: 1 }]);
         }
       }
     }

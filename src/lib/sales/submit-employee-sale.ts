@@ -4,6 +4,12 @@ import type { AtomicSaleResult } from "./atomic-sale-client";
 import { employeePostingInput } from "@/lib/identity/employee-posting-input";
 
 export async function submitEmployeeSale(request: Request, requestId: string, input: CreateDraftSaleInput) {
+  let posting;
+  try {
+    posting = employeePostingInput(input);
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Invalid payment.", status: 400 };
+  }
   const token = (request.headers.get("authorization") ?? "").slice(7).trim();
   const { data, error } = await createSupabaseUserClient(token).rpc("create_sales_invoice_atomic", {
     p_request_id: requestId,
@@ -13,7 +19,7 @@ export async function submitEmployeeSale(request: Request, requestId: string, in
       expected_date: input.expectedDate ?? null,
       invoice_discount: input.invoiceDiscount ?? 0, invoice_discount_type: input.invoiceDiscountType ?? "flat",
       tax_rate: input.taxRate ?? 0, cash_received: input.cashReceived ?? null, credit_override_confirmed: false,
-      ...employeePostingInput(input),
+      ...posting,
       lines: input.items.map(item => ({
         product_id: item.productId, quantity: item.quantity, selling_price: item.unitPrice,
         discount: item.discount ?? 0, bonus: item.bonus ?? 0, unit_mode: item.unitMode ?? "main",

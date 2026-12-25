@@ -60,7 +60,7 @@ grant execute on function public.employee_direct_action_cutover(uuid) to authent
 -- browser expenses and service-backed purchases. Keep account state locked
 -- until the selected posting is written. Repeat requests read their stored
 -- outcome before checking current account availability.
-create function public.employee_named_posting(p_org uuid, p_input jsonb, p_paid boolean)
+create function public.employee_named_posting(p_org uuid, p_input jsonb, p_paid boolean, p_stored boolean default false)
 returns jsonb language plpgsql set search_path='' as $$
 declare
   v_id text := nullif(btrim(p_input->>'payment_account_id'),'');
@@ -72,6 +72,21 @@ declare
   v_books text;
   v_digits integer;
 begin
+  -- Item lines describe products. No account/tender fields may hide inside
+  -- a line or in an extra top-level payment object.
+  if exists (
+    select 1 from jsonb_each(p_input) as field(key,value)
+    where regexp_replace(lower(key),'[-_]','','g') ~ '^(payment|split|tender|account|exchangerate|settlement|allocation|cashreceived)'
+      and (key not in ('payment_account_id','account_currency','account_amount','exchange_rate','payment_type','cash_received')
+        or jsonb_typeof(value) in ('array','object'))
+  ) or exists (
+    select 1 from jsonb_array_elements(case when jsonb_typeof(p_input->'lines')='array' then p_input->'lines' else '[]'::jsonb end
+      || case when jsonb_typeof(p_input->'items')='array' then p_input->'items' else '[]'::jsonb end) as line(item)
+    cross join lateral jsonb_object_keys(case when jsonb_typeof(item)='object' then item else '{}'::jsonb end) as field(key)
+    where regexp_replace(lower(key),'[-_]','','g') ~ '^(payment|split|tender|account|exchangerate|settlement|allocation|cashreceived)'
+  ) then
+    raise exception 'Employee payments support one account only. Split or multiple payments are not supported' using errcode='22023';
+  end if;
   if v_id is null then
     if v_currency is not null or v_amount is not null or v_rate is not null then
       raise exception 'Cash payments do not carry account amount fields' using errcode='22023';
@@ -100,15 +115,17 @@ begin
   if v_amount::numeric<=0 or scale(v_amount::numeric)>v_digits then
     raise exception 'Enter the exact amount in the account currency' using errcode='22023';
   end if;
-  select to_jsonb(o) into v_org from public.organizations o where o.id=p_org;
-  select code into v_books from unnest(array[v_org->>'books_currency',
-    v_org#>>'{regional_preferences,accountingCurrency}',v_org->>'regional_preferences','PKR']) with ordinality as candidate(code,priority)
-    where code in ('PKR','EUR','USD','GBP','AED','SAR','JPY','KWD') order by priority limit 1;
-  if v_currency=v_books then
-    if v_rate is not null and v_rate<>'1' then
-      raise exception 'Same-currency payments use exchange rate 1' using errcode='22023';
+  if not p_stored then
+    select to_jsonb(o) into v_org from public.organizations o where o.id=p_org;
+    select code into v_books from unnest(array[v_org->>'books_currency',
+      v_org#>>'{regional_preferences,accountingCurrency}',v_org->>'regional_preferences','PKR']) with ordinality as candidate(code,priority)
+      where code in ('PKR','EUR','USD','GBP','AED','SAR','JPY','KWD') order by priority limit 1;
+    if v_currency=v_books then
+      if v_rate is not null and v_rate<>'1' then
+        raise exception 'Same-currency payments use exchange rate 1' using errcode='22023';
+      end if;
+      v_rate:='1';
     end if;
-    v_rate:='1';
   end if;
   if v_rate is null or v_rate !~ '^[0-9]{1,10}([.][0-9]{1,8})?$' then
     raise exception 'Enter the exchange rate for the payment date' using errcode='22023';
@@ -118,7 +135,7 @@ begin
     'account_amount',v_amount::numeric,'exchange_rate',v_rate::numeric);
 end;
 $$;
-revoke all on function public.employee_named_posting(uuid,jsonb,boolean) from public,anon,authenticated,service_role;
+revoke all on function public.employee_named_posting(uuid,jsonb,boolean,boolean) from public,anon,authenticated,service_role;
 
 -- Restrictive policies prevent permissive legacy tenant policies from bypassing
 -- the action requirement in an activated organization. No policies are dropped.

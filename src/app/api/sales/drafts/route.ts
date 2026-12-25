@@ -4,6 +4,7 @@ import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
 import { employeeActionCutoverEnabled, readWizardGrant } from "@/lib/identity/action-cutover";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 import { submitEmployeeSale } from "@/lib/sales/submit-employee-sale";
+import { employeePostingInput } from "@/lib/identity/employee-posting-input";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
@@ -109,7 +110,13 @@ async function handlePost(request: NextRequest) {
   }
 
   if (grant?.allowed && !context.actor.isOwner) {
-    if (paymentAccountId && (typeof body.requestId !== "string" ||
+    let posting;
+    try {
+      posting = employeePostingInput(body);
+    } catch (error) {
+      return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "Invalid payment." }, { status: 400 });
+    }
+    if (posting.payment_account_id && (typeof body.requestId !== "string" ||
         !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.requestId))) {
       return NextResponse.json({ ok: false, error: "A request ID is required for an account-backed draft." }, { status: 400 });
     }
@@ -119,7 +126,7 @@ async function handlePost(request: NextRequest) {
     }
     const result = await submitEmployeeSale(request, body.requestId ?? crypto.randomUUID(), {
       customerId, items, notes, expectedDate, saleDate, paymentType, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived,
-      paymentAccountId, accountCurrency, accountAmount, exchangeRate,
+      ...posting,
     });
     return NextResponse.json(result, { status: result.ok ? 201 : result.status });
   }

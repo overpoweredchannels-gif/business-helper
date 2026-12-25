@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import type { MessageKey } from "@/lib/regional/messages";
 
+const fetchAccountChoices = () => cloudFetch("/api/identity/staff/sales-options?view=account-picker");
+
 interface Draft {
   id: string;
   so_number: string;
@@ -368,7 +370,7 @@ export default function DraftsPage() {
             </select>
           </label>
           {paymentType !== "credit" && total > 0 && <PaymentAccountSelect
-            request={cloudFetch} booksCurrency={currency} booksAmount={total.toFixed(2)} onChange={changePosting} />}
+            request={fetchAccountChoices} booksCurrency={currency} booksAmount={total.toFixed(2)} onChange={changePosting} />}
           {postingError && <p role="alert" className="text-sm text-destructive">{postingError}</p>}
           <button
             onClick={submitDraft}

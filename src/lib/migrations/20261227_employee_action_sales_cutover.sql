@@ -1,5 +1,7 @@
 -- Requires the Business Settings payment posting schema, employee assignments
 -- and 20261226_employee_action_route_cutover.sql.
+-- Run after Business Settings migrations 2–4. This file uses 06B settlement
+-- columns and 06E draft and invoice columns without calling 06C/06D RPCs.
 -- Empty employee_action_cutover_orgs preserves live behavior. Do not activate here.
 begin;
 
@@ -15,6 +17,7 @@ create table public.employee_sale_approval_requests (
   request_id uuid not null,
   created_by_profile_id uuid not null,
   request_input jsonb not null,
+  posting_snapshot jsonb not null default '{}'::jsonb,
   sales_order_id uuid not null,
   order_number text not null,
   primary key (organization_id, request_id)
@@ -81,7 +84,9 @@ begin
   select v_order,(line->>'product_id')::uuid,(line->>'quantity')::numeric,0,(line->>'selling_price')::numeric,
     coalesce(nullif(line->>'discount','')::numeric,0),coalesce(nullif(line->>'unit_mode',''),'main'),coalesce(nullif(line->>'bonus','')::numeric,0)
   from jsonb_array_elements(p_input->'lines') as line;
-  insert into public.employee_sale_approval_requests values (p_org,p_request,auth.uid(),p_input,v_order,v_number);
+  insert into public.employee_sale_approval_requests
+    (organization_id,request_id,created_by_profile_id,request_input,posting_snapshot,sales_order_id,order_number)
+    values (p_org,p_request,auth.uid(),p_input,v_posting,v_order,v_number);
   insert into public.notifications(organization_id,recipient_profile_id,category,title,body,entity_type,entity_id,channel,is_read)
   select p_org,p.id,'draft_sale','New draft sale pending approval',v_number || ' awaits your approval.',
     'sales_order',v_order,'in_app',false from public.profiles p
@@ -130,7 +135,7 @@ begin
   v_before := v_definition;
   v_definition := replace(v_definition,$old$  return public.sales_atomic_result(v_sale.id, false);$old$,$new$  if public.employee_direct_action_cutover(v_org) then
     declare
-      v_posting jsonb := public.employee_named_posting(v_org,p_input,v_payment_type in ('cash','card') and v_total>0);
+      v_posting jsonb := public.employee_named_posting(v_org,p_input,v_payment_type in ('cash','card') and v_total>0,p_approved_creator is not null);
     begin
       if v_posting<>'{}'::jsonb then
         update public.sales_transactions set payment_account_id=(v_posting->>'payment_account_id')::uuid,
@@ -222,7 +227,8 @@ begin
     return public.sales_atomic_result(v_existing,true);
   end if;
   if v_status is distinct from 'pending_approval' then raise exception 'Draft is not pending approval' using errcode='22023'; end if;
-  v_input:=v_request.request_input;
+  v_input:=(v_request.request_input-array['payment_account_id','account_currency','account_amount','exchange_rate'])
+    || v_request.posting_snapshot;
   if p_cash_received is not null then
     v_input:=v_input || jsonb_build_object('cash_received',p_cash_received);
   end if;

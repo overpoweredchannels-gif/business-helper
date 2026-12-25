@@ -10,6 +10,7 @@ import { buildSalesInvoices } from "../src/lib/sales/sales-invoice-service";
 import { salesInvoicesImportConfig } from "../src/lib/import-export/entities/sales-invoices";
 import { submitEmployeeSale } from "../src/lib/sales/submit-employee-sale";
 import "./validation-environment";
+import { installEmployeePaymentSchema } from "./fixtures/employee-payment-schema";
 
 const org = "10000000-0000-4000-8000-000000000001";
 const otherOrg = "10000000-0000-4000-8000-000000000002";
@@ -75,7 +76,11 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     create table staff_permissions(profile_id uuid,organization_id uuid,granted_sections text[]);
     create table employees(id uuid primary key,organization_id uuid,profile_id uuid,status text,is_active boolean);
     insert into employees values('${employeeRow}','${org}','${employee}','active',true);
-    create table expenses(id int,organization_id uuid);
+    alter table organizations add column books_currency text default 'PKR';
+    alter table purchase_transactions add column purchase_date date;
+    create table expenses(id int,organization_id uuid,expense_date date);
+    create table supplier_payments(id uuid primary key,organization_id uuid,payment_date date);
+    create table collections(id uuid primary key,organization_id uuid,created_at timestamptz);
     create table sales_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,so_number text,customer_id uuid,
       order_date date,expected_date date,notes text,status text,payment_type text,invoice_discount numeric,invoice_discount_type text,tax_rate numeric,
       cash_received numeric,credit_days integer,created_by_profile_id uuid);
@@ -87,10 +92,6 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
       add column unit_price numeric, add column discount numeric, add column unit_mode text, add column batch_number text, add column expiry_date date;
     create table notifications(organization_id uuid,recipient_profile_id uuid,category text,title text,body text,entity_type text,
       entity_id text,channel text,is_read boolean);
-    create table payment_accounts(id uuid primary key,organization_id uuid,currency text,is_enabled boolean,archived_at timestamptz);
-    insert into payment_accounts values ('${localAccount}','${org}','PKR',true,null), ('${foreignAccount}','${org}','EUR',true,null);
-    ${["sales_orders","sales_transactions","customer_payments"].map(table => `alter table ${table}
-      add column payment_account_id uuid,add column account_currency text,add column account_amount numeric,add column exchange_rate numeric;`).join("\n")}
     create function employee_may_read_customer(uuid,uuid,uuid) returns boolean language sql stable as $$
       select $1='${org}' and $2='${cashCustomer}' and $3='${employee}'
     $$;
@@ -111,6 +112,10 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     update products set is_active=true, current_stock=50 where id='${cashProduct}';
     update customers set is_active=true where id='${cashCustomer}';
   `);
+  await installEmployeePaymentSchema(db);
+  await db.exec(`insert into payment_accounts(id,organization_id,account_type,display_name,currency)
+    values ('${localAccount}','${org}','bank','Local','PKR'), ('${foreignAccount}','${org}','bank','Foreign','EUR'),
+    ('${otherOrg}','${otherOrg}','bank','Other organization','EUR')`);
   const cancelMigration = readFileSync("src/lib/migrations/production_phase20_returns_cancel.sql", "utf8");
   const statusMigration = readFileSync("src/lib/migrations/returns_expenses_idempotency.sql", "utf8");
   await db.exec(cancelMigration.slice(cancelMigration.indexOf("create or replace function public.cancel_sales_return_atomic"), cancelMigration.indexOf("-- Cancel a confirmed purchase return:")));
@@ -137,6 +142,8 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   await assert.rejects(post({ ...input, customer_id: creditCustomer }), { code: "42501" });
   await assert.rejects(post({ ...input, payment_account_id: otherOrg, account_currency: "EUR", account_amount: "1", exchange_rate: "10" }),
     { code: "22023", message: /enabled organization account/ });
+  await assert.rejects(post({ ...input, payments: [{ account_id: localAccount }, { account_id: foreignAccount }] }),
+    { code: "22023", message: /Split or multiple payments/ });
   assert.deepEqual((await db.query("select id from sales_orders")).rows, []);
   await assert.rejects(db.query(`insert into sales_transactions(organization_id,customer_id,invoice_number) values('${org}','${cashCustomer}','DIRECT')`), { code: "42501" });
   const pending = await post();
@@ -217,21 +224,50 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   } finally {
     globalThis.fetch = originalFetch;
   }
-  const approve = async (id: unknown) => (await db.query<{ result: { transaction: { id: string; payment_account_id: string }; replayed: boolean } }>(
+  const approve = async (id: unknown) => (await db.query<{ result: { transaction: {
+    id: string; payment_account_id: string; account_currency: string; account_amount: number; exchange_rate: number;
+  }; replayed: boolean } }>(
     "select approve_employee_sale_request($1) as result", [id],
   )).rows[0].result;
   await assert.rejects(approve(posDraft.orderId), { code: "42501" });
   await db.exec(`select set_config('request.jwt.claim.sub','${owner}',false)`);
-  for (const [draftId, account] of [[posDraft.orderId, foreignAccount], [salesmanDraft, localAccount]] as const) {
+  const postingState = () => db.query(`select
+    (select count(*) from sales_transactions) as invoices,
+    (select count(*) from customer_payments) as settlements,
+    (select count(*) from customer_payment_allocations) as allocations,
+    (select count(*) from sales_items) as lines,
+    (select count(*) from audit_logs) as audits,
+    (select current_stock from products where id='${cashProduct}') as stock`);
+  for (const [draftId, account, currency, amount, rate] of [
+    [posDraft.orderId, foreignAccount, "EUR", 1.25, 10],
+    [salesmanDraft, localAccount, "PKR", 10, 1],
+  ] as const) {
+    await db.exec(`reset role; update payment_accounts set ${account === foreignAccount ? "archived_at=now()" : "is_enabled=false"}
+      where id='${account}'`);
+    const before = await postingState();
+    await db.exec("set role authenticated");
+    await assert.rejects(approve(draftId), { code: "22023", message: /enabled organization account/ });
+    await db.exec("reset role");
+    assert.deepEqual((await postingState()).rows, before.rows);
+    assert.deepEqual((await db.query("select status from sales_orders where id=$1", [draftId])).rows, [{ status: "pending_approval" }]);
+    // A switch to the account's currency would reject the old foreign rate
+    // if the reviewer revalidated it against current books settings.
+    await db.query("update organizations set books_currency=$1 where id=$2", [currency === "EUR" ? "EUR" : "USD", org]);
+    await db.query("update payment_accounts set is_enabled=true,archived_at=null where id=$1", [account]);
+    await db.exec("set role authenticated");
     const approved = await approve(draftId);
     assert.equal(approved.transaction.payment_account_id, account);
+    assert.equal(approved.transaction.account_currency, currency);
+    assert.equal(approved.transaction.account_amount, amount);
+    assert.equal(approved.transaction.exchange_rate, rate);
     assert.deepEqual(await approve(draftId), { ...approved, replayed: true });
     await db.exec("reset role");
     assert.deepEqual((await db.query("select payment_account_id from sales_orders where id=$1", [draftId])).rows,
       [{ payment_account_id: account }]);
-    assert.deepEqual((await db.query(`select p.payment_account_id from customer_payments p
+    assert.deepEqual((await db.query(`select p.payment_account_id,p.account_currency,p.account_amount::float8,p.exchange_rate::float8 from customer_payments p
       join customer_payment_allocations a on a.customer_payment_id=p.id where a.sales_transaction_id=$1`, [approved.transaction.id])).rows,
-      [{ payment_account_id: account }]);
+      [{ payment_account_id: account, account_currency: currency, account_amount: amount, exchange_rate: rate }]);
+    await db.query("update organizations set books_currency='PKR' where id=$1", [org]);
     await db.exec("set role authenticated");
   }
   await db.exec(`reset role; update employee_action_grants set settings='{"customer_scope":"assigned","auto_approve":true}' where action_id='sales.create'`);

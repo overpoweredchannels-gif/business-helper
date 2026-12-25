@@ -1,4 +1,6 @@
 -- Requires 20261226_employee_action_route_cutover.sql and the atomic purchase writer.
+-- Run after Business Settings migrations 2–4. This file uses 06B expense
+-- columns and 06E purchase columns without calling 06C/06D RPCs.
 -- Install with all organizations outside the pilot.
 begin;
 
@@ -11,6 +13,7 @@ create table public.employee_create_requests (
   )),
   request_key text not null check (length(request_key) between 1 and 150),
   input jsonb not null check (jsonb_typeof(input)='object'),
+  posting_snapshot jsonb not null default '{}'::jsonb,
   status text not null default 'pending' check (status in ('pending','approved','rejected')),
   reviewed_by uuid,
   reviewed_at timestamptz,
@@ -21,7 +24,7 @@ create table public.employee_create_requests (
 alter table public.employee_create_requests enable row level security;
 revoke all on public.employee_create_requests from public,anon,authenticated,service_role;
 
-create function public.write_employee_purchase(p_org uuid,p_actor uuid,p_input jsonb)
+create function public.write_employee_purchase(p_org uuid,p_actor uuid,p_input jsonb,p_snapshot jsonb default null)
 returns jsonb language plpgsql set search_path='' as $$
 declare
   v_result jsonb;
@@ -29,8 +32,8 @@ declare
 begin
   v_result:=public.create_purchase_atomic(p_org,p_actor,p_input);
   if v_result->>'replayed'='true' then return v_result; end if;
-  v_posting:=public.employee_named_posting(p_org,p_input,
-    coalesce(p_input->>'payment_type','cash')='cash' and (v_result#>>'{transaction,total_amount}')::numeric>0);
+  v_posting:=public.employee_named_posting(p_org,coalesce(p_snapshot,p_input),
+    coalesce(p_input->>'payment_type','cash')='cash' and (v_result#>>'{transaction,total_amount}')::numeric>0,p_snapshot is not null);
   if v_posting<>'{}'::jsonb then
     update public.purchase_transactions set payment_account_id=(v_posting->>'payment_account_id')::uuid,
       account_currency=v_posting->>'account_currency', account_amount=(v_posting->>'account_amount')::numeric,
@@ -42,7 +45,7 @@ begin
   return v_result;
 end;
 $$;
-revoke all on function public.write_employee_purchase(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+revoke all on function public.write_employee_purchase(uuid,uuid,jsonb,jsonb) from public,anon,authenticated,service_role;
 
 -- Only API handlers with validated payloads can submit. The original actor
 -- remains the creator on approved purchases and the review is audited separately.
@@ -53,6 +56,7 @@ declare
   v_request public.employee_create_requests%rowtype;
   v_settings jsonb;
   v_old_purchase boolean;
+  v_posting jsonb:='{}'::jsonb;
 begin
   if not exists(select 1 from public.employee_action_cutover_orgs where organization_id=p_org) then
     raise exception 'Employee action pilot is unavailable' using errcode='42501';
@@ -90,11 +94,11 @@ begin
   end if;
 
   if p_action in ('purchases.create','expenses.create') then
-    perform public.employee_named_posting(p_org,p_input,p_action='expenses.create'
+    v_posting:=public.employee_named_posting(p_org,p_input,p_action='expenses.create'
       or (coalesce(p_input->>'payment_type','cash')='cash' and p_input->>'operation' is distinct from 'purchase_order'));
   end if;
-  insert into public.employee_create_requests(organization_id,profile_id,action_id,request_key,input)
-  values(p_org,p_actor,p_action,p_key,p_input) returning * into v_request;
+  insert into public.employee_create_requests(organization_id,profile_id,action_id,request_key,input,posting_snapshot)
+  values(p_org,p_actor,p_action,p_key,p_input,v_posting) returning * into v_request;
   if v_settings->>'auto_approve'='true' then
     return public.process_employee_create_request(null,v_request.id,true,true)->'result';
   end if;
@@ -184,7 +188,7 @@ begin
       v_result := public.write_employee_purchase_order(v_request.organization_id,v_request.profile_id,v_request.input);
     elsif v_request.action_id='purchases.create' then
       v_result := public.write_employee_purchase(v_request.organization_id,v_request.profile_id,
-        v_request.input || jsonb_build_object('request_key',v_request.request_key));
+        v_request.input || jsonb_build_object('request_key',v_request.request_key),v_request.posting_snapshot);
     else
       case v_request.action_id
         when 'customers.create' then
@@ -210,7 +214,8 @@ begin
       end case;
       v_payload:=v_request.input || jsonb_build_object('organization_id',v_request.organization_id);
       if v_request.action_id='expenses.create' then
-        v_payload:=v_payload || public.employee_named_posting(v_request.organization_id,v_request.input,true)
+        v_payload:=(v_payload-array['payment_account_id','account_currency','account_amount','exchange_rate'])
+          || public.employee_named_posting(v_request.organization_id,v_request.posting_snapshot,true,true)
           || jsonb_build_object('request_key',v_request.request_key,'created_by_profile_id',v_request.profile_id);
         if v_payload->>'payment_account_id' is null then
           v_payload:=v_payload-array['payment_account_id','account_currency','account_amount','exchange_rate'];
