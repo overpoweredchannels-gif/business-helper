@@ -56,6 +56,70 @@ $$;
 revoke all on function public.employee_direct_action_cutover(uuid) from public, anon;
 grant execute on function public.employee_direct_action_cutover(uuid) to authenticated;
 
+-- Validate the same native money contract for authenticated sale drafts,
+-- browser expenses and service-backed purchases. Keep account state locked
+-- until the selected posting is written. Repeat requests read their stored
+-- outcome before checking current account availability.
+create function public.employee_named_posting(p_org uuid, p_input jsonb, p_paid boolean)
+returns jsonb language plpgsql set search_path='' as $$
+declare
+  v_id text := nullif(btrim(p_input->>'payment_account_id'),'');
+  v_currency text := nullif(upper(btrim(p_input->>'account_currency')),'');
+  v_amount text := nullif(btrim(p_input->>'account_amount'),'');
+  v_rate text := nullif(btrim(p_input->>'exchange_rate'),'');
+  v_account record;
+  v_org jsonb;
+  v_books text;
+  v_digits integer;
+begin
+  if v_id is null then
+    if v_currency is not null or v_amount is not null or v_rate is not null then
+      raise exception 'Cash payments do not carry account amount fields' using errcode='22023';
+    end if;
+    return '{}'::jsonb;
+  end if;
+  if not coalesce(p_paid,false) then
+    raise exception 'A named account requires a paid transaction' using errcode='22023';
+  end if;
+  if v_id !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    raise exception 'Choose a valid payment account' using errcode='22023';
+  end if;
+  select a.currency,a.is_enabled,a.archived_at into v_account
+    from public.payment_accounts a where a.organization_id=p_org and a.id=v_id::uuid for share;
+  if not found or v_account.is_enabled is distinct from true or v_account.archived_at is not null
+    or v_account.currency is distinct from v_currency then
+    raise exception 'Choose an enabled organization account with the matching currency' using errcode='22023';
+  end if;
+  if v_currency is null or v_currency not in ('PKR','EUR','USD','GBP','AED','SAR','JPY','KWD') then
+    raise exception 'Choose the account currency' using errcode='22023';
+  end if;
+  v_digits:=case v_currency when 'JPY' then 0 when 'KWD' then 3 else 2 end;
+  if v_amount is null or v_amount !~ '^[0-9]{1,13}([.][0-9]{1,3})?$' then
+    raise exception 'Enter the exact amount in the account currency' using errcode='22023';
+  end if;
+  if v_amount::numeric<=0 or scale(v_amount::numeric)>v_digits then
+    raise exception 'Enter the exact amount in the account currency' using errcode='22023';
+  end if;
+  select to_jsonb(o) into v_org from public.organizations o where o.id=p_org;
+  select code into v_books from unnest(array[v_org->>'books_currency',
+    v_org#>>'{regional_preferences,accountingCurrency}',v_org->>'regional_preferences','PKR']) with ordinality as candidate(code,priority)
+    where code in ('PKR','EUR','USD','GBP','AED','SAR','JPY','KWD') order by priority limit 1;
+  if v_currency=v_books then
+    if v_rate is not null and v_rate<>'1' then
+      raise exception 'Same-currency payments use exchange rate 1' using errcode='22023';
+    end if;
+    v_rate:='1';
+  end if;
+  if v_rate is null or v_rate !~ '^[0-9]{1,10}([.][0-9]{1,8})?$' then
+    raise exception 'Enter the exchange rate for the payment date' using errcode='22023';
+  end if;
+  if v_rate::numeric<=0 then raise exception 'The exchange rate must be positive' using errcode='22023'; end if;
+  return jsonb_build_object('payment_account_id',v_id::uuid,'account_currency',v_currency,
+    'account_amount',v_amount::numeric,'exchange_rate',v_rate::numeric);
+end;
+$$;
+revoke all on function public.employee_named_posting(uuid,jsonb,boolean) from public,anon,authenticated,service_role;
+
 -- Restrictive policies prevent permissive legacy tenant policies from bypassing
 -- the action requirement in an activated organization. No policies are dropped.
 create policy products_wizard_read on public.products as restrictive for select to authenticated

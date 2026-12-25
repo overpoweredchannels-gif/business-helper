@@ -101,6 +101,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, type Chan
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { salesTools, hasSalesTool, configureSalesTools, type SalesTool } from "@/lib/sales/access";
+import { wizardLanding, wizardSaleToolAllowed, wizardSectionAllowed, type WorkspaceAccess } from "@/lib/identity/workspace-access";
 import { staffSaleOutcome } from "@/lib/sales/staff-sale-gate";
 import { noSaleOutcome, parseDrawerNoSaleStaffAllowed, type NoSaleReasonCode } from "@/lib/sales/drawer-gate";
 import { drawerEventTypeForReturn, drawerEventTypeForSale, kickDrawer, type DrawerEventType } from "@/lib/print/drawer";
@@ -927,6 +928,7 @@ export default function Home() {
   const expenseCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
   const purchaseOrderCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
   const productCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
+  const salesOrderCreateAttempt = useRef<BrowserCreateAttempt | null>(null);
   const [currentProfile, setCurrentProfile] = useState<any | null>(null);
   const [currentOrganizationId, setCurrentOrganizationId] = useState<string | null>(null);
   // Business Brain bootstrap: the brain singleton is only created by
@@ -1040,6 +1042,7 @@ export default function Home() {
   const [staffProfiles, setStaffProfiles] = useState<StaffProfile[]>([]);
   const [staffPermissions, setStaffPermissions] = useState<StaffPermission[]>([]);
   const [selfStaffPermission, setSelfStaffPermission] = useState<StaffPermission | null>(null);
+  const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | null>(null);
   const [selfStaffPermissionLoaded, setSelfStaffPermissionLoaded] = useState(false);
   const [selfEmployee, setSelfEmployee] = useState<Employee | null>(null);
   const [staffPermissionsLoaded, setStaffPermissionsLoaded] = useState(false);
@@ -1397,8 +1400,13 @@ export default function Home() {
     if (!currentUser || !role) return;
     if (role === "owner") return;
     // An explicit return from personal tools opens the main shell.
-    // Business sections still use the existing permission gates.
+    // Business sections still use the active access policy.
     if (new URLSearchParams(window.location.search).get("workspace") === "main") return;
+    if (!workspaceAccess) return;
+    if (workspaceAccess.mode === "wizard") {
+      if (wizardLanding(workspaceAccess.actions) === "/salesman") router.replace("/salesman");
+      return;
+    }
     const fieldStaffRoles = ["salesman", "field_officer", "collection_officer", "delivery_rider", "warehouse_staff"];
     if (!fieldStaffRoles.includes(role)) return;
     const ownPermission =
@@ -1428,7 +1436,7 @@ export default function Home() {
     if (!hasBusinessAccess) {
       router.replace("/salesman");
     }
-  }, [currentUser, currentProfile?.role, currentProfile?.id, staffPermissions, staffPermissionsLoaded, selfStaffPermission, selfStaffPermissionLoaded, router]);
+  }, [currentUser, currentProfile?.role, currentProfile?.id, staffPermissions, staffPermissionsLoaded, selfStaffPermission, selfStaffPermissionLoaded, workspaceAccess, router]);
 
   useEffect(() => {
     aiVoiceOperatorLoadingRef.current = aiVoiceOperatorLoading;
@@ -2057,6 +2065,7 @@ export default function Home() {
           if (profileRequestId !== profileLoadRequestRef.current) return;
           if (response.ok) {
             setSelfStaffPermission(data?.me?.permissions ?? null);
+            setWorkspaceAccess(data?.me?.workspaceAccess ?? null);
             setSelfEmployee(data?.me?.employee ?? null);
             return;
           }
@@ -2554,6 +2563,7 @@ export default function Home() {
     fetchStaffProfilesAndPermissions(resolvedProfile.organization_id);
     setSelfEmployee(null);
     setSelfStaffPermission(null);
+    setWorkspaceAccess(null);
     setSelfStaffPermissionLoaded(false);
     fetchSelfStaffPermission(profileRequestId);
     fetchSecurityChecks(resolvedProfile.organization_id);
@@ -5531,7 +5541,7 @@ export default function Home() {
     // approve/reject before it becomes a confirmed invoice — unless the
     // owner has set staff sales to "direct", in which case staff fall
     // through to the normal save path below, exactly like an owner.
-    if (staffSaleGateOutcome === "approval") {
+    if (staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard") {
       setSalesInvoiceLoading(true);
       try {
         const res = await authorizedFetch("/api/sales/drafts", {
@@ -9117,14 +9127,14 @@ export default function Home() {
   const isOwner = () => currentProfile?.role === "owner";
   // Owner-controlled staff-sale gate (src/lib/sales/staff-sale-gate.ts):
   // "approval" routes staff sales through the draft pipeline; "direct"
-  // lets staff save like an owner; owners are "unaffected". The mode
-  // is read from the organization's staff_sales_mode value — that column
-  // still needs its additive migration, so until it exists every read is
-  // undefined and the gate resolves to "approval" (today's behaviour).
-  const staffSaleGateOutcome = staffSaleOutcome({
-    role: currentProfile?.role,
-    mode: currentOrganization?.staff_sales_mode,
-  });
+  // Wizard mode stages the action's approval rule. The atomic writer
+  // rechecks it when submitting or draining an offline request.
+  const staffSaleGateOutcome = workspaceAccess?.mode === "wizard" && currentProfile?.role !== "owner"
+    ? workspaceAccess.salesAutoApprove ? "direct" : "approval"
+    : staffSaleOutcome({
+      role: currentProfile?.role,
+      mode: currentOrganization?.staff_sales_mode,
+    });
   // Cash drawer No Sale gate (src/lib/sales/drawer-gate.ts): owners
   // always; staff only with the owner's drawer_no_sale_staff_allowed
   // setting — a column that still needs its additive migration, so until
@@ -9276,13 +9286,9 @@ export default function Home() {
     if (isOwner()) return true;
     return Boolean(currentStaffPermission?.[permissionKey]);
   };
-  const canUseSalesTool = (tool: SalesTool) => hasSalesTool({ ...currentStaffPermission, role: currentProfile?.role }, tool);
-  useEffect(() => {
-    const access = { ...currentStaffPermission, role: currentProfile?.role };
-    if (hasSalesTool(access, salesTab)) return;
-    const first = salesTools.find(tool => hasSalesTool(access, tool.id));
-    if (first) setSalesTab(first.id);
-  }, [currentStaffPermission, currentProfile?.role, salesTab]);
+  const canUseSalesTool = (tool: SalesTool) => isOwner() || (workspaceAccess?.mode === "wizard"
+    ? wizardSaleToolAllowed(workspaceAccess.actions, tool)
+    : workspaceAccess?.mode === "legacy" && hasSalesTool({ ...currentStaffPermission, role: currentProfile?.role }, tool));
   // Import/export resolves through the assignable roles so a staff
   // member on a custom role with the import_export permission can use
   // it — roles.ts alone only knows built-in roles (its in-memory
@@ -9291,7 +9297,9 @@ export default function Home() {
   const canImportExport =
     isOwner() ||
     hasAssignableRolePermission(currentProfile?.role ?? null, "import_export", assignableCustomRoles);
-  const canManageInventory = hasPermission("can_manage_inventory");
+  const canManageInventory = isOwner() || (workspaceAccess?.mode === "wizard"
+    ? workspaceAccess.actions.includes("inventory.adjust")
+    : workspaceAccess?.mode === "legacy" && hasPermission("can_manage_inventory"));
   // ── Customizable navigation menu ──────────────────────────────────────────
   // Owner can reorder and show/hide sections from the sidebar. Order + hidden
   // ids are persisted per account in localStorage (fallback: default order).
@@ -9387,6 +9395,8 @@ export default function Home() {
     if (sectionId === "dashboard") return true;
     if (isOwner()) return true;
     if (sectionId === "customers") return false;
+    if (workspaceAccess?.mode === "wizard") return wizardSectionAllowed(workspaceAccess.actions, sectionId);
+    if (workspaceAccess?.mode !== "legacy") return false;
     const requiredPermission = sectionPermissionMap[sectionId];
     if (requiredPermission === "owner_only") return false;
     const granted = currentStaffPermission?.granted_sections ?? [];
@@ -9400,10 +9410,9 @@ export default function Home() {
   const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
     () => navigationItems.filter((item) => canAccessSection(item.id)),
-    // canAccessSection reads currentProfile.role, currentStaffPermission, and
-    // module-level constants only.
+    // canAccessSection uses the server access mode, current role and legacy row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentProfile?.role, currentStaffPermission],
+    [currentProfile?.role, currentStaffPermission, workspaceAccess],
   );
   const navIdIndex = new Map(navOrder?.map((id, index) => [id, index]));
   const orderedNavItems =
@@ -9436,14 +9445,17 @@ export default function Home() {
   // resolved. Before that currentStaffPermission is null and the gate would
   // wrongly render "Permission Required" for a staff member who is actually
   // granted the section.
-  const staffPermissionsResolved = staffPermissionsLoaded && selfStaffPermissionLoaded;
+  const staffPermissionsResolved = selfStaffPermissionLoaded && (workspaceAccess?.mode === "wizard" || staffPermissionsLoaded);
   const redirectToAssignedCustomers = activeSection === "customers" && Boolean(currentProfile?.role) && !isOwner() &&
+    (workspaceAccess?.mode !== "wizard" || workspaceAccess.actions.includes("customers.view")) &&
     (!selfStaffPermissionLoaded || (selfEmployee?.profile_id === currentProfile?.id && selfEmployee?.status === "active" && selfEmployee.is_active !== false));
   useEffect(() => {
     if (redirectToAssignedCustomers && selfStaffPermissionLoaded) window.location.replace("/salesman#customers");
   }, [redirectToAssignedCustomers, selfStaffPermissionLoaded]);
   const firstAllowedSalesTool = salesTools.find(({ id }) => canUseSalesTool(id))?.id;
   const selectedSalesToolAllowed = canUseSalesTool(salesTab);
+  const canManageSavedSalesOrders = workspaceAccess?.mode !== "wizard" || isOwner();
+  const canReviewSalesOrders = workspaceAccess?.mode !== "wizard" || isOwner() || workspaceAccess.actions.includes("approvals.sales_review");
   useEffect(() => {
     if (activeSection === "sales" && staffPermissionsResolved && firstAllowedSalesTool && !selectedSalesToolAllowed) {
       setSalesTab(firstAllowedSalesTool);
@@ -10434,7 +10446,7 @@ export default function Home() {
     try {
       for (const line of pending) {
         const qty = safeNumber(line.qty);
-        const response = await authorizedFetch("/api/inventory/adjust", {
+        const response = await cloudFetch("/api/inventory/adjust", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -10510,7 +10522,7 @@ export default function Home() {
 
     setAdjustmentSubmitting(true);
     try {
-      const response = await authorizedFetch("/api/inventory/adjust", {
+      const response = await cloudFetch("/api/inventory/adjust", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -12654,7 +12666,7 @@ export default function Home() {
   // ── Sales Orders (Phase 4) ────────────────────────────────────────────────
 
   const handleSaveSalesOrder = async () => {
-    if (!canUseSalesTool("orders")) { setSoError(t('page.salesOrderPermissionRequired')); return; }
+    if (!canUseSalesTool(workspaceAccess?.mode === "wizard" ? "invoice" : "orders")) { setSoError(t('page.salesOrderPermissionRequired')); return; }
     const validation = validateSalesOrderInput({
       customer_id: soCustomerId || null,
       order_date: soOrderDate,
@@ -12693,30 +12705,39 @@ export default function Home() {
     // is alerted and can approve/reject — unless the owner has set staff
     // sales to "direct" (the same staff-sale gate as invoice creation).
     // Owners keep the direct flow.
-    if (staffSaleGateOutcome === "approval" && !soEditingId) {
+    const wizardOrder = workspaceAccess?.mode === "wizard" && !isOwner();
+    if ((staffSaleGateOutcome === "approval" || wizardOrder) && !soEditingId) {
       setSoLoading(true);
       try {
-        const res = await authorizedFetch("/api/sales/drafts", {
+        const payload = {
+          customerId: soCustomerId,
+          items: soLines.filter(line => line.product_id).map(line => ({
+            productId: line.product_id,
+            quantity: Number(line.quantity),
+            unitPrice: line.selling_price ? Number(line.selling_price) : 0,
+            discount: line.discount ? Number(line.discount) : 0,
+            unitMode: line.unit_mode ?? "main",
+          })),
+          notes: soNotes.trim() || undefined,
+          expectedDate: soExpectedDate || undefined,
+          ...(wizardOrder ? { saleDate: soOrderDate } : {}),
+        };
+        if (wizardOrder) {
+          salesOrderCreateAttempt.current = browserCreateAttempt(salesOrderCreateAttempt.current, currentProfile?.id, payload);
+        }
+        const res = await cloudFetch("/api/sales/drafts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            customerId: soCustomerId,
-            items: soLines
-              .filter((line) => line.product_id)
-              .map((line) => ({
-                productId: line.product_id,
-                quantity: Number(line.quantity),
-                unitPrice: line.selling_price ? Number(line.selling_price) : 0,
-                discount: line.discount ? Number(line.discount) : 0,
-                unitMode: line.unit_mode ?? "main",
-              })),
-            notes: soNotes.trim() || undefined,
-            expectedDate: soExpectedDate || undefined,
+            ...payload,
+            ...(wizardOrder ? { requestId: salesOrderCreateAttempt.current?.key } : {}),
           }),
         });
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || t('page.createSalesOrderFailed'));
-        setSoMessage(t('page.soCreatedApproval').replace('{number}', data.draft?.so_number ?? ""));
+        salesOrderCreateAttempt.current = null;
+        setSoMessage(data.invoice ? t('page.salesInvoiceSaved').replace('{number}', data.invoice.invoice_number).replace('{retry}', '').replace('{change}', '')
+          : t('page.soCreatedApproval').replace('{number}', data.draft?.so_number ?? ""));
         setSoEditingId(null);
         setSoCustomerId("");
         setSoOrderDate(toDateInputValue(new Date()));
@@ -20211,6 +20232,10 @@ export default function Home() {
     // It is applied after insert via the atomic adjustment endpoint, so
     // the ledger and the product's stock figure always agree.
     const openingStock = productCurrentStock.trim() === "" ? 0 : Number(productCurrentStock);
+    if (!editingProductId && workspaceAccess?.mode === "wizard" && openingStock > 0 && !canManageInventory) {
+      setError("Stock adjustment access is required to enter opening stock.");
+      return;
+    }
     if (!editingProductId && productCurrentStock.trim() !== "" && (!Number.isFinite(openingStock) || openingStock < 0)) {
       setError(t('page.stockNonNegative'));
       return;
@@ -20409,7 +20434,7 @@ export default function Home() {
     let openingStockNote = "";
     if (openingStock > 0 && productData?.id) {
       try {
-        const adjustResponse = await authorizedFetch("/api/inventory/adjust", {
+        const adjustResponse = await cloudFetch("/api/inventory/adjust", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -21816,6 +21841,8 @@ export default function Home() {
   const dashboardGrants = dashboardPermission?.granted_sections ?? [];
   const dashboardSectionGranted = (section: SectionId) => {
     if (dashboardWideAccess) return true;
+    if (workspaceAccess?.mode === "wizard") return wizardSectionAllowed(workspaceAccess.actions, section);
+    if (workspaceAccess?.mode !== "legacy") return false;
     const permission = sectionPermissionMap[section];
     if (!permission || permission === "owner_only") return false;
     return dashboardGrants.length ? dashboardGrants.includes(section) : dashboardPermission?.[permission] === true;
@@ -25265,7 +25292,7 @@ export default function Home() {
 
         {salesTab === "orders" && canUseSalesTool("orders") && (
         <>
-        <section className="workspace-section document-composer">
+        {(workspaceAccess?.mode !== "wizard" || canUseSalesTool("invoice")) && <section className="workspace-section document-composer">
           <h2 className="mb-4 text-xl font-medium text-foreground">
             {soEditingId ? t('sell.editSalesOrder') : t('sell.newSalesOrder')}
           </h2>
@@ -25518,7 +25545,7 @@ export default function Home() {
             {soMessage && <p className="mt-4 text-sm text-success">{soMessage}</p>}
             {soError && <p className="mt-4 text-sm text-destructive">{soError}</p>}
           </div>
-        </section>
+        </section>}
 
         <section className="workspace-section">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -25603,7 +25630,7 @@ export default function Home() {
                         >
                           {t('sell.print')}
                         </button>
-                        {order.status === "draft" && (
+                        {order.status === "draft" && canManageSavedSalesOrders && (
                           <>
                             <button
                               type="button"
@@ -25628,7 +25655,7 @@ export default function Home() {
                             </button>
                           </>
                         )}
-                        {order.status === "pending_approval" && (
+                        {order.status === "pending_approval" && canReviewSalesOrders && (
                           <>
                             <button
                               type="button"
@@ -25653,7 +25680,7 @@ export default function Home() {
                             </button>
                           </>
                         )}
-                        {order.status === "confirmed" && (
+                        {order.status === "confirmed" && canManageSavedSalesOrders && (
                           <>
                             <button
                               type="button"
@@ -25671,7 +25698,7 @@ export default function Home() {
                             </button>
                           </>
                         )}
-                        {order.status === "draft" && (
+                        {order.status === "draft" && canManageSavedSalesOrders && (
                           <button
                             type="button"
                             onClick={() => handleUpdateSalesOrderStatus(order.id, "cancelled")}
@@ -28010,6 +28037,7 @@ export default function Home() {
                 min={0}
                 step="0.01"
                 value={productCurrentStock}
+                disabled={workspaceAccess?.mode === "wizard" && !canManageInventory}
                 onChange={(e) => setProductCurrentStock(e.target.value)}
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
               />

@@ -194,7 +194,7 @@ async function attachSalePaymentAccount(
 ): Promise<void> {
   const accountId = attempt.input.payment_account_id;
   const transactionId = result.transaction?.id;
-  if (!accountId || transactionId == null) return;
+  if (!accountId || transactionId == null || result.transaction.payment_account_id === accountId) return;
   try {
     const response = await cloudFetch("/api/sales/invoices/payment-account", {
       method: "POST",

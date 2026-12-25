@@ -1,7 +1,8 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
-import { requireWizardAction } from "@/lib/identity/action-cutover";
+import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
+import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
 
@@ -47,6 +48,18 @@ async function runPost(request: NextRequest, context: DraftContext): Promise<Nex
     // service validates it covers the invoice total.
     if (cashReceived !== undefined && cashReceived !== null && (!Number.isFinite(cashReceived) || cashReceived < 0)) {
       return NextResponse.json({ ok: false, error: "Invalid cash received amount." }, { status: 400 });
+    }
+    if (employeeActionCutoverEnabled()) {
+      const token = (request.headers.get("authorization") ?? "").slice(7).trim();
+      const { data, error } = await createSupabaseUserClient(token).rpc("approve_employee_sale_request", {
+        p_draft: draftId, p_cash_received: cashReceived ?? null,
+      });
+      if (error) return NextResponse.json({ ok: false, error: error.code?.startsWith("22")
+        ? error.message : "Could not approve the employee draft." },
+      { status: error.code === "42501" ? 403 : error.code?.startsWith("22") ? 400 : 503 });
+      if (data?.transaction) return NextResponse.json({ ok: true, invoice: data.transaction,
+        invoiceNumber: data.transaction.invoice_number, replayed: data.replayed });
+      if (data !== null) return NextResponse.json({ ok: false, error: "Could not confirm draft approval." }, { status: 503 });
     }
     // The cash/card tender is recorded with direct inserts (phase 13/16
     // pattern) — no user client is needed for approval.

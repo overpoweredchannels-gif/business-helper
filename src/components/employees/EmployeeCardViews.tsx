@@ -507,7 +507,7 @@ function ActionAccessForm({ employeeId, initial }: {
   const primaryAction = revision === 0 ? "Activate action access" : "Save action access";
   return <div className="space-y-4">
     {toast}
-    <p className="text-sm text-body">Collections requires an explicit action grant. Other features still use the existing feature permissions below. Personal tools stay available.</p>
+    <p className="text-sm text-body">Wizard grants control employee access when cutover is active. Collections and stock adjustment each require their own grant. Personal tools stay available.</p>
     <fieldset disabled={busy} className="space-y-3">
       <legend className="text-sm font-semibold">Choose employee access</legend>
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium">

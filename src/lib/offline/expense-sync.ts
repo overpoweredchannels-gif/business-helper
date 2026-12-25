@@ -87,6 +87,8 @@ export function expenseMatchesInput(
 ): boolean {
   const same = (key: string): boolean =>
     String(expense[key] ?? "") === String(input[key] ?? "");
+  const decimal = (value: unknown) => String(value ?? "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  const sameDecimal = (key: string) => decimal(expense[key]) === decimal(input[key]);
   return (
     same("expense_type") &&
     Number(expense.amount ?? 0) === Number(input.amount ?? 0) &&
@@ -95,7 +97,9 @@ export function expenseMatchesInput(
     same("supplier_id") &&
     same("customer_id") &&
     same("purchase_transaction_id") &&
-    same("sales_transaction_id")
+    same("sales_transaction_id") &&
+    same("payment_account_id") && same("account_currency") &&
+    sameDecimal("account_amount") && sameDecimal("exchange_rate")
   );
 }
 

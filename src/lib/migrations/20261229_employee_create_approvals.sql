@@ -21,6 +21,29 @@ create table public.employee_create_requests (
 alter table public.employee_create_requests enable row level security;
 revoke all on public.employee_create_requests from public,anon,authenticated,service_role;
 
+create function public.write_employee_purchase(p_org uuid,p_actor uuid,p_input jsonb)
+returns jsonb language plpgsql set search_path='' as $$
+declare
+  v_result jsonb;
+  v_posting jsonb;
+begin
+  v_result:=public.create_purchase_atomic(p_org,p_actor,p_input);
+  if v_result->>'replayed'='true' then return v_result; end if;
+  v_posting:=public.employee_named_posting(p_org,p_input,
+    coalesce(p_input->>'payment_type','cash')='cash' and (v_result#>>'{transaction,total_amount}')::numeric>0);
+  if v_posting<>'{}'::jsonb then
+    update public.purchase_transactions set payment_account_id=(v_posting->>'payment_account_id')::uuid,
+      account_currency=v_posting->>'account_currency', account_amount=(v_posting->>'account_amount')::numeric,
+      exchange_rate=(v_posting->>'exchange_rate')::numeric
+      where organization_id=p_org and id=(v_result#>>'{transaction,id}')::uuid;
+    if not found then raise exception 'Purchase posting record is missing'; end if;
+    v_result:=jsonb_set(v_result,'{transaction}',(v_result->'transaction')||v_posting);
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.write_employee_purchase(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+
 -- Only API handlers with validated payloads can submit. The original actor
 -- remains the creator on approved purchases and the review is audited separately.
 create function public.submit_employee_create_request(
@@ -37,10 +60,6 @@ begin
   if p_action not in ('purchases.create','customers.create','suppliers.create','territories.create','routes.create','products.create','expenses.create')
     or p_key is null or length(p_key) not between 1 and 150 or jsonb_typeof(p_input) is distinct from 'object' then
     raise exception 'Invalid approval request' using errcode='22023';
-  end if;
-  if p_action in ('purchases.create','expenses.create') and
-    (nullif(p_input->>'payment_account_id','') is not null or nullif(p_input->>'paymentAccountId','') is not null) then
-    raise exception 'Account-backed purchase or expense requests are not available in the employee pilot' using errcode='22023';
   end if;
   select g.settings into v_settings from public.employees e
     join public.profiles p on p.id=e.profile_id and p.organization_id=e.organization_id
@@ -66,10 +85,14 @@ begin
   if p_action='purchases.create' and p_input->>'operation' is distinct from 'purchase_order' then
     select exists(select 1 from public.purchase_transactions where organization_id=p_org and request_key=p_key) into v_old_purchase;
     if v_old_purchase or v_settings->>'auto_approve'='true' then
-      return public.create_purchase_atomic(p_org,p_actor,p_input || jsonb_build_object('request_key',p_key));
+      return public.write_employee_purchase(p_org,p_actor,p_input || jsonb_build_object('request_key',p_key));
     end if;
   end if;
 
+  if p_action in ('purchases.create','expenses.create') then
+    perform public.employee_named_posting(p_org,p_input,p_action='expenses.create'
+      or (coalesce(p_input->>'payment_type','cash')='cash' and p_input->>'operation' is distinct from 'purchase_order'));
+  end if;
   insert into public.employee_create_requests(organization_id,profile_id,action_id,request_key,input)
   values(p_org,p_actor,p_action,p_key,p_input) returning * into v_request;
   if v_settings->>'auto_approve'='true' then
@@ -160,7 +183,7 @@ begin
     if v_request.action_id='purchases.create' and v_request.input->>'operation'='purchase_order' then
       v_result := public.write_employee_purchase_order(v_request.organization_id,v_request.profile_id,v_request.input);
     elsif v_request.action_id='purchases.create' then
-      v_result := public.create_purchase_atomic(v_request.organization_id,v_request.profile_id,
+      v_result := public.write_employee_purchase(v_request.organization_id,v_request.profile_id,
         v_request.input || jsonb_build_object('request_key',v_request.request_key));
     else
       case v_request.action_id
@@ -181,12 +204,17 @@ begin
             'track_batch','track_expiry','overselling_policy','is_active'];
         when 'expenses.create' then
           v_table:='expenses'; v_fields:=array['expense_type','amount','notes','expense_date','supplier_id','customer_id',
-            'purchase_transaction_id','sales_transaction_id','request_key','created_by_profile_id'];
+            'purchase_transaction_id','sales_transaction_id','request_key','created_by_profile_id',
+            'payment_account_id','account_currency','account_amount','exchange_rate'];
         else raise exception 'This action does not have an approval writer' using errcode='22023';
       end case;
       v_payload:=v_request.input || jsonb_build_object('organization_id',v_request.organization_id);
       if v_request.action_id='expenses.create' then
-        v_payload:=v_payload || jsonb_build_object('request_key',v_request.request_key,'created_by_profile_id',v_request.profile_id);
+        v_payload:=v_payload || public.employee_named_posting(v_request.organization_id,v_request.input,true)
+          || jsonb_build_object('request_key',v_request.request_key,'created_by_profile_id',v_request.profile_id);
+        if v_payload->>'payment_account_id' is null then
+          v_payload:=v_payload-array['payment_account_id','account_currency','account_amount','exchange_rate'];
+        end if;
       end if;
       if v_request.action_id in ('expenses.create','products.create') then
         perform public.employee_wizard_validate_create_links(v_request.organization_id,v_request.action_id,v_payload);

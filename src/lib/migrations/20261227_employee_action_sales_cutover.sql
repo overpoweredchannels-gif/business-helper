@@ -1,4 +1,5 @@
--- Requires 20261225_employee_assignment_selection.sql and 20261226_employee_action_route_cutover.sql.
+-- Requires the Business Settings payment posting schema, employee assignments
+-- and 20261226_employee_action_route_cutover.sql.
 -- Empty employee_action_cutover_orgs preserves live behavior. Do not activate here.
 begin;
 
@@ -58,21 +59,24 @@ $$;
 revoke all on function public.read_employee_sale_approval_request(uuid,uuid,jsonb) from public, anon, authenticated;
 
 create function public.queue_employee_sale_approval(p_org uuid, p_request uuid, p_input jsonb, p_customer uuid, p_sale_date date,
-  p_payment text, p_discount numeric, p_discount_type text, p_tax numeric, p_cash numeric, p_credit_days integer)
+  p_payment text, p_discount numeric, p_discount_type text, p_tax numeric, p_cash numeric, p_credit_days integer,p_total numeric)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   v_number text;
   v_order uuid;
+  v_posting jsonb:=public.employee_named_posting(p_org,p_input,p_payment in ('cash','card') and p_total>0);
 begin
-  if nullif(p_input->>'payment_account_id','') is not null then
-    raise exception 'Account-backed sales requiring approval are not available in the employee pilot' using errcode='22023';
-  end if;
   v_number := public.next_invoice_number(p_org,'sales_order')::text;
   v_number := 'SO-' || lpad(v_number,greatest(6,length(v_number)),'0');
   insert into public.sales_orders(organization_id,so_number,customer_id,order_date,expected_date,notes,status,payment_type,
     invoice_discount,invoice_discount_type,tax_rate,cash_received,credit_days,created_by_profile_id)
   values (p_org,v_number,p_customer,p_sale_date,nullif(p_input->>'expected_date','')::date,nullif(p_input->>'notes',''),'pending_approval',p_payment,
     p_discount,p_discount_type,p_tax,p_cash,p_credit_days,auth.uid()) returning id into v_order;
+  if v_posting<>'{}'::jsonb then
+    update public.sales_orders set payment_account_id=(v_posting->>'payment_account_id')::uuid,
+      account_currency=v_posting->>'account_currency',account_amount=(v_posting->>'account_amount')::numeric,
+      exchange_rate=(v_posting->>'exchange_rate')::numeric where id=v_order and organization_id=p_org;
+  end if;
   insert into public.sales_order_items(sales_order_id,product_id,quantity_ordered,quantity_delivered,unit_price,discount,unit_mode,bonus)
   select v_order,(line->>'product_id')::uuid,(line->>'quantity')::numeric,0,(line->>'selling_price')::numeric,
     coalesce(nullif(line->>'discount','')::numeric,0),coalesce(nullif(line->>'unit_mode',''),'main'),coalesce(nullif(line->>'bonus','')::numeric,0)
@@ -85,7 +89,7 @@ begin
   return public.read_employee_sale_approval_request(p_org,p_request,p_input);
 end;
 $$;
-revoke all on function public.queue_employee_sale_approval(uuid,uuid,jsonb,uuid,date,text,numeric,text,numeric,numeric,integer) from public, anon, authenticated;
+revoke all on function public.queue_employee_sale_approval(uuid,uuid,jsonb,uuid,date,text,numeric,text,numeric,numeric,integer,numeric) from public,anon,authenticated,service_role;
 
 -- The deployed invoice RPC may include the held-sale and credit changes from
 -- separate SQL releases. Replace only the named guard and insert points. A
@@ -98,7 +102,7 @@ begin
   v_definition := pg_get_functiondef('public.create_sales_invoice_atomic(uuid,jsonb)'::regprocedure);
   v_before := v_definition;
   v_definition := replace(v_definition, $old$if v_org is null or not public.sales_tool_allowed(v_org, 'owner') then$old$,
-    $new$if v_org is null or not (case when public.employee_direct_action_cutover(v_org)
+    $new$if v_org is null or not (case when p_approved_creator is not null then true when public.employee_direct_action_cutover(v_org)
     then public.employee_sales_customer_allowed(v_org, 'sales.create', nullif(p_input->>'customer_id','')::uuid)
     else public.sales_tool_allowed(v_org, 'owner') end) then$new$);
   if v_definition = v_before then raise exception 'Unrecognized invoice permission guard'; end if;
@@ -110,19 +114,45 @@ begin
   v_fingerprint := md5(p_input::text);$new$);
   if v_definition = v_before then raise exception 'Unrecognized invoice fingerprint'; end if;
   v_before := v_definition;
-  v_definition := replace(v_definition,$old$  select * into v_existing from public.sales_transactions$old$,$new$  if public.employee_direct_action_cutover(v_org) then
+  v_definition := replace(v_definition,$old$  select * into v_existing from public.sales_transactions$old$,$new$  if p_approved_creator is null and public.employee_direct_action_cutover(v_org) then
     declare v_approval jsonb := public.read_employee_sale_approval_request(v_org,p_request_id,p_input);
     begin if v_approval is not null then return v_approval; end if; end;
   end if;
   select * into v_existing from public.sales_transactions$new$);
   if v_definition = v_before then raise exception 'Unrecognized invoice replay lookup'; end if;
   v_before := v_definition;
-  v_definition := replace(v_definition,$old$  v_sequence := public.next_invoice_number(v_org, 'sales');$old$,$new$  if public.employee_direct_action_cutover(v_org) and not public.employee_direct_action_allowed(v_org,'sales.create',true) then
+  v_definition := replace(v_definition,$old$  v_sequence := public.next_invoice_number(v_org, 'sales');$old$,$new$  if p_approved_creator is null and public.employee_direct_action_cutover(v_org) and not public.employee_direct_action_allowed(v_org,'sales.create',true) then
     return public.queue_employee_sale_approval(v_org,p_request_id,p_input,v_customer.id,v_sale_date,v_payment_type,
-      v_invoice_discount_input,v_invoice_discount_type,v_tax_rate,v_cash_received,v_due_date-v_sale_date);
+      v_invoice_discount_input,v_invoice_discount_type,v_tax_rate,v_cash_received,v_due_date-v_sale_date,v_total);
   end if;
   v_sequence := public.next_invoice_number(v_org, 'sales');$new$);
   if v_definition = v_before then raise exception 'Unrecognized invoice posting boundary'; end if;
+  v_before := v_definition;
+  v_definition := replace(v_definition,$old$  return public.sales_atomic_result(v_sale.id, false);$old$,$new$  if public.employee_direct_action_cutover(v_org) then
+    declare
+      v_posting jsonb := public.employee_named_posting(v_org,p_input,v_payment_type in ('cash','card') and v_total>0);
+    begin
+      if v_posting<>'{}'::jsonb then
+        update public.sales_transactions set payment_account_id=(v_posting->>'payment_account_id')::uuid,
+          account_currency=v_posting->>'account_currency',account_amount=(v_posting->>'account_amount')::numeric,
+          exchange_rate=(v_posting->>'exchange_rate')::numeric where id=v_sale.id and organization_id=v_org;
+        update public.customer_payments set payment_account_id=(v_posting->>'payment_account_id')::uuid,
+          account_currency=v_posting->>'account_currency',account_amount=(v_posting->>'account_amount')::numeric,
+          exchange_rate=(v_posting->>'exchange_rate')::numeric
+          where id=v_item_id and organization_id=v_org;
+        if not found then raise exception 'Sale settlement is missing' using errcode='22023'; end if;
+      end if;
+    end;
+  end if;
+  return public.sales_atomic_result(v_sale.id, false);$new$);
+  if v_definition = v_before then raise exception 'Unrecognized invoice result'; end if;
+  v_before := v_definition;
+  v_definition := replace(v_definition,'public.create_sales_invoice_atomic(p_request_id uuid, p_input jsonb)',
+    'public.employee_sale_write(p_request_id uuid, p_input jsonb, p_approved_creator uuid)');
+  if v_definition = v_before then raise exception 'Unrecognized invoice RPC signature'; end if;
+  v_before := v_definition;
+  v_definition := replace(v_definition,'v_actor uuid := auth.uid();','v_actor uuid := coalesce(p_approved_creator,auth.uid());');
+  if v_definition = v_before then raise exception 'Unrecognized invoice actor'; end if;
   execute v_definition;
 
   v_definition := pg_get_functiondef('public.get_sales_invoice_request_status(uuid)'::regprocedure);
@@ -150,6 +180,64 @@ begin
   execute v_definition;
 end;
 $migration$;
+
+revoke all on function public.employee_sale_write(uuid,jsonb,uuid) from public,anon,authenticated,service_role;
+create or replace function public.create_sales_invoice_atomic(p_request_id uuid,p_input jsonb)
+returns jsonb language sql security definer set search_path='' as $$
+  select public.employee_sale_write(p_request_id,p_input,null)
+$$;
+revoke all on function public.create_sales_invoice_atomic(uuid,jsonb) from public,anon;
+grant execute on function public.create_sales_invoice_atomic(uuid,jsonb) to authenticated;
+
+-- The stored draft, never the review payload, decides the employee, account,
+-- items and request ID. Approval locks the draft and posts all records in
+-- the same transaction. Retrying a committed review returns its invoice.
+create function public.approve_employee_sale_request(p_draft uuid,p_cash_received numeric default null)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  v_org uuid;
+  v_actor uuid:=auth.uid();
+  v_request public.employee_sale_approval_requests%rowtype;
+  v_status text;
+  v_input jsonb;
+  v_result jsonb;
+  v_existing uuid;
+begin
+  select p.organization_id into v_org from public.profiles p
+    where p.id=v_actor and p.is_active is distinct from false;
+  if v_org is null then raise exception 'Active organization membership required' using errcode='42501'; end if;
+  if not public.employee_direct_action_cutover(v_org) then return null; end if;
+  if not public.employee_direct_action_allowed(v_org,'approvals.sales_review') then
+    raise exception 'Sales approval access required' using errcode='42501';
+  end if;
+  select * into v_request from public.employee_sale_approval_requests
+    where sales_order_id=p_draft and organization_id=v_org;
+  if not found then return null; end if;
+  if v_request.created_by_profile_id=v_actor then raise exception 'You cannot review your own draft' using errcode='42501'; end if;
+  select status into v_status from public.sales_orders where id=p_draft and organization_id=v_org for update;
+  if v_status='converted' then
+    select id into v_existing from public.sales_transactions where organization_id=v_org
+      and request_id=v_request.request_id and created_by_profile_id=v_request.created_by_profile_id;
+    if v_existing is null then raise exception 'Approved invoice could not be found' using errcode='22023'; end if;
+    return public.sales_atomic_result(v_existing,true);
+  end if;
+  if v_status is distinct from 'pending_approval' then raise exception 'Draft is not pending approval' using errcode='22023'; end if;
+  v_input:=v_request.request_input;
+  if p_cash_received is not null then
+    v_input:=v_input || jsonb_build_object('cash_received',p_cash_received);
+  end if;
+  v_result:=public.employee_sale_write(v_request.request_id,v_input,v_request.created_by_profile_id);
+  update public.sales_orders set status='converted' where id=p_draft and organization_id=v_org;
+  insert into public.notifications(organization_id,recipient_profile_id,category,title,body,entity_type,entity_id,channel,is_read)
+    values(v_org,v_request.created_by_profile_id,'draft_sale','Draft sale approved',
+      v_request.order_number || ' was approved.','sales_order',p_draft,'in_app',false);
+  insert into public.audit_logs(organization_id,actor_profile_id,action,entity_type,entity_id,entity_label,description)
+    values(v_org,v_actor,'draft_sale_approved','sales_order',p_draft,v_request.order_number,'Approved employee draft sale.');
+  return v_result;
+end;
+$$;
+revoke all on function public.approve_employee_sale_request(uuid,numeric) from public,anon;
+grant execute on function public.approve_employee_sale_request(uuid,numeric) to authenticated;
 
 create function public.employee_sales_row_visible(p_org uuid, p_customer uuid, p_creator uuid)
 returns boolean language sql stable set search_path = '' as $$

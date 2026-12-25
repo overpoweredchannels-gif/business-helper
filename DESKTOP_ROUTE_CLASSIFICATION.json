@@ -3,8 +3,8 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 76,
-    "LOCAL": 15,
+    "CLOUD": 77,
+    "LOCAL": 14,
     "USER-JWT": 43
   },
   "ratchet": {
@@ -717,12 +717,13 @@
     },
     "/api/inventory/adjust": {
       "methods": "POST",
-      "classification": "LOCAL",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes",
       "access_today": "createSupabaseUserClient (caller JWT)",
       "purpose": "Inventory adjustment",
-      "desktop_today": "Works",
-      "notes": "User-client only."
+      "desktop_today": "Cloud route with caller JWT and loopback CORS.",
+      "notes": "Cloud uses the same staged wizard switch as the workspace grant endpoint."
     },
     "/api/products/list": {
       "methods": "GET",

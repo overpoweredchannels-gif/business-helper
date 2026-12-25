@@ -5,6 +5,8 @@ import { PGlite } from "@electric-sql/pglite";
 const uid = (n: number) => `82000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [org, otherOrg, owner, otherOwner, actor, employee, supplier, product, invoice] =
   [1, 2, 3, 4, 5, 6, 7, 8, 9].map(uid);
+const purchaseAccount = uid(400);
+const expenseAccount = uid(401);
 
 async function main() {
   const db = new PGlite();
@@ -14,6 +16,9 @@ async function main() {
       create schema auth; grant usage on schema auth to authenticated;
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.actor',true),'')::uuid $$;
       create table organizations(id uuid primary key);
+      create table payment_accounts(id uuid primary key,organization_id uuid,currency text,is_enabled boolean,archived_at timestamptz);
+      insert into payment_accounts values ('${purchaseAccount}','${org}','EUR',true,null), ('${expenseAccount}','${org}','PKR',true,null),
+        ('${uid(402)}','${otherOrg}','EUR',true,null);
       create table profiles(id uuid primary key,organization_id uuid,role text,is_active boolean default true);
       create table employees(id uuid primary key,organization_id uuid,profile_id uuid,status text,is_active boolean,action_access_revision integer);
       alter table employees add column assigned_route_id uuid, add column assigned_territory_id uuid, add column customer_assignment_mode text;
@@ -35,7 +40,9 @@ async function main() {
         quantity_ordered numeric,unit_price numeric,unit_mode text,batch_number text,expiry_date date);
       create table sales_transactions(id uuid primary key,organization_id uuid,customer_id uuid);
       create table purchase_transactions(id uuid primary key default gen_random_uuid(),organization_id uuid,created_by_profile_id uuid,
-        supplier_id uuid,status text, request_key text);
+        supplier_id uuid,status text, request_key text,total_amount numeric default 1,request_fingerprint text);
+      ${["purchase_transactions","expenses"].map(table => `alter table ${table} add column payment_account_id uuid,
+        add column account_currency text,add column account_amount numeric,add column exchange_rate numeric;`).join("\n")}
       create table purchase_items(id uuid primary key default gen_random_uuid(),organization_id uuid,purchase_transaction_id uuid,
         product_id uuid,quantity numeric,unit_mode text);
       create table purchase_returns(id uuid primary key default gen_random_uuid(),organization_id uuid,created_by_profile_id uuid,supplier_id uuid,
@@ -43,13 +50,14 @@ async function main() {
       create table purchase_return_items(id uuid primary key default gen_random_uuid(),organization_id uuid,purchase_return_id uuid,
         product_id uuid,quantity numeric,unit_mode text,unit_price numeric,batch_number text,expiry_date date,created_at timestamptz default now());
       create table inventory_transactions(organization_id uuid,product_id uuid,movement_type text,quantity_delta numeric,reason text,batch_number text,expiry_date date,
-        reference_type text,reference_id uuid,created_at timestamptz);
+        reference_type text,reference_id uuid,created_at timestamptz, id uuid default gen_random_uuid(),created_by uuid);
       create table audit_logs(organization_id uuid,actor_profile_id uuid,action text,entity_type text,entity_id uuid,description text,
         entity_label text,old_values jsonb,new_values jsonb);
       create table notifications(organization_id uuid,recipient_profile_id uuid,category text,title text,body text,entity_type text,entity_id uuid,channel text,is_read boolean);
       create sequence invoice_seq;
       create function next_invoice_number(uuid,text) returns int language sql as $$select nextval('public.invoice_seq')::int$$;
       create function purchases_create_allowed(uuid) returns boolean language sql as $$select true$$;
+      create function has_inventory_permission(uuid) returns boolean language sql as $$select true$$;
       create function employee_sales_customer_allowed(uuid,text,uuid) returns boolean language sql as $$select false$$;
       create function may_read_assigned_customer(uuid,uuid) returns boolean language sql as $$select false$$;
       create function fixture_stock() returns trigger language plpgsql set search_path='public' as $$
@@ -63,10 +71,14 @@ async function main() {
         declare v_row public.purchase_transactions%rowtype;
         begin
           select * into v_row from public.purchase_transactions where organization_id=p_org and request_key=p_input->>'request_key';
-          if not found then
-            insert into public.purchase_transactions(organization_id,created_by_profile_id,supplier_id,status,request_key)
-            values(p_org,p_actor,(p_input->>'supplier_id')::uuid,'confirmed',p_input->>'request_key') returning * into v_row;
+          if found then
+            if v_row.request_fingerprint is distinct from md5((p_input-'request_key')::text) then
+              raise exception 'Request key was already used' using errcode='22023';
+            end if;
+            return jsonb_build_object('transaction',to_jsonb(v_row),'items','[]'::jsonb,'replayed',true);
           end if;
+          insert into public.purchase_transactions(organization_id,created_by_profile_id,supplier_id,status,request_key,request_fingerprint)
+          values(p_org,p_actor,(p_input->>'supplier_id')::uuid,'confirmed',p_input->>'request_key',md5((p_input-'request_key')::text)) returning * into v_row;
           return jsonb_build_object('transaction',to_jsonb(v_row),'items','[]'::jsonb);
         end
       $$;
@@ -75,13 +87,16 @@ async function main() {
       insert into employees(id,organization_id,profile_id,status,is_active,action_access_revision) values ('${employee}','${org}','${actor}','active',true,1);
       insert into suppliers(id,organization_id,supplier_name) values ('${supplier}','${org}','Supplier');
       insert into products(id,organization_id,name,unit_type,units_per_pack,current_stock) values ('${product}','${org}','Item','box',10,2);
-      insert into purchase_transactions values ('${invoice}','${org}','${owner}','${supplier}','confirmed',null);
+      insert into purchase_transactions(id,organization_id,created_by_profile_id,supplier_id,status)
+        values ('${invoice}','${org}','${owner}','${supplier}','confirmed');
       insert into purchase_items(organization_id,purchase_transaction_id,product_id,quantity,unit_mode) values ('${org}','${invoice}','${product}',1,'main');
       alter table purchase_returns enable row level security;
       create policy legacy_return on purchase_returns for all to authenticated using(true) with check(true);
       grant select,insert on purchase_returns to authenticated;
     `);
     const migration = (file: string) => readFileSync(`src/lib/migrations/${file}.sql`, "utf8");
+    const stock = migration("production_upgrade_consolidated");
+    await db.exec(stock.slice(stock.indexOf("create or replace function public.adjust_inventory("), stock.indexOf("-- 4.6 Relax")));
     const cancel = migration("production_phase20_returns_cancel");
     await db.exec(cancel.slice(cancel.indexOf("create or replace function public.cancel_purchase_return_atomic"), cancel.indexOf("-- Verification:")));
     const status = migration("returns_expenses_idempotency");
@@ -90,7 +105,7 @@ async function main() {
     await db.exec(purchases.slice(purchases.indexOf("create or replace function public.get_purchase_request_status"), purchases.indexOf("revoke all on function public.get_purchase_request_status")));
     for (const file of [
       "20261213_employee_action_permissions", "20261226_employee_action_route_cutover", "20261228_employee_action_purchase_returns",
-      "20261229_employee_create_approvals", "20261230_employee_browser_write_guards",
+      "20261229_employee_create_approvals", "20261230_employee_browser_write_guards", "20261231_employee_inventory_adjustment",
     ]) await db.exec(migration(file));
     const become = (profile: string, role = "authenticated") => db.exec(`reset role; set role ${role}; select set_config('test.actor','${profile}',false)`);
     const result = async <T>(sql: string, params: unknown[] = []) => (await db.query<{ data: T }>(sql, params)).rows[0].data;
@@ -124,10 +139,12 @@ async function main() {
     assert.deepEqual(await result("select get_purchase_return_request_status($1) data", [uid(20)]), { status: "unknown" });
 
     const cases = [
-      ["purchases.create", { supplier_id: supplier, lines: [{ product_id: product, quantity: 1, purchase_price: 1 }] }],
+      ["purchases.create", { supplier_id: supplier, payment_type: "cash", payment_account_id: purchaseAccount,
+        account_currency: "EUR", account_amount: "1.25", exchange_rate: "10", lines: [{ product_id: product, quantity: 1, purchase_price: 1 }] }],
       ["customers.create", { customer_name: "New customer" }], ["suppliers.create", { supplier_name: "New supplier" }],
       ["territories.create", { name: "New territory" }], ["routes.create", { name: "New route" }],
-      ["products.create", { name: "New product", unit_type: "box" }], ["expenses.create", { expense_type: "Fuel", amount: 10 }],
+      ["products.create", { name: "New product", unit_type: "box" }], ["expenses.create", { expense_type: "Fuel", amount: 10,
+        payment_account_id: expenseAccount, account_currency: "PKR", account_amount: "10.00", exchange_rate: "1" }],
     ] as const;
     for (const [index, [action, payload]] of cases.entries()) {
       const key = uid(100 + index);
@@ -142,8 +159,8 @@ async function main() {
       await become(actor, "service_role");
       if (action === "purchases.create" || action === "expenses.create") {
         await assert.rejects(result("select submit_employee_create_request($1,$2,$3,$4,$5) data",
-          [org, actor, action, key, JSON.stringify({ ...payload, payment_account_id: uid(400) })]),
-        { code: "22023", message: /Account-backed purchase or expense/ });
+          [org, actor, action, key, JSON.stringify({ ...payload, payment_account_id: uid(402) })]),
+        { code: "22023", message: /enabled organization account/ });
       }
       const receipt = await submit();
       assert.equal(receipt.status, "pending_approval");
@@ -152,16 +169,30 @@ async function main() {
         await become(actor);
         assert.deepEqual(await result("select get_purchase_request_status($1) data", [key]), { status: "pending_approval" });
       }
-      const review = (approve = true) => result<{ status: string }>(
+      const review = (approve = true) => result<{ status: string; result: { id?: string; transaction?: { id: string; payment_account_id: string } } }>(
         "select review_employee_create_request($1,$2,$3) data", [employee, receipt.approvalRequestId, approve],
       );
       await become(otherOwner);
       await assert.rejects(review(), { code: "42501" });
       await become(owner);
       assert.equal((await db.query("select id from list_employee_create_requests($1)", [employee])).rows.length, 1);
-      assert.equal((await review()).status, "approved");
-      assert.equal((await review(false)).status, "approved", "A repeated decision never reapplies a create");
+      const approved = await review();
+      assert.equal(approved.status, "approved");
+      assert.deepEqual(await review(false), approved, "A repeated decision reuses the posted result");
       assert.equal((await db.query("select id from list_employee_create_requests($1)", [employee])).rows.length, 0);
+      if (action === "purchases.create" || action === "expenses.create") {
+        await become(actor, "service_role");
+        assert.deepEqual(await submit(), approved.result);
+        await db.exec("reset role");
+        if (action === "purchases.create") {
+          assert.equal(approved.result.transaction?.payment_account_id, purchaseAccount);
+          assert.deepEqual((await db.query("select payment_account_id,account_amount::float8 from purchase_transactions where request_key=$1", [key])).rows,
+            [{ payment_account_id: purchaseAccount, account_amount: 1.25 }]);
+        } else {
+          assert.deepEqual((await db.query("select payment_account_id,account_amount::float8 from expenses where request_key=$1", [key])).rows,
+            [{ payment_account_id: expenseAccount, account_amount: 10 }]);
+        }
+      }
     }
     await db.exec("reset role");
     assert.deepEqual((await db.query("select created_by_profile_id from expenses")).rows, [{ created_by_profile_id: actor }]);
@@ -182,9 +213,37 @@ async function main() {
       [org, uid(203), JSON.stringify(orderInput)]);
     await become(owner);
     assert.equal((await result<{ status: string }>("select review_employee_create_request($1,$2,true) data", [employee, order.approvalRequestId])).status, "approved");
+    await db.exec(`reset role; update employee_action_grants set settings='{"auto_approve":true}' where action_id='purchases.create'`);
+    await become(actor, "service_role");
+    const instantPayload = JSON.stringify(cases[0][1]);
+    const instant = () => result<{ transaction: { id: string; payment_account_id: string }; replayed?: boolean }>(
+      "select submit_employee_create_request($1,$2,'purchases.create',$3,$4) data", [org, actor, uid(500), instantPayload]);
+    const paid = await instant();
+    assert.equal(paid.transaction.payment_account_id, purchaseAccount);
+    await db.exec(`reset role; update payment_accounts set archived_at=now() where id='${purchaseAccount}'`);
+    await become(actor, "service_role");
+    const replay = await instant();
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.transaction.id, paid.transaction.id);
+    assert.equal(replay.transaction.payment_account_id, purchaseAccount);
+
+    const adjust = (workspace = org) => db.query("select adjust_inventory($1,$2,1,'Opening stock',null,null,$3)", [workspace, product, owner]);
+    await become(actor);
+    await assert.rejects(adjust(), { code: "42501", message: /Stock adjustment access required/ });
+    await db.exec(`reset role; insert into employee_action_grants values ('${org}','${employee}','inventory.adjust','{}')`);
+    await become(actor);
+    await assert.rejects(adjust(otherOrg), { code: "42501" });
+    await adjust();
+    await db.exec("reset role");
+    assert.deepEqual((await db.query("select created_by,quantity_delta::int from inventory_transactions where reason='Opening stock'")).rows,
+      [{ created_by: actor, quantity_delta: 1 }]);
+    await db.exec("delete from employee_action_grants where action_id='inventory.adjust'");
+    await become(actor);
+    await assert.rejects(adjust(), { code: "42501" });
+    await db.exec("reset role");
     await db.exec("reset role");
     assert.deepEqual((await db.query("select quantity_ordered::int from purchase_order_items")).rows, [{ quantity_ordered: 2 }]);
-    console.log("Purchase return and non-sales create approval SQL passed.");
+    console.log("Purchase return, named-account purchase and expense posting/replay, and stock grant/deny SQL passed.");
   } finally {
     await db.close();
   }

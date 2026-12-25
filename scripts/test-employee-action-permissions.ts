@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
 import { GET as getEmployeePerformance } from "../src/app/api/identity/staff/performance/route";
 import { GET as getEmployeeOverview } from "../src/app/api/identity/staff/overview/route";
+import { GET as getStaffMe } from "../src/app/api/identity/staff/me/route";
+import { POST as adjustInventory } from "../src/app/api/inventory/adjust/route";
+import { wizardLanding, wizardSaleToolAllowed, wizardSectionAllowed } from "../src/lib/identity/workspace-access";
 import { personalSalesCustomerScope } from "../src/lib/sales/authorization";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
@@ -235,6 +238,78 @@ async function checkHttpGrants() {
   }
 }
 
+async function checkWorkspaceGrantSurfaces() {
+  const previousFetch = globalThis.fetch;
+  const previousFlag = process.env.EMPLOYEE_ACTION_CUTOVER;
+  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  Object.assign(process.env, { SUPABASE_SERVICE_ROLE_KEY: "fixture-server-key" });
+  process.env.EMPLOYEE_ACTION_CUTOVER = "1";
+  let granted = false;
+  let stockWrites = 0;
+  try {
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      assert.equal(url.origin, process.env.NEXT_PUBLIC_SUPABASE_URL);
+      switch (url.pathname) {
+        case "/auth/v1/user": return Response.json({ id: actor.profileId });
+        case "/rest/v1/profiles": return Response.json({ id: actor.profileId, organization_id: org, is_active: true, role: "salesman" });
+        case "/rest/v1/employees": return Response.json({ ...employee, action_access_revision: 0 });
+        case "/rest/v1/organizations": return Response.json({ name: "Fixture" });
+        case "/rest/v1/staff_permissions":
+          return Response.json({ granted_sections: granted ? [] : ["sales", "purchases", "inventory"], can_manage_inventory: !granted });
+        case "/rest/v1/employee_action_grants":
+          assert.equal(url.searchParams.get("organization_id"), `eq.${org}`);
+          assert.equal(url.searchParams.get("employee_id"), `eq.${employee.id}`);
+          return Response.json(granted ? [newEmployeeGrant("sales.create"), newEmployeeGrant("sales.view_own"), newEmployeeGrant("inventory.adjust")] : []);
+        case "/rest/v1/rpc/current_employee_action_grant":
+          return Response.json({ employee, grant: granted ? newEmployeeGrant("inventory.adjust") : null });
+        case "/rest/v1/rpc/adjust_inventory":
+          assert.equal((await request.json()).p_organization_id, org);
+          stockWrites += 1;
+          return Response.json("fixture-adjustment");
+        default: throw new Error(`Unexpected fixture request: ${url.pathname}`);
+      }
+    };
+    const request = (path: string, body?: Record<string, unknown>) => new NextRequest(`https://example.test${path}`, {
+      headers: { Authorization: "Bearer fixture-token" }, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    for (granted of [false, true]) {
+      const response = await getStaffMe(request("/api/identity/staff/me"));
+      assert.equal(response.status, 200);
+      const { me } = await response.json();
+      assert.equal(me.permissions, null);
+      assert.equal(me.workspaceAccess.mode, "wizard");
+      const { actions } = me.workspaceAccess;
+      assert.equal(wizardSectionAllowed(actions, "sales"), granted, "Main sidebar reads wizard grants");
+      assert.equal(wizardSectionAllowed(actions, "inventory"), granted, "Inventory sidebar reads wizard grants");
+      assert.equal(wizardSectionAllowed(actions, "purchases"), false, "A legacy Purchases tick does not open Purchases");
+      assert.equal(wizardSaleToolAllowed(actions, "invoice"), granted, "Invoice tab reads the create grant");
+      assert.equal(wizardSaleToolAllowed(actions, "history"), granted, "History reads the view grant");
+      assert.equal(wizardSaleToolAllowed(actions, "returns"), false, "Returns need their own grant");
+      assert.equal(wizardLanding(actions), granted ? "/" : "/salesman", "Landing reads the same business grants");
+      const adjust = await adjustInventory(request("/api/inventory/adjust", { productId: employeeId, quantityDelta: 1, reason: "Opening stock" }));
+      assert.equal(adjust.status, granted ? 200 : 403);
+    }
+    assert.equal(stockWrites, 1);
+    assert.equal(wizardSaleToolAllowed(["sales.view_all"], "invoice"), false);
+    assert.equal(wizardSaleToolAllowed(["sales.create"], "history"), false);
+    assert.equal(wizardLanding(["attendance.view_own", "routes.view_own"]), "/salesman", "Personal grants keep the employee landing");
+    const home = readFileSync("src/app/page.tsx", "utf8");
+    assert.match(home, /wizardLanding\(workspaceAccess\.actions\)/);
+    assert.match(home, /wizardSectionAllowed\(workspaceAccess\.actions, sectionId\)/);
+    assert.match(home, /wizardSaleToolAllowed\(workspaceAccess\.actions, tool\)/);
+    assert.match(home, /openingStock > 0 && !canManageInventory/);
+    console.log("Wizard sidebar, Sales tabs, landing and opening-stock grant/deny checks passed.");
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousFlag === undefined) delete process.env.EMPLOYEE_ACTION_CUTOVER;
+    else process.env.EMPLOYEE_ACTION_CUTOVER = previousFlag;
+    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else Object.assign(process.env, { SUPABASE_SERVICE_ROLE_KEY: previousKey });
+  }
+}
+
 async function checkCutoverSql() {
   const db = new PGlite();
   const profile = "30000000-0000-4000-8000-000000000001";
@@ -295,6 +370,7 @@ async function checkCutoverSql() {
 async function main() {
   await checkServiceLookup();
   await checkHttpGrants();
+  await checkWorkspaceGrantSurfaces();
   await checkSql();
   await checkCutoverSql();
   console.log(`PASS employee permissions: ${all.length} action matrix, ${wiredRoutes} shadow routes, report, and SQL privileges`);

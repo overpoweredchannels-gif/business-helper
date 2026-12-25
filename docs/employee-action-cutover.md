@@ -2,7 +2,9 @@
 
 PR 36 stays in draft while live checks are outstanding. The preview can use an isolated database and deployment. Production requires UMAIR’s separate approval for the exact SQL and activation window.
 
-Hold activation until main-app navigation uses wizard grants, the stock-adjustment policy is agreed, and account-backed salesman drafts, approval-first sales, purchases and expenses can preserve the selected account. Pilot guards reject these submissions rather than silently posting them as Cash. The owner and flag-off paths continue to use Business Settings payment posting.
+With cutover enabled, wizard grants determine business navigation, Sales tabs and the default workspace. Personal tools remain available. Stock adjustment and opening stock require the explicit `inventory.adjust` action for employees, with no legacy backfill. An owner retains inventory access. An approval-first product starts at zero stock. An authorized employee can add stock after the product is approved.
+
+Named-account purchases, expenses and sales validate the selected account against the organization and preserve it through approval and posting. Paid sales write the account on both the invoice and its settlement. Replaying a confirmed request returns its original posting. Hold activation until the isolated database rehearsal and owner/employee checks pass.
 
 ## Preflight and SQL order
 
@@ -15,10 +17,11 @@ Hold activation until main-app navigation uses wizard grants, the stock-adjustme
    3. `20261228_employee_action_purchase_returns.sql`
    4. `20261229_employee_create_approvals.sql`
    5. `20261230_employee_browser_write_guards.sql`
+   6. `20261231_employee_inventory_adjustment.sql`
 
 4. Leave `employee_action_cutover_orgs` empty while preparing grants. In an approved admin session, inspect `employee_legacy_grant_candidates` for each organization and employee. Compare each candidate with the current explicit ticks and the wizard. The candidate view covers known legacy mappings. Review remaining permissions in the wizard with the owner and preserve the employee's assigned scope. Collections stay as configured. Save each reviewed set and verify it through `read_employee_action_access`. The optional `apply_reviewed_legacy_employee_grants` RPC takes the current revision and selected candidate action IDs and leaves existing wizard grants in place. A stale revision needs a fresh review.
 
-Run these read-only checks in the isolated database after the five files. Run any production SQL only after UMAIR's named approval.
+Run these read-only checks in the isolated database after the six files. Run any production SQL only after UMAIR's named approval.
 
 ```sql
 select signature, to_regprocedure(signature) is not null as installed
@@ -32,7 +35,9 @@ from (values
   ('public.get_purchase_request_status(text)'),
   ('public.get_expense_request_status(text)'),
   ('public.review_employee_create_request(uuid,uuid,boolean)'),
-  ('public.request_browser_create_approval(uuid,text,uuid,jsonb)')
+  ('public.request_browser_create_approval(uuid,text,uuid,jsonb)'),
+  ('public.approve_employee_sale_request(uuid,numeric)'),
+  ('public.adjust_inventory(uuid,uuid,numeric,text,text,date,uuid)')
 ) as required(signature);
 
 select c.relname, c.relrowsecurity as rls_enabled,
@@ -54,7 +59,7 @@ select exists (
 ) as payment_accounts_owner_projection_ready;
 ```
 
-Expect ten installed RPCs, four RLS-enabled tables with no authenticated writes, zero enrolled organizations and a ready Payment Accounts owner projection. The Payment Accounts schema comes from `20261223_payment_accounts.sql`, independent of the cutover.
+Expect twelve installed RPCs, four RLS-enabled tables with no authenticated writes, zero enrolled organizations and a ready Payment Accounts owner projection. The Payment Accounts schema comes from `20261223_payment_accounts.sql`, independent of the cutover.
 
 ## Switch and verification
 
@@ -64,6 +69,7 @@ Expect ten installed RPCs, four RLS-enabled tables with no authenticated writes,
    In the isolated copy, open Hamza’s Area & routes card with KHARIAN CHOWK assigned and the `lalmusa` route. Confirm the conflict shows. Confirm which territory is intended with the owner. To retain the route, select its matching territory and save. To retain KHARIAN CHOWK, remove the conflicting route or select one in KHARIAN CHOWK and save. Review the selected customers before confirming. Compare the owner directory and card with Hamza’s My Route after reload, and verify saved customer pins in each area. A second employee in the same territory must retain their own customers.
 4. Verify Hamza’s granted and denied paths against a reviewed checklist. Test one assigned and one unassigned customer in sales and pricing. Test salesman draft creation, draft visibility, visit submission, and POS. Test both auto-approval and approval-first in the isolated build. Confirm the owner sees one pending request, a retry does not create another, approval writes exactly once, rejection does not post, and stock, invoices, and ledger entries reflect only posted records.
 5. Test purchase and sales returns, cancel and replay, purchase/expense/customer/supplier queue recovery after disconnect, and create approval for products, territories and routes. Confirm a resolved request is not retried as a new write. Exercise the equivalent raw browser and offline calls with missing grants. Compare the live owner and Hamza screens to the checklist using approved fixtures. Capture logs and IDs without CNIC or session data.
+6. Check both a granted and denied employee for the business sidebar, Sales tabs and the default landing. Try opening stock and a standalone stock adjustment with and without `inventory.adjust` on both clients. Test a named-account purchase, expense, salesman draft and approval-first POS sale using two test accounts. Replay the same request and approval, and verify the selected account, currency, native amount and rate on the persisted payment record and the account ledger. Check that a foreign or disabled account posts nothing.
 
 For a lost response on the product, purchase-order or expense form, retry the same submission with the form still open. If the client was reloaded before the response, reconcile the original request with the owner before recreating it. Persisted offline requests retain their keys across restarts.
 

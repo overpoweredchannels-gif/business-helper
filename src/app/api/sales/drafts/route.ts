@@ -109,8 +109,9 @@ async function handlePost(request: NextRequest) {
   }
 
   if (grant?.allowed && !context.actor.isOwner) {
-    if ([paymentAccountId, accountCurrency, accountAmount, exchangeRate].some(value => value != null && value !== "")) {
-      return NextResponse.json({ ok: false, error: "Account-backed drafts are not available in the employee pilot." }, { status: 409 });
+    if (paymentAccountId && (typeof body.requestId !== "string" ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.requestId))) {
+      return NextResponse.json({ ok: false, error: "A request ID is required for an account-backed draft." }, { status: 400 });
     }
     if (routeId && grant.settings?.customer_scope === "assigned") {
       const scope = await loadSalesmanAssignmentScope({ organizationId: context.actor.organizationId, profileId: context.actor.profileId });
@@ -118,6 +119,7 @@ async function handlePost(request: NextRequest) {
     }
     const result = await submitEmployeeSale(request, body.requestId ?? crypto.randomUUID(), {
       customerId, items, notes, expectedDate, saleDate, paymentType, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived,
+      paymentAccountId, accountCurrency, accountAmount, exchangeRate,
     });
     return NextResponse.json(result, { status: result.ok ? 201 : result.status });
   }
