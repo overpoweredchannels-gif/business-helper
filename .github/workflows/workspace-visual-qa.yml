@@ -37,9 +37,11 @@ jobs:
       - name: Run full workspace matrix and preference regression
         run: node e2e/workspace-alignment.cjs
       - name: Run dashboard and navigation regression fixtures
+        if: always()
         run: |
           node e2e/dashboard-v3.cjs
           node e2e/navigation-visual.cjs
+          node e2e/dashboard-data-states.cjs
       - name: Upload implemented UI evidence
         if: always()
         uses: actions/upload-artifact@v4

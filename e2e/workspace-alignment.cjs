@@ -97,10 +97,11 @@ async function main(){
           const oneScreen=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),footer=el.querySelector('.hybrid-footer');const b=nav.getBoundingClientRect();return {overflow:nav.scrollHeight-nav.clientHeight,asideOverflow:el.scrollHeight-el.clientHeight,footerBottom:footer.getBoundingClientRect().bottom,groups:[...nav.querySelectorAll('.hybrid-group-toggle')].map(btn=>({label:btn.textContent,visible:btn.getBoundingClientRect().top>=b.top-1&&btn.getBoundingClientRect().bottom<=b.bottom+1,wrapped:btn.querySelector('.hybrid-nav-label').getClientRects().length>1})),truncated:[...el.querySelectorAll('.hybrid-group-toggle .hybrid-nav-label,.workspace-customize-trigger .hybrid-nav-label')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent)};});
           if(oneScreen.overflow>1||oneScreen.asideOverflow>1||oneScreen.footerBottom>height+1||oneScreen.groups.some(g=>!g.visible||g.wrapped)||oneScreen.truncated.length) failures.push({name,zoom,stage:"one-screen desktop sidebar",oneScreen});
           // All groups stay within the viewport even when a group is open.
-          for(const group of await sidebar.locator('.hybrid-group-toggle').all()) {
+          for(const [index,group] of (await sidebar.locator('.hybrid-group-toggle').all()).entries()) {
             await group.click();
-            const fit=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),b=nav.getBoundingClientRect();return [...nav.querySelectorAll('.hybrid-group-toggle')].every(btn=>btn.getBoundingClientRect().top>=b.top-1&&btn.getBoundingClientRect().bottom<=b.bottom+1);});
-            if(!fit) failures.push({name,zoom,stage:"expanded group fit",group:await group.textContent()});
+            const fit=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),b=nav.getBoundingClientRect(),children=nav.querySelector('.hybrid-children');const invisible=[...nav.querySelectorAll('.hybrid-group-toggle')].filter(btn=>btn.getBoundingClientRect().top<b.top-1||btn.getBoundingClientRect().bottom>b.bottom+1).map(btn=>btn.textContent);const overflow=nav.scrollHeight-nav.clientHeight;const last=children?.lastElementChild;let lastReachable=false;if(children&&last){children.scrollTop=children.scrollHeight;lastReachable=last.getBoundingClientRect().bottom<=children.getBoundingClientRect().bottom+1;children.scrollTop=0;}return {invisible,overflow,lastReachable,navHeight:nav.clientHeight,childHeight:children?.clientHeight,childScroll:children?.scrollHeight,top:nav.scrollTop};});
+            if(fit.invisible.length||fit.overflow>1||!fit.lastReachable) failures.push({name,zoom,stage:"expanded group fit",group:await group.textContent(),fit});
+            if(width===1144 && index===0) await page.screenshot({path:path.join(out,name+"-"+zoom+"-expanded-sidebar.png"),animations:"disabled"});
             await group.click();
           }
         }

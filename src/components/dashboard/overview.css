@@ -412,7 +412,14 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pin .aankh-nav-item { min-height: 26px; }
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-child .aankh-nav-item { min-height: 26px; }
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav[data-nav-searching=false] .hybrid-group:has(.hybrid-children) { min-height: 53px; }
-  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav[data-nav-searching=false] .hybrid-children { min-height: 26px; }
+  /* Reserve the top-level rows before allocating the remainder of this
+     measured navigation region to the one expanded destination list. The
+     list itself can scroll, while every group and the footer stay in view. */
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav { container-type: size; }
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav[data-nav-searching=false] .hybrid-children {
+    min-height: 26px;
+    max-height: max(26px, calc(100cqh - var(--hybrid-group-count, 8) * 27px - var(--hybrid-pin-count, 3) * 26px - var(--hybrid-personal-count, 0) * 27px - 44px));
+  }
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer > button { min-height: 29px; }
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-account-trigger > span:first-child { width: 22px; height: 22px; }
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-help [data-app-help] button { min-height: 26px; }

@@ -3,7 +3,7 @@
 import { cn } from "@/lib/utils";
 import { PanelLeftClose, PanelLeftOpen, Pencil, Search, ChevronDown, ChevronRight, CalendarClock, Clock, Receipt, Warehouse, ShoppingCart, Banknote, TrendingUp, Sparkles, Settings, LayoutGrid, Info } from "lucide-react";
 import { navIconMap } from "./navigation-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { SectionId } from "@/lib/tradeos/types";
 import { WorkspaceCustomizeDialog } from "./WorkspaceCustomizeDialog";
 import { DASHBOARD_SECTION_DRAG_TYPE, isDashboardSectionCard } from "@/lib/dashboard/section-cards";
@@ -95,10 +95,8 @@ export function Sidebar({
   useEffect(() => {
     const nav = list.current;
     if (!nav) return;
-    if (menuSearch) {
-      nav.scrollTop = 0;
-      return;
-    }
+    if (menuSearch || nav.scrollHeight <= nav.clientHeight + 1) nav.scrollTop = 0;
+    if (menuSearch) return;
     // Keep the selected row visible without scrolling the dashboard behind it.
     const active = nav.querySelector<HTMLElement>('[data-nav-id] [aria-current="page"]') ?? nav.querySelector<HTMLElement>('[aria-current="page"]');
     if (!active) return;
@@ -202,7 +200,7 @@ export function Sidebar({
           }} placeholder={navigationText('Find a page',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-base lg:text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
         </label>
       </div>}
-      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" data-nav-searching={Boolean(query) || (searchFocused && recent.length > 0)} className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
+      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" data-nav-searching={Boolean(query) || (searchFocused && recent.length > 0)} style={{ "--hybrid-group-count": groups.reduce((count, group) => count + (group.label === "Home" ? group.items.length : 1), 0), "--hybrid-pin-count": favourites.length, "--hybrid-personal-count": showPersonalEmployeeLinks ? 2 : 0 } as CSSProperties} className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
         {!collapsed && !dragToDashboard && !query && <>
           <div className="hybrid-section-label flex items-center justify-between px-2 text-xs font-semibold text-nav-muted">
             {navigationText('Favourites',language)}
