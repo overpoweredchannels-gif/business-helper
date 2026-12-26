@@ -7,6 +7,7 @@ const { build } = require("esbuild");
 const postcss = require("postcss");
 const tailwind = require("@tailwindcss/postcss");
 const { chromium, expect } = require("@playwright/test");
+const { attachDiagnostics, waitForFixture } = require("./fixture-wait.cjs");
 const presets = (process.env.ALIGNMENT_PRESETS || "50,60,70,80,90,100,110,125,150,175,200").split(",").map(Number);
 const root = path.resolve(__dirname,"..");
 const out = path.join(__dirname,"test-results/workspace-alignment");
@@ -37,9 +38,9 @@ async function main(){
     for(const [width,height] of [[1366,768],[1440,900],[1144,557],[390,844],[360,800]]) for(const lang of ["en","ur"]) for(const theme of ["light","dark"]){
       const page=await browser.newPage({viewport:{width,height},isMobile:width<1024,hasTouch:width<1024,reducedMotion:"reduce"});
       await page.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
-      const errors=[];page.on("pageerror",e=>errors.push(e.message));
+      const errors=[];page.on("pageerror",e=>errors.push(e.message));attachDiagnostics(page);
       await page.goto(url+"/?lang="+lang+"&theme="+theme+"&helpIcons=1&name=UMAIR%20ABID");
-      await page.locator(".dashboard-v3-compact").waitFor();
+      await waitForFixture(page,".dashboard-v3-compact","workspace-alignment");
       const name=width+"-"+lang+"-"+theme;
       const sidebar=page.locator(".hybrid-sidebar:visible");
       const mobile=width<1024;
