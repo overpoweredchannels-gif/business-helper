@@ -71,7 +71,7 @@ export function RegionalSettingsPanel({request,canEdit,variant='regional',busine
   };
   const visibleZones=preferences?filterTimeZones(zones,zoneSearch,preferences.timeZone):zones;
   const previewNow=new Date();
-  const previewDate=preferences?new Intl.DateTimeFormat(preferences.locale,{timeZone:preferences.timeZone,dateStyle:'full'}).format(previewNow):'';
+  const previewDate=preferences?new Intl.DateTimeFormat(preferences.locale,{timeZone:preferences.timeZone,year:'numeric',month:'short',day:'2-digit'}).format(previewNow):'';
   const previewTime=preferences?new Intl.DateTimeFormat(preferences.locale,{timeZone:preferences.timeZone,timeStyle:'short'}).format(previewNow):'';
   const previewNumber=preferences?new Intl.NumberFormat(preferences.locale).format(1234567.89):'';
   return <section aria-labelledby="regional-title" className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
@@ -145,7 +145,6 @@ export function RegionalSettingsPanel({request,canEdit,variant='regional',busine
     {variant==='currency'&&<>
       {errorText && <div role="alert" className="text-sm text-destructive">{errorText}<button type="button" className={`${control} mt-2 w-auto`} onClick={()=>{setPreferences(null);setError(null);setReload(n=>n+1);}}>{ui('retry')}</button></div>}
       {!preferences&&!error&&<p role="status">{ui('loading')}</p>}
-      {preferences&&<label className="block max-w-sm space-y-2 text-sm text-foreground"><span className="font-medium">{t('regional.currency')}</span><input className={control} readOnly value={preferences.accountingCurrency} aria-describedby="regional-currency-note"/></label>}
       <p id="regional-currency-note" className="text-sm text-muted-foreground">{ui('currencyFollowsHeader')}</p>
       <label className="block max-w-xs space-y-2 text-sm text-foreground"><span className="font-medium">{ui('preview')}</span><select className={control} value={previewCurrency} onChange={e=>setPreviewCurrency(e.target.value as Currency)}>{Object.keys(currencies).map(code=><option key={code} value={code}>{code}</option>)}</select></label>
       <output className="block text-lg tabular-nums text-foreground"><bdi>{formatDocumentMoney({amount:'1234.56',currency:previewCurrency},preferences?.locale??({en:'en-PK',es:'es-ES',it:'it-IT',ur:'ur-PK'} as const)[language])}</bdi></output>

@@ -112,6 +112,7 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
   const { setCurrency, ui, currency, t } = useRegional();
   const [open, setOpen] = useState(false);
   const [booksCurrency, setBooksCurrency] = useState<Currency>(() => getActiveBooksCurrency());
+  useEffect(() => { setBooksCurrency(getActiveBooksCurrency()); }, [currency, open]);
   const [target, setTarget] = useState<Currency | null>(null);
   const [rate, setRate] = useState<number | null>(null);
   const [loadingRate, setLoadingRate] = useState(false);
@@ -137,7 +138,9 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
       }
     };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    const keyHandler = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", keyHandler);
+    return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", keyHandler); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -495,7 +498,7 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
                         className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-base tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         inputMode="decimal"
                         autoFocus
-                        value={rateInput}
+                        value={rateInput} placeholder="0.00"
                         onChange={(event) => setRateInput(event.target.value)}
                       />
                     </label>
@@ -516,7 +519,7 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
                         <input
                           className="min-h-11 w-full rounded border border-input bg-background px-3 py-2 text-base tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           inputMode="decimal"
-                          value={fromRateInput}
+                          value={fromRateInput} placeholder="0.00"
                           onChange={(event) => setFromRateInput(event.target.value)}
                         />
                       </label>
