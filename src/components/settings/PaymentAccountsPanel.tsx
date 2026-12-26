@@ -335,9 +335,13 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
               {canEdit && (
                 <span className="flex shrink-0">
                   <button type="button" onClick={() => openEdit(a)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paEdit')}</button>
-                  <button type="button" disabled={busy} onClick={() => { if (!a.archivedAt && archiveConfirmId !== a.id) { setArchiveConfirmId(a.id); return; } setArchiveConfirmId(null); void archiveToggle(a); }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    {a.archivedAt ? t('settings.paRestore') : archiveConfirmId === a.id ? `${t('settings.paArchive')}?` : t('settings.paArchive')}
-                  </button>
+                  {archiveConfirmId === a.id && !a.archivedAt ? (<>
+                    <button type="button" disabled={busy} onClick={() => { setArchiveConfirmId(null); void archiveToggle(a); }} className="min-h-11 rounded-lg bg-destructive px-3 text-sm font-bold text-destructive-foreground transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paArchive')}?</button>
+                    <button type="button" disabled={busy} onClick={() => setArchiveConfirmId(null)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.discard')}</button>
+                  </>) : (
+                  <button type="button" disabled={busy} onClick={() => { if (!a.archivedAt) { setArchiveConfirmId(a.id); return; } void archiveToggle(a); }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    {a.archivedAt ? t('settings.paRestore') : t('settings.paArchive')}
+                  </button>)}
                 </span>
               )}
               {renderHistory(a.id)}
@@ -358,13 +362,13 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
             <div><label className={label} htmlFor="pa-transfer-from">{t('settings.paTransferFrom')}</label>
               <select id="pa-transfer-from" className={control} value={transfer.from} onChange={(e) => setTransfer({ ...transfer, from: e.target.value })}>
-                <option value="">{t('settings.paType.cash')} · {booksCurrency}</option>
-                {transferSides.map((a) => <option key={a.id} value={a.id}>{a.displayName} · {a.currency}</option>)}
+                <option value="" disabled={transfer.to === ''}>{t('settings.paType.cash')} · {booksCurrency}</option>
+                {transferSides.map((a) => <option key={a.id} value={a.id} disabled={transfer.to === a.id}>{a.displayName} · {a.currency}</option>)}
               </select></div>
             <div><label className={label} htmlFor="pa-transfer-to">{t('settings.paTransferTo')}</label>
               <select id="pa-transfer-to" className={control} value={transfer.to} onChange={(e) => setTransfer({ ...transfer, to: e.target.value })}>
-                <option value="">{t('settings.paType.cash')} · {booksCurrency}</option>
-                {transferSides.map((a) => <option key={a.id} value={a.id}>{a.displayName} · {a.currency}</option>)}
+                <option value="" disabled={transfer.from === ''}>{t('settings.paType.cash')} · {booksCurrency}</option>
+                {transferSides.map((a) => <option key={a.id} value={a.id} disabled={transfer.from === a.id}>{a.displayName} · {a.currency}</option>)}
               </select></div>
             <div><label className={label} htmlFor="pa-transfer-amount">{t('settings.paTransferAmount')} ({sideCurrency(transfer.from)})</label>
               <input id="pa-transfer-amount" className={control} dir="ltr" inputMode="decimal" required value={transfer.amount} placeholder="0" onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })} /></div>

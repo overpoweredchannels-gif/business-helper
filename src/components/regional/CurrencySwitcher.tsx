@@ -110,9 +110,9 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
   // 2026-10-30 QA run showed a stale PKR label while EUR was already
   // selected. The visible label therefore follows the provider value.
   const { setCurrency, ui, currency, t } = useRegional();
-  useEffect(() => { setBooksCurrency(getActiveBooksCurrency()); }, [currency, open]);
   const [open, setOpen] = useState(false);
   const [booksCurrency, setBooksCurrency] = useState<Currency>(() => getActiveBooksCurrency());
+  useEffect(() => { setBooksCurrency(getActiveBooksCurrency()); }, [currency, open]);
   const [target, setTarget] = useState<Currency | null>(null);
   const [rate, setRate] = useState<number | null>(null);
   const [loadingRate, setLoadingRate] = useState(false);
