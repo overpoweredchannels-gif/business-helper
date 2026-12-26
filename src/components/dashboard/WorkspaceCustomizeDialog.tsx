@@ -7,6 +7,7 @@ import { navigationText } from "@/lib/regional/navigation";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navIconMap } from "./navigation-icons";
 import { DisplayZoomControl } from "./DisplayZoomControl";
+import { WorkspaceAppearanceControl } from "./WorkspaceAppearanceControl";
 import { FOOTER_LINKS } from "@/components/branding/footer-links";
 import { DesktopUpdates } from "@/components/branding/DesktopUpdates";
 import type { SectionId } from "@/lib/tradeos/types";
@@ -44,6 +45,9 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
       if (trigger.current?.isConnected) trigger.current.focus();
     }
   }, [open]);
+  // Each tab is a separate view; do not inherit the scroll offset of a long
+  // navigation list when opening Display or returning to another tab.
+  useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [tab]);
   const drag = useRef<DragItem | null>(null);
   const frame = useRef(0);
   const [dragged, setDragged] = useState<SectionId | null>(null);
@@ -151,7 +155,7 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
             return <label key={item.id} className="workspace-customize-row cursor-pointer border-t border-border px-3 text-sm"><span className="flex min-w-0 flex-1 items-center gap-2">{Icon && <Icon className="size-4 shrink-0 text-muted-foreground" />}<span>{item.label}{isHidden && <span className="block text-xs text-muted-foreground">{tr("Hidden")}</span>}</span></span><input type="checkbox" aria-label={item.label} checked={checked} disabled={!checked && (favourites.length >= 3 || isHidden)} onChange={() => onToggleFavourite(item.id)} className="size-5 shrink-0 accent-primary" />{checked && <Star className="size-4 shrink-0 text-primary" />}</label>;
           })}</section>)}
         </>}
-        {tab === "display" && <DisplayZoomControl />}
+        {tab === "display" && <div className="space-y-5"><WorkspaceAppearanceControl /><div className="border-t border-border pt-4"><DisplayZoomControl /></div></div>}
         {tab === "support" && <div className="space-y-4"><div className="flex gap-3 items-center"><img src="/aankh-app-eye.png" width={36} height={36} alt="" /><div><p className="font-semibold">Aankh</p><p className="text-sm text-muted-foreground">{tr("A product by OPPRESSO")}</p></div></div><div className="grid gap-2">{FOOTER_LINKS.map(link => <a key={link.label} href={link.href} target={link.href.startsWith("https") ? "_blank" : undefined} rel="noreferrer" className="flex min-h-11 items-center rounded-lg border border-input px-3 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{tr(link.label)}</a>)}</div><DesktopUpdates surface="sidebar" /><p className="text-xs text-muted-foreground">© 2026 OPPRESSO</p></div>}
       </div>
       <footer className="workspace-customize-footer border-t border-border p-3">

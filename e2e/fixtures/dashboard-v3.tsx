@@ -32,7 +32,7 @@ function Fixture() {
   const open = (id: SectionId) => { setActive(id); };
   const labels = language === "ur" ? ["ادائیگی", "فروخت", "خریداری"] : ["Payment", "Sale", "Purchase"];
   const card = (label: string) => <section className="aankh-card rounded-xl border border-border bg-card p-4"><h3>{label}</h3><button className="workspace-button-secondary" onClick={() => open("business-records")}>{t("dashboard.viewAll")}</button></section>;
-  return <><DashboardLayout navigationItems={items} activeSection={active} onSectionChange={open} organizationName="Demo Trading" userName="Sara Khan"
+  return <><DashboardLayout navigationItems={items} activeSection={active} onSectionChange={open} organizationName="Demo Trading" userName={query.get("name") ?? "Sara Khan"}
     searchScopeKey="v3-fixture-owner:demo" canCustomize={!restricted} hiddenNavIds={navPrefs.hidden ?? []}
     onToggleNavHidden={id => saveNav({...navPrefs,hidden:(navPrefs.hidden??[]).includes(id) ? (navPrefs.hidden??[]).filter(value=>value!==id) : [...(navPrefs.hidden??[]),id]})}
     onMoveNavItem={(id,direction)=>saveNav({...navPrefs,order:moveGroupedNavigationItem(permitted,navPrefs.order,id,direction)})}
@@ -75,7 +75,7 @@ function Fixture() {
 const language = query.get("lang") === "ur" ? "ur" : "en";
 document.documentElement.lang = language;
 document.documentElement.dir = language === "ur" ? "rtl" : "ltr";
-document.documentElement.classList.toggle("dark",query.get("theme")==="dark");
+document.documentElement.classList.toggle("dark",(localStorage.getItem("tradeos_appearance") ?? query.get("theme"))==="dark");
 document.cookie = `tradeos-ui-language=${language}; Path=/`;
 if (!query.has("helpIcons")) localStorage.setItem("tradeos-help-icons:"+(query.get("user")??"v3-fixture"),"hidden");
 if (!query.has("tutorial")) localStorage.setItem("tradeos-guide-v1:v3-fixture","seen");

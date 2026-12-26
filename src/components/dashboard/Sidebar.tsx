@@ -100,12 +100,14 @@ export function Sidebar({
       return;
     }
     // Keep the selected row visible without scrolling the dashboard behind it.
-    const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    const active = nav.querySelector<HTMLElement>('[data-nav-id] [aria-current="page"]') ?? nav.querySelector<HTMLElement>('[aria-current="page"]');
     if (!active) return;
+    const scroller = active.closest<HTMLElement>(".hybrid-children");
     const row = active.getBoundingClientRect();
-    const viewport = nav.getBoundingClientRect();
-    if (row.top < viewport.top) nav.scrollTop += row.top - viewport.top;
-    else if (row.bottom > viewport.bottom) nav.scrollTop += row.bottom - viewport.bottom;
+    const target = scroller && scroller.scrollHeight > scroller.clientHeight ? scroller : nav;
+    const viewport = target.getBoundingClientRect();
+    if (row.top < viewport.top) target.scrollTop += row.top - viewport.top;
+    else if (row.bottom > viewport.bottom) target.scrollTop += row.bottom - viewport.bottom;
   }, [activeSection, menuSearch, collapsed, openGroup]);
   const renderItem = (item: SidebarProps["items"][number], kind: "page" | "child" | "pin" | "recent" = "page") => {
           const Icon = navIconMap[item.id];
@@ -143,7 +145,7 @@ export function Sidebar({
                 title={canDropOnDashboard(item.id) ? `${item.label} - ${navigationText('drag onto the home dashboard to add it as a card',language)}` : collapsed ? item.label : undefined}
               >
                 {Icon && <Icon className="size-4 shrink-0" />}
-                {!collapsed && <span className="min-w-0 flex-1 break-words text-start">{item.label}</span>}
+                {!collapsed && <span className="hybrid-nav-label min-w-0 flex-1 text-start" title={item.label}>{item.label}</span>}
                 {!collapsed && item.id === "dashboard" && badges?.Home && badges.Home.count > 0 && <span className="hybrid-badge" title={badges.Home.label} aria-label={badges.Home.label}>{badges.Home.count}</span>}
               </button>
             </div>
@@ -200,7 +202,7 @@ export function Sidebar({
           }} placeholder={navigationText('Find a page',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-base lg:text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
         </label>
       </div>}
-      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
+      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" data-nav-searching={Boolean(query) || (searchFocused && recent.length > 0)} className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
         {!collapsed && !dragToDashboard && !query && <>
           <div className="hybrid-section-label flex items-center justify-between px-2 text-xs font-semibold text-nav-muted">
             {navigationText('Favourites',language)}
@@ -239,9 +241,9 @@ export function Sidebar({
           const badge = badges?.[group.label as keyof NonNullable<SidebarProps["badges"]>];
           return <div key={group.label} className={cn("aankh-nav-group hybrid-group", group.label === "Team & admin" && "hybrid-admin")}>
             {query ? <div className="hybrid-search-heading flex min-h-11 items-center gap-3 px-3 py-2 text-sm font-semibold text-nav-muted">
-              <GroupIcon className="size-4 shrink-0" /><span className="min-w-0 flex-1">{navigationText(group.label, language)}</span>
+              <GroupIcon className="size-4 shrink-0" /><span className="hybrid-nav-label min-w-0 flex-1" title={navigationText(group.label,language)}>{navigationText(group.label, language)}</span>
             </div> : <button type="button" className={cn("hybrid-group-toggle relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm font-semibold text-panel-foreground hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", isOpen && "bg-nav-surface")} aria-expanded={isOpen} onClick={() => setOpenGroup(isOpen ? null : group.label)}>
-              <GroupIcon className="size-4 shrink-0 text-nav-muted" /><span className="min-w-0 flex-1">{navigationText(group.label,language)}</span>
+              <GroupIcon className="size-4 shrink-0 text-nav-muted" /><span className="hybrid-nav-label min-w-0 flex-1" title={navigationText(group.label,language)}>{navigationText(group.label,language)}</span>
               {badge && badge.count > 0 && <span className="hybrid-badge" title={badge.label} aria-label={badge.label}>{badge.count}</span>}
               {isOpen ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0 rtl:rotate-180" />}
             </button>}
@@ -252,11 +254,11 @@ export function Sidebar({
       </nav>
 
       {/* Footer: workspace utilities and desktop updater */}
-      <footer className="sidebar-footer hybrid-footer shrink-0 border-t border-nav-border p-2">
+      <footer data-context-help-skip className="sidebar-footer hybrid-footer shrink-0 border-t border-nav-border p-2">
         <div data-workspace-help-slot data-workspace-help-compact="" className="hybrid-help" />
-        <button type="button" onClick={() => setWorkspaceTab(canCustomize ? "navigation" : "display")} aria-haspopup="dialog" data-help-id="sidebar-customize" aria-label={navigationText('Customize your workspace',language)} className={cn("workspace-customize-trigger flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-start text-xs font-semibold hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", collapsed && "justify-center px-0")}><Pencil className="size-4 shrink-0" />{!collapsed && <span>{navigationText('Customize your workspace',language)}</span>}</button>
+        <button type="button" onClick={() => setWorkspaceTab(canCustomize ? "navigation" : "display")} aria-haspopup="dialog" data-help-id="sidebar-customize" aria-label={navigationText('Customize your workspace',language)} title={navigationText('Customize your workspace',language)} className={cn("workspace-customize-trigger flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-start text-xs font-semibold hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", collapsed && "justify-center px-0")}><Pencil className="size-4 shrink-0" />{!collapsed && <span className="hybrid-nav-label">{navigationText('Customize your workspace',language)}</span>}</button>
         {!collapsed && userName && onOpenAccount && (
-          <button type="button" onClick={onOpenAccount} className="workspace-account-trigger flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-start text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+          <button type="button" onClick={onOpenAccount} aria-label={userName} className="workspace-account-trigger flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-start text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
             <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-light text-primary">{Array.from(userName.trim())[0]?.toLocaleUpperCase()}</span>
             <span className="min-w-0 truncate"><bdi>{userName}</bdi></span>
           </button>

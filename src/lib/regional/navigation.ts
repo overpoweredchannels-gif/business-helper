@@ -16,6 +16,7 @@ export function navigationLabel(id:string,fallback:string,language:Language){
 const chrome:Record<string,readonly [string,string,string]>={
   Navigation:['Navegación','Navigazione','نیویگیشن'],
   Display:['Pantalla','Schermo','ڈسپلے'],
+  'Help on this screen':['Ayuda en esta pantalla','Guida in questa schermata','اس اسکرین پر مدد'],
   Hidden:['Oculto','Nascosto','چھپا ہوا'],
   Close:['Cerrar','Chiudi','بند کریں'],
   'About & support':['Acerca de y soporte','Informazioni e supporto','تعارف اور معاونت'],

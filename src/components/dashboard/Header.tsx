@@ -10,6 +10,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { LanguageSwitcher } from "@/components/regional/LanguageSwitcher";
 import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
 import { navigationText } from "@/lib/regional/navigation";
+import { WorkspaceAppearanceControl } from "./WorkspaceAppearanceControl";
 
 export interface SearchSuggestion {
   id: string;
@@ -528,7 +529,7 @@ export function Header({
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setProfileOpen(false)} />
                 <div
-                  className="absolute end-0 top-full mt-1 z-50 w-72 rounded-xl border border-border bg-card shadow-lg p-1 animate-scaleIn"
+                  className="absolute end-0 top-full mt-1 z-50 w-[min(288px,calc(100vw-24px))] rounded-xl border border-border bg-card shadow-lg p-1 animate-scaleIn"
                 >
                   <div className="px-3 py-2 border-b border-border mb-1">
                     <p className="text-sm font-medium text-foreground truncate"><bdi>{userName || ui('header.userFallback')}</bdi></p>
@@ -537,6 +538,7 @@ export function Header({
                     )}
                   </div>
                   <div className="flex flex-wrap gap-2 border-b border-border p-3 xl:hidden"><LanguageSwitcher /><CurrencySwitcher canSwitch={canSwitchCurrency} /></div>
+                  <div className="border-b border-border px-3 py-2"><WorkspaceAppearanceControl /></div>
                   <button
                     onClick={onLogout}
                     className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive transition-colors hover:bg-destructive/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
