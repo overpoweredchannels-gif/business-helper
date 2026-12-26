@@ -541,3 +541,25 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
 
 .workspace-customize-section[data-standalone=true] .workspace-customize-row { border-top: 0; min-height: 48px; font-weight: 600; }
 .workspace-customize-section[data-standalone=true] .workspace-reorder-spacer { flex-basis: 2px; }
+
+/* Reserve the complete canonical row stack at every desktop height, not just
+   the compact breakpoint. The single open group may scroll independently. */
+@media (min-width: 1024px) and (min-height: 720px) {
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav { container-type: size; }
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav[data-nav-searching=false] .hybrid-children {
+    max-height: max(30px, calc(100cqh - var(--hybrid-group-count, 10) * 34px - var(--hybrid-pin-count, 3) * 32px - var(--hybrid-personal-count, 0) * 34px - 46px));
+  }
+}
+/* Keep 44px touch targets while eliminating excess space between utilities.
+   The three favourite tiles fit without squeezing the destination rows. */
+@media (max-width: 1023px) {
+  .mobile-navigation-panel .hybrid-sidebar .hybrid-search { padding-block: 2px; }
+  .mobile-navigation-panel .hybrid-sidebar .hybrid-footer { gap: 2px; padding-block: 2px max(2px,env(safe-area-inset-bottom)); }
+  .mobile-navigation-panel .hybrid-sidebar .hybrid-nav .hybrid-pins .aankh-nav-item { padding-block: 3px; }
+}
+/* The confirmation label and check must fit even at 200% text scaling.
+   Icon and padding have bounded CSS-pixel sizes; the label still scales. */
+.workspace-customize-done { min-width: 0; max-width: 100%; justify-content: center; gap: 6px; padding: 10px 12px; font-size: .875rem; line-height: 1.35; }
+.workspace-customize-done > svg { width: 20px; height: 20px; }
+
+.hybrid-sidebar .hybrid-standalone .aankh-nav-item:not([aria-current=page]) { color: var(--color-panel-foreground); }

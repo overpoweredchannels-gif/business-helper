@@ -119,6 +119,11 @@ async function main(){
           await employees.hover();
           await expect(page.getByRole('tooltip')).toHaveText(lang==="ur"?"ملازمین":"Employees");
           await page.screenshot({path:path.join(out,name+"-100-collapsed.png"),animations:"disabled"});
+          const setup=sidebar.locator('[data-nav-id="setup-import"] button');
+          await setup.scrollIntoViewIfNeeded();
+          await setup.hover();
+          await expect(page.getByRole('tooltip')).toHaveText(await setup.getAttribute('aria-label'));
+          await page.screenshot({path:path.join(out,name+"-100-collapsed-setup.png"),animations:"disabled"});
           await sidebar.locator('.hybrid-workspace button[aria-expanded]').click();
           await expect(sidebar).toHaveAttribute('data-compact','false');
           await page.waitForFunction(()=>document.querySelector('.hybrid-sidebar').getBoundingClientRect().width===252);
