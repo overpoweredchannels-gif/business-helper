@@ -2350,13 +2350,23 @@ export default function Home() {
     // incident showed the tolerant read hiding a missing column until
     // settings silently loaded wrong (and the save below silently
     // dropped the two owner toggles while reporting success).
-    const { data, error } = await supabase
-      .from("organizations")
-      .select(
-        "id, name, phone, address, city, overselling_policy, staff_sales_mode, drawer_no_sale_staff_allowed, books_currency, regional_preferences",
-      )
-      .eq("id", orgId)
-      .maybeSingle();
+    // Main + profile-extras selects run in parallel: sequentially they
+    // doubled the cold "Loading your business settings..." wait.
+    const [orgResult, extrasResult] = await Promise.all([
+      supabase
+        .from("organizations")
+        .select(
+          "id, name, phone, address, city, overselling_policy, staff_sales_mode, drawer_no_sale_staff_allowed, books_currency, regional_preferences",
+        )
+        .eq("id", orgId)
+        .maybeSingle(),
+      supabase
+        .from("organizations")
+        .select("logo_url, whatsapp_number, email, google_maps_url, latitude, longitude, ntn, strn")
+        .eq("id", orgId)
+        .maybeSingle(),
+    ]);
+    const { data, error } = orgResult;
 
     // Slice 02: a newer fetch (or an org switch) superseded this one —
     // a late response must never populate the form for the wrong org.
@@ -2382,12 +2392,7 @@ export default function Home() {
     // Slice 03 extras: separate tolerant select (see state comment).
     let mergedOrganization = data;
     if (data) {
-      const { data: extras, error: extrasError } = await supabase
-        .from("organizations")
-        .select("logo_url, whatsapp_number, email, google_maps_url, latitude, longitude, ntn, strn")
-        .eq("id", orgId)
-        .maybeSingle();
-      if (fetchSeq !== settingsOrgFetchSeqRef.current) return;
+      const { data: extras, error: extrasError } = extrasResult;
       setProfileExtrasAvailable(!extrasError);
       if (!extrasError && extras) mergedOrganization = { ...data, ...extras };
     }
@@ -14114,8 +14119,8 @@ export default function Home() {
       };
     })
     .sort((a, b) => {
-      const aDate = getDateOnly(a.payment.created_at) ?? "";
-      const bDate = getDateOnly(b.payment.created_at) ?? "";
+      const aDate = getDateOnly(a.payment.payment_date ?? a.payment.created_at) ?? "";
+      const bDate = getDateOnly(b.payment.payment_date ?? b.payment.created_at) ?? "";
       if (aDate !== bDate) return bDate.localeCompare(aDate);
       return String(b.payment.id ?? "").localeCompare(String(a.payment.id ?? ""));
     });
@@ -14817,8 +14822,8 @@ export default function Home() {
       };
     })
     .sort((a, b) => {
-      const aDate = getDateOnly(a.payment.created_at) ?? "";
-      const bDate = getDateOnly(b.payment.created_at) ?? "";
+      const aDate = getDateOnly(a.payment.payment_date ?? a.payment.created_at) ?? "";
+      const bDate = getDateOnly(b.payment.payment_date ?? b.payment.created_at) ?? "";
       if (aDate !== bDate) return bDate.localeCompare(aDate);
       return String(b.payment.id ?? "").localeCompare(String(a.payment.id ?? ""));
     });
@@ -27116,7 +27121,7 @@ export default function Home() {
                       </div>
                       <div>
                         <div className="text-xs uppercase tracking-wide text-muted-foreground/80">{t('buy.paymentDate')}</div>
-                        <div>{getDateOnly(historyItem.payment.created_at) ?? "-"}</div>
+                        <div>{getDateOnly(historyItem.payment.payment_date ?? historyItem.payment.created_at) ?? "-"}</div>
                         {historyItem.payment.payment_method && (
                           <div className="mt-1 inline-block rounded bg-muted/40 px-2 py-0.5 text-xs capitalize text-muted-foreground">
                             {paymentMethodLabelMap[String(historyItem.payment.payment_method)] ?? String(historyItem.payment.payment_method).replace(/_/g, " ")}
@@ -33698,7 +33703,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                               const a = document.createElement("a");
                               a.href = url; a.download = `aankh-backup-${new Date().toISOString().slice(0, 10)}.json`;
                               a.click(); URL.revokeObjectURL(url);
-                              showSettingsToast("success", t(verified ? 'backup.downloaded' : 'backup.downloadedNotVerified'));
+                              showSettingsToast(verified ? "success" : "error", t(verified ? 'backup.downloaded' : 'backup.downloadedNotVerified'));
                             } catch { setBusinessSettingsError(t('backup.exportFailed')); }
                             setBackupBusy(false);
                           })(); }}
@@ -33818,7 +33823,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                     <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
                       <label className="flex flex-col gap-2 text-sm text-foreground/80">
                         <span className="flex min-h-11 items-center gap-3">
-                          <input type="checkbox" checked={businessSettingsDrawerNoSaleStaffAllowed} disabled={!settingsReady} onChange={(e) => setBusinessSettingsDrawerNoSaleStaffAllowed(e.target.checked)} className="h-5 w-5 shrink-0" />
+                          <input type="checkbox" checked={businessSettingsDrawerNoSaleStaffAllowed} disabled={!settingsReady} onChange={(e) => { if (e.target.checked && !window.confirm(t('settings.drawerNoSaleStaffHint'))) return; setBusinessSettingsDrawerNoSaleStaffAllowed(e.target.checked); }} className="h-5 w-5 shrink-0" />
                           {t('settings.drawerNoSaleStaff')}
                         </span>
                         <span className="text-xs text-muted-foreground/80">{t('settings.drawerNoSaleStaffHint')}</span>
