@@ -123,7 +123,8 @@ export const getUsableTimestamp = (...dateValues: Array<unknown>) => {
  * this currency, so every formatted amount uses it directly:
  * formatBooksMoney NEVER divides by an FX rate and NEVER relabels.
  * Defaults to PKR, the legacy denomination, until the org loads. */
-let activeBooksCurrency: Currency = "PKR";
+let activeBooksCurrency: Currency = (() => { try { const raw = typeof localStorage !== "undefined" ? localStorage.getItem("aankh:identity-cache:v1") : null; const c = raw ? JSON.parse(raw)?.booksCurrency : null; return isCurrency(c) ? c : "PKR"; } catch { return "PKR"; } })();
+export const formatQuantity = (value: unknown) => { const n = safeNumber(value); return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000); };
 
 export function setActiveBooksCurrency(currency: Currency) {
   if (isCurrency(currency)) activeBooksCurrency = currency;

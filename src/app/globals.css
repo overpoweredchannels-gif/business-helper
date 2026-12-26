@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
-/* User-selected display scale, set at runtime through --app-zoom
-   (see src/lib/preferences/display-zoom.ts). Unsupported browsers ignore it. */
-html { zoom: var(--app-zoom, 1); color-scheme: light; }
+/* Responsive interface scale: rem text/spacing grows without magnifying the
+   viewport or invalidating media-query breakpoints and fixed dialog bounds. */
+html { font-size: calc(100% * var(--app-scale, 1)); color-scheme: light; }
 
 .bulk-setup-review button, .import-workflow button {
   min-height: 44px;
@@ -62,6 +62,15 @@ html { zoom: var(--app-zoom, 1); color-scheme: light; }
   --color-nav-input: #7A8AA0;
   --color-nav-active: #E8F0FD;
   --color-nav-active-foreground: #0066D6;
+  --color-sidebar-panel: #F4F7FA;
+  --color-sidebar-text: #0E1626;
+  --color-sidebar-muted: #48586B;
+  --color-sidebar-border: #C6D2DF;
+  --color-sidebar-input: #71849B;
+  --color-sidebar-hover: #E5EDF6;
+  --color-sidebar-active: #DCEAFF;
+  --color-sidebar-active-text: #004FAD;
+  --color-sidebar-focus: #0066D6;
   --color-success-light: #E7F3EC;
   --color-warning-light: #FFF3D6;
   --color-border: #E0E6EB;
@@ -213,6 +222,15 @@ html { zoom: var(--app-zoom, 1); color-scheme: light; }
   --color-nav-input: #6E7F94;
   --color-nav-active: #1B2F4D;
   --color-nav-active-foreground: #8FB4E3;
+  --color-sidebar-panel: #16233A;
+  --color-sidebar-text: #F0F4FA;
+  --color-sidebar-muted: #B8C8DD;
+  --color-sidebar-border: #50647F;
+  --color-sidebar-input: #8399B4;
+  --color-sidebar-hover: #223651;
+  --color-sidebar-active: #27466F;
+  --color-sidebar-active-text: #F0F4FA;
+  --color-sidebar-focus: #9CC5FF;
   --color-success-light: #1E3A2C;
   --color-warning-light: #3A2F1A;
   --color-border: #2A3B57;

@@ -8,6 +8,8 @@ import AppearanceSetting from "../../src/components/settings/AppearanceSetting";
 import { RegionalProvider, useRegional } from "../../src/components/regional/RegionalProvider";
 import { navigationItems } from "../../src/lib/tradeos/constants";
 import { navigationLabel } from "../../src/lib/regional/navigation";
+import { completeNavigationOrder, moveGroupedNavigationItem, dropGroupedNavigationItem } from "../../src/lib/dashboard/navigation-groups";
+import { applyDisplayZoom, readDisplayZoom } from "../../src/lib/preferences/display-zoom";
 import { useDashboardOrder } from "../../src/lib/preferences/use-dashboard-order";
 import { useDashboardWidgets } from "../../src/lib/preferences/use-dashboard-widgets";
 import type { SectionId } from "../../src/lib/tradeos/types";
@@ -21,18 +23,21 @@ const actionSections: Record<string, SectionId> = { "New Purchase": "purchases",
 function Fixture() {
   const { t, language } = useRegional();
   const [active, setActive] = useState<SectionId>("dashboard");
-  const [customizingNav, setCustomizingNav] = useState(false);
-  const [hiddenNav, setHiddenNav] = useState<string[]>([]);
+  const [navPrefs, setNavPrefs] = useState<{order:string[]|null;hidden:string[]|null}>(() => JSON.parse(localStorage.getItem("tradeos_nav_prefs_v3-fixture") ?? '{"order":null,"hidden":null}'));
+  const saveNav = (next: typeof navPrefs) => { setNavPrefs(next); localStorage.setItem("tradeos_nav_prefs_v3-fixture",JSON.stringify(next)); };
   const home = useDashboardWidgets("v3-fixture");
   const order = useDashboardOrder("v3-fixture");
-  const items = restricted ? navigationItems.filter(item => ["dashboard","sales","products"].includes(item.id)) : navigationItems;
+  const permitted = restricted ? navigationItems.filter(item => ["dashboard","sales","products"].includes(item.id)) : navigationItems;
+  const items = completeNavigationOrder(permitted,navPrefs.order).flatMap(id => permitted.filter(item => item.id === id));
   const open = (id: SectionId) => { setActive(id); };
   const labels = language === "ur" ? ["ادائیگی", "فروخت", "خریداری"] : ["Payment", "Sale", "Purchase"];
   const card = (label: string) => <section className="aankh-card rounded-xl border border-border bg-card p-4"><h3>{label}</h3><button className="workspace-button-secondary" onClick={() => open("business-records")}>{t("dashboard.viewAll")}</button></section>;
   return <><DashboardLayout navigationItems={items} activeSection={active} onSectionChange={open} organizationName="Demo Trading" userName="Sara Khan"
-    searchScopeKey="v3-fixture-owner:demo" canCustomize={!restricted} customizeMode={customizingNav} hiddenNavIds={hiddenNav}
-    onToggleCustomize={() => setCustomizingNav(value => !value)} onToggleNavHidden={id => setHiddenNav(prev => prev.includes(id) ? prev.filter(value => value !== id) : [...prev,id])}
-    onResetNavOrder={() => setHiddenNav([])}
+    searchScopeKey="v3-fixture-owner:demo" canCustomize={!restricted} hiddenNavIds={navPrefs.hidden ?? []}
+    onToggleNavHidden={id => saveNav({...navPrefs,hidden:(navPrefs.hidden??[]).includes(id) ? (navPrefs.hidden??[]).filter(value=>value!==id) : [...(navPrefs.hidden??[]),id]})}
+    onMoveNavItem={(id,direction)=>saveNav({...navPrefs,order:moveGroupedNavigationItem(permitted,navPrefs.order,id,direction)})}
+    onDropNavItem={(id,target)=>saveNav({...navPrefs,order:dropGroupedNavigationItem(permitted,navPrefs.order,id,target)})}
+    onResetNavOrder={() => saveNav({order:null,hidden:null})}
     onLogout={() => { /* no auth in fixture */ }} onAiChat={() => open("ai-assistant")} onAiVoice={() => open("ai-voice-operator")}
     onSearchChange={text => items.filter(item => item.label.toLowerCase().includes(text.toLowerCase())).map(item => ({ id: item.id, label: item.label, section: item.id }))}
     onSearchSubmit={text => { const found = items.find(item => item.label.toLowerCase().includes(text.toLowerCase())); if(found) open(found.id); }}
@@ -65,13 +70,14 @@ function Fixture() {
       onToggleCustomize={()=>home.setCustomizing(value=>!value)} onRemoveWidget={home.removeWidget} onMoveWidget={order.move}
       droppedCards={home.added.map(id=>({id:`section:${id}` as DashboardWidgetId,label:id,node:card(id)}))}
     /> : <div className="p-5"><h1 data-testid="destination">{active}</h1>{active === "business-settings" && <AppearanceSetting />}</div>}
-  </DashboardLayout><AppFooter /><HelpCenter userId="v3-fixture" /></>;
+  </DashboardLayout><AppFooter />{!query.has("signedOut") && <HelpCenter userId={query.get("user")??"v3-fixture"} />}</>;
 }
 const language = query.get("lang") === "ur" ? "ur" : "en";
 document.documentElement.lang = language;
 document.documentElement.dir = language === "ur" ? "rtl" : "ltr";
 document.documentElement.classList.toggle("dark",query.get("theme")==="dark");
 document.cookie = `tradeos-ui-language=${language}; Path=/`;
-if (!query.has("helpIcons")) localStorage.setItem("tradeos-help-icons:v3-fixture","hidden");
-localStorage.setItem("tradeos-guide-v1:v3-fixture","seen");
+if (!query.has("helpIcons")) localStorage.setItem("tradeos-help-icons:"+(query.get("user")??"v3-fixture"),"hidden");
+if (!query.has("tutorial")) localStorage.setItem("tradeos-guide-v1:v3-fixture","seen");
+applyDisplayZoom(query.has("zoom") ? Number(query.get("zoom"))/100 : readDisplayZoom());
 createRoot(document.getElementById("root")!).render(<RegionalProvider initialLanguage={language}><Fixture /></RegionalProvider>);
