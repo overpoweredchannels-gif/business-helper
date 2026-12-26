@@ -323,6 +323,8 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
 .mobile-navigation-panel .hybrid-sidebar { width: 100%; }
 .mobile-navigation-panel .hybrid-sidebar .hybrid-section-label button { min-height: 44px; min-width: 44px; }
 .v3-mobile-tabs { display: none; }
+.aankh-workspace-sticky { display: contents; }
+.aankh-workspace-tabs { display: none; }
 .v3-detail-dialog { position: fixed; margin: auto; inset: 0; padding: 0; width: min(960px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); overflow: auto; }
 .v3-detail-dialog::backdrop { background: color-mix(in srgb, var(--color-auth-navy) 66%, transparent); }
 .v3-detail-content { min-width: 0; }
@@ -394,6 +396,11 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
   .v3-detail-nav button { min-height: 24px; }
 }
 @media (max-width: 1023px) {
+  /* Header and tabs form one sticky, in-flow stack. The header can wrap,
+     change language, or scale without a JS measurement/offset race. */
+  .aankh-workspace-sticky { display: block; position: sticky; top: 0; z-index: 30; }
+  .aankh-workspace-sticky > .aankh-workspace-header { position: relative; top: auto; }
+  .aankh-workspace-tabs:not(:empty) { display: block; padding: 4px 12px; background: var(--color-card); }
   .aankh-owner-frame:has(.dashboard-v3-compact) .overview-dock { display: flex; align-items: center; justify-content: space-between; position: fixed; inset: auto 0 0; width: 100%; min-height: 60px; background: var(--color-card); border-top: 1px solid var(--color-border); padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
   .aankh-owner-frame:has(.dashboard-v3-compact) .overview-dock > button { display: none; }
   .aankh-owner-frame:has(.dashboard-v3-compact) .overview-dock > div:not(.v3-dock-help) { position: relative; inset: auto; }
@@ -403,8 +410,9 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
   .aankh-owner-frame:has(.dashboard-v3-compact) .v3-dock-help > [data-app-help] { position: static; width: 100%; inset: auto; }
   .aankh-owner-frame:has(.dashboard-v3-compact) .v3-dock-help button { min-height: 44px; min-width: 84px; background: var(--color-card); color: var(--color-foreground); border: 1px solid var(--color-border); }
   .dashboard-v3-compact .overview-sale { position: static; transform: none; width: auto; }
-  .dashboard-v3-compact .v3-mobile-tabs { position: sticky; top: var(--workspace-header-height,56px); z-index: 20; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; padding: 4px; border: 1px solid var(--color-border); background: var(--color-card); border-radius: 10px; }
-  .v3-mobile-tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px; font-size: 11px; font-weight: 600; color: var(--color-muted-foreground); border-radius: 8px; min-width: 0; }
+  .v3-mobile-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; padding: 4px; border: 1px solid var(--color-border); background: var(--color-card); border-radius: 10px; overflow-wrap: anywhere; }
+  .v3-mobile-tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px; font-size: 11px; font-weight: 600; color: var(--color-muted-foreground); border-radius: 8px; min-width: 0; min-height: 44px; }
+  .v3-mobile-tabs button:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
   .v3-mobile-tabs button[aria-pressed=true] { background: var(--color-primary-light); color: var(--color-primary); box-shadow: inset 0 -2px var(--color-primary); }
   .dashboard-v3-compact .v3-full-grid .overview-actions { padding: 12px; border: 1px solid var(--color-border); background: var(--color-card); }
   .dashboard-v3-compact .v3-full-grid .overview-actions > div { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(3,minmax(0,1fr)); overflow: visible; }

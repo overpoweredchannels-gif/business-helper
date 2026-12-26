@@ -53,6 +53,25 @@ async function main(){
           await page.evaluate(()=>window.scrollTo(0,500));
           const sticky=await page.evaluate(()=>({header:document.querySelector(".aankh-workspace-header").getBoundingClientRect().bottom,tabs:document.querySelector(".v3-mobile-tabs").getBoundingClientRect().top}));
           if(sticky.tabs<sticky.header-1) failures.push({name,zoom,stage:"sticky tabs",sticky});
+          if(zoom===200) {
+            // Also exercise both directions of the extreme-scale transition
+            // synchronously, without allowing any resize observer or extra frame.
+            const transition=await page.evaluate(()=>{
+              const root=document.documentElement;
+              const sample=()=>({
+                header:document.querySelector(".aankh-workspace-header").getBoundingClientRect().bottom,
+                headerTop:document.querySelector(".aankh-workspace-header").getBoundingClientRect().top,
+                tabs:document.querySelector(".v3-mobile-tabs").getBoundingClientRect().top,
+                scroll:window.scrollY,
+              });
+              return [1.75,2].map(scale=>{
+                root.style.setProperty("--app-scale",String(scale));
+                window.scrollTo(0,500);
+                return {scale,...sample()};
+              });
+            });
+            if(transition.some(s=>s.tabs<s.header-1 || Math.abs(s.headerTop)>1 || s.scroll<1)) failures.push({name,zoom,stage:"synchronous sticky scale transition",transition});
+          }
           await page.evaluate(()=>window.scrollTo(0,0));
           await page.locator("header button[aria-expanded]").first().click();
         }
