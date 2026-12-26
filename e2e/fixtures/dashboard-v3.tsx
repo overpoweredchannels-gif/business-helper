@@ -6,6 +6,7 @@ import { AppFooter } from "../../src/components/branding/AppFooter";
 import { HelpCenter } from "../../src/components/help/HelpCenter";
 import AppearanceSetting from "../../src/components/settings/AppearanceSetting";
 import { RegionalProvider, useRegional } from "../../src/components/regional/RegionalProvider";
+import { RegionalSettingsPanel } from "../../src/components/regional/RegionalSettingsPanel";
 import { navigationItems } from "../../src/lib/tradeos/constants";
 import { navigationLabel } from "../../src/lib/regional/navigation";
 import { completeNavigationOrder, moveGroupedNavigationItem, dropGroupedNavigationItem } from "../../src/lib/dashboard/navigation-groups";
@@ -20,6 +21,15 @@ const restricted = query.has("restricted");
 const format = (n: number) => "PKR " + new Intl.NumberFormat("en-PK").format(n);
 const series = [30000, 34000, 26000, 43000, 33000, 50000, 45000].map((value, index) => ({ label: `12-${index + 19}`, value }));
 const actionSections: Record<string, SectionId> = { "New Purchase": "purchases", "Record Payment": "customer-payments", "Add Product": "products", "Add Customer": "customers", "View Inventory": "inventory", "New Sale": "sales" };
+// Exercise real loaded settings components against an in-memory, read-only
+// response. Any mutation is recorded and rejected; there is no live backend.
+const fixtureRegionalRequest = async (url: string, init?: RequestInit) => {
+  if (url !== "/api/identity/organization/regional" || (init?.method ?? "GET") !== "GET") {
+    document.body.dataset.regionalMutation = "true";
+    throw new Error("Unexpected regional write");
+  }
+  return Response.json({preferences:{language:"en",locale:"en-PK",timeZone:"Asia/Karachi",accountingCurrency:"EUR"},revision:"fixture",currencyWriteEnabled:false});
+};
 function Fixture() {
   const { t, language } = useRegional();
   const [active, setActive] = useState<SectionId>("dashboard");
@@ -80,4 +90,6 @@ document.cookie = `tradeos-ui-language=${language}; Path=/`;
 if (!query.has("helpIcons")) localStorage.setItem("tradeos-help-icons:"+(query.get("user")??"v3-fixture"),"hidden");
 if (!query.has("tutorial")) localStorage.setItem("tradeos-guide-v1:v3-fixture","seen");
 applyDisplayZoom(query.has("zoom") ? Number(query.get("zoom"))/100 : readDisplayZoom());
-createRoot(document.getElementById("root")!).render(<RegionalProvider initialLanguage={language}><Fixture /></RegionalProvider>);
+createRoot(document.getElementById("root")!).render(<RegionalProvider initialLanguage={language}>{query.has("regionalPanel")
+  ? <RegionalSettingsPanel variant={query.get("regionalPanel")==="currency"?"currency":"regional"} request={fixtureRegionalRequest} canEdit={query.has("owner")}/>
+  : <Fixture />}</RegionalProvider>);

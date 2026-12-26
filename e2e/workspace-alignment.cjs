@@ -344,6 +344,37 @@ async function main(){
     await expect(blocked.locator("dialog[data-app-help][open]")).toHaveCount(0);
     await blocked.close();
     console.log("Tutorial account separation, opt-out, reload, sign-out/remount, manual access, legacy migration, secondary persistence and simulated storage-write failure passed");
+    // Verify the loaded split-page contract, not just its SSR loading markup.
+    // Both owners and employees see the authoritative accounting currency;
+    // changing the preview never persists or relabels the business currency.
+    for(const lang of ["en","ur"]) for(const owner of [false,true]){
+      const page=await browser.newPage({viewport:{width:390,height:844}});
+      await page.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
+      const suffix="&lang="+lang+(owner?"&owner=1":"");
+      await page.goto(url+"/?regionalPanel=currency"+suffix);
+      const accounting=page.locator('input[aria-describedby="regional-currency-note"]');
+      await expect(accounting).toHaveValue("EUR");
+      await expect(accounting).not.toBeEditable();
+      await expect(page.locator("select")).toHaveCount(1);
+      const preview=page.locator("select");
+      assert.deepEqual(await preview.locator("option").evaluateAll(options=>options.map(o=>o.value)),["PKR","EUR","USD","GBP","AED","SAR","JPY","KWD"]);
+      const before=await page.locator("output bdi").innerText();
+      await preview.selectOption("JPY");
+      await expect(page.locator("output bdi")).not.toHaveText(before);
+      await expect(accounting).toHaveValue("EUR");
+      await expect(page.locator("form")).toHaveCount(0);
+      assert.equal(await page.locator("body").getAttribute("data-regional-mutation"),null);
+      await page.goto(url+"/?regionalPanel=regional"+suffix);
+      const defaults=page.locator('[data-testid="business-default-language"]');
+      await expect(defaults).toHaveValue("en");
+      if(owner) await expect(defaults).toBeEnabled(); else await expect(defaults).toBeDisabled();
+      await expect(page.locator('select option[value="EUR"]')).toHaveCount(0);
+      await expect(page.locator('input[aria-describedby="regional-currency-note"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="personal-language"]')).toBeEnabled();
+      assert.equal(await page.locator("body").getAttribute("data-regional-mutation"),null);
+      await page.close();
+    }
+    console.log("Loaded accounting currency is read-only; independent preview and regional permissions passed for owner/employee in English/Urdu");
   } finally {await browser.close();await new Promise(r=>server.close(r));}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

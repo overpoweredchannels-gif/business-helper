@@ -21,9 +21,15 @@ async function main(){
   // get() reflects books_currency, and a save stores books_currency
   // even when the client sends a different currency — never rejected.
   booksCurrency='EUR';
-  assert.equal((await service.get(actor)).preferences.accountingCurrency,'EUR');
+  const authoritative=await service.get(actor);
+  assert.equal(authoritative.preferences.accountingCurrency,'EUR');
+  assert.equal(authoritative.currencyWriteEnabled,false,'Regional API does not own the currency switch');
+  const employeeView=await service.get({...actor,role:'salesman'});
+  assert.equal(employeeView.preferences.accountingCurrency,'EUR');
+  assert.equal(employeeView.currencyWriteEnabled,false);
   const currencySave=await service.save(actor,{...legacyRegionalSettings,accountingCurrency:'USD'},original.revision);
   assert.equal(currencySave.preferences.accountingCurrency,'EUR');
+  assert.equal(currencySave.currencyWriteEnabled,false);
   assert.equal(stored.accountingCurrency,'EUR');
   assert.equal(writes,1);
   booksCurrency='PKR';
