@@ -21,12 +21,12 @@ export interface ConversionPauseRejection {
 
 export async function conversionPauseRejection(
   organizationId: string,
+  // Server-side dependency seam for isolated guard tests. Entry routes
+  // always use the default service client; no request input selects it.
+  createClient: () => ConversionPauseClient = () => createSupabaseService() as unknown as ConversionPauseClient,
 ): Promise<ConversionPauseRejection | null> {
   try {
-    await assertEntryNotPaused(
-      createSupabaseService() as unknown as ConversionPauseClient,
-      organizationId,
-    );
+    await assertEntryNotPaused(createClient(), organizationId);
     return null;
   } catch (err) {
     if (err instanceof BooksConversionError && err.code === CONVERSION_PAUSED_CODE) {

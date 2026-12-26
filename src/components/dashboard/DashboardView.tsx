@@ -17,7 +17,7 @@ import {
   TopProductsCard,
   TopCustomersCard,
 } from "./widgets";
-import { TrendingUp, TrendingDown, DollarSign, Package, Users, Receipt, AlertTriangle, Pencil, Check, Info, ChevronRight, ClipboardCheck, PackageOpen, X, Sparkles, ChartNoAxesCombined, LayoutDashboard, List, Wrench } from "lucide-react";
+import { TrendingUp, TrendingDown, DollarSign, Package, Users, Receipt, AlertTriangle, SquarePen, Check, Info, ChevronRight, ClipboardCheck, PackageOpen, X, Sparkles, ChartNoAxesCombined, LayoutDashboard, List, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_DASHBOARD_ORDER } from "@/lib/preferences/dashboard-order";
 import { DashboardWidget } from "./DashboardWidget";
@@ -536,14 +536,14 @@ export function DashboardView({
             onClick={onToggleCustomize}
             aria-pressed={customizingWidgets}
             className={cn(
-              "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "workspace-edit-home inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               customizingWidgets
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-border bg-card text-foreground hover:bg-muted",
             )}
           >
-            {customizingWidgets ? <Check className="size-3.5" /> : <Pencil className="size-3.5" />}
-            <span className="max-sm:sr-only">{customizingWidgets ? t('dashboard.done') : t('dashboard.editHome')}</span>
+            {customizingWidgets ? <Check aria-hidden="true" className="size-4 shrink-0" /> : <SquarePen aria-hidden="true" className="size-4 shrink-0" />}
+            <span>{customizingWidgets ? t('dashboard.done') : t('dashboard.editHome')}</span>
           </button>
         )}
       </header>

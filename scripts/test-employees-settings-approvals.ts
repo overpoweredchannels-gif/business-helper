@@ -116,14 +116,17 @@ assert.equal(draftCloudCalls.length, 2, "39. page.tsx approves drafts through cl
 assert.doesNotMatch(page, /authorizedFetch\(`\/api\/sales\/drafts\/\$\{/, "40. page.tsx has no direct draft-approval fetch left");
 assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\} \/>/, "41. page.tsx passes isOwner and the workspace books currency into the hub");
 
-// 10. Live checks: with the service key missing every touched route answers
-//     a non-empty JSON 500 for the owner, and a JSON 403 for a salesman
-//     (same fixture shape as test-employees-settings-hub).
+// 10. Live checks: reads/rejections/provisioning still answer JSON 500 if
+//     the service key is missing. New entry and approval first run the
+//     books-currency conversion guard: an unverifiable state is JSON 503,
+//     a known active conversion is JSON 409, and non-owners get JSON 403
+//     before any privileged access (same fixture shape as the hub tests).
 const OWNER_TOKEN = "fixture-owner-token";
 const SALESMAN_TOKEN = "fixture-salesman-token";
 
 function installFixtureFetch() {
   const originalFetch = globalThis.fetch;
+  const unexpectedRequests: string[] = [];
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -139,11 +142,16 @@ function installFixtureFetch() {
       return Response.json({ id, email: `${id}@example.test` });
     }
     if (url.pathname === "/rest/v1/profiles") {
+      assert.equal(request.method, "GET");
       return Response.json(profiles[token]);
     }
+    unexpectedRequests.push(`${request.method} ${url.pathname}`);
     throw new Error(`Unexpected fixture request to ${url.pathname}`);
   };
-  return originalFetch;
+  return {
+    originalFetch,
+    unexpectedRequests,
+  };
 }
 
 function authed(url: string, token: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
@@ -161,6 +169,19 @@ async function assertJson500(response: Response, label: string) {
   assert.ok(typeof body?.error === "string" && body.error.trim(), `${label}: 500 carries a non-empty error message`);
 }
 
+async function assertConversionRejection(response: Response, state: "unknown" | "paused", label: string) {
+  const status = state === "unknown" ? 503 : 409;
+  const code = state === "unknown" ? "books.conversionStateUnknown" : "books.conversionInProgress";
+  assert.equal(response.status, status, `${label}: must fail closed with ${status}`);
+  assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/i);
+  const body = await response.json();
+  assert.equal(body.code, code, `${label}: preserve the machine-readable guard rejection`);
+  assert.ok(typeof body.error === "string" && body.error.trim());
+  assert.notEqual(body.ok, true);
+  assert.ok(!("invoice" in body) && !("draft" in body), `${label}: no successful write result`);
+  assert.doesNotMatch(body.error, /SUPABASE_SERVICE_ROLE_KEY/, "Do not expose service credentials/configuration in this guard response");
+}
+
 async function assertOwner403(response: Response, label: string) {
   assert.equal(response.status, 403, `${label}: salesman gets 403`);
   const body = await response.json();
@@ -168,7 +189,24 @@ async function assertOwner403(response: Response, label: string) {
 }
 
 async function liveChecks() {
-  const originalFetch = installFixtureFetch();
+  const fixture = installFixtureFetch();
+  const draftContext = { params: Promise.resolve({ id: "fixture-draft" }) };
+  const review = (token: string, action: "approve" | "reject") => actDraft(
+    authed("https://app.example.test/api/sales/drafts/fixture-draft", token, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...(action === "reject" ? { reason: "Fixture rejection" } : {}) }),
+    }), draftContext,
+  );
+  const create = () => createDraft(
+    authed("https://app.example.test/api/sales/drafts", OWNER_TOKEN, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        customerId: "fixture-customer",
+        items: [{ productId: "fixture-product", quantity: 1, unitPrice: 10 }],
+        paymentType: "cash",
+      }),
+    }),
+  );
   try {
     await assertJson500(
       await getDrafts(authed("https://app.example.test/api/sales/drafts?status=pending_approval&limit=50", OWNER_TOKEN)),
@@ -178,17 +216,9 @@ async function liveChecks() {
       await getLeave(authed("https://app.example.test/api/leave?scope=all&status=pending", OWNER_TOKEN)),
       "43. Leave GET (owner)",
     );
-    await assertJson500(
-      await actDraft(
-        authed("https://app.example.test/api/sales/drafts/fixture-draft", OWNER_TOKEN, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "approve" }),
-        }),
-        { params: Promise.resolve({ id: "fixture-draft" }) },
-      ),
-      "44. Draft approve (owner)",
-    );
+    await assertConversionRejection(await review(OWNER_TOKEN, "approve"), "unknown", "44. Draft approve (owner, missing key)");
+    await assertJson500(await review(OWNER_TOKEN, "reject"), "Draft reject (owner, missing key)");
+    await assertOwner403(await review(SALESMAN_TOKEN, "reject"), "Draft reject (salesman)");
     await assertOwner403(
       await actDraft(
         authed("https://app.example.test/api/sales/drafts/fixture-draft", SALESMAN_TOKEN, {
@@ -241,22 +271,13 @@ async function liveChecks() {
     const mismatch = await resetPassword(resetRequest(OWNER_TOKEN), resetContext);
     assert.equal(mismatch.status, 400);
     assert.match((await mismatch.json()).error, /does not match/);
-    await assertJson500(
-      await createDraft(
-        authed("https://app.example.test/api/sales/drafts", OWNER_TOKEN, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            customerId: "fixture-customer",
-            items: [{ productId: 1, quantity: 1, unitPrice: 10 }],
-            paymentType: "cash",
-          }),
-        }),
-      ),
-      "49. Draft create (owner)",
-    );
+    await assertConversionRejection(await create(), "unknown", "49. Draft create (owner, missing key)");
+    // The fixture rejects all privileged endpoints, including organizations
+    // and posting writes. Actual active/unknown flag response mapping is
+    // exercised with an injected structural client in test-books-currency.
+    assert.deepEqual(fixture.unexpectedRequests, [], "No posting, draft mutation, or unexpected privileged endpoint was reached");
   } finally {
-    globalThis.fetch = originalFetch;
+    globalThis.fetch = fixture.originalFetch;
   }
 }
 

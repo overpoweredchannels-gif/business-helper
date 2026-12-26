@@ -6,7 +6,7 @@ const http = require("node:http");
 const { build } = require("esbuild");
 const postcss = require("postcss");
 const tailwind = require("@tailwindcss/postcss");
-const { chromium, expect } = require("@playwright/test");
+const { chromium, expect } = require("@playwright/test");const { attachDiagnostics, waitForFixture } = require("./fixture-wait.cjs");
 
 const groups = [
   ["Sales & customers", ["sales", "customers", "customer-credit"]],
@@ -15,14 +15,13 @@ const groups = [
   ["Money", ["customer-payments", "supplier-payments", "expenses", "supplier-ledger"]],
   ["Reports & insights", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
   ["AI tools", ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"]],
-  ["Team & admin", ["employees", "setup-import", "business-settings"]],
 ];
 
 async function walkthrough(browser, url, output) {
   const page = await browser.newPage({viewport:{width:1366,height:768}});
   await page.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
-  const errors=[]; page.on("pageerror",error=>errors.push(error.message));
-  await page.goto(url);
+  const errors=[];page.on("pageerror",error=>errors.push(error.message));attachDiagnostics(page);
+  await page.goto(url);await waitForFixture(page,".dashboard-v3-compact","dashboard-v3");
   const sidebar=page.locator(".hybrid-sidebar:visible");
   const canonical=id=>sidebar.locator(`[data-nav-id="${id}"] .aankh-nav-item`);
   const shortcut=id=>sidebar.locator(`[data-shortcut-id="${id}"] .aankh-nav-item`);
@@ -34,6 +33,7 @@ async function walkthrough(browser, url, output) {
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
+  for (const id of ["employees", "setup-import", "business-settings"]) await select(id);
   await home();
   await shortcut("sales").click();
   await expect(page.getByTestId("destination")).toHaveText("sales");
@@ -96,7 +96,6 @@ async function walkthrough(browser, url, output) {
   await expect(detail).toHaveCount(0);
   await expect(recent.getByRole("button",{name:"View all"})).toBeFocused();
   // Use the actual appearance setting and language selector, not just initial CSS.
-  await sidebar.locator(".hybrid-group-toggle").filter({hasText:"Team & admin"}).click();
   await select("business-settings");
   await page.locator("main select").selectOption("dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
@@ -141,9 +140,9 @@ async function walkthrough(browser, url, output) {
     for(const [width,height] of viewports) for(const lang of ["en","ur"]) for(const theme of ["light","dark"]){
       const page=await browser.newPage({viewport:{width,height},isMobile:width<1024,hasTouch:width<1024});
       await page.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
-      const errors=[]; page.on("pageerror",error=>errors.push(error.message));
+      const errors=[];page.on("pageerror",error=>errors.push(error.message));attachDiagnostics(page);
       await page.goto(`${url}/?lang=${lang}&theme=${theme}`);
-      await page.locator(".dashboard-v3-compact").waitFor();
+      await waitForFixture(page,".dashboard-v3-compact","dashboard-v3 matrix");
       await page.waitForTimeout(125);
       assert.equal(await page.locator("html").getAttribute("dir"),lang==="ur"?"rtl":"ltr");
       const metrics=await page.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight,innerW:innerWidth,innerH:innerHeight,aside:document.querySelector(".hybrid-sidebar")?.getBoundingClientRect().height,navScroll:document.querySelector(".hybrid-sidebar nav")?.scrollHeight,navClient:document.querySelector(".hybrid-sidebar nav")?.clientHeight,footerScroll:document.querySelector(".hybrid-sidebar .sidebar-footer")?.scrollHeight,footerClient:document.querySelector(".hybrid-sidebar .sidebar-footer")?.clientHeight}));

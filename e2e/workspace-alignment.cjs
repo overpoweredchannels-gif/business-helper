@@ -7,6 +7,7 @@ const { build } = require("esbuild");
 const postcss = require("postcss");
 const tailwind = require("@tailwindcss/postcss");
 const { chromium, expect } = require("@playwright/test");
+const { attachDiagnostics, waitForFixture } = require("./fixture-wait.cjs");
 const presets = (process.env.ALIGNMENT_PRESETS || "50,60,70,80,90,100,110,125,150,175,200").split(",").map(Number);
 const root = path.resolve(__dirname,"..");
 const out = path.join(__dirname,"test-results/workspace-alignment");
@@ -34,12 +35,12 @@ async function main(){
   const browser=await chromium.launch({headless:true,...(process.env.POS_CHROME_PATH?{executablePath:process.env.POS_CHROME_PATH}:{}),args:["--no-sandbox","--disable-dev-shm-usage"]});
   const failures=[];
   try{
-    for(const [width,height] of [[1366,768],[1440,900],[390,844],[360,800]]) for(const lang of ["en","ur"]) for(const theme of ["light","dark"]){
+    for(const [width,height] of [[1366,768],[1440,900],[1144,557],[390,844],[360,800]]) for(const lang of ["en","ur"]) for(const theme of ["light","dark"]){
       const page=await browser.newPage({viewport:{width,height},isMobile:width<1024,hasTouch:width<1024,reducedMotion:"reduce"});
       await page.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
-      const errors=[];page.on("pageerror",e=>errors.push(e.message));
-      await page.goto(url+"/?lang="+lang+"&theme="+theme);
-      await page.locator(".dashboard-v3-compact").waitFor();
+      const errors=[];page.on("pageerror",e=>errors.push(e.message));attachDiagnostics(page);
+      await page.goto(url+"/?lang="+lang+"&theme="+theme+"&helpIcons=1&name=UMAIR%20ABID");
+      await waitForFixture(page,".dashboard-v3-compact","workspace-alignment");
       const name=width+"-"+lang+"-"+theme;
       const sidebar=page.locator(".hybrid-sidebar:visible");
       const mobile=width<1024;
@@ -48,6 +49,7 @@ async function main(){
         await page.waitForTimeout(40);
         const m=await metrics(page);
         if(m.w>width+1 || m.header.scrollW>m.header.clientW+1 || m.global!==0) failures.push({name,zoom,stage:"home",m});
+        if(await page.locator('.aankh-dashboard [data-context-help-target], .aankh-workspace-header [data-context-help-target], .hybrid-footer [data-context-help-target]').count()) failures.push({name,zoom,stage:"redundant help marks"});
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-home.png"),animations:"disabled"});
         if(mobile) {
           await page.evaluate(()=>window.scrollTo(0,500));
@@ -92,11 +94,41 @@ async function main(){
         await expect(sidebar).toBeVisible();
         const n=await metrics(page);
         if(n.sidebar.right>width+1||n.footer.right>width+1||n.footer.x<-1||n.nav.right>width+1||n.footer.y<n.nav.bottom-1 || n.sidebar.scrollW>n.sidebar.clientW+1) failures.push({name,zoom,stage:"sidebar",m:n});
+        if(!mobile && (zoom===100||zoom===125)) {
+          const oneScreen=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),footer=el.querySelector('.hybrid-footer');const b=nav.getBoundingClientRect();return {overflow:nav.scrollHeight-nav.clientHeight,asideOverflow:el.scrollHeight-el.clientHeight,footerBottom:footer.getBoundingClientRect().bottom,groups:[...nav.querySelectorAll('.hybrid-group-toggle,.hybrid-standalone .aankh-nav-item')].map(btn=>({label:btn.textContent,visible:btn.getBoundingClientRect().top>=b.top-1&&btn.getBoundingClientRect().bottom<=b.bottom+1,wrapped:btn.querySelector('.hybrid-nav-label').getClientRects().length>1})),truncated:[...el.querySelectorAll('.hybrid-group-toggle .hybrid-nav-label,.hybrid-standalone .hybrid-nav-label,.workspace-customize-trigger .hybrid-nav-label')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent)};});
+          if(oneScreen.overflow>1||oneScreen.asideOverflow>1||oneScreen.footerBottom>height+1||oneScreen.groups.some(g=>!g.visible||g.wrapped)||oneScreen.truncated.length) failures.push({name,zoom,stage:"one-screen desktop sidebar",oneScreen});
+          // All groups stay within the viewport even when a group is open.
+          for(const [index,group] of (await sidebar.locator('.hybrid-group-toggle').all()).entries()) {
+            await group.click();
+            const fit=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),b=nav.getBoundingClientRect(),children=nav.querySelector('.hybrid-children');const invisible=[...nav.querySelectorAll('.hybrid-group-toggle,.hybrid-standalone .aankh-nav-item')].filter(btn=>btn.getBoundingClientRect().top<b.top-1||btn.getBoundingClientRect().bottom>b.bottom+1).map(btn=>btn.textContent);const overflow=nav.scrollHeight-nav.clientHeight;const last=children?.lastElementChild;let lastReachable=false;if(children&&last){children.scrollTop=children.scrollHeight;lastReachable=last.getBoundingClientRect().bottom<=children.getBoundingClientRect().bottom+1;children.scrollTop=0;}return {invisible,overflow,lastReachable,navHeight:nav.clientHeight,childHeight:children?.clientHeight,childScroll:children?.scrollHeight,top:nav.scrollTop};});
+            if(fit.invisible.length||fit.overflow>1||!fit.lastReachable) failures.push({name,zoom,stage:"expanded group fit",group:await group.textContent(),fit});
+            if(width===1144 && index===0) await page.screenshot({path:path.join(out,name+"-"+zoom+"-expanded-sidebar.png"),animations:"disabled"});
+            await group.click();
+          }
+        }
         if(mobile && (zoom===100 || zoom===125)) {
-          const team=await sidebar.locator('.hybrid-admin .hybrid-group-toggle').boundingBox();
-          if(!team || team.y+team.height>n.nav.bottom+1 || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
+          const direct=await sidebar.locator('.hybrid-standalone .aankh-nav-item').all();
+          const boxes=await Promise.all(direct.map(row=>row.boundingBox()));
+          if(boxes.length!==4 || boxes.some(box=>!box || box.y+box.height>n.nav.bottom+1 || box.y<n.nav.y-1) || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
         }
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-sidebar.png"),animations:"disabled"});
+        if(!mobile && width===1366 && zoom===100) {
+          await sidebar.locator('.hybrid-workspace button[aria-expanded]').click();
+          await expect(sidebar).toHaveAttribute('data-compact','true');
+          await page.waitForFunction(()=>document.querySelector('.hybrid-sidebar').getBoundingClientRect().width===72);
+          const employees=sidebar.locator('[data-nav-id="employees"] button');
+          await employees.hover();
+          await expect(page.getByRole('tooltip')).toHaveText(lang==="ur"?"ملازمین":"Employees");
+          await page.screenshot({path:path.join(out,name+"-100-collapsed.png"),animations:"disabled"});
+          const setup=sidebar.locator('[data-nav-id="setup-import"] button');
+          await setup.scrollIntoViewIfNeeded();
+          await setup.hover();
+          await expect(page.getByRole('tooltip')).toHaveText(await setup.getAttribute('aria-label'));
+          await page.screenshot({path:path.join(out,name+"-100-collapsed-setup.png"),animations:"disabled"});
+          await sidebar.locator('.hybrid-workspace button[aria-expanded]').click();
+          await expect(sidebar).toHaveAttribute('data-compact','false');
+          await page.waitForFunction(()=>document.querySelector('.hybrid-sidebar').getBoundingClientRect().width===252);
+        }
         await sidebar.locator('[data-help-id="sidebar-customize"]').click();
         const dialog=page.locator("dialog[data-workspace-customize][open]");
         await expect(dialog).toBeVisible();
@@ -106,10 +138,30 @@ async function main(){
         const done=await dialog.locator(".workspace-customize-done").boundingBox();
         if(done.y+done.height>height+1||done.x<0||done.x+done.width>width+1) failures.push({name,zoom,stage:"done",done});
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-navigation.png"),animations:"disabled"});
+        await dialog.locator('.workspace-customize-body').evaluate(el=>el.scrollTop=el.scrollHeight);
         await dialog.locator(".workspace-customize-tab").nth(2).click();
+        await expect(dialog.locator('[data-workspace-appearance] button[aria-pressed=true]')).toHaveCount(1);
+        const scrollCheck=await dialog.evaluate(el=>{const body=el.querySelector('.workspace-customize-body'),tabs=el.querySelector('.workspace-customize-tabs'),head=el.querySelector('[data-workspace-appearance] h3');const top=body.getBoundingClientRect().top,tabBottom=tabs.getBoundingClientRect().bottom;return {scroll:body.scrollTop,top,tabBottom,heading:head.getBoundingClientRect().top};});
+        if(scrollCheck.scroll>1||scrollCheck.top<scrollCheck.tabBottom-1||scrollCheck.heading<scrollCheck.top-1) failures.push({name,zoom,stage:"display tab reset/sticky",scrollCheck});
+        const heading=dialog.locator('.workspace-customize-body h3').nth(1);
+        await heading.evaluate(el=>el.scrollIntoView({block:"start"}));
+        const headingCheck=await heading.evaluate(el=>{const b=el.getBoundingClientRect(),body=el.closest('.workspace-customize-body').getBoundingClientRect(),tabs=el.closest('dialog').querySelector('.workspace-customize-tabs').getBoundingClientRect();return {top:b.top,bottom:b.bottom,bodyTop:body.top,bodyBottom:body.bottom,tabsBottom:tabs.bottom};});
+        if(headingCheck.top<Math.max(headingCheck.bodyTop,headingCheck.tabsBottom)-1||headingCheck.bottom>headingCheck.bodyBottom+1) failures.push({name,zoom,stage:"scroll heading into view",headingCheck});
+        if(zoom===125) await page.screenshot({path:path.join(out,name+"-125-scrolled-display.png"),animations:"disabled"});
+        await dialog.locator('.workspace-customize-body').evaluate(el=>el.scrollTop=0);
+        if(zoom===100||zoom===125) {
+          const buttons=dialog.locator('[data-workspace-appearance] button');
+          const next=theme==="light"?1:0;
+          await buttons.nth(next).click();
+          await expect(buttons.nth(next)).toHaveAttribute('aria-pressed','true');
+          assert.equal(await page.evaluate(()=>localStorage.getItem('tradeos_appearance')),theme==="light"?"dark":"light");
+          assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('dark')),theme==="light");
+          await buttons.nth(1-next).click();
+          await expect(buttons.nth(1-next)).toHaveAttribute('aria-pressed','true');
+        }
         const display=await metrics(page);
         if(display.dialog.scrollW>display.dialog.clientW+1||display.dialogBody.scrollW>display.dialogBody.clientW+1) failures.push({name,zoom,stage:"display",m:display});
-        if(zoom===125) await page.screenshot({path:path.join(out,name+"-125-display.png"),animations:"disabled"});
+        if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-display.png"),animations:"disabled"});
         await dialog.locator(".workspace-customize-done").click();
         if(mobile) await page.locator("dialog.mobile-navigation[open] .mobile-navigation-close").click();
         // Display panel re-applies the stored size on mount. The next loop
@@ -122,6 +174,44 @@ async function main(){
     fs.writeFileSync(path.join(out,"overflow.json"),JSON.stringify(failures,null,2));
     console.log("Overflow failures:",JSON.stringify(failures.map(x=>({name:x.name,zoom:x.zoom,stage:x.stage}))));
     assert.equal(failures.length,0,"every offered scale fits");
+    // Appearance uses the same persisted value from Display and the account
+    // menu. Verify real theme surface changes, not just a pressed indicator.
+    for(const [width,height] of [[1366,768],[390,844]]) {
+      const appearance=await browser.newPage({viewport:{width,height},isMobile:width<1024,hasTouch:width<1024,reducedMotion:"reduce"});
+      await appearance.goto(url+"/?helpIcons=1&name=UMAIR%20ABID");
+      const mobile=width<1024;
+      if(mobile) await appearance.locator('header button[aria-expanded]').first().click();
+      const side=appearance.locator('.hybrid-sidebar:visible');
+      const sidebarColour=await side.evaluate(el=>getComputedStyle(el).backgroundColor);
+      assert.equal(await side.locator('.workspace-account-trigger').getAttribute('aria-label'),'UMAIR ABID');
+      await side.locator('[data-help-id="sidebar-customize"]').click();
+      const editor=appearance.locator('dialog[data-workspace-customize][open]');
+      await editor.locator('.workspace-customize-tab').nth(2).click();
+      const dialogColour=await editor.evaluate(el=>getComputedStyle(el).backgroundColor);
+      const dashboardColour=await appearance.locator('.aankh-owner-frame').evaluate(el=>getComputedStyle(el).backgroundColor);
+      await editor.getByRole('button',{name:'Dark',exact:true}).click();
+      await expect(editor.getByRole('button',{name:'Dark',exact:true})).toHaveAttribute('aria-pressed','true');
+      assert.notEqual(await side.evaluate(el=>getComputedStyle(el).backgroundColor),sidebarColour);
+      assert.notEqual(await editor.evaluate(el=>getComputedStyle(el).backgroundColor),dialogColour);
+      assert.notEqual(await appearance.locator('.aankh-owner-frame').evaluate(el=>getComputedStyle(el).backgroundColor),dashboardColour);
+      await editor.locator('.workspace-customize-done').click();
+      await side.locator('.workspace-account-trigger').click();
+      const menu=appearance.locator('.aankh-workspace-header [data-workspace-appearance]:visible');
+      await expect(menu.getByRole('button',{name:'Dark',exact:true})).toHaveAttribute('aria-pressed','true');
+      await menu.getByRole('button',{name:'Light',exact:true}).click();
+      await expect(menu.getByRole('button',{name:'Light',exact:true})).toHaveAttribute('aria-pressed','true');
+      await menu.getByRole('button',{name:'Dark',exact:true}).click();
+      await appearance.reload();
+      await expect(appearance.locator('html')).toHaveClass(/dark/);
+      await expect(appearance.locator('.aankh-dashboard [data-context-help-target]')).toHaveCount(0);
+      await appearance.getByRole('button',{name:'Help & tutorial',exact:true}).filter({visible:true}).first().click();
+      const help=appearance.locator('dialog[data-app-help][open]');
+      await help.getByText('Help on this screen',{exact:true}).click();
+      await expect(help.locator('dt').filter({hasText:'UMAIR ABID'})).toHaveText('UMAIR ABID');
+      await expect(help.getByText('UUMAIR ABID',{exact:true})).toHaveCount(0);
+      await appearance.close();
+    }
+    console.log('Appearance selection, theme surfaces, account menu, reload persistence and consolidated help passed on desktop and mobile');
     // A real user operates the controls; seeds simulate already-saved v3
     // preferences, not new defaults.
     const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:"reduce"});
@@ -273,6 +363,37 @@ async function main(){
     await expect(blocked.locator("dialog[data-app-help][open]")).toHaveCount(0);
     await blocked.close();
     console.log("Tutorial account separation, opt-out, reload, sign-out/remount, manual access, legacy migration, secondary persistence and simulated storage-write failure passed");
+    // Verify the loaded split-page contract, not just its SSR loading markup.
+    // Both owners and employees see the authoritative accounting currency;
+    // changing the preview never persists or relabels the business currency.
+    for(const lang of ["en","ur"]) for(const owner of [false,true]){
+      const page=await browser.newPage({viewport:{width:390,height:844}});
+      await page.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
+      const suffix="&lang="+lang+(owner?"&owner=1":"");
+      await page.goto(url+"/?regionalPanel=currency"+suffix);
+      await expect(page.locator('input[aria-describedby="regional-currency-note"]')).toHaveCount(0);
+      await expect(page.locator("select")).toHaveValue("PKR");
+      await expect(page.locator("output")).toBeVisible();
+      await expect(page.locator("select")).toHaveCount(1);
+      const preview=page.locator("select");
+      assert.deepEqual(await preview.locator("option").evaluateAll(options=>options.map(o=>o.value)),["PKR","EUR","USD","GBP","AED","SAR","JPY","KWD"]);
+      const before=await page.locator("output bdi").innerText();
+      await preview.selectOption("JPY");
+      await expect(page.locator("output bdi")).not.toHaveText(before);
+      await expect(page.locator("select")).toHaveValue("JPY");
+      await expect(page.locator("form")).toHaveCount(0);
+      assert.equal(await page.locator("body").getAttribute("data-regional-mutation"),null);
+      await page.goto(url+"/?regionalPanel=regional"+suffix);
+      const defaults=page.locator('[data-testid="business-default-language"]');
+      await expect(defaults).toHaveValue("en");
+      if(owner) await expect(defaults).toBeEnabled(); else await expect(defaults).toBeDisabled();
+      await expect(page.locator('select option[value="EUR"]')).toHaveCount(0);
+      await expect(page.locator('input[aria-describedby="regional-currency-note"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="personal-language"]')).toBeEnabled();
+      assert.equal(await page.locator("body").getAttribute("data-regional-mutation"),null);
+      await page.close();
+    }
+    console.log("Loaded accounting currency is read-only; independent preview and regional permissions passed for owner/employee in English/Urdu");
   } finally {await browser.close();await new Promise(r=>server.close(r));}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
