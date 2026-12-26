@@ -7426,7 +7426,7 @@ export default function Home() {
           ({ data, error } = await readOrders(""));
         }
         if (error) throw error;
-        return data ?? [];
+        return (data ?? []) as unknown as SalesOrder[];
       },
       (rows) => {
         setSalesOrdersError(null);
