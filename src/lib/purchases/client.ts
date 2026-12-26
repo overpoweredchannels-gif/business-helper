@@ -12,7 +12,7 @@ export type PurchaseSaveError = Error & { status?: number; requestKey?: string }
 /**
  * HYBRID Slice 4 — park this save locally instead of losing it?
  *
- * Desktop only. A network failure parks (as before); a server 5xx parks
+ * Desktop purchases and web split purchases are eligible. A network failure or 5xx parks
  * too — the server never confirmed the purchase, so the local row can
  * still sync it exactly once with the same key. A definitive refusal
  * (4xx: validation, fingerprint mismatch, forbidden) is a real error

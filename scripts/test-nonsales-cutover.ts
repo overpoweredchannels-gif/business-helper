@@ -286,8 +286,14 @@ async function main() {
       ],
     };
     await become(actor, "service_role");
-    const splitReceipt = await result<{ approvalRequestId: string }>(
-      "select submit_employee_create_request($1,$2,'purchases.create',$3,$4) data", [org,actor,uid(510),JSON.stringify(splitPayload)]);
+    const submitSplit = (payload = splitPayload) => result<{ approvalRequestId: string }>(
+      "select submit_employee_create_request($1,$2,'purchases.create',$3,$4) data", [org,actor,uid(510),JSON.stringify(payload)]);
+    const splitReceipt = await submitSplit();
+    assert.deepEqual(await submitSplit(), splitReceipt);
+    await assert.rejects(submitSplit({ ...splitPayload, payment_parts: [
+      { ...splitPayload.payment_parts[0], amount: "0.5", account_amount: "0.5" },
+      { ...splitPayload.payment_parts[1], amount: "0.5", exchange_rate: "2.5" },
+    ] }), /different|already used/i);
     const approveSplit = () => result<{ status: string; result: { transaction: { id: string } } }>(
       "select review_employee_create_request($1,$2,true) data", [employee,splitReceipt.approvalRequestId]);
     await db.exec(`reset role; update payment_accounts set is_enabled=false where id='${purchaseAccount}'`);

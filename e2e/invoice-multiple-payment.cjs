@@ -9,17 +9,25 @@ const source = `
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { InvoiceMultiplePayment, InvoicePaymentBreakdown } from "./src/components/settings/InvoiceMultiplePayment";
-const account = { id: "123e4567-e89b-12d3-a456-426614174000", accountType: "jazzcash", displayName: "Shop JazzCash", currency: "PKR" };
-const request = async () => Response.json({ accounts: [account] });
+import { LocalStorageLocalPurchasesBackend, newLocalPurchaseRow } from "./src/lib/offline/local-purchases";
+const scope = "fixture-org:fixture-owner";
+const request = () => fetch("/accounts");
 let posted = [];
 function Fixture() {
   const [open,setOpen] = useState(false);
   const [printed,setPrinted] = useState(false);
+  const [pending,setPending] = useState(null);
+  const store = new LocalStorageLocalPurchasesBackend();
   return <><label><input type="checkbox" checked={open} onChange={e => setOpen(e.target.checked)} />Multiple payment</label>
-    {open && <InvoiceMultiplePayment request={request} currency="PKR" total="100" busy={false}
+    {open && <InvoiceMultiplePayment request={request} scope={scope} currency="PKR" total="100" busy={false}
       onChange={(parts,error) => { if (!error) posted = parts; }}
-      onSave={() => setPrinted(true)} onPrint={() => setPrinted(true)} />}
-    {printed && <output><InvoicePaymentBreakdown value={posted}/></output>}</>;
+      onSave={async () => {
+        const row = await store.upsert(scope, newLocalPurchaseRow({ payment_parts: posted }, "test-purchase"));
+        setPending(row.input.payment_parts);
+      }} onPrint={() => setPrinted(true)} />}
+    <button onClick={async () => setPending((await store.list(scope))[0]?.input.payment_parts)}>Load pending history</button>
+    {printed && <output aria-label="Printed invoice"><InvoicePaymentBreakdown value={posted}/></output>}
+    {pending && <output aria-label="Pending purchase"><InvoicePaymentBreakdown value={pending}/></output>}</>;
 }
 createRoot(document.getElementById("root")).render(<Fixture/>);
 `;
@@ -36,6 +44,9 @@ async function main() {
     if (req.url === "/bundle.js") {
       res.setHeader("Content-Type", "text/javascript");
       res.end(bundle.outputFiles[0].text);
+    } else if (req.url === "/accounts") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ accounts: [{ id: "123e4567-e89b-12d3-a456-426614174000", accountType: "jazzcash", displayName: "Shop JazzCash", currency: "PKR", openingBalance: "12345", accountNumber: "3241543351" }] }));
     } else res.end('<div id="root"></div><script src="/bundle.js"></script>');
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -61,9 +72,28 @@ async function main() {
     await page.keyboard.press("ArrowRight");
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "Save and print invoice");
     await page.keyboard.press("Enter");
-    await page.locator("output").waitFor();
-    assert.match(await page.locator("output").textContent(), /Cash 60.*Shop JazzCash 40/);
-    console.log("Invoice keyboard flow passed: toggle, saved methods, exact total, Save and Print, and history breakdown.");
+    const receipt = page.getByLabel("Printed invoice");
+    assert.match(await receipt.textContent(), /Cash 60.*Shop JazzCash 40/);
+    const cached = await page.evaluate(() => localStorage.getItem("aankh:invoice-payment-options:v1:fixture-org:fixture-owner"));
+    assert.doesNotMatch(cached, /12345|3241543351/);
+    await page.getByRole("checkbox").uncheck();
+    await page.context().setOffline(true);
+    await page.getByRole("checkbox").check();
+    await page.getByText(/Using saved payment methods/).waitFor();
+    await page.getByRole("textbox", { name: "Cash amount (PKR)", exact: true }).fill("30");
+    const savedMethod = page.getByRole("textbox", { name: "Shop JazzCash amount (PKR)", exact: true });
+    await savedMethod.fill("69.99");
+    assert.match(await page.getByRole("status").first().textContent(), /Remaining 0.01/);
+    await savedMethod.fill("70");
+    await savedMethod.press("Enter");
+    await page.keyboard.press("Enter");
+    const purchase = page.getByLabel("Pending purchase");
+    assert.match(await purchase.textContent(), /Cash 30.*Shop JazzCash 70/);
+    await page.context().setOffline(false);
+    await page.reload();
+    await page.getByRole("button", { name: "Load pending history" }).click();
+    assert.match(await purchase.textContent(), /Cash 30.*Shop JazzCash 70/);
+    console.log("Chromium invoice fixture passed: keyboard Save and Print, exact totals, masked account cache, offline purchase save and history after reload.");
   } finally {
     await browser?.close();
     server.close();

@@ -4,7 +4,7 @@ PR 36 stays in draft while live checks are outstanding. The preview can use an i
 
 With cutover enabled, wizard grants determine business navigation, Sales tabs and the default workspace. Personal tools remain available. Stock adjustment and opening stock require the explicit `inventory.adjust` action for employees, with no legacy backfill. An owner retains inventory access. An approval-first product starts at zero stock. An authorized employee can add stock after the product is approved.
 
-The pilot accepts one payment account per purchase, expense, salesman draft or sale. Split or multiple payments are rejected before posting. The salesman account picker is read-only and returns masked identifiers without balances. Paid sales write the selected account on both the invoice and its settlement.
+The pilot accepts multiple saved accounts for paid purchases and POS sales, including their approval-first paths. Expenses use one account. The salesman account picker is select-only and returns masked identifiers without balances. Paid single-account sales write the selected account on both the invoice and its settlement.
 
 At submission the pilot stores the validated account, native amount, currency and exchange rate alongside the original replay payload. Approval rechecks that the same account is enabled, unarchived and in the organization, then uses that snapshot without re-rating against current books settings. A failed approval leaves the request pending and posts nothing. Replaying a confirmed request returns its original posting, including if the account was subsequently archived.
 
@@ -37,10 +37,14 @@ At submission the pilot stores the validated account, native amount, currency an
 Run these read-only checks in the isolated database after the six files. Run any production SQL only after UMAIR's named approval.
 
 ```sql
+begin transaction read only;
 select signature, to_regprocedure(signature) is not null as installed
 from (values
   ('public.current_employee_action_grant(uuid,text)'),
   ('public.create_sales_invoice_atomic(uuid,jsonb)'),
+  ('public.create_sales_invoice_with_parts(uuid,jsonb)'),
+  ('public.create_purchase_with_parts(uuid,uuid,jsonb)'),
+  ('public.invoice_payment_parts(uuid,jsonb,boolean)'),
   ('public.post_employee_sales_return(uuid,uuid,uuid,date,text,jsonb)'),
   ('public.post_employee_purchase_return(uuid,uuid,uuid,date,text,jsonb)'),
   ('public.cancel_purchase_return_atomic(uuid)'),
@@ -70,9 +74,24 @@ select exists (
   where table_schema = 'public' and table_name = 'payment_accounts'
     and column_name = 'include_in_payment_messages'
 ) as payment_accounts_owner_projection_ready;
+
+select table_name, data_type
+from information_schema.columns
+where table_schema = 'public' and column_name = 'split_tender'
+  and table_name in ('sales_transactions','sales_orders','purchase_transactions')
+order by table_name;
+
+select p.proname,
+  has_function_privilege('authenticated', p.oid, 'EXECUTE') as employee_execute,
+  has_function_privilege('service_role', p.oid, 'EXECUTE') as service_execute
+from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.proname in ('split_sale_tender','split_purchase_tender');
+
+select pg_get_functiondef(to_regprocedure('public.has_inventory_permission(uuid)')) as legacy_inventory_guard;
+rollback;
 ```
 
-Expect twelve installed RPCs, four RLS-enabled tables with no authenticated writes, zero enrolled organizations and a ready Payment Accounts owner projection. The Payment Accounts schema comes from `20261223_payment_accounts.sql`, independent of the cutover.
+Expect 15 installed RPCs, four RLS-enabled tables with no authenticated writes, zero enrolled organizations, three JSONB split columns and a ready Payment Accounts owner projection. After 20261229, either old RPC must have no execute privilege for authenticated or service roles. The legacy inventory guard after 20270102 matches owners through either `profiles.id` or `auth_user_id`. The Payment Accounts schema comes from `20261223_payment_accounts.sql`, independent of the cutover.
 
 ## Switch and verification
 
@@ -82,7 +101,7 @@ Expect twelve installed RPCs, four RLS-enabled tables with no authenticated writ
    In the isolated copy, open Hamza’s Area & routes card with KHARIAN CHOWK assigned and the `lalmusa` route. Confirm the conflict shows. Confirm which territory is intended with the owner. To retain the route, select its matching territory and save. To retain KHARIAN CHOWK, remove the conflicting route or select one in KHARIAN CHOWK and save. Review the selected customers before confirming. Compare the owner directory and card with Hamza’s My Route after reload, and verify saved customer pins in each area. A second employee in the same territory must retain their own customers.
 4. Verify Hamza’s granted and denied paths against a reviewed checklist. Test one assigned and one unassigned customer in sales and pricing. Test salesman draft creation, draft visibility, visit submission, and POS. Test both auto-approval and approval-first in the isolated build. Confirm the owner sees one pending request, a retry does not create another, approval writes exactly once, rejection does not post, and stock, invoices, and ledger entries reflect only posted records.
 5. Test purchase and sales returns, cancel and replay, purchase/expense/customer/supplier queue recovery after disconnect, and create approval for products, territories and routes. Confirm a resolved request is not retried as a new write. Exercise the equivalent raw browser and offline calls with missing grants. Compare the live owner and Hamza screens to the checklist using approved fixtures. Capture logs and IDs without CNIC or session data.
-6. Check both a granted and denied employee for the business sidebar, Sales tabs and the default landing. Try opening stock and a standalone stock adjustment with and without `inventory.adjust` on both clients. Test a named-account purchase, expense, salesman draft and approval-first POS sale using two test accounts. Replay the same request and approval, and verify the selected account, currency, native amount and rate on the persisted payment record and the account ledger. Check that a foreign account, a split request and an account archived or disabled after selection post nothing. Test that the rate captured at submission survives approval even if books settings have changed.
+6. Check both a granted and denied employee for the business sidebar, Sales tabs and the default landing. Try opening stock and a standalone stock adjustment with and without `inventory.adjust` on both clients. Test a named-account purchase, expense, salesman draft and approval-first POS sale using two test accounts. Replay the same request and approval, and verify the selected account, currency, native amount and rate on the persisted payment record and the account ledger. For POS and paid purchases, repeat with two saved accounts, then try a changed replay, a one-cent mismatch, a foreign account and an account archived after selection. Each invalid submission must post nothing. Test that the rate captured at submission survives approval even if books settings have changed.
 
 For a lost response on the product, purchase-order or expense form, retry the same submission with the form still open. If the client was reloaded before the response, reconcile the original request with the owner before recreating it. Persisted offline requests retain their keys across restarts.
 
@@ -104,9 +123,9 @@ History edits one part at a time. For new atomic splits, edits preserve the orig
 
 The invoice and ordered tender parts share one request key. The form uses the Business Settings account list and a separate built-in Cash option. The database validates the exact invoice total and locks the selected accounts before commit. Draft approval uses the stored parts and rate. The POS and purchase backend use versioned RPC names so a database missing this release refuses the request without recording a single-tender invoice.
 
-The staged 20261226, 20261227 and 20261229 files contain the validator, write RPCs and history fields. They assume the previous Employees versions were never installed on the target. If they were installed, prepare a reviewed forward migration; do not replay these non-repeatable files. With approval, coordinate retirement of the two old post-invoice RPCs with deployment of the new clients.
+The staged 20261226, 20261227 and 20261229 files contain the validator, write RPCs and history fields. They assume the previous Employees versions were never installed on the target. If they were installed, prepare a reviewed forward migration. `20270102_inventory_permission_owner.sql` on main repairs legacy owner detection and leaves enrolled employee inventory enforcement to 20261231. Verify its deployed definition separately. The 20261229 file revokes the old two-step RPCs, whose sale writer could delete unrelated payments. Pause writes before that file is applied. Update old clients before reopening writes, since an old client can create an invoice before attempting either retired RPC.
 
-On desktop the identity-scoped SQLite sale/purchase queues and Sync Issues are included in the daily backup under %APPDATA%/Aankh/backups with 30-day retention. Configure the absolute AANKH_OFFLINE_BACKUP_ROOT on a protected secondary or synchronized volume for a separate daily copy. A local copy cannot protect against losing that volume. Either daily copy can omit work entered after the last successful snapshot. Use Backup → Restore Backup File on the original organization/account, review the pre-restore safety copy, and reconcile original request IDs before creating replacements. Web stores the pending invoice and parts in that browser profile and syncs after reconnect. Clearing site storage removes unsynced browser entries.
+On desktop the identity-scoped SQLite sale/purchase queues and Sync Issues are included in the daily backup under %APPDATA%/Aankh/backups with 30-day retention. Configure the absolute AANKH_OFFLINE_BACKUP_ROOT on a protected secondary or synchronized volume for a separate daily copy. A local copy cannot protect against losing that volume. Either daily copy can omit work entered after the last successful snapshot. Use Backup → Restore Backup File on the original organization/account, review the pre-restore safety copy, and reconcile original request IDs before creating replacements. Web stores the pending invoice and parts in that browser profile and syncs after reconnect. Clearing site storage removes unsynced browser entries. Open Multiple payment online once per device and signed-in identity to load its masked account catalog for offline entry. An account disabled while offline is rejected at posting and the queue retains the failed request for review.
 
 For historical recovery, first run a read-only comparison on an isolated deployed snapshot: join sales transactions to customer payment allocations and supplier transactions to supplier payment allocations by organization and invoice ID. Group the non-voided rows with the old split-tender notes, compare their counts and allocation sums to the invoice total, and inspect reported invoices with zero split rows against the original receipts. For suspected unrelated deletes, compare the customer payment IDs to a point-in-time copy. Do not infer a payment account from the amount alone.
 

@@ -7,13 +7,10 @@
  * - Desktop build: the SQLite `local_purchases` table over IPC
  *   (`electron/store.ts`), so an offline-created purchase survives a
  *   browser-cache clear, a restart and an app update.
- * - Web build: the existing POST /api/purchases flow is used, never
- *   this seam — the localStorage backend below exists only as the
- *   desktop fallback when the store fails to open, so a purchase
- *   saved offline is never lost (a purchase can then briefly exist
- *   in both stores — that is safe, because the server dedupes by
- *   `request_key`: the same key re-posted replays the original
- *   purchase instead of a duplicate).
+ * - Web build: split purchases use the localStorage backend before
+ *   submitting the POST /api/purchases request. This backend also
+ *   serves as the desktop fallback. Replaying the same `request_key`
+ *   from either store returns the original purchase.
  *
  * The row `id` is the client `request_key`
  * (`crypto.randomUUID()` at creation): it is the idempotency key the

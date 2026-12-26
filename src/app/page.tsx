@@ -11773,7 +11773,7 @@ export default function Home() {
       const purchaseOffline =
         (isDesktopApp() || !!paymentParts) && typeof navigator !== "undefined" && !navigator.onLine;
       if (purchaseOffline) {
-        const savedOffline = await savePurchaseLocally();
+        const savedOffline = await savePurchaseLocally(splitKey);
         setInvoiceLoading(false);
         if (!savedOffline) {
           setInvoiceError(t('page.failedCreatePurchaseInvoice'));
@@ -24541,7 +24541,8 @@ export default function Home() {
               Multiple payment
             </label>}
             {salesPaymentType !== "credit" && saleMultiplePayment &&
-              <InvoiceMultiplePayment request={cloudFetch} currency={booksCurrency} total={String(roundMoney(currentSalesInvoiceTotal ?? 0))}
+              <InvoiceMultiplePayment key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
+                request={cloudFetch} currency={booksCurrency} total={String(roundMoney(currentSalesInvoiceTotal ?? 0))}
                 onChange={updateSaleParts} onSave={() => void handleCreateSalesInvoice(false, false)} onPrint={() => void handleCreateSalesInvoice()}
                 busy={salesInvoiceLoading} />}
             {quickSaleMode && <RetailPOS key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
@@ -29450,7 +29451,8 @@ export default function Home() {
                 Multiple payment
               </label>}
               {purchasePaymentType !== "credit" && (purchaseMultiplePayment ? (
-                <InvoiceMultiplePayment request={cloudFetch} currency={booksCurrency}
+                <InvoiceMultiplePayment key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
+                  request={cloudFetch} currency={booksCurrency}
                   total={String(roundMoney(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0)))}
                   onChange={updatePurchaseParts} onSave={() => void handleCreatePurchaseInvoice()}
                   onPrint={() => void handleCreatePurchaseInvoice(true)} busy={invoiceLoading} />

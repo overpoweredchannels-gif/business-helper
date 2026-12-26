@@ -11,6 +11,17 @@ const empty: Amounts = { books: "", native: "", rate: "" };
 const cash: Account = { id: "", accountType: "cash", displayName: "Cash", currency: "" };
 const focus = "min-h-11 rounded border border-input bg-background px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
+function selectableAccounts(value: unknown): Account[] {
+  if (!Array.isArray(value)) throw new Error("Invalid payment accounts");
+  return value.flatMap(account => {
+    if (!account || typeof account.id !== "string" || !account.id || typeof account.accountType !== "string"
+      || typeof account.displayName !== "string" || typeof account.currency !== "string"
+      || account.isEnabled === false || account.archivedAt) return [];
+    const { id, accountType, displayName, currency, maskedIdentifier } = account;
+    return [{ id, accountType, displayName, currency, maskedIdentifier: typeof maskedIdentifier === "string" ? maskedIdentifier : null }];
+  });
+}
+
 function methodStyle(method: string) {
   switch (method) {
     case "cash": return "bg-muted text-foreground";
@@ -30,8 +41,9 @@ export function InvoicePaymentBreakdown({ value }: { value: unknown }) {
   )}</div>;
 }
 
-export function InvoiceMultiplePayment({ request, currency, total, onChange, onSave, onPrint, busy }: {
+export function InvoiceMultiplePayment({ request, scope, currency, total, onChange, onSave, onPrint, busy }: {
   request: (url: string, init?: RequestInit) => Promise<Response>;
+  scope: string;
   currency: Currency;
   total: string;
   onChange: (parts: InvoicePaymentPart[], error: string | null) => void;
@@ -40,25 +52,47 @@ export function InvoiceMultiplePayment({ request, currency, total, onChange, onS
   busy: boolean;
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "offline" | "error">("loading");
   const [amounts, setAmounts] = useState<Record<string, Amounts>>({});
   useEffect(() => {
     let live = true;
-    void request("/api/identity/organization/payment-accounts").then(async response => {
-      const data = await response.json();
-      if (!response.ok || !Array.isArray(data.accounts)) throw new Error();
-      if (live) {
-        setAccounts(data.accounts.filter((account: Account) => account.isEnabled !== false && !account.archivedAt));
-        setLoadState("ready");
+    const cacheKey = `aankh:invoice-payment-options:v1:${scope}`;
+    async function load() {
+      let response: Response;
+      try {
+        response = await request("/api/identity/organization/payment-accounts");
+      } catch {
+        if (!live) return;
+        try {
+          const saved = selectableAccounts(JSON.parse(localStorage.getItem(cacheKey) ?? "null"));
+          setAccounts(saved);
+          setLoadState("offline");
+        } catch {
+          setLoadState("error");
+        }
+        return;
       }
-    }).catch(() => { if (live) setLoadState("error"); });
+      if (!live) return;
+      if (!response.ok) {
+        try { localStorage.removeItem(cacheKey); } catch { /* Browser storage can be disabled. */ }
+        setLoadState("error");
+        return;
+      }
+      const saved = selectableAccounts((await response.json()).accounts);
+      if (!live) return;
+      setAccounts(saved);
+      setLoadState("ready");
+      try { localStorage.setItem(cacheKey, JSON.stringify(saved)); } catch { /* Continue with the online list. */ }
+    }
+    void load().catch(() => { if (live) setLoadState("error"); });
     return () => { live = false; };
-  }, [request]);
+  }, [request, scope]);
 
   const choices = [cash, ...accounts];
   const parts: InvoicePaymentPart[] = [];
   let sum = BigInt(0);
-  let error: string | null = loadState === "error" ? "Could not load saved payment accounts. Close multiple payment and try again." : null;
+  const canUseAccounts = loadState === "ready" || loadState === "offline";
+  let error: string | null = loadState === "error" ? "Could not load saved payment accounts. Check your connection, then reopen multiple payment." : null;
   for (const account of choices) {
     const entry = amounts[account.id] ?? empty;
     if (!entry.books.trim() && !entry.native.trim() && !entry.rate.trim()) continue;
@@ -97,7 +131,7 @@ export function InvoiceMultiplePayment({ request, currency, total, onChange, onS
   };
   const submit = (print: boolean) => {
     onChange(parts, error);
-    if (!error && loadState === "ready") {
+    if (!error && canUseAccounts) {
       if (print) onPrint();
       else onSave();
     }
@@ -106,11 +140,12 @@ export function InvoiceMultiplePayment({ request, currency, total, onChange, onS
   // Keep its payload in sync with every keyboard edit.
   const signature = JSON.stringify(parts);
   useEffect(() => {
-    onChange(JSON.parse(signature) as InvoicePaymentPart[], error ?? (loadState === "ready" ? null : "Loading payment accounts."));
+    onChange(JSON.parse(signature) as InvoicePaymentPart[], error ?? (canUseAccounts ? null : "Loading payment accounts."));
     // The callback only writes the derived payload to a parent ref.
-  }, [signature, error, loadState, onChange]);
+  }, [signature, error, canUseAccounts, onChange]);
 
   return <section aria-label="Multiple payment" onKeyDown={advance} className="space-y-3 rounded border border-border p-4">
+    {loadState === "offline" && <p className="text-sm text-warning">Using saved payment methods from this device. Reconnect to sync the invoice. The server will verify each account before posting.</p>}
     <div className="grid gap-3 sm:grid-cols-2">
       {choices.map((account, index) => {
         const entry = amounts[account.id] ?? empty;

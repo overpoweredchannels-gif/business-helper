@@ -302,6 +302,10 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   const splitDraft = await split();
   assert.equal(splitDraft.status, "submitted_for_approval");
   assert.deepEqual(await split(), splitDraft);
+  await assert.rejects(split({ ...splitInput, payment_parts: [
+    { ...splitInput.payment_parts[0], amount: "5", account_amount: "5" },
+    { ...splitInput.payment_parts[1], amount: "5", exchange_rate: "5" },
+  ] }), /different|already used/i);
   await db.exec(`reset role; update payment_accounts set is_enabled=false where id='${foreignAccount}';
     select set_config('request.jwt.claim.sub','${owner}',false); set role authenticated`);
   await assert.rejects(approve(splitDraft.orderId), /enabled organization account/);
