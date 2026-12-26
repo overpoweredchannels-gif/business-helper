@@ -241,6 +241,7 @@ import {
   formatDate,
   formatDateTime,
   formatNumber,
+  formatQuantity,
   getActiveBooksCurrency,
   getActiveTimeZone,
   getDateOnly,
@@ -23633,7 +23634,7 @@ export default function Home() {
                               <div className="text-xs text-warning-text">{t('profit.partialCostData')}</div>
                             )}
                           </td>
-                          <td className="py-2 pr-3 text-foreground/80">{product.quantitySold}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{formatQuantity(product.quantitySold)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.revenue)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.cost)}</td>
                           <td className="py-2 pr-3 font-medium text-foreground">
@@ -26250,7 +26251,7 @@ export default function Home() {
                           return (
                             <tr key={productId} className="border-b border-border/50 last:border-0">
                               <td className="px-3 py-2">{product?.name ?? t('sell.unknownProduct')}</td>
-                              <td className="px-3 py-2">{totals.quantity}</td>
+                              <td className="px-3 py-2">{formatQuantity(totals.quantity)}</td>
                               <td className="px-3 py-2">{formatBooksMoney(totals.revenue)}</td>
                               <td className="px-3 py-2">{formatBooksMoney(totals.cost)}</td>
                               <td className="px-3 py-2">{formatBooksMoney(totals.revenue - totals.cost)}</td>
@@ -28318,7 +28319,7 @@ export default function Home() {
                                   {r.status === "Out of Stock" ? t('stock.outOfStock') : r.status === "Reorder Needed" ? t('products.statusReorderNeeded') : r.status === "No Reorder Level" ? t('inventory.missingReorderLevel') : t('stock.healthy')}
                                 </span>
                               </td>
-                              <td className="py-2 pr-3 text-foreground/80">{r.stock}</td>
+                              <td className="py-2 pr-3 text-foreground/80">{formatQuantity(r.stock)}</td>
                               <td className="py-2 pr-3 text-foreground/80">{r.sold30}</td>
                               <td className="py-2 text-foreground/80">
                                 {r.daysLeft === null ? "—" : Math.max(0, Math.round(r.daysLeft))}
@@ -28703,7 +28704,7 @@ export default function Home() {
                 selectedId={selectedCustomerId}
                 onSelectItem={(selection) => setSelectedCustomerId(selection?.id ?? null)}
                 onViewAll={() => customersListHeadingRef.current?.focus()}
-                status={customersReadStatus === "failed" ? "error" : customersReadStatus === "loading" || customersReadStatus === "not-loaded" ? "loading" : "ready"}
+                status={customers.length > 0 ? "ready" : customersReadStatus === "failed" ? "error" : customersReadStatus === "loading" || customersReadStatus === "not-loaded" ? "loading" : "ready"}
               />
             </div>
 
@@ -28714,7 +28715,7 @@ export default function Home() {
                   <CustomerCatalogErrorBanner onRetry={retryCustomersLoad} hasStaleData={customers.length > 0} />
                 </div>
               )}
-              {(customersReadStatus === "successful-populated" || customersReadStatus === "failed") && filteredCustomers.length > 0 ? (
+              {filteredCustomers.length > 0 ? (
                 <ul className="space-y-3">
                   {filteredCustomers.map((customer) => {
                     const policy = customer.credit_policy ?? "cash_only";
@@ -30283,7 +30284,7 @@ export default function Home() {
                                     />
                                   </div>
                                   <span>
-                                    {safeNumber(item.quantity_received)}/{item.quantity_ordered}
+                                    {formatQuantity(item.quantity_received)}/{formatQuantity(item.quantity_ordered)}
                                   </span>
                                 </div>
                               );
