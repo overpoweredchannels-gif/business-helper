@@ -6,6 +6,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 
 export interface RouteMapStop {
   key: string;
+  customerName?: string;
   customerId?: string | null;
   label: string;
   address: string;
@@ -13,25 +14,39 @@ export interface RouteMapStop {
   longitude: number;
 }
 
-interface RouteMapBuilderProps {
+type RouteMapBuilderProps = {
   territoryArea?: { centerLat: number; centerLng: number; radiusKm: number } | null;
-  customers?: Array<{ id: string; customer_name: string; shop_name?: string | null }>;
+  customers?: Array<{ id: string; customer_name: string; shop_name?: string | null; assigned_territory_id?: string | null }>;
   stops: RouteMapStop[];
+  onReorder?: (fromIndex: number, toIndex: number) => void;
+} & ({
+  readOnly: true;
+  fallback: React.ReactNode;
+  onJoinTerritory?: never;
+  onCreateCustomer?: never;
+  onAddStop?: never;
+  onRemoveStop?: never;
+} | {
+  readOnly?: false;
+  fallback?: never;
+  onJoinTerritory: (customerId: string) => Promise<void>;
+  onCreateCustomer: (input: { id: string; customer_name: string; latitude: number; longitude: number; address: string }) => Promise<{ id: string; customer_name: string }>;
   onAddStop: (stop: RouteMapStop) => void;
   onRemoveStop: (key: string) => void;
-  onReorder?: (fromIndex: number, toIndex: number) => void;
-}
+});
 
 /**
  * Interactive route planner. When a territory is selected its coverage area is
- * drawn. Type a place/shop/street into the search box and press Add to drop a
+ * drawn. Search or tap a shop and choose a customer to drop a
  * numbered stop; the app draws markers + a connecting polyline and previews the
  * route. Every stop carries exact lat/lng so the salesman can navigate it.
  */
 export default function RouteMapBuilder({
+  readOnly, fallback,
   territoryArea,
   customers = [],
   stops,
+  onJoinTerritory, onCreateCustomer,
   onAddStop,
   onRemoveStop,
   onReorder,
@@ -39,13 +54,17 @@ export default function RouteMapBuilder({
   const { t } = useRegional();
   const googleRef = useRef<any>(null);
   const mapRef = useRef<any>(null);
-  const circleRef = useRef<any>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<any[]>([]);
   const pickedMarkerRef = useRef<any>(null);
   const polylineRef = useRef<any>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const autocompleteRef = useRef<any>(null);
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [newName, setNewName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const requestId = useRef("");
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
@@ -59,7 +78,12 @@ export default function RouteMapBuilder({
   } | null>(null);
 
   const selectMapPlace = useCallback((place: { name: string; address: string; lat: number; lng: number }) => {
+    if (dialog.current?.open) return;
+    requestId.current = "";
+    setNewName("");
+    setSelectedCustomerId("");
     setPickedPlace(place);
+    dialog.current?.showModal();
     setSearchValue(`${place.name}${place.address && place.address !== place.name ? ` — ${place.address}` : ""}`);
     setSelectionError(null);
     if (pickedMarkerRef.current) pickedMarkerRef.current.setMap(null);
@@ -84,20 +108,6 @@ export default function RouteMapBuilder({
     }
   };
 
-  // Keep territory area in sync (draw circle).
-  useEffect(() => {
-    if (!googleRef.current || !mapRef.current || !circleRef.current) return;
-    if (territoryArea) {
-      circleRef.current.setCenter({ lat: territoryArea.centerLat, lng: territoryArea.centerLng });
-      circleRef.current.setRadius(territoryArea.radiusKm * 1000);
-      mapRef.current.setCenter({ lat: territoryArea.centerLat, lng: territoryArea.centerLng });
-      mapRef.current.setZoom(13);
-    } else {
-      circleRef.current.setMap(null);
-      circleRef.current = null;
-    }
-  }, [territoryArea]);
-
   const redraw = useCallback(() => {
     if (!googleRef.current || !mapRef.current) return;
     const google = googleRef.current;
@@ -117,13 +127,15 @@ export default function RouteMapBuilder({
         position: latlng,
         map: mapRef.current,
         label: {
-          text: String(index + 1),
-          color: "#ffffff",
+          text: stop.customerName ? `${index + 1} · ${stop.customerName}` : String(index + 1),
+          className: stop.customerName ? "rounded bg-primary px-2 py-1 shadow" : undefined,
+          color: getComputedStyle(document.body).getPropertyValue("--color-primary-foreground").trim(),
           fontWeight: "700",
         },
         title: stop.label,
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
+          labelOrigin: new google.maps.Point(0, stop.customerName ? -2.6 : 0),
           scale: 9,
           fillColor: "#2563eb",
           fillOpacity: 1,
@@ -146,16 +158,21 @@ export default function RouteMapBuilder({
       });
     }
 
-    mapRef.current.fitBounds(bounds, 60);
+    if (path.length === 1) {
+      mapRef.current.setCenter(path[0]);
+      mapRef.current.setZoom(17);
+    } else {
+      mapRef.current.fitBounds(bounds, 60);
+    }
   }, [stops]);
 
   useEffect(() => {
-    redraw();
-  }, [stops, redraw]);
+    if (status === "ready") redraw();
+  }, [status, redraw]);
 
   const initMap = useCallback(() => {
     if (googleRef.current && mapRef.current) return;
-    const canvas = document.getElementById("route-map-canvas");
+    const canvas = canvasRef.current;
     if (!canvas) return;
 
     const google = googleRef.current;
@@ -178,7 +195,7 @@ export default function RouteMapBuilder({
       geocoder.geocode({ location: { lat, lng } }, (results: any[], geocodeStatus: string) => {
         const result = geocodeStatus === "OK" ? results?.[0] : null;
         if (!result) {
-          setSelectionError(t('fsm.routes.map.identifyFailed'));
+          selectMapPlace({ name: t('fsm.routes.map.mapLocation'), address: "", lat, lng });
           return;
         }
         selectMapPlace({
@@ -190,7 +207,7 @@ export default function RouteMapBuilder({
       });
     };
 
-    map.addListener("click", (event: any) => {
+    if (!readOnly) map.addListener("click", (event: any) => {
       if (!event.latLng) return;
       const lat = event.latLng.lat();
       const lng = event.latLng.lng();
@@ -218,7 +235,7 @@ export default function RouteMapBuilder({
     });
 
     if (territoryArea) {
-      circleRef.current = new google.maps.Circle({
+      const circle = new google.maps.Circle({
         map,
         center: { lat: territoryArea.centerLat, lng: territoryArea.centerLng },
         radius: territoryArea.radiusKm * 1000,
@@ -228,11 +245,11 @@ export default function RouteMapBuilder({
         strokeWeight: 2,
         clickable: false,
       });
+      map.fitBounds(circle.getBounds());
     }
 
     if (searchInputRef.current && google.maps.places) {
       const auto = new google.maps.places.Autocomplete(searchInputRef.current, {
-        types: ["establishment", "geocode"],
         fields: ["name", "formatted_address", "geometry"],
       });
       autocompleteRef.current = auto;
@@ -251,7 +268,7 @@ export default function RouteMapBuilder({
     }
 
     setStatus("ready");
-  }, [selectMapPlace, territoryArea, t]);
+  }, [readOnly, selectMapPlace, territoryArea, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -272,15 +289,31 @@ export default function RouteMapBuilder({
     };
   }, [initMap, t]);
 
-  const addPicked = () => {
-    if (!pickedPlace) {
-      setLoadError(t('fsm.routes.map.searchFirst'));
-      setStatus("ready");
-      return;
+  const addPicked = async () => {
+    if (readOnly || !pickedPlace || saving) return;
+    let customer = customers.find(item => item.id === selectedCustomerId);
+    if (selectedCustomerId === "new" || (customer && !customer.assigned_territory_id)) {
+      setSaving(true);
+      try {
+        if (customer) {
+          await onJoinTerritory(customer.id);
+        } else {
+          requestId.current ||= crypto.randomUUID();
+          customer = await onCreateCustomer({
+            id: requestId.current, customer_name: newName.trim(), address: pickedPlace.address,
+            latitude: pickedPlace.lat, longitude: pickedPlace.lng,
+          });
+        }
+      } catch (error) {
+        setSelectionError(error instanceof Error ? error.message : "Unable to save customer.");
+        return;
+      } finally {
+        setSaving(false);
+      }
     }
-    const customer = customers.find((item) => item.id === selectedCustomerId);
     onAddStop({
       key: `${pickedPlace.lat}-${pickedPlace.lng}-${Date.now()}`,
+      customerName: customer?.customer_name,
       customerId: customer?.id ?? null,
       label: customer
         ? `${customer.customer_name}${customer.shop_name ? ` (${customer.shop_name})` : ""} — ${pickedPlace.name}`
@@ -289,14 +322,12 @@ export default function RouteMapBuilder({
       latitude: pickedPlace.lat,
       longitude: pickedPlace.lng,
     });
-    setPickedPlace(null);
+    dialog.current?.close();
+    clearPickedPlace();
     setSearchValue("");
-    setSelectedCustomerId("");
-    if (pickedMarkerRef.current) {
-      pickedMarkerRef.current.setMap(null);
-      pickedMarkerRef.current = null;
-    }
   };
+
+  if (readOnly) return loadError ? fallback : <div ref={canvasRef} className="h-80 w-full rounded-lg" />;
 
   if (loadError) {
     return (
@@ -309,28 +340,6 @@ export default function RouteMapBuilder({
   return (
     <div style={{ marginTop: "0.75rem" }}>
       <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
-        <select
-          value={selectedCustomerId}
-          onChange={(event) => setSelectedCustomerId(event.target.value)}
-          style={{
-            flex: "1 1 220px",
-            padding: "0.5rem 0.75rem",
-            border: "1px solid #d1d5db",
-            borderRadius: "0.375rem",
-            fontSize: "0.875rem",
-            background: "#fff",
-            color: "#111827",
-          }}
-        >
-          <option value="">{t('fsm.routes.map.customLocationOption')}</option>
-          {customers
-            .filter((customer) => !stops.some((stop) => stop.customerId === customer.id))
-            .map((customer) => (
-              <option key={customer.id} value={customer.id}>
-                {customer.customer_name}{customer.shop_name ? ` (${customer.shop_name})` : ""}
-              </option>
-            ))}
-        </select>
         <input
           ref={searchInputRef}
           type="text"
@@ -351,37 +360,46 @@ export default function RouteMapBuilder({
             color: "#111827",
           }}
         />
-        <button
-          onClick={addPicked}
-          disabled={!pickedPlace}
-          style={{
-            padding: "0.5rem 1rem",
-            background: pickedPlace ? "#111827" : "#9ca3af",
-            color: "#fff",
-            border: "none",
-            borderRadius: "0.375rem",
-            fontSize: "0.875rem",
-            cursor: pickedPlace ? "pointer" : "not-allowed",
-          }}
-        >
-          {selectedCustomerId ? t('fsm.routes.map.tagCustomer') : t('fsm.routes.map.addCustomStop')} {stops.length + 1}
-        </button>
       </div>
-
-      <div style={{ marginBottom: "0.5rem", border: `1px solid ${pickedPlace ? "#86efac" : "#e5e7eb"}`, borderRadius: "0.375rem", background: pickedPlace ? "#f0fdf4" : "#f9fafb", padding: "0.6rem 0.75rem", fontSize: "0.78rem" }}>
-        {pickedPlace ? (
-          <>
-            <div><strong>{t('fsm.routes.map.customerLabel')}</strong> {customers.find((customer) => customer.id === selectedCustomerId)?.customer_name ?? t('fsm.routes.map.customLocation')}</div>
-            <div><strong>{t('fsm.routes.map.mapsLocationLabel')}</strong> {pickedPlace.name}</div>
-            <div style={{ color: "#4b5563" }}>{pickedPlace.address || t('fsm.routes.map.noAddress')}</div>
-            <div style={{ color: "#6b7280" }}>{pickedPlace.lat.toFixed(6)}, {pickedPlace.lng.toFixed(6)}</div>
-          </>
-        ) : <span style={{ color: "#6b7280" }}>{t('fsm.routes.map.searchHint')}</span>}
-        {selectionError && <div style={{ color: "#b91c1c", marginTop: "0.25rem" }}>{selectionError}</div>}
-      </div>
+      <dialog ref={dialog} aria-label={t('fsm.routes.pinTitle')} className="m-auto w-96 max-w-[94vw] rounded-lg bg-card p-5 text-foreground shadow-lg backdrop:bg-foreground/40"
+        onCancel={event => {
+          if (saving) event.preventDefault();
+          else { clearPickedPlace(); setSearchValue(""); }
+        }}>
+        {pickedPlace && <div className="space-y-4 text-sm">
+          <h3 className="font-semibold">{pickedPlace.name}</h3>
+          <p>{pickedPlace.lat.toFixed(6)}, {pickedPlace.lng.toFixed(6)}</p>
+          <label className="block">{t('fsm.routes.pinCustomer')}
+            <select className="mt-1 min-h-11 w-full rounded border border-input bg-card p-2" disabled={saving}
+              value={selectedCustomerId} onChange={event => { setSelectedCustomerId(event.target.value); setSelectionError(null); }}>
+              <option value="">{t('fsm.routes.pinChoose')}</option>
+              <option value="new">+ {t('fsm.routes.pinQuick')}</option>
+              {customers.filter(c => !stops.some(stop => stop.customerId === c.id)).map(c =>
+                <option key={c.id} value={c.id}>{c.customer_name}{c.shop_name && ` · ${c.shop_name}`}{!c.assigned_territory_id && ` (${t('fsm.routes.unassigned')})`}</option>)}
+              <option value="custom">{t('fsm.routes.map.customLocationOption')}</option>
+            </select>
+          </label>
+          {selectedCustomerId === "new" && <label className="block">{t('fsm.routes.pinName')}
+            <input className="my-1 min-h-11 w-full rounded border border-input p-2" maxLength={150} disabled={saving}
+              value={newName} onChange={event => { setNewName(event.target.value); requestId.current = ""; }} />
+            {t('fsm.routes.pinNewHint')}
+          </label>}
+          {customers.some(c => c.id === selectedCustomerId && !c.assigned_territory_id) &&
+            <p>{t('fsm.routes.pinJoinHint')}</p>}
+          <p>{t('fsm.routes.pinSaveHint')}</p>
+          {selectionError && <p role="alert">{selectionError}</p>}
+          <div className="flex gap-3">
+            <button className="min-h-11 rounded bg-primary px-4 text-primary-foreground disabled:opacity-50"
+              disabled={saving || !selectedCustomerId || (selectedCustomerId === "new" && !newName.trim())} onClick={addPicked}>
+              {saving ? t('fsm.routes.saving') : selectedCustomerId === "new" ? t('fsm.routes.pinCreate') : t('fsm.routes.pinAdd')}
+            </button>
+            <button className="min-h-11 px-2" disabled={saving} onClick={() => { dialog.current?.close(); clearPickedPlace(); setSearchValue(""); }}>{t('common.cancel')}</button>
+          </div>
+        </div>}
+      </dialog>
 
       <div
-        id="route-map-canvas"
+        ref={canvasRef}
         style={{ width: "100%", height: "340px", borderRadius: "0.5rem", border: "1px solid #e5e7eb" }}
       />
 
