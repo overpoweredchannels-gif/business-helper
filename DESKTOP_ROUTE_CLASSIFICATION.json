@@ -3,9 +3,9 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 76,
-    "LOCAL": 16,
-    "USER-JWT": 45
+    "CLOUD": 79,
+    "LOCAL": 14,
+    "USER-JWT": 43
   },
   "ratchet": {
     "pending_direct_cloud_fetches": 4,
@@ -542,12 +542,13 @@
     },
     "/api/suppliers": {
       "methods": "GET, POST",
-      "classification": "LOCAL",
-      "called_from_desktop": "yes (3 files)",
-      "access_today": "createSupabaseUserClient (caller JWT)",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes, through cloudFetch",
+      "access_today": "requireWizardAction resolves the caller JWT; approval enqueue uses a cloud service client",
       "purpose": "Supplier list / create",
       "desktop_today": "Works",
-      "notes": "User-client only."
+      "notes": "Loopback CORS; authenticated organization comes from the caller profile.",
+      "migrated": true
     },
     "/api/suppliers/[id]": {
       "methods": "DELETE, GET, PATCH",
@@ -581,19 +582,15 @@
       "methods": "GET, POST",
       "classification": "CLOUD",
       "called_from_desktop": "yes (11 files)",
-      "access_today": "GET: createSupabaseService; POST: createSupabaseUserClient",
+      "access_today": "Caller JWT resolves organization; GET and create approvals can use the cloud service client",
       "purpose": "Customer list / create (Quick-Add)",
       "desktop_today": "Employees and Customer History use cloudFetch with the authenticated organization and loopback CORS.",
       "notes": "Employees S scope migrated. Explicitly tracked remaining direct callers are deferred.",
-      "group_note": "GET is CLOUD; POST is LOCAL and still uses the user client.",
       "migrated": true,
       "pending_renderer_fetches": {
         "src/app/salesman/feedback/page.tsx": 1,
         "src/app/salesman/collections/page.tsx": 1
-      },
-      "local_methods": [
-        "POST"
-      ]
+      }
     },
     "/api/customers/[id]": {
       "methods": "DELETE, PUT",
@@ -615,12 +612,13 @@
     },
     "/api/customers/[id]/pricing": {
       "methods": "GET",
-      "classification": "USER-JWT",
-      "called_from_desktop": "yes (3 files)",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes, via cloudFetch",
       "access_today": "createSupabaseService (direct) + resolveActor",
       "purpose": "Customer pricing (price list for this customer)",
-      "desktop_today": "500s",
-      "notes": "Deferred: org-scoped read."
+      "desktop_today": "Cloud price history via Bearer auth and loopback CORS",
+      "notes": "Customer and transaction scope follow the wizard in the pilot.",
+      "migrated": true
     },
     "/api/customers/assignment-options": {
       "methods": "GET",
@@ -729,12 +727,13 @@
     },
     "/api/inventory/adjust": {
       "methods": "POST",
-      "classification": "LOCAL",
+      "classification": "CLOUD",
+      "migrated": true,
       "called_from_desktop": "yes",
       "access_today": "createSupabaseUserClient (caller JWT)",
       "purpose": "Inventory adjustment",
-      "desktop_today": "Works",
-      "notes": "User-client only."
+      "desktop_today": "Cloud route with caller JWT and loopback CORS.",
+      "notes": "Cloud uses the same staged wizard switch as the workspace grant endpoint."
     },
     "/api/products/list": {
       "methods": "GET",

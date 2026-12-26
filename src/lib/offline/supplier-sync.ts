@@ -35,6 +35,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import {
   getLocalSuppliersBackend,
   isPendingLocalSupplier,
@@ -183,7 +184,7 @@ export async function parkSupplierAsSyncIssue(
   }
 }
 
-export type SupplierSyncOutcome = "synced" | "parked" | "queued";
+export type SupplierSyncOutcome = "synced" | "parked" | "queued" | "approval";
 
 export interface SupplierSyncOptions {
   fetchImpl?: FetchImpl;
@@ -202,7 +203,7 @@ export async function syncOneSupplier(
   row: LocalSupplierRow,
   options: SupplierSyncOptions = {},
 ): Promise<SupplierSyncOutcome> {
-  const fetchImpl = options.fetchImpl ?? authorizedFetch;
+  const fetchImpl = options.fetchImpl ?? ((path, init) => path === "/api/suppliers" ? cloudFetch(path, init) : authorizedFetch(path, init));
   const server = options.server ?? createSupplierServer(supabase);
   const backend = getLocalSuppliersBackend();
 
@@ -307,6 +308,10 @@ export async function syncOneSupplier(
         return "queued";
       }
       const result = await readJsonBody(response);
+      if (response.ok && result.status === "pending_approval" && typeof result.approvalRequestId === "string") {
+        await removeRow();
+        return "approval";
+      }
       if (response.ok && result.supplier) {
         await removeRow();
         return "synced";
@@ -409,6 +414,8 @@ export async function drainPendingSuppliers(
     if (outcome === "synced") {
       result.confirmedCount += 1;
       changed = true;
+    } else if (outcome === "approval") {
+      changed = true;
     } else if (outcome === "parked") {
       result.parkedCount += 1;
       changed = true;
@@ -455,7 +462,7 @@ export async function retrySupplierSyncIssue(
   if (!isPendingLocalSupplier(row) && row.syncStatus !== "rejected") {
     return { confirmed: false, notRetryable: true, reason: null };
   }
-  const fetchImpl = options.fetchImpl ?? authorizedFetch;
+  const fetchImpl = options.fetchImpl ?? ((path, init) => path === "/api/suppliers" ? cloudFetch(path, init) : authorizedFetch(path, init));
   const server = options.server ?? createSupplierServer(supabase);
   // Fresh timestamp + force: this copy is now the newest write by the
   // owner's explicit decision.

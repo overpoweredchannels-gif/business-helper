@@ -3,6 +3,10 @@ import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
 import { collectionAccess } from "@/lib/identity/collection-access";
+import { employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
+import { evaluateAction } from "@/lib/identity/action-decision";
+import { delegableActions, isActionId, type ActionId } from "@/lib/identity/permission-actions";
+import type { WorkspaceAccess } from "@/lib/identity/workspace-access";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -35,7 +39,7 @@ async function runMe(request: NextRequest) {
     .maybeSingle();
 
   const employeeColumns = ["id", "organization_id", "profile_id", "employee_id", "full_name", "phone", "email", "designation", "department", "joining_date", "status", "assigned_supervisor_id", "assigned_territory_id", "assigned_route_id", "photo_url", "is_active"];
-  const { data: employee, error: employeeError } = await selectWithColumnFallback<{ status: string; is_active: boolean }>({
+  const { data: employee, error: employeeError } = await selectWithColumnFallback<{ id: string; status: string; is_active: boolean }>({
     columns: [...employeeColumns, "duty_hours"], floor: employeeColumns,
     run: columns => supabase.from("employees").select(columns.join(","))
       .eq("profile_id", context.actor!.profileId).eq("organization_id", context.actor!.organizationId).maybeSingle(),
@@ -63,7 +67,8 @@ async function runMe(request: NextRequest) {
 
   const { data: organization, error: organizationError } = organizationResult;
 
-  const { data: permissions, error: permissionsError } = await supabase
+  const cutover = employeeActionCutoverEnabled();
+  const { data: permissions, error: permissionsError } = cutover ? { data: null, error: null } : await supabase
     .from("staff_permissions")
     .select("*")
     .eq("profile_id", context.actor.profileId)
@@ -78,6 +83,25 @@ async function runMe(request: NextRequest) {
   }
 
   const collections = await collectionAccess(context.actor).catch(() => null);
+  let workspaceAccess: WorkspaceAccess = { mode: "legacy" };
+  if (cutover) {
+    const actor = context.actor;
+    const actions: ActionId[] = actor.isOwner ? delegableActions() : [];
+    let salesAutoApprove = actor.isOwner;
+    if (!actor.isOwner && employee?.status === "active" && employee.is_active !== false) {
+      const { data: rows, error } = await supabase.from("employee_action_grants").select("action_id,settings")
+        .eq("organization_id", actor.organizationId).eq("employee_id", employee.id);
+      if (error) return NextResponse.json({ ok: false, error: "Could not load wizard access." }, { status: 503 });
+      for (const row of rows ?? []) {
+        if (!isActionId(row.action_id)) continue;
+        const decision = evaluateAction(actor, row.action_id, employee, row, { customerRange: "assigned", collectionRange: "own" });
+        if (!decision.allowed) continue;
+        actions.push(row.action_id);
+        if (row.action_id === "sales.create") salesAutoApprove = decision.settings?.auto_approve === true;
+      }
+    }
+    workspaceAccess = { mode: "wizard", actions, salesAutoApprove };
+  }
   return NextResponse.json({
     ok: true,
     me: {
@@ -90,6 +114,7 @@ async function runMe(request: NextRequest) {
         books_currency: (organization as { books_currency?: unknown } | null)?.books_currency ?? null,
       },
       permissions,
+      workspaceAccess,
       canUseCollections: Boolean(collections?.view || collections?.create),
     },
   });

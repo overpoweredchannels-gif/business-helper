@@ -58,10 +58,17 @@ export class PurchaseRepository {
   }
 
   async createAtomic(organizationId: string, actorProfileId: string, input: Record<string, unknown>) {
-    const { data, error } = await this.supabase.rpc("create_purchase_atomic", {
+    const { data, error } = await this.supabase.rpc(Object.hasOwn(input, "payment_parts")
+      ? "create_purchase_with_parts" : "create_purchase_atomic", {
       p_organization_id: organizationId, p_actor_profile_id: actorProfileId, p_input: input,
     });
-    if (error) throw new Error(error.code === "PGRST202"
+    if (error && Object.hasOwn(input, "payment_parts") &&
+      (!/^[0-9A-Z]{5}$/.test(error.code ?? "") || error.code === "PGRST202")) {
+      throw Object.assign(new Error("Purchase confirmation is unavailable. All payment lines remain pending."), { status: 503 });
+    }
+    if (error) throw new Error(error.code === "PGRST202" && Object.hasOwn(input, "payment_parts")
+      ? "Multiple payments are unavailable on this server. The purchase was not posted."
+      : error.code === "PGRST202"
       ? "Purchase database upgrade is required. Apply production_phase10_atomic_purchases.sql before recording purchases."
       : error.message);
     return data as { transaction: PurchaseTransactionRecord; items: PurchaseItemRecord[]; purchase_order_status?: string; replayed?: boolean };

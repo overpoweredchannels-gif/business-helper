@@ -1,4 +1,7 @@
-import { NextResponse } from "next/server";
+import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
+import { NextRequest, NextResponse } from "next/server";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
 import { SupplierService } from "@/lib/purchases/services/supplier-service";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
@@ -26,8 +29,18 @@ export function isValidSupplierClientId(value: unknown): value is string {
   return typeof value === "string" && CLIENT_ID_PATTERN.test(value);
 }
 
-export async function GET(request: Request) {
-  const auth = await requirePermission(request, "suppliers_view");
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET, POST");
+}
+export function GET(request: NextRequest) {
+  return withDesktopCors(request, () => handleGet(request));
+}
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
+}
+
+async function handleGet(request: Request) {
+  const auth = await requireWizardAction(request, "suppliers.view", async () => await requirePermission(request, "suppliers_view"));
   if (!auth.allowed || !auth.actor) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -38,8 +51,8 @@ export async function GET(request: Request) {
   return NextResponse.json({ suppliers });
 }
 
-export async function POST(request: Request) {
-  const auth = await requirePermission(request, "suppliers_manage");
+async function handlePost(request: Request) {
+  const auth = await requireWizardAction(request, "suppliers.create", async () => await requirePermission(request, "suppliers_manage"));
   if (!auth.allowed || !auth.actor) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -56,10 +69,14 @@ export async function POST(request: Request) {
   }
 
   try {
-    const supplier = await service.createSupplier(auth.actor, {
-      ...body,
-      ...(clientId ? { id: clientId } : {}),
-    });
+    const input = { ...body, ...(clientId ? { id: clientId } : {}) };
+    if (employeeActionCutoverEnabled() && !auth.actor.isOwner) {
+      const payload = service.prepareSupplier(auth.actor,input);
+      const result = await submitEmployeeCreate(auth.actor,"suppliers.create",payload,clientId ?? undefined);
+      if (isCreateApprovalReceipt(result)) return NextResponse.json(result, { status: 202 });
+      return NextResponse.json({ supplier: { ...payload, id: result.id, is_active: true } });
+    }
+    const supplier = await service.createSupplier(auth.actor, input);
     return NextResponse.json({ supplier }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";

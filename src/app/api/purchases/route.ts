@@ -1,5 +1,8 @@
+import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
+import { employeePostingInput } from "@/lib/identity/employee-posting-input";
 import { requirePermission } from "@/lib/identity/authorization";
 import { PurchaseService } from "@/lib/purchases/services/purchase-service";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -18,7 +21,7 @@ export async function OPTIONS(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requirePermission(request, "purchases_view");
+  const auth = await requireWizardAction(request, "purchases.view", async () => await requirePermission(request, "purchases_view"));
   observePermission({ route: "/api/purchases", method: "GET", action: "purchases.view" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(
@@ -34,7 +37,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requirePermission(request, "purchases_create");
+  const auth = await requireWizardAction(request, "purchases.create", async () => await requirePermission(request, "purchases_create"));
   observePermission({ route: "/api/purchases", method: "POST", action: "purchases.create" }, auth);
   if (!auth.allowed || !auth.actor) {
     return applyCors(
@@ -55,13 +58,21 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => ({}));
+  const pilot = employeeActionCutoverEnabled() && !auth.actor.isOwner;
   const service = PurchaseService.withSupabase(createSupabaseService());
 
   try {
-    const result = await service.createPurchase(auth.actor, body);
-    return applyCors(NextResponse.json(result, { status: 201 }), corsHeadersFor(request));
+    const posting = pilot ? employeePostingInput(body, true) : {};
+    const result = pilot
+      ? await submitEmployeeCreate(auth.actor, "purchases.create", {
+        ...await service.preparePurchase(auth.actor, body), ...posting,
+      },
+        typeof body.request_key === "string" ? body.request_key : undefined)
+      : await service.createPurchase(auth.actor, body);
+    return applyCors(NextResponse.json(result, { status: isCreateApprovalReceipt(result) ? 202 : 201 }), corsHeadersFor(request));
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
-    return applyCors(NextResponse.json({ error: message }, { status: 400 }), corsHeadersFor(request));
+    const status = (err as { status?: number } | null)?.status === 503 ? 503 : 400;
+    return applyCors(NextResponse.json({ error: message }, { status }), corsHeadersFor(request));
   }
 }

@@ -5,6 +5,8 @@ import { EmployeeService } from "@/lib/identity/services/employee-service";
 import { maskEmployeeCnic } from "@/lib/identity/employee-card";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { dutyToday, isScheduledDutyDay, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
+import { allPages } from "@/lib/supabase/all-pages";
+import { resolveDirectoryTerritories } from "@/lib/sales/employee-territory";
 
 async function runGET(request: NextRequest) {
   const permission = await requirePermission(request, "administration");
@@ -27,8 +29,9 @@ async function runGET(request: NextRequest) {
     const org = await db.from("organizations").select("name, working_hours").eq("id", orgId).single();
     if (org.error) throw org.error;
     const today = dutyToday(timezoneFromWorkingHours(org.data.working_hours));
-    const [territories, attendance, sessions, leave] = await Promise.all([
-      db.from("territories").select("id, name").eq("organization_id", orgId),
+    const [territories, routes, attendance, sessions, leave] = await Promise.all([
+      allPages((from, to) => db.from("territories").select("id, name").eq("organization_id", orgId).order("id").range(from, to)),
+      allPages((from, to) => db.from("sales_routes").select("id,territory_id,assigned_salesman_id,is_active").eq("organization_id", orgId).order("id").range(from, to)),
       db.from("attendance_records").select("employee_id, duty_start, duty_end, scheduled_start, scheduled_end, total_hours, status").eq("organization_id", orgId).eq("date", today),
       db.from("staff_duty_sessions").select("profile_id, status, scheduled_end_at, ended_at, ended_reason")
         .eq("organization_id", orgId).or(`status.eq.on_duty,ended_at.gte.${new Date(Date.now() - 36 * 3_600_000).toISOString()}`)
@@ -36,8 +39,9 @@ async function runGET(request: NextRequest) {
       db.from("leave_requests").select("employee_id").eq("organization_id", orgId).eq("status", "approved")
         .lte("start_date", today).gte("end_date", today),
     ]);
-    if (territories.error || attendance.error || sessions.error || leave.error) throw new Error("Could not load employee status.");
-    return NextResponse.json({ employees: directory, organizationName: org.data.name, territories: territories.data, attendance: attendance.data,
+    if (territories.error || routes.error || attendance.error || sessions.error || leave.error) throw new Error("Could not load employee status.");
+    const effectiveTerritories = resolveDirectoryTerritories(employees, territories.data ?? [], routes.data ?? []);
+    return NextResponse.json({ employees: directory.map(employee => ({ ...employee, territoryName: effectiveTerritories.get(employee.id)?.name ?? null })), organizationName: org.data.name, attendance: attendance.data,
       sessions: sessions.data, leaveEmployeeIds: leave.data.map(({ employee_id }) => employee_id), workingToday: isScheduledDutyDay(today, org.data.working_hours) },
       { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

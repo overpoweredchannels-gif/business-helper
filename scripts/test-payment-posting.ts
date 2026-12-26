@@ -11,9 +11,60 @@ import {
 } from "../src/features/business-settings/payment-posting";
 import { extractPostingSelection, postingColumns } from "../src/features/business-settings/posting-server";
 import { buildPaymentCardText, preTickedAccountIds, type PaymentCardAccount } from "../src/features/business-settings/payment-card";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "../src/lib/payments/submit-split-payment";
 
 const ID = "123e4567-e89b-12d3-a456-426614174000";
 const ID2 = "123e4567-e89b-12d3-a456-426614174001";
+
+async function checkSplitSubmission() {
+  const rows = [
+    { amount: "0.10", accountId: ID, error: null, selection: {
+      paymentAccountId: ID, accountCurrency: "PKR", accountAmount: "0.10", exchangeRate: "1",
+    } },
+    { amount: "0.20", accountId: ID2, error: null, selection: {
+      paymentAccountId: ID2, accountCurrency: "EUR", accountAmount: "0.10", exchangeRate: "2",
+    } },
+  ] satisfies Parameters<typeof prepareSplitPayment>[1];
+  const parts = prepareSplitPayment("0.30", rows, [{ invoice_id: ID, amount: 0.30 }], "PKR");
+  assert.deepStrictEqual(parts.map(part => part.payment_account_id), [ID, ID2]);
+  assert.deepStrictEqual(parts.map(part => part.allocations[0].amount), [0.1, 0.2]);
+  assert.deepStrictEqual(savedPaymentSelection(parts[1]), { id: ID2, currency: "EUR", nativeAmount: "0.10", rate: "2" });
+  assert.throws(() => prepareSplitPayment("0.30", [rows[0], { ...rows[1], selection: null }], [], "PKR"), /line 2.*not been validated/);
+  assert.throws(() => prepareSplitPayment("0.30", [rows[0], { ...rows[1], amount: "0.205" }], [], "PKR"), /positive exact amount/);
+  assert.throws(() => prepareSplitPayment("0.30", rows, [{ invoice_id: ID, amount: 0.31 }], "PKR"), /exceed/);
+
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  } });
+  const calls: Array<{ rpc: string; args: Record<string, unknown> }> = [];
+  let response: { data: unknown; error: { code: string; message: string } | null } = { data: null, error: { code: "", message: "network error" } };
+  const client = { rpc: (rpc: string, args: Record<string, unknown>) => {
+    calls.push({ rpc, args });
+    return Promise.resolve(response);
+  } } as unknown as SupabaseClient;
+  const payment = { kind: "customer" as const, partyId: ID, amount: 0.3, paymentDate: "2026-12-25",
+    paymentMethod: "bank", notes: null, reference: null, allocations: [] };
+  await assert.rejects(submitSplitPayment(client, "org:actor", payment, parts), /unconfirmed/);
+  response = { data: false, error: null };
+  await assert.rejects(submitSplitPayment(client, "org:actor", { ...payment, notes: "different" }, parts), /original lines/);
+  assert.equal(calls[1].rpc, "get_payment_split_status");
+  await assert.rejects(checkPendingSplitBeforeSinglePayment(client, "org:actor", "customer"), /original lines/);
+  assert.equal(calls[2].rpc, "get_payment_split_status");
+  response = { data: { parts: [{ payment_id: ID }, { payment_id: ID2 }] }, error: null };
+  await submitSplitPayment(client, "org:actor", payment, parts);
+  assert.deepStrictEqual(calls[3], calls[0], "A retry sends the same key and every original part");
+  assert.equal(storage.size, 0);
+  response = { data: null, error: { code: "22023", message: "Account unavailable on line 2" } };
+  await assert.rejects(submitSplitPayment(client, "org:actor", payment, parts), /Account unavailable on line 2/);
+  assert.equal(storage.size, 0, "A definitive rollback permits a corrected new attempt");
+  console.log("Split payment transport passed: exact ordered parts, saved edit selection, and lost-response replay.");
+}
+
+void checkSplitSubmission().catch(error => { console.error(error); process.exitCode = 1; });
 
 // Cash = controlled NULL, no native fields allowed
 let r = parsePostingSelection({}, "PKR", "EUR");

@@ -9,8 +9,29 @@ import { customerReadScope, intersectCustomerIds, readCustomerBatches } from "..
 import { routeCustomersForAssignmentScope } from "../src/lib/sales/salesman-workspace-service";
 import { newEmployeeGrant, parseEmployeeGrants } from "../src/lib/identity/employee-access-grants";
 import { delegableActions } from "../src/lib/identity/permission-actions";
+import { assignmentRepairOptions, resolveDirectoryTerritories, effectiveEmployeeTerritory, groupCustomersByArea, savedCustomerPin } from "../src/lib/sales/employee-territory";
 
 async function main() {
+  const kharian = { id: "k", name: "KHARIAN CHOWK" };
+  const lalamusa = { id: "l", name: "Lalamusa" };
+  const route = { id: "r", territory_id: lalamusa.id, assigned_salesman_id: "employee", is_active: true };
+  const assignment = { id: "employee", assigned_territory_id: kharian.id, assigned_route_id: route.id };
+  const directoryArea = (row: typeof assignment & { customer_assignment_mode?: string }, routes = [route]) =>
+    resolveDirectoryTerritories([row], [kharian, lalamusa], routes).get(row.id);
+  assert.deepEqual(directoryArea(assignment), effectiveEmployeeTerritory(kharian, lalamusa));
+  assert.deepEqual(assignmentRepairOptions(kharian.id, route, lalamusa), { mismatch: true, matchingTerritory: lalamusa });
+  assert.equal(assignmentRepairOptions(lalamusa.id, route, lalamusa).mismatch, false);
+  assert.equal(assignmentRepairOptions(kharian.id, undefined, undefined).mismatch, false);
+  assert.equal(assignmentRepairOptions("", route, lalamusa).mismatch, true);
+  assert.deepEqual(groupCustomersByArea([{ id: "two", area: "Market", city: "Lalamusa" }, { id: "seven", area: "Station", city: "Lalamusa" }, { id: "three", area: " market ", city: "Lalamusa" }]).map(group => [group.name, group.customers.map(customer => customer.id)]),
+    [["Market, Lalamusa", ["two", "three"]], ["Station, Lalamusa", ["seven"]]]);
+  assert.equal(savedCustomerPin(32.7, 73.9), "https://www.google.com/maps/search/?api=1&query=32.7%2C73.9");
+  assert.equal(savedCustomerPin(0, 0), "https://www.google.com/maps/search/?api=1&query=0%2C0");
+  assert.equal(savedCustomerPin(null, 73.9), null);
+  assert.equal(savedCustomerPin(93, 73.9), null);
+  assert.deepEqual(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "" }), lalamusa);
+  assert.equal(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "", customer_assignment_mode: "selected" }), null);
+  assert.equal(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "" }, [route, { ...route, id: "another" }]), null);
   assert.deepEqual(routeCustomersForAssignmentScope([], ["two", "seven"], "selected"), []);
   assert.deepEqual(routeCustomersForAssignmentScope([], ["two", "seven"]), ["two", "seven"]);
   assert.deepEqual(parseEmployeeGrants(delegableActions().map(action => newEmployeeGrant(action)))?.length, delegableActions().length);
@@ -117,6 +138,26 @@ async function main() {
     }
     const assign = (customers: string[]) => db.query("select save_employee_assignment($1,$2,$3,$4,'selected',$5::uuid[])",
       [id(200), id(401), id(500), id(501), customers]);
+    // Hamza-shaped mismatch fixture. Territory 502 models KHARIAN CHOWK,
+    // territory 500 models Lalamusa, which owns the lalmusa route.
+    await db.exec(`begin;
+      insert into territories values ('${id(502)}','${id(200)}');
+      update employees set assigned_territory_id='${id(502)}', assigned_route_id='${id(501)}' where id='${id(401)}';
+      insert into employees(id,organization_id,profile_id,status,is_active)
+      values ('${id(402)}','${id(200)}','${id(302)}','active',true);`);
+    await assert.rejects(db.exec(`savepoint wrong_territory;
+      select save_employee_assignment('${id(200)}','${id(401)}','${id(502)}','${id(501)}','selected','{}');`), { code: "22023" });
+    await db.exec("rollback to savepoint wrong_territory");
+    await assign([id(2), id(7)]);
+    await db.query("select save_employee_assignment($1,$2,$3,null,'selected',$4::uuid[])",
+      [id(200), id(402), id(500), [id(5)]]);
+    assert.deepEqual((await db.query("select assigned_territory_id, assigned_route_id from employees order by id")).rows,
+      [{ assigned_territory_id: id(500), assigned_route_id: id(501) }, { assigned_territory_id: id(500), assigned_route_id: null }]);
+    await db.exec(`set local role authenticated; set local test.uid='${id(301)}'`);
+    assert.deepEqual((await db.query("select id from customers order by id")).rows, [{ id: id(2) }, { id: id(7) }]);
+    await db.exec(`set local test.uid='${id(302)}'`);
+    assert.deepEqual((await db.query("select id from customers order by id")).rows, [{ id: id(5) }]);
+    await db.exec("rollback");
     await db.exec("grant update on employees to authenticated");
     await assert.rejects(assign([id(30)]), { code: "22023" });
     await assign([]);

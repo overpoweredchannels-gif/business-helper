@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireSalesTool } from "@/lib/sales/authorization";
-import { canViewAllSales } from "@/lib/sales/access";
-import { customerReadScope, intersectCustomerIds } from "@/lib/sales/customer-read-scope";
+import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
+import { intersectCustomerIds } from "@/lib/sales/customer-read-scope";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildLoadForm, LoadFormFilters } from "@/lib/sales/load-form-service";
 
@@ -26,7 +25,7 @@ export const runtime = "nodejs";
  * packing/cartons/pcs/bonus/total_value/bonus_value.
  */
 export async function GET(request: NextRequest) {
-  const permission = await requireSalesTool(request, "loadform");
+  const permission = await requireSaleRead(request, "loadform");
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -39,7 +38,7 @@ export async function GET(request: NextRequest) {
   const filters: LoadFormFilters = {
     organizationId: actor.organizationId ?? "",
     customerIds: splitIds(searchParams.get("customer_ids")),
-    salesmanIds: canViewAllSales(actor.role) ? splitIds(searchParams.get("salesman_ids")) : [actor.profileId],
+    salesmanIds: permission.allSales ? splitIds(searchParams.get("salesman_ids")) : [actor.profileId],
     brandIds: splitIds(searchParams.get("brand_ids")),
     dateFrom: searchParams.get("date_from"),
     dateTo: searchParams.get("date_to"),
@@ -47,7 +46,7 @@ export async function GET(request: NextRequest) {
   };
 
   try {
-    const assigned = await customerReadScope(actor);
+    const assigned = await saleCustomerIds(actor, permission.customerScope);
     filters.customerIds = intersectCustomerIds(assigned, filters.customerIds ?? []);
     if (assigned === null && filters.customerIds.length === 0) filters.customerIds = undefined;
     const supabase = createSupabaseService();

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { requirePermission } from "@/lib/identity/authorization";
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { queryPurchaseLedger } from "@/lib/invoices/invoice-ledger-service";
 import type { InvoiceStatus } from "@/lib/invoices/types";
 
@@ -23,7 +24,7 @@ export const runtime = "nodejs";
  *   offset        page offset (default 0)
  */
 export async function GET(request: NextRequest) {
-  const permission = await requirePermission(request, "purchases_view");
+  const permission = await requireWizardAction(request, "purchases.view", () => requirePermission(request, "purchases_view"));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

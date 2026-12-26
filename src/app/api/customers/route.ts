@@ -1,3 +1,5 @@
+import { employeeActionCutoverEnabled, requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
+import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { NextRequest, NextResponse } from "next/server";
@@ -37,7 +39,7 @@ export function isValidCustomerClientId(value: unknown): value is string {
 }
 
 async function runGET(request: NextRequest) {
-  const permission = await requireOrganization(request);
+  const permission = await requireWizardAction(request, "customers.view", () => requireOrganization(request));
   observePermission({ route: "/api/customers", method: "GET", action: "customers.view" }, permission);
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -89,9 +91,9 @@ async function runGET(request: NextRequest) {
   return NextResponse.json({ customers }, { headers });
 }
 
-export async function POST(request: NextRequest) {
+async function runPOST(request: NextRequest) {
   try {
-    const permission = await requireOwner(request);
+    const permission = await requireWizardAction(request, "customers.create", async () => await requireOwner(request));
     observePermission({ route: "/api/customers", method: "POST", action: "customers.create" }, permission);
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
@@ -154,6 +156,9 @@ export async function POST(request: NextRequest) {
     }
     const assignedSalesmanId = body?.assigned_salesman_id ? String(body.assigned_salesman_id) : null;
     const assignedTerritoryId = body?.assigned_territory_id ? String(body.assigned_territory_id) : null;
+    if ((assignedSalesmanId || assignedTerritoryId) && !await wizardActorAllows(request, permission.actor, "customers.assign", permission.actor.isOwner)) {
+      return NextResponse.json({ ok: false, error: "Assignment access required." }, { status: 403 });
+    }
     if (assignedSalesmanId) {
       const { data: employee } = await supabase.from("employees").select("id").eq("id", assignedSalesmanId).eq("organization_id", organizationId).maybeSingle();
       if (!employee) return NextResponse.json({ ok: false, error: "Assigned employee does not belong to this organization." }, { status: 400 });
@@ -179,9 +184,7 @@ export async function POST(request: NextRequest) {
         .maybeSingle();
       if (existing) return NextResponse.json({ ok: true, customer: existing });
     }
-    const { data, error } = await supabase
-      .from("customers")
-      .insert({
+    const input = {
         ...(clientId ? { id: clientId } : {}),
         organization_id: organizationId,
         customer_name,
@@ -208,7 +211,13 @@ export async function POST(request: NextRequest) {
         priority,
         latitude,
         longitude,
-      })
+      };
+    if (employeeActionCutoverEnabled() && !permission.actor.isOwner) {
+      const result = await submitEmployeeCreate(permission.actor, "customers.create", input, clientId ?? undefined);
+      if (isCreateApprovalReceipt(result)) return NextResponse.json(result, { status: 202 });
+      return NextResponse.json({ ok: true, customer: { id: result.id, customer_name, is_active: true } });
+    }
+    const { data, error } = await supabase.from("customers").insert(input)
       .select("id, customer_name, is_active")
       .single();
 
@@ -235,7 +244,11 @@ export async function POST(request: NextRequest) {
 }
 
 export function OPTIONS(request: NextRequest) {
-  return desktopPreflightResponse(request, "GET");
+  return desktopPreflightResponse(request, "GET, POST");
+}
+
+export async function POST(request: NextRequest) {
+  return applyCors(await runPOST(request), corsHeadersFor(request));
 }
 
 export async function GET(request: NextRequest) {

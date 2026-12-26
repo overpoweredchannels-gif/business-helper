@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 const optionalId = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "customers.assign", async () => await requireOwner(request));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

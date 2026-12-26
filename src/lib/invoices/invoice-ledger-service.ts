@@ -73,6 +73,7 @@ export async function querySalesLedger(
 
   const limit = clampLimit(filters.limit);
   const offset = clampOffset(filters.offset);
+  if (filters.customerIds?.length === 0) return { entries: [], total: 0, limit, offset };
 
   let query = supabase
     .from("sales_transactions")
@@ -86,6 +87,7 @@ export async function querySalesLedger(
   if (filters.dateFrom) query = query.gte("sale_date", filters.dateFrom);
   if (filters.dateTo) query = query.lte("sale_date", filters.dateTo);
   if (filters.customerId) query = query.eq("customer_id", filters.customerId);
+  if (filters.customerIds) query = query.in("customer_id", filters.customerIds);
   if (filters.salesmanProfileId) query = query.eq("created_by_profile_id", filters.salesmanProfileId);
   if (filters.paymentType) query = query.eq("payment_type", filters.paymentType);
   if (filters.status) query = query.eq("status", filters.status);

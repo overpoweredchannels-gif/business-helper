@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { requirePermission } from "@/lib/identity/authorization";
+import { requireWizardAction } from "@/lib/identity/action-cutover";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import {
   validateAdjustmentInput,
   normalizeOptionalText,
@@ -25,12 +27,20 @@ const getAccessToken = (request: NextRequest): string => {
 // The ledger row and products.current_stock are updated atomically in the
 // database.
 
-export async function POST(request: NextRequest) {
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "POST");
+}
+
+export function POST(request: NextRequest) {
+  return withDesktopCors(request, () => handlePost(request));
+}
+
+async function handlePost(request: NextRequest) {
   try {
     const body = await request.json();
-    const permission = await requirePermission(request, "inventory_manage");
+    const permission = await requireWizardAction(request, "inventory.adjust", () => requirePermission(request, "inventory_manage"));
     if (!permission.allowed || !permission.actor) {
-      return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
+      return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: permission.status ?? 403 });
     }
     const actor = permission.actor;
     const organizationId = actor.organizationId;
@@ -62,7 +72,7 @@ export async function POST(request: NextRequest) {
     if (rpcError) {
       // The RPC raises exceptions for permission/product/negative-stock
       // failures — surface the message as a client error.
-      return NextResponse.json({ ok: false, error: rpcError.message }, { status: 400 });
+      return NextResponse.json({ ok: false, error: rpcError.message }, { status: rpcError.code === "42501" ? 403 : 400 });
     }
 
     return NextResponse.json({ ok: true, transactionId: data });

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
 import { employeeAccessPayload, employeePaymentTicks, employeeSectionGrants } from "@/lib/identity/employee-card";
-import { createSupabaseService } from "@/lib/supabase/server";
+import { createSupabaseService, createSupabaseUserClient } from "@/lib/supabase/server";
+import { employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
 import { allPages } from "@/lib/supabase/all-pages";
 import { employeeAttendanceColumns, readEmployeeCalendar } from "@/lib/attendance/employee-calendar";
 import { logAuditEvent } from "@/lib/identity/audit";
@@ -14,6 +15,7 @@ const profileColumns = "id, profile_id, full_name, employee_id, designation, sta
 const leaveColumns = "id,start_date,end_date,leave_type,status";
 const salesColumns = "id,invoice_number,sale_date,created_at,total_amount,status,customers(customer_name,shop_name)";
 const collectionColumns = "id,amount,status,method,created_at,customers(customer_name,shop_name)";
+const userDb = (request: Request) => createSupabaseUserClient((request.headers.get("authorization") ?? "").slice(7).trim());
 
 function json(value: object, status = 200) {
   return NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -41,12 +43,18 @@ export function GET(request: NextRequest, context: Context) {
     if (card.error) return card.error;
     const { db, org, employee } = card;
     const view = request.nextUrl.searchParams.get("view");
+    if (view === "create-approvals") {
+      if (!employeeActionCutoverEnabled()) return json({ available: false, requests: [] });
+      const { data, error } = await userDb(request).rpc("list_employee_create_requests", { p_employee: employee.id });
+      if (error) return json({ error: "Could not load create requests." }, 503);
+      return json({ available: true, requests: data });
+    }
     if (view === "assignment") {
       const [territories, routes, routeStops, customers, assignment] = await Promise.all([
         allPages((from, to) => db.from("territories").select("id,name,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
         allPages((from, to) => db.from("sales_routes").select("id,name,territory_id,assigned_salesman_id,is_active").eq("organization_id", org).order("name").order("id").range(from, to)),
         allPages((from, to) => db.from("sales_route_stops").select("route_id,customer_id").eq("organization_id", org).not("customer_id", "is", null).order("id").range(from, to)),
-        allPages((from, to) => db.from("customers").select("id,customer_name,shop_name,assigned_territory_id,assigned_salesman_id,is_active,address,area,phone,latitude,longitude").eq("organization_id", org).order("customer_name").order("id").range(from, to)),
+        allPages((from, to) => db.from("customers").select("id,customer_name,shop_name,assigned_territory_id,assigned_salesman_id,is_active,address,area,city,phone,latitude,longitude").eq("organization_id", org).order("customer_name").order("id").range(from, to)),
         loadSalesmanAssignmentScope({ organizationId: org, employeeId: employee.id }),
       ]);
       if (territories.error || routes.error || routeStops.error || customers.error) throw new Error("Assignment options are unavailable.");
@@ -119,6 +127,15 @@ export function PATCH(request: NextRequest, context: Context) {
     const { db, org, employee, actor } = card;
     if (employee.status === "archived") return json({ error: "Employee is archived." }, 409);
     const body = await request.json().catch(() => null);
+    if (body?.view === "create-approvals") {
+      if (!employeeActionCutoverEnabled()) return json({ error: "Create request review is unavailable." }, 404);
+      if (typeof body.requestId !== "string" || typeof body.approve !== "boolean") return json({ error: "Choose a request and decision." }, 400);
+      const { data, error } = await userDb(request).rpc("review_employee_create_request", {
+        p_employee: employee.id, p_request: body.requestId, p_approve: body.approve,
+      });
+      if (error) return json({ error: "Could not review this request. Reload and try again." }, error.code === "42501" ? 403 : 409);
+      return json({ review: data });
+    }
     if (body?.view === "duty") {
       const hours = body.hours;
       const time = /^([01]\d|2[0-3]):[0-5]\d$/;

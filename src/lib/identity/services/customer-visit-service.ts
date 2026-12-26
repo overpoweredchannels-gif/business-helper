@@ -4,6 +4,7 @@ import { logAuditEvent } from "@/lib/identity/audit";
 import { getInvoiceNumberService } from "@/lib/invoices/invoice-number-service";
 import type { ActorContext } from "@/lib/identity/types";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
+import type { submitEmployeeSale } from "@/lib/sales/submit-employee-sale";
 
 export interface VisitStartInput {
   employeeId: string;
@@ -228,7 +229,7 @@ export class CustomerVisitService {
   /**
    * Finish a visit - GPS verified, optionally create draft sale
    */
-  async finishVisit(actor: ActorContext, input: VisitFinishInput): Promise<VisitResult> {
+  async finishVisit(actor: ActorContext, input: VisitFinishInput, submitSale?: () => ReturnType<typeof submitEmployeeSale>): Promise<VisitResult> {
     if (!actor.organizationId) {
       return { ok: false, error: "Organization context required" };
     }
@@ -306,7 +307,10 @@ export class CustomerVisitService {
     // Create draft sale if requested
     let draftSale = null;
     if (input.createDraftSale && input.draftSaleData && input.draftSaleData.items.length > 0) {
-      draftSale = await this.createDraftSaleFromVisit(
+      if (submitSale) {
+        const submitted = await submitSale();
+        if (submitted.ok) draftSale = submitted.draft ?? submitted.invoice;
+      } else draftSale = await this.createDraftSaleFromVisit(
         actor,
         visit,
         input.draftSaleData

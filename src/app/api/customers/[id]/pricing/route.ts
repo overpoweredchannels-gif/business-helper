@@ -3,6 +3,8 @@ import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { hasSalesTool } from "@/lib/sales/access";
 import { customerReadScope } from "@/lib/sales/customer-read-scope";
+import { employeeActionCutoverEnabled, readWizardGrant } from "@/lib/identity/action-cutover";
+import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
 
@@ -13,7 +15,13 @@ type PriceRow = {
   last_sold_at: string;
 };
 
-export async function GET(
+export function OPTIONS(request: NextRequest) {
+  return desktopPreflightResponse(request, "GET");
+}
+export function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  return withDesktopCors(request, () => handleGet(request, context));
+}
+async function handleGet(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
@@ -30,12 +38,20 @@ export async function GET(
     || context.actor.permissions?.includes("sales_view")
     || context.actor.permissions?.includes("sales_manage")
     || context.actor.permissions?.includes("administration");
-  if (!canViewAllSales && !hasSalesTool(context.actor.salesAccess ?? {}, "invoice") && !hasSalesTool(context.actor.salesAccess ?? {}, "orders")) {
+  const pilot = employeeActionCutoverEnabled();
+  if (!pilot && !canViewAllSales && !hasSalesTool(context.actor.salesAccess ?? {}, "invoice") && !hasSalesTool(context.actor.salesAccess ?? {}, "orders")) {
     return NextResponse.json({ ok: false, error: "Sales permission is required." }, { status: 403 });
   }
+  const [own, all] = pilot ? await Promise.all([
+    readWizardGrant(request, context.actor, "sales.view_own", { customerRange: "assigned" }),
+    readWizardGrant(request, context.actor, "sales.view_all", { customerRange: "assigned" }),
+  ]) : [];
   const assigned = await customerReadScope(context.actor).catch(() => undefined);
   if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
-  if (assigned && !assigned.includes(customerId)) return NextResponse.json({ ok: false, error: "Customer not found." }, { status: 404 });
+  const inAssigned = assigned === null || assigned.includes(customerId);
+  const canViewTeamPrices = all?.allowed && (all.settings?.customer_scope === "all" || inAssigned);
+  const canViewOwnPrices = own?.allowed && (own.settings?.customer_scope === "all" || inAssigned);
+  if (pilot ? !canViewTeamPrices && !canViewOwnPrices : !inAssigned) return NextResponse.json({ ok: false, error: "Customer not found." }, { status: 404 });
 
   const { data: customer, error: customerError } = await supabase
     .from("customers")
@@ -51,7 +67,7 @@ export async function GET(
     return NextResponse.json({ ok: false, error: "Customer not found." }, { status: 404 });
   }
 
-  const { data: transactions, error: transactionsError } = await supabase
+  let transactionsQuery = supabase
     .from("sales_transactions")
     .select("id, sale_date, created_at, status")
     .eq("organization_id", organizationId)
@@ -59,6 +75,8 @@ export async function GET(
     .not("status", "in", "(cancelled,void)")
     .order("sale_date", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false });
+  if (pilot && !canViewTeamPrices) transactionsQuery = transactionsQuery.eq("created_by_profile_id", context.actor.profileId);
+  const { data: transactions, error: transactionsError } = await transactionsQuery;
 
   if (transactionsError) {
     return NextResponse.json({ ok: false, error: transactionsError.message }, { status: 500 });

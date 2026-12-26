@@ -1,6 +1,7 @@
 import { createSupabaseService } from "@/lib/supabase/server";
 import { Employee, EmployeeDesignation } from "@/lib/tradeos/types";
 import { allPages } from "@/lib/supabase/all-pages";
+import { selectWithColumnFallback } from "@/lib/supabase/select-with-column-fallback";
 
 export type EmployeeInput = Partial<Employee>;
 
@@ -25,18 +26,21 @@ export class EmployeeRepository {
 
   async findByOrganization(organizationId: string, archived = false): Promise<Employee[]> {
     const supabase = createSupabaseService();
-    const { data, error } = await allPages((from, to) => supabase
-      .from("employees")
-      .select(EMPLOYEE_COLUMNS)
-      .eq("organization_id", organizationId)
-      .filter("status", archived ? "eq" : "neq", "archived")
-      .order("created_at", { ascending: false }).order("id").range(from, to));
+    const floor = EMPLOYEE_COLUMNS.split(",").map(column => column.trim()).filter(Boolean);
+    const { data, error } = await selectWithColumnFallback<Employee[]>({
+      columns: [...floor, "customer_assignment_mode"], floor,
+      run: columns => allPages((from, to) => supabase.from("employees").select(columns.join(","))
+        .eq("organization_id", organizationId)
+        .filter("status", archived ? "eq" : "neq", "archived")
+        .order("created_at", { ascending: false }).order("id").range(from, to)
+        .overrideTypes<Employee[], { merge: false }>()),
+    });
 
     if (error) {
       throw error;
     }
 
-    return (data ?? []) as Employee[];
+    return data ?? [];
   }
 
   async findById(id: string, organizationId?: string): Promise<Employee | null> {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { requireOwner } from "@/lib/identity/authorization";
+import { requireWizardAction, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { normalizeOptionalText, normalizeOptionalNumber } from "@/lib/sales/validation";
 
 export const runtime = "nodejs";
@@ -14,7 +15,7 @@ const CREDIT_POLICIES = ["cash_only", "limit_only", "days_only", "limit_and_days
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const permission = await requireOwner(request);
+    const permission = await requireWizardAction(request, "customers.update", async () => await requireOwner(request));
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },
@@ -25,6 +26,16 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     const organizationId = permission.actor.organizationId;
     const { id } = await params;
     const body = await request.json();
+    const supabase = createSupabaseUserClient(getAccessToken(request));
+    if (!permission.actor.isOwner) {
+      const assigned = await supabase.rpc("may_read_assigned_customer", { p_organization_id: organizationId, p_customer_id: id });
+      if (assigned.error) return NextResponse.json({ ok: false, error: "Customer assignments are unavailable." }, { status: 503 });
+      if (assigned.data !== true) return NextResponse.json({ ok: false, error: "Customer not found." }, { status: 404 });
+    }
+    if (("assigned_salesman_id" in (body ?? {}) || "assigned_territory_id" in (body ?? {})) &&
+        !await wizardActorAllows(request, permission.actor, "customers.assign", permission.actor.isOwner)) {
+      return NextResponse.json({ ok: false, error: "Assignment access required." }, { status: 403 });
+    }
 
     const customer_name = body?.customer_name !== undefined ? normalizeOptionalText(body.customer_name) : null;
     if (body?.customer_name !== undefined && !customer_name) {
@@ -81,7 +92,6 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ ok: false, error: "Valid latitude and longitude must be provided together." }, { status: 400 });
     }
 
-    const supabase = createSupabaseUserClient(getAccessToken(request));
     if (body?.assigned_salesman_id) {
       const { data: employee } = await supabase.from("employees").select("id").eq("id", String(body.assigned_salesman_id)).eq("organization_id", organizationId).maybeSingle();
       if (!employee) return NextResponse.json({ ok: false, error: "Assigned employee does not belong to this organization." }, { status: 400 });
@@ -182,7 +192,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const permission = await requireOwner(request);
+    const permission = await requireWizardAction(request, "customers.delete", async () => await requireOwner(request));
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },
@@ -196,6 +206,11 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const restore = body?.action === "restore";
 
     const supabase = createSupabaseUserClient(getAccessToken(request));
+    if (!permission.actor.isOwner) {
+      const assigned = await supabase.rpc("may_read_assigned_customer", { p_organization_id: organizationId, p_customer_id: id });
+      if (assigned.error) return NextResponse.json({ ok: false, error: "Customer assignments are unavailable." }, { status: 503 });
+      if (assigned.data !== true) return NextResponse.json({ ok: false, error: "Customer not found." }, { status: 404 });
+    }
     const { data, error } = await supabase
       .from("customers")
       .update({ is_active: restore, updated_at: new Date().toISOString() })

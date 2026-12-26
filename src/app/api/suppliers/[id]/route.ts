@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { SupplierService } from "@/lib/purchases/services/supplier-service";
@@ -14,7 +15,7 @@ const getService = (request: Request) =>
   SupplierService.withSupabase(createSupabaseUserClient(getAccessToken(request)));
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requirePermission(request, "suppliers_view");
+  const auth = await requireWizardAction(request, "suppliers.view", async () => await requirePermission(request, "suppliers_view"));
   if (!auth.allowed || !auth.actor) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -32,7 +33,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requirePermission(request, "suppliers_manage");
+  const auth = await requireWizardAction(request, "suppliers.update", async () => await requirePermission(request, "suppliers_manage"));
   if (!auth.allowed || !auth.actor) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }
@@ -76,7 +77,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requirePermission(request, "suppliers_manage");
+  const auth = await requireWizardAction(request, "suppliers.delete", async () => await requirePermission(request, "suppliers_manage"));
   if (!auth.allowed || !auth.actor) {
     return NextResponse.json({ error: auth.reason ?? "Forbidden" }, { status: 403 });
   }

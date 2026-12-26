@@ -1,6 +1,10 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
-import { hasSalesTool, canViewAllSales } from "@/lib/sales/access";
-import { requireSalesTool } from "@/lib/sales/authorization";
+import { hasSalesTool } from "@/lib/sales/access";
+import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
+import { employeeActionCutoverEnabled, readWizardGrant } from "@/lib/identity/action-cutover";
+import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
+import { submitEmployeeSale } from "@/lib/sales/submit-employee-sale";
+import { employeePostingInput } from "@/lib/identity/employee-posting-input";
 import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
@@ -18,7 +22,7 @@ export function GET(request: NextRequest) {
 }
 
 async function handleGet(request: NextRequest) {
-  const permission = await requireSalesTool(request, "orders");
+  const permission = await requireSaleRead(request, "orders");
   observePermission({ route: "/api/sales/drafts", method: "GET", action: permission.actor?.isOwner ? "sales.view_all" : "sales.view_own" }, permission, { customerRange: "all" });
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -31,7 +35,8 @@ async function handleGet(request: NextRequest) {
     result = await service.listDrafts(permission.actor, {
       status: searchParams.get("status") ?? undefined,
       customerId: searchParams.get("customerId") ?? undefined,
-      createdBy: canViewAllSales(permission.actor.role) ? searchParams.get("createdBy") ?? undefined : permission.actor.profileId,
+      customerIds: employeeActionCutoverEnabled() ? await saleCustomerIds(permission.actor, permission.customerScope) ?? undefined : undefined,
+      createdBy: permission.allSales ? searchParams.get("createdBy") ?? undefined : permission.actor.profileId,
       dateFrom: searchParams.get("dateFrom") ?? undefined,
       dateTo: searchParams.get("dateTo") ?? undefined,
       limit: searchParams.get("limit") ? Number(searchParams.get("limit")) : undefined,
@@ -57,7 +62,10 @@ async function handlePost(request: NextRequest) {
     return NextResponse.json({ ok: false, error: context.error ?? "Unauthorized" }, { status: context.status ?? 401 });
   }
 
-  if (!hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "invoice") && !hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "orders")) {
+  const legacy = hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "invoice")
+    || hasSalesTool({ ...context.actor.salesAccess, role: context.actor.role }, "orders");
+  const grant = employeeActionCutoverEnabled() ? await readWizardGrant(request, context.actor, "sales.create", { customerRange: "assigned" }) : null;
+  if (!(grant?.allowed ?? legacy)) {
     observePermission({ route: "/api/sales/drafts", method: "POST", action: "sales.create" }, { actor: context.actor, allowed: false });
     return NextResponse.json({ ok: false, error: "Sales invoice or order permission is required." }, { status: 403 });
   }
@@ -87,6 +95,7 @@ async function handlePost(request: NextRequest) {
     accountCurrency?: string | null;
     accountAmount?: string | number | null;
     exchangeRate?: string | number | null;
+    requestId?: string;
   };
 
   try {
@@ -108,6 +117,31 @@ async function handlePost(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "customerId and items are required" }, { status: 400 });
   }
 
+  if (grant?.allowed && !context.actor.isOwner) {
+    let posting;
+    try {
+      posting = employeePostingInput(body, true);
+    } catch (error) {
+      return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "Invalid payment." }, { status: 400 });
+    }
+    if ((posting.payment_account_id || posting.payment_parts) && (typeof body.requestId !== "string" ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.requestId))) {
+      return NextResponse.json({ ok: false, error: "A request ID is required for an account-backed draft." }, { status: 400 });
+    }
+    if (routeId && grant.settings?.customer_scope === "assigned") {
+      const scope = await loadSalesmanAssignmentScope({ organizationId: context.actor.organizationId, profileId: context.actor.profileId });
+      if (scope?.route?.id !== routeId) return NextResponse.json({ ok: false, error: "Route is outside your assignment." }, { status: 403 });
+    }
+    const result = await submitEmployeeSale(request, body.requestId ?? crypto.randomUUID(), {
+      customerId, items, notes, expectedDate, saleDate, paymentType, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived,
+      ...posting,
+    });
+    return NextResponse.json(result, { status: result.ok ? 201 : result.status });
+  }
+
+  if (Object.hasOwn(body, "payment_parts")) {
+    return NextResponse.json({ ok: false, error: "Use the multiple-payment invoice form to submit this draft." }, { status: 400 });
+  }
   const service = getDraftSaleService();
   let result: Awaited<ReturnType<typeof service.createDraft>>;
   try {

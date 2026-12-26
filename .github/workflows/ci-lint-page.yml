@@ -50,15 +50,22 @@ jobs:
       - name: Lint src/app/page.tsx
         id: lint
         env:
-          # The large page requires more heap for the unchanged React lint rules.
-          NODE_OPTIONS: --max-old-space-size=8192
+          # React Compiler analysis of the full Home component exceeded 6 GiB
+          # in push run 51708736313. Leave headroom on the 16 GiB public runner.
+          NODE_OPTIONS: --max-old-space-size=10240
         run: |
           set +e
           npx eslint --format json --output-file lint-report.json src/app/page.tsx
-          echo "eslint_exit=$?" >> "$GITHUB_OUTPUT"
+          lint_exit=$?
+          echo "eslint_exit=$lint_exit" >> "$GITHUB_OUTPUT"
           set -e
+          case "$lint_exit" in
+            0|1) ;;
+            *) echo "::error::ESLint did not complete (exit $lint_exit)."; exit "$lint_exit" ;;
+          esac
 
       - name: Print lint summary
+        if: always()
         run: |
           cat > /tmp/lint-summary.mjs <<'EOF'
           import fs from "node:fs";

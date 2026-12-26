@@ -15,8 +15,61 @@ import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/Save
 import type { Customer, Employee, SalesRoute, SalesRouteStop, Territory } from "@/lib/tradeos/types";
 import { actionDefinition, delegableActions, type ActionId, type GrantSettings } from "@/lib/identity/permission-actions";
 import { newEmployeeGrant, type EmployeeGrant } from "@/lib/identity/employee-access-grants";
+import { assignmentRepairOptions } from "@/lib/sales/employee-territory";
+import { AssignedCustomerAreas } from "./AssignedCustomerAreas";
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
+
+const createRequestLabels: Record<string, string> = {
+  "purchases.create": "Purchase", "customers.create": "Customer", "suppliers.create": "Supplier",
+  "territories.create": "Territory", "routes.create": "Route", "products.create": "Product", "expenses.create": "Expense",
+};
+
+export function EmployeeCreateApprovals({ id }: { id: string }) {
+  const { language } = useRegional();
+  type CreateRequest = { id: string; action_id: string; input: Record<string, unknown>; created_at: string };
+  const load = useCallback(() => cardRequest<{ available: boolean; requests: CreateRequest[] }>(`${cardPath(id)}?view=create-approvals`), [id]);
+  const { data, error, reload } = useCardData(load);
+  const { save, busy, toast } = useCardSave();
+  const [decision, setDecision] = useState<{ id: string; approve: boolean } | null>(null);
+  const review = () => {
+    if (!decision) return;
+    setDecision(null);
+    return save(async () => {
+      await cardRequest(cardPath(id), "PATCH", { view: "create-approvals", requestId: decision.id, approve: decision.approve });
+      await reload();
+    }, decision.approve ? "Request approved" : "Request rejected");
+  };
+  if (error) return <CardError text="Could not load create requests." onRetry={reload} />;
+  if (!data?.available) return null;
+  return <section className="space-y-3 rounded-xl border border-border p-4">
+    <h3 className="font-semibold text-foreground">Create requests</h3>
+    {toast}
+    {!data.requests.length && <p className="text-sm text-body">No pending create requests.</p>}
+    {data.requests.map(request => <details key={request.id} className="rounded-xl border border-border p-3">
+      <summary className={control}>{createRequestLabels[request.action_id]} · {formatRecordedDate([request.created_at], localeFor(language))}</summary>
+      <dl className="mt-2 space-y-1 text-sm">
+        {Object.entries(request.input).filter(([key]) => !["id", "organization_id", "request_key", "lines"].includes(key))
+          .filter(([, value]) => value !== null).map(([key, value]) => <div key={key}>
+            <dt className="font-medium capitalize">{key.replaceAll("_", " ")}</dt><dd className="break-words text-body">{String(value)}</dd>
+          </div>)}
+      </dl>
+      {Array.isArray(request.input.lines) && <ul className="my-3 space-y-1 text-sm text-body">
+        {request.input.lines.map((line, index) => <li key={index}>{String(line.product_id)} · {String(line.quantity)} × {String(line.purchase_price)}</li>)}
+      </ul>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={primary} disabled={busy} onClick={() => setDecision({ id: request.id, approve: true })}>Approve</button>
+        <button type="button" className={control} disabled={busy} onClick={() => setDecision({ id: request.id, approve: false })}>Reject</button>
+      </div>
+    </details>)}
+    {decision && <CardDialog title={decision.approve ? "Approve this request?" : "Reject this request?"} onClose={() => setDecision(null)}>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={control} onClick={() => setDecision(null)}>Cancel</button>
+        <button type="button" className={primary} onClick={() => void review()}>{decision.approve ? "Approve" : "Reject"}</button>
+      </div>
+    </CardDialog>}
+  </section>;
+}
 
 function useCardData<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
@@ -231,7 +284,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const [customers, setCustomers] = useState(() => [...new Map(options.customers.map((customer) => [customer.id, customer])).values()]);
   const [stops, setStops] = useState(options.routeStops);
   const assignedRoute = options.routes.find(({ id }) => id === (options.assignment ? options.assignment.routeId : employee.assigned_route_id));
-  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (assignedRoute?.territory_id || employee.assigned_territory_id);
+  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (employee.assigned_territory_id ?? assignedRoute?.territory_id);
   const [territoryId, setTerritory] = useState(savedTerritoryId ?? "");
   const [routeId, setRoute] = useState(assignedRoute?.id ?? "");
   const [savedArea, setSavedArea] = useState({ territoryId, routeId });
@@ -251,7 +304,21 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const customerSelectionChanged = selected.length !== savedSelection.length || selected.some(id => !savedSelection.includes(id));
   const assignmentChanged = territoryId !== savedArea.territoryId || routeId !== savedArea.routeId || customerSelectionChanged;
   const selectedRoute = routes.find((route) => route.id === routeId);
-  const assignmentMismatch = Boolean(selectedRoute && selectedRoute.territory_id !== territoryId);
+  const { mismatch: assignmentMismatch, matchingTerritory } = assignmentRepairOptions(territoryId, selectedRoute,
+    territories.find(territory => territory.id === selectedRoute?.territory_id));
+  const chooseTerritory = (id: string, keepRoute = false) => {
+    clear();
+    if (id && id !== territoryId && assignmentMismatch) {
+      // A mismatch can hide a saved direct link. Keep it when the corrected
+      // territory makes it eligible again. Other customers remain unselected.
+      const restored = customers.filter(customer => customer.is_active !== false &&
+        customer.assigned_salesman_id === employee.id && customer.assigned_territory_id === id);
+      setSelected(current => [...new Set([...current, ...restored.map(customer => customer.id)])]);
+    }
+    setTerritory(id);
+    if (!keepRoute) setRoute("");
+    setMember("");
+  };
   const candidates = customers.filter((customer) => customer.is_active !== false && (routeId
     ? customer.assigned_territory_id === territoryId && !routeStops.has(customer.id)
     : !customer.assigned_territory_id));
@@ -300,20 +367,30 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   return (
     <div className="space-y-4">
       {toast}
+      {!customersOnly && savedSelection.length > 0 && <details className="rounded-xl border border-border px-3 pb-2">
+        <summary className="min-h-11 cursor-pointer rounded-md py-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">Saved customers and map pins</summary>
+        <AssignedCustomerAreas customers={customers.filter(customer => savedSelection.includes(customer.id))} noArea="Area unspecified" />
+      </details>}
       {assignmentMismatch && <div className="space-y-2 rounded-xl bg-warning/10 p-3 text-sm text-warning-text">
-        <p>The assigned route belongs to a different territory. Choose a matching territory and route before saving.</p>
+        <p>The current territory and route do not match. Choose how to correct the assignment, then save.</p>
+        {!customersOnly && <div className="flex flex-wrap gap-2">
+          {matchingTerritory && <button type="button" className={control} disabled={busy} onClick={() => chooseTerritory(matchingTerritory.id, true)}>
+            Use {matchingTerritory.name} and keep route
+          </button>}
+          <button type="button" className={control} disabled={busy} onClick={() => chooseTerritory(territoryId)}>Remove route from employee</button>
+        </div>}
         {onOpenArea && <button type="button" className={control} onClick={onOpenArea}>Open Area &amp; routes</button>}
       </div>}
       {!customersOnly && <>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-medium">Territory
-            <select className={input} value={territoryId} onChange={(event) => { clear(); setTerritory(event.target.value); setRoute(""); setMember(""); }}>
+            <select className={input} value={territoryId} onChange={(event) => chooseTerritory(event.target.value)}>
               <option value="">Unassigned</option>
               {territories.filter((territory) => territory.is_active !== false || territory.id === territoryId).map((territory) => <option value={territory.id} key={territory.id}>{territory.name}</option>)}
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">Route
-            <select aria-label="Route" className={input} disabled={!territoryId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
+            <select aria-label="Route" className={input} disabled={!territoryId && !routeId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
               <option value="">Unassigned</option>
               {routes.filter((route) => route.id === routeId || (route.territory_id === territoryId && route.is_active !== false)).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
             </select>
@@ -331,7 +408,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
           <button type="button" className={control} onClick={() => setCreating(null)}>Cancel</button>
         </form>}
       </>}
-      {!customersOnly && territoryId && !!candidates.length && (
+      {!customersOnly && !assignmentMismatch && territoryId && !!candidates.length && (
         <form className="flex flex-wrap items-end gap-2 rounded-xl border border-border p-3" onSubmit={(event) => { event.preventDefault(); if (member) void addMember(); }}>
           <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">{routeId ? "Customer stop" : "Unassigned customer"}
             <select className={input} value={member} onChange={(event) => { clear(); setMember(event.target.value); }}>
@@ -430,7 +507,7 @@ function ActionAccessForm({ employeeId, initial }: {
   const primaryAction = revision === 0 ? "Activate action access" : "Save action access";
   return <div className="space-y-4">
     {toast}
-    <p className="text-sm text-body">Collections requires an explicit action grant. Other features still use the existing feature permissions below. Personal tools stay available.</p>
+    <p className="text-sm text-body">Wizard grants control employee access when cutover is active. Collections and stock adjustment each require their own grant. Personal tools stay available.</p>
     <fieldset disabled={busy} className="space-y-3">
       <legend className="text-sm font-semibold">Choose employee access</legend>
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
