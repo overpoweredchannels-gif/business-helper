@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { ZoomIn } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_DISPLAY_ZOOM,
@@ -20,9 +19,8 @@ import { navigationText } from "@/lib/regional/navigation";
 
 const PRESET_PERCENTAGES = DISPLAY_ZOOM_PRESETS.map(displayZoomPercent);
 
-export function DisplayZoomControl({ collapsed = false }: { collapsed?: boolean }) {
+export function DisplayZoomControl() {
   const id = useId();
-  const [open, setOpen] = useState(false);
   const [percentText, setPercentText] = useState(String(displayZoomPercent(DEFAULT_DISPLAY_ZOOM)));
   const [applied, setApplied] = useState<number>(DEFAULT_DISPLAY_ZOOM);
   const { language } = useRegional();
@@ -44,25 +42,13 @@ export function DisplayZoomControl({ collapsed = false }: { collapsed?: boolean 
   const apply = () => {
     if (!percentValid) return;
     setApplied(saveDisplayZoom(displayZoomFromPercent(typedPercent)));
-    setOpen(false);
   };
 
   return (
-    <div data-context-help-skip className="space-y-1">
-      <button
-        type="button"
-        onClick={() => { setPercentText(String(displayZoomPercent(applied))); setOpen(value => !value); }}
-        data-help-id="sidebar-zoom"
-        aria-expanded={open}
-        aria-label={navigationText('Screen zoom',language)}
-        className="min-h-11 w-full flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-nav-muted hover:text-panel-foreground hover:bg-nav-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark"
-      >
-        <ZoomIn className="size-3.5" />
-        {!collapsed && <span>{navigationText('Screen zoom',language)}</span>}
-        {!collapsed && <span className="ms-auto tabular-nums text-nav-muted">{formatDisplayZoom(applied)}</span>}
-      </button>
-      {open && (
-        <div className="space-y-2 rounded-xl border border-border bg-card p-3 text-foreground">
+    <div data-context-help-skip className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{navigationText('Screen zoom',language)}</h3><bdi className="rounded-md bg-muted px-2 py-1 text-sm font-semibold">{formatDisplayZoom(applied)}</bdi></div>
+        <p className="text-sm text-muted-foreground">{navigationText('Adjust interface text and spacing. The layout reflows to fit the screen.',language)}</p>
+        <div className="space-y-3 rounded-xl border border-border bg-card p-3 text-foreground">
           <label className="block text-xs font-semibold" htmlFor={`${id}-preset`}>{navigationText('Suggested zoom ratio',language)}</label>
           <select
             id={`${id}-preset`}
@@ -97,10 +83,9 @@ export function DisplayZoomControl({ collapsed = false }: { collapsed?: boolean 
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={apply} disabled={!percentValid} className="min-h-11 min-w-11 flex-1 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50">{navigationText('Okay',language)}</button>
-            <button type="button" onClick={() => setOpen(false)} className="min-h-11 min-w-11 flex-1 rounded-lg border border-input px-3 py-2 text-xs font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{navigationText('Cancel',language)}</button>
+            <button type="button" onClick={() => { setPercentText("100"); setApplied(saveDisplayZoom(1)); }} className="min-h-11 min-w-11 flex-1 rounded-lg border border-input px-3 py-2 text-xs font-semibold hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{navigationText('Reset to 100%',language)}</button>
           </div>
         </div>
-      )}
     </div>
   );
 }

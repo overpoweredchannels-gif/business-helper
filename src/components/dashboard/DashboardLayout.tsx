@@ -6,7 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { FloatingAI } from "./FloatingAI";
 import { MobileNavigation } from "./MobileNavigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
 import type { SectionId } from "@/lib/tradeos/types";
@@ -97,6 +97,16 @@ customizeMode,
 }: DashboardLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const shell = frame.current;
+    const header = shell?.querySelector<HTMLElement>(".aankh-workspace-header");
+    if (!shell || !header) return;
+    const update = () => shell.style.setProperty("--workspace-header-height", `${header.getBoundingClientRect().height}px`);
+    const observer = new ResizeObserver(update);
+    observer.observe(header); update();
+    return () => observer.disconnect();
+  }, []);
   const closeMenu = useCallback(() => setMobileMenuOpen(false), []);
   const openAccount = () => {
     closeMenu();
@@ -107,7 +117,7 @@ customizeMode,
   const dock = { en: ["Home","Sales","More"], ur: ["ہوم","فروخت","مزید"], es: ["Inicio","Ventas","Más"], it: ["Home","Vendite","Altro"] }[language];
   const localizedNavigation = navigationItems.map(item => ({...item,label:navigationLabel(item.id,item.label,language)}));
   return (
-    <div className="aankh-workspace aankh-owner-frame flex min-h-dvh w-full min-w-0">
+    <div ref={frame} className="aankh-workspace aankh-owner-frame flex min-h-dvh w-full min-w-0">
       <Sidebar
         items={localizedNavigation}
         showPersonalEmployeeLinks={showPersonalEmployeeLinks}

@@ -20,3 +20,35 @@ export function groupNavigationItems(items: NavigationItem[]) {
     { label: "More", items: items.filter(item => !assigned.has(item.id)) },
   ].filter(group => group.items.length > 0);
 }
+
+/** Keep the legacy flat ID array intact; only swap adjacent members of the
+ * same canonical group. Append newly introduced IDs rather than dropping them. */
+export function completeNavigationOrder(items: NavigationItem[], saved: string[] | null) {
+  return [...new Set([...(saved ?? []), ...items.map(item => item.id)])];
+}
+
+export function moveGroupedNavigationItem(items: NavigationItem[], saved: string[] | null, id: string, direction: "up" | "down") {
+  const order = completeNavigationOrder(items, saved);
+  const group = groupNavigationItems(items).find(value => value.items.some(item => item.id === id));
+  if (!group) return order;
+  const members = order.filter(key => group.items.some(item => item.id === key));
+  const index = members.indexOf(id);
+  const other = members[index + (direction === "up" ? -1 : 1)];
+  if (!other) return order;
+  const from = order.indexOf(id), to = order.indexOf(other);
+  [order[from], order[to]] = [order[to], order[from]];
+  return order;
+}
+
+export function dropGroupedNavigationItem(items: NavigationItem[], saved: string[] | null, from: string, target: string) {
+  const order = completeNavigationOrder(items, saved);
+  const group = groupNavigationItems(items).find(value => value.items.some(item => item.id === from));
+  if (!group || !group.items.some(item => item.id === target) || from === target) return order;
+  const positions = order.flatMap((key,index) => group.items.some(item => item.id === key) ? [index] : []);
+  const members = positions.map(index => order[index]);
+  const sourceIndex = members.indexOf(from), targetIndex = members.indexOf(target);
+  members.splice(sourceIndex,1);
+  members.splice(targetIndex,0,from);
+  positions.forEach((position,index) => { order[position] = members[index]; });
+  return order;
+}

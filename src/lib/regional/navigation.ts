@@ -14,6 +14,17 @@ export function navigationLabel(id:string,fallback:string,language:Language){
   return language==='en'?fallback:(labels[id]?.[language==='es'?0:language==='it'?1:2]??fallback);
 }
 const chrome:Record<string,readonly [string,string,string]>={
+  Navigation:['Navegación','Navigazione','نیویگیشن'],
+  Display:['Pantalla','Schermo','ڈسپلے'],
+  Hidden:['Oculto','Nascosto','چھپا ہوا'],
+  Close:['Cerrar','Chiudi','بند کریں'],
+  'About & support':['Acerca de y soporte','Informazioni e supporto','تعارف اور معاونت'],
+  'A product by OPPRESSO':['Un producto de OPPRESSO','Un prodotto di OPPRESSO','OPPRESSO کی ایک پروڈکٹ'],
+  'Changes save automatically':['Los cambios se guardan automáticamente','Le modifiche vengono salvate automaticamente','تبدیلیاں خود بخود محفوظ ہوتی ہیں'],
+  'Reset navigation order and hidden pages?':['¿Restablecer orden y páginas ocultas?','Ripristinare ordine e pagine nascoste?','ترتیب اور چھپے صفحات بحال کریں؟'],
+  'Adjust interface text and spacing. The layout reflows to fit the screen.':['Ajusta texto y espacios. El diseño se adapta a la pantalla.','Regola testo e spazi. Il layout si adatta allo schermo.','متن اور فاصلے بدلیں۔ ترتیب اسکرین کے مطابق ڈھلتی ہے۔'],
+  'Reset to 100%':['Restablecer a 100%','Ripristina al 100%','100% بحال کریں'],
+  Website:['Sitio web','Sito web','ویب سائٹ'],Email:['Correo','Email','ای میل'],
   'Sales & customers':['Ventas y clientes','Vendite e clienti','فروخت اور گاہک'],
   'Stock & products':['Inventario y productos','Scorte e prodotti','اسٹاک اور مصنوعات'],
   Purchasing:['Compras','Acquisti','خریداری'],
