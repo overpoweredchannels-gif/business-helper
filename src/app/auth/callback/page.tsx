@@ -15,7 +15,7 @@ export default function AuthCallbackPage() {
     const handleCallback = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) {
-        router.push("/login");
+        router.replace("/login");
         return;
       }
 
@@ -58,11 +58,11 @@ export default function AuthCallbackPage() {
             "Desktop auth callback: profile read failed, routing home:",
             profileError.message,
           );
-          router.push("/");
+          router.replace("/");
           return;
         }
 
-        router.push(resolveDesktopCallbackRoute(Boolean(profile?.organization_id)));
+        router.replace(resolveDesktopCallbackRoute(Boolean(profile?.organization_id)));
         return;
       }
 
@@ -78,12 +78,12 @@ export default function AuthCallbackPage() {
         await ensureOrganizationClaimInSession();
 
         if (provisionBody.needsOnboarding) {
-          router.push("/onboarding");
+          router.replace("/onboarding");
         } else {
-          router.push("/");
+          router.replace("/");
         }
       } catch {
-        router.push("/login");
+        router.replace("/login");
       }
     };
 

@@ -79,6 +79,7 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
     alter table organizations add column books_currency text default 'PKR';
     alter table purchase_transactions add column purchase_date date;
     create table expenses(id int,organization_id uuid,expense_date date);
+    alter table customer_payments add column if not exists created_by_profile_id uuid;
     create table supplier_payments(id uuid primary key,organization_id uuid,payment_date date);
     create table collections(id uuid primary key,organization_id uuid,created_at timestamptz);
     create table sales_orders(id uuid primary key default gen_random_uuid(),organization_id uuid,so_number text,customer_id uuid,
@@ -276,6 +277,50 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   const direct = await post(posInput,directKey);
   assert.equal((direct.transaction as { payment_account_id: string }).payment_account_id, foreignAccount);
   assert.deepEqual(await post(posInput,directKey), { ...direct, replayed: true });
+  const partKey = "78000000-0000-4000-8000-000000000108";
+  const splitInput = {
+    ...input, cash_received: 10,
+    lines: [{ product_id: cashProduct, quantity: 1, selling_price: 10 }],
+    payment_parts: [
+      { amount: "6", payment_account_id: localAccount, account_currency: "PKR", account_amount: "6", exchange_rate: "1" },
+      { amount: "4", payment_account_id: foreignAccount, account_currency: "EUR", account_amount: "1", exchange_rate: "4" },
+    ],
+  };
+  const split = (payload = splitInput) => db.query<{ result: Record<string, unknown> }>(
+    "select create_sales_invoice_with_parts($1,$2) as result", [partKey, JSON.stringify(payload)],
+  ).then(out => out.rows[0].result);
+  await db.exec("reset role");
+  const beforeSplit = await postingState();
+  await asEmployee();
+  await assert.rejects(split({ ...splitInput, payment_parts: [
+    splitInput.payment_parts[0], { ...splitInput.payment_parts[1], amount: "4.01", exchange_rate: "4.01" },
+  ] }), /exact invoice total/);
+  await db.exec("reset role");
+  assert.deepEqual((await postingState()).rows, beforeSplit.rows);
+  await db.query("update employee_action_grants set settings=jsonb_set(settings,'{auto_approve}','false') where action_id='sales.create'");
+  await asEmployee();
+  const splitDraft = await split();
+  assert.equal(splitDraft.status, "submitted_for_approval");
+  assert.deepEqual(await split(), splitDraft);
+  await assert.rejects(split({ ...splitInput, payment_parts: [
+    { ...splitInput.payment_parts[0], amount: "5", account_amount: "5" },
+    { ...splitInput.payment_parts[1], amount: "5", exchange_rate: "5" },
+  ] }), /different|already used/i);
+  await db.exec(`reset role; update payment_accounts set is_enabled=false where id='${foreignAccount}';
+    select set_config('request.jwt.claim.sub','${owner}',false); set role authenticated`);
+  await assert.rejects(approve(splitDraft.orderId), /enabled organization account/);
+  await db.exec("reset role");
+  assert.deepEqual((await postingState()).rows, beforeSplit.rows);
+  await db.exec(`reset role; update payment_accounts set is_enabled=true where id='${foreignAccount}'; set role authenticated`);
+  const splitInvoice = await approve(splitDraft.orderId);
+  assert.deepEqual(await approve(splitDraft.orderId), { ...splitInvoice, replayed: true });
+  await db.exec("reset role");
+  const allocations = await db.query(`select p.payment_account_id,a.amount::float8 from customer_payment_allocations a
+    join customer_payments p on p.id=a.customer_payment_id where a.sales_transaction_id=$1 order by a.amount desc`,
+    [splitInvoice.transaction.id]);
+  assert.deepEqual(allocations.rows, [{ payment_account_id: localAccount, amount: 6 },
+    { payment_account_id: foreignAccount, amount: 4 }]);
+  console.log("Atomic sale split passed: exact total, approval, disabled account rollback, sealed replay and ordered postings.");
   await db.exec("reset role");
 }
 

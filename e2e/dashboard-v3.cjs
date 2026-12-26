@@ -41,10 +41,11 @@ async function walkthrough(browser, url, output) {
   await shortcut("sales").click();
   await expect(canonical("sales")).toHaveAttribute("aria-current","page");
   await sidebar.getByRole("button",{name:"Edit favourites"}).click();
-  await sidebar.getByRole("checkbox",{name:"Inventory",exact:true}).uncheck();
-  await sidebar.getByRole("checkbox",{name:"Brands",exact:true}).check();
+  const customize=page.locator("dialog[data-workspace-customize][open]");
+  await customize.getByRole("checkbox",{name:"Inventory",exact:true}).uncheck();
+  await customize.getByRole("checkbox",{name:"Brands",exact:true}).check();
   await page.screenshot({path:path.join(output,"1366x768-en-light-favourites.png")});
-  await sidebar.getByRole("button",{name:"Done customizing",exact:true}).click();
+  await customize.getByRole("button",{name:"Done customizing",exact:true}).click();
   await expect(shortcut("brands")).toBeVisible();
   await expect(shortcut("inventory")).toHaveCount(0);
   await page.reload();

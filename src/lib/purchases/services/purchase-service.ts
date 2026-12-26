@@ -10,6 +10,7 @@ import {
 import type { ActorContext } from "../../identity/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { extractPostingSelection, postingColumns, resolvePostingSelection } from "@/features/business-settings/posting-server";
+import { employeePostingInput } from "@/lib/identity/employee-posting-input";
 
 export class PurchaseService {
   constructor(private readonly repository = new PurchaseRepository()) {}
@@ -41,6 +42,10 @@ export class PurchaseService {
 
   async createPurchase(actor: ActorContext, input: Record<string, unknown>) {
     const prepared = await this.preparePurchase(actor, input);
+    if (Object.hasOwn(input, "payment_parts")) {
+      const posting = employeePostingInput(input, true);
+      return this.repository.createAtomic(actor.organizationId, actor.profileId, { ...prepared, ...posting });
+    }
     const rawSelection = extractPostingSelection(input);
     if (rawSelection && prepared.payment_type === "credit") {
       throw new Error("Credit purchases have no payment account until payment is made.");

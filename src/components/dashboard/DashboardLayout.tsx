@@ -6,6 +6,7 @@ import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { FloatingAI } from "./FloatingAI";
 import { MobileNavigation } from "./MobileNavigation";
+import { DashboardMobileTabsOutlet } from "./DashboardMobileTabs";
 import { useCallback, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
@@ -97,6 +98,7 @@ customizeMode,
 }: DashboardLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [mobileTabsOutlet, setMobileTabsOutlet] = useState<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setMobileMenuOpen(false), []);
   const openAccount = () => {
     closeMenu();
@@ -163,6 +165,9 @@ customizeMode,
       </MobileNavigation>
 
       <div className="min-w-0 flex-1 flex flex-col min-h-dvh">
+        {/* One sticky stack on mobile. The tabs follow the header in normal
+            flow, so a scale change cannot leave a stale measured offset. */}
+        <div className="aankh-workspace-sticky">
         <Header
           userName={userName}
           organizationName={organizationName}
@@ -184,8 +189,10 @@ customizeMode,
           accountOpen={accountOpen}
           onAccountOpenChange={setAccountOpen}
         />
+        <div ref={setMobileTabsOutlet} className="aankh-workspace-tabs" />
+        </div>
         <main id="aankh-owner-content" className="responsive-content mx-auto w-full min-w-0 max-w-[1500px] flex-1 pb-24 lg:pb-8">
-          {children}
+          <DashboardMobileTabsOutlet.Provider value={mobileTabsOutlet}>{children}</DashboardMobileTabsOutlet.Provider>
         </main>
       </div>
 

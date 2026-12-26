@@ -41,8 +41,9 @@ export function readDisplayZoom(): DisplayZoom {
 export function applyDisplayZoom(value: unknown): DisplayZoom {
   const zoom = normalizeDisplayZoom(value);
   const root = document.documentElement;
-  if (zoom === DEFAULT_DISPLAY_ZOOM) root.style.removeProperty("--app-zoom");
-  else root.style.setProperty("--app-zoom", String(zoom));
+  root.style.removeProperty("--app-zoom");
+  if (zoom === DEFAULT_DISPLAY_ZOOM) root.style.removeProperty("--app-scale");
+  else root.style.setProperty("--app-scale", String(zoom));
   return zoom;
 }
 
@@ -57,4 +58,4 @@ export function saveDisplayZoom(value: unknown): DisplayZoom {
 }
 
 /** Runs before first paint so a saved ratio never flashes at 100%. */
-export const DISPLAY_ZOOM_BOOTSTRAP_SCRIPT = `try{var raw=localStorage.getItem("${DISPLAY_ZOOM_STORAGE_KEY}");var zoom=Number(raw);if(raw&&isFinite(zoom)&&zoom>0&&zoom!==1){document.documentElement.style.setProperty("--app-zoom",String(zoom));}}catch(error){}`;
+export const DISPLAY_ZOOM_BOOTSTRAP_SCRIPT = `try{var raw=localStorage.getItem("${DISPLAY_ZOOM_STORAGE_KEY}");var zoom=Number(raw);if(raw&&isFinite(zoom)&&zoom>0&&zoom!==1){document.documentElement.style.setProperty("--app-scale",String(Math.round(Math.min(2,Math.max(.5,zoom))*100)/100));}}catch(error){}`;

@@ -5,6 +5,7 @@ import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identit
 import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
+import { conversionPauseRejection } from "@/lib/books/conversion-pause-route";
 
 export const runtime = "nodejs";
 
@@ -49,17 +50,23 @@ async function runPost(request: NextRequest, context: DraftContext): Promise<Nex
     if (cashReceived !== undefined && cashReceived !== null && (!Number.isFinite(cashReceived) || cashReceived < 0)) {
       return NextResponse.json({ ok: false, error: "Invalid cash received amount." }, { status: 400 });
     }
-    if (employeeActionCutoverEnabled()) {
+    // Books-currency conversion pause: approving mid-conversion would
+    // post an old-currency invoice into converting books.
+    const pauseRejection = await conversionPauseRejection(permission.actor.organizationId);
+    if (pauseRejection) {
+      return NextResponse.json(pauseRejection.body, { status: pauseRejection.status });
+    }
+    {
       const token = (request.headers.get("authorization") ?? "").slice(7).trim();
       const { data, error } = await createSupabaseUserClient(token).rpc("approve_employee_sale_request", {
         p_draft: draftId, p_cash_received: cashReceived ?? null,
       });
-      if (error) return NextResponse.json({ ok: false, error: error.code?.startsWith("22")
+      if (error && (employeeActionCutoverEnabled() || error.code !== "PGRST202")) return NextResponse.json({ ok: false, error: error.code?.startsWith("22")
         ? error.message : "Could not approve the employee draft." },
       { status: error.code === "42501" ? 403 : error.code?.startsWith("22") ? 400 : 503 });
       if (data?.transaction) return NextResponse.json({ ok: true, invoice: data.transaction,
         invoiceNumber: data.transaction.invoice_number, replayed: data.replayed });
-      if (data !== null) return NextResponse.json({ ok: false, error: "Could not confirm draft approval." }, { status: 503 });
+      if (data != null) return NextResponse.json({ ok: false, error: "Could not confirm draft approval." }, { status: 503 });
     }
     // The cash/card tender is recorded with direct inserts (phase 13/16
     // pattern) — no user client is needed for approval.

@@ -6,8 +6,11 @@ import { initKeyboardModality, wasLastInputKeyboard } from "@/lib/keyboard-modal
 import { RegionalSettingsPanel } from "@/components/regional/RegionalSettingsPanel";
 import { FxRatesPanel } from "@/components/regional/FxRatesPanel";
 import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
+import { ConversionPauseBanner } from "@/components/regional/ConversionPauseBanner";
+import { extractMapsPin, isGoogleMapsShortLink } from "@/lib/maps/maps-pin";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
+import { dropGroupedNavigationItem, moveGroupedNavigationItem } from "@/lib/dashboard/navigation-groups";
 import type { MessageKey } from "@/lib/regional/messages";
 import { allPages } from "@/lib/supabase/all-pages";
 import { highlightSearchMatches, rankSearchResults, rankSearchResultsWithTiers, type SearchRankFields } from "@/lib/products/search-rank";
@@ -81,6 +84,7 @@ import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
 import { createScanSubmitter, hasExactBarcodeMatch, isBarcodeShaped, type ScanSubmitter } from "@/lib/invoices/scan-submit";
 import { applyRecentLinePrice } from "@/lib/invoices/recent-price";
 import { createPurchase, shouldParkPurchaseSaveError } from "@/lib/purchases/client";
+import type { PurchaseItemRecord } from "@/lib/purchases/repositories/purchase-repository";
 import { browserCreateAttempt, requestBrowserCreateApproval, type BrowserCreateAttempt } from "@/lib/identity/browser-create-approval";
 import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
 import {
@@ -127,6 +131,8 @@ import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/Save
 import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
+import { InvoiceMultiplePayment, InvoicePaymentBreakdown } from "@/components/settings/InvoiceMultiplePayment";
+import { invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
 import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
 import { type PostingSelection } from "@/features/business-settings/payment-posting";
 import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
@@ -240,10 +246,10 @@ import {
   downloadCsv,
   escapeHtml,
   formatBooksMoney,
-  formatCurrency,
   formatDate,
   formatDateTime,
   formatNumber,
+  formatQuantity,
   getActiveBooksCurrency,
   getActiveTimeZone,
   getDateOnly,
@@ -497,17 +503,15 @@ async function authorizedFetch(input: string, init: RequestInit = {}): Promise<R
   return fetch(input, { ...init, headers });
 }
 
-// Dashboard overview amounts are books amounts. The display currency only
-// converts when a stale display cookie still differs from books (the
-// pre-snap window on organization load); once the snap runs, display
-// equals books and no conversion applies — converting books amounts a
-// second time would mislabel them. Module-level (not a render-scope
-// closure): a closure here tripped the React Compiler's
-// preserve-manual-memoization check on an unrelated memo. Transactional
-// surfaces (POS, invoices, receipts, ledgers) always use formatBooksMoney
-// directly and are unaffected by this helper.
-function formatDashboardMoney(displayCurrency: string, displayFxRate: number | null, value: unknown) {
-  return displayCurrency !== getActiveBooksCurrency() && displayFxRate ? formatCurrency(value) : formatBooksMoney(value);
+// Dashboard overview amounts are books amounts, formatted in the
+// books currency like every other surface. There is no display
+// currency conversion any more: a stale display cookie must never
+// divide or relabel a books amount (the old formatCurrency path did
+// exactly that in the pre-snap window). Module-level (not a
+// render-scope closure): a closure here tripped the React Compiler's
+// preserve-manual-memoization check on an unrelated memo.
+function formatDashboardMoney(value: unknown, known = true) {
+  return known ? formatBooksMoney(value) : "…";
 }
 
 // AI Insight freshness label — module-level (not a render-scope closure):
@@ -561,7 +565,7 @@ function useNextInvoicePreview(sales: readonly SalesTransaction[]) {
 
 export default function Home() {
   const router = useRouter();
-  const { t, language, currency: displayCurrency, fxRate: displayFxRate, setCurrency, setLanguage } = useRegional();
+  const { t, language, setCurrency, setLanguage } = useRegional();
   // Auth-guard error lines, translated once per render and reused by the
   // 60+ handlers below (keeps the t() calls out of the handler bodies).
   const orgNotLoadedMessage = t('page.orgNotLoaded');
@@ -865,6 +869,11 @@ export default function Home() {
   const [businessSettingsMapsUrl, setBusinessSettingsMapsUrl] = useState("");
   const [businessSettingsLatitude, setBusinessSettingsLatitude] = useState("");
   const [businessSettingsLongitude, setBusinessSettingsLongitude] = useState("");
+  // Maps pin auto-extract status: "extracted" after the link filled
+  // the coordinates, "resolving" while a short share link is being
+  // resolved server-side, null otherwise.
+  const [mapsPinStatus, setMapsPinStatus] = useState<"extracted" | "resolving" | null>(null);
+  const mapsUrlLatestRef = useRef("");
   const [businessSettingsNtn, setBusinessSettingsNtn] = useState("");
   const [businessSettingsStrn, setBusinessSettingsStrn] = useState("");
   const [profileExtrasAvailable, setProfileExtrasAvailable] = useState(true);
@@ -879,10 +888,12 @@ export default function Home() {
   // Resolved from the organization row in populateBusinessSettings; the
   // switch flow is owner-only and runs through POST /api/books/convert —
   // it is deliberately NOT part of the business-settings save payload.
-  const [booksCurrency, setBooksCurrency] = useState<Currency>("PKR");
+  const [booksCurrency, setBooksCurrency] = useState<Currency>(() => getActiveBooksCurrency());
+  const [booksCurrencyKnown, setBooksCurrencyKnown] = useState<boolean>(() => { try { const raw = typeof localStorage !== "undefined" ? localStorage.getItem("aankh:identity-cache:v1") : null; return !!(raw && JSON.parse(raw)?.booksCurrency); } catch { return false; } });
   // Live mirror of booksCurrency for callbacks with [] deps (onBrainChat):
   // reading the state there would capture the initial "PKR" forever.
-  const booksCurrencyRef = useRef<Currency>("PKR");
+  const booksCurrencyRef = useRef<Currency>(getActiveBooksCurrency());
+  const formatDashboardMoneyKnown = (value: unknown) => formatDashboardMoney(value, booksCurrencyKnown);
   const [businessSettingsLoading, setBusinessSettingsLoading] = useState(false);
   const [businessSettingsError, setBusinessSettingsError] = useState<string | null>(null);
   // Save feedback toast (animated tick) — replaces the small green line
@@ -902,6 +913,7 @@ export default function Home() {
   // organization can never populate the form.
   const [settingsFieldErrors, setSettingsFieldErrors] = useState<Record<string, string>>({});
   const settingsDirtyRef = useRef(false);
+  const applyingHashRef = useRef(false);
   const settingsSaveInFlightRef = useRef(false);
   const settingsOrgFetchSeqRef = useRef(0);
   const settingsOrgIdRef = useRef<string | null>(null);
@@ -913,6 +925,10 @@ export default function Home() {
   // Sunday small fix — a legacy (unstamped) backup was picked for
   // restore: the warning is shown and the user confirms explicitly.
   const [backupLegacyPending, setBackupLegacyPending] = useState(false);
+  // Slice 10 — web restore (replace model, Umair 25 Dec): picked backup
+  // awaiting the owner's explicit replace confirmation.
+  const [webRestorePending, setWebRestorePending] = useState<{ backup: unknown; exportedAt: string; totalRows: number } | null>(null);
+  const [webRestoreConfirmed, setWebRestoreConfirmed] = useState(false);
   // Audit fix 25 Dec: last 3 web backups downloaded on THIS device
   // (date, size, verified). Local record only — the files themselves
   // live wherever the owner saved them; nothing is uploaded.
@@ -1376,13 +1392,18 @@ export default function Home() {
       if (typeof window === "undefined") return;
       const hash = window.location.hash.replace(/^#/, "");
       if (!hash) return;
-      const settingsTarget = parseSettingsHash(hash);
-      if (settingsTarget) {
-        handleSectionChange("business-settings", settingsTarget);
-        return;
-      }
-      if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
-        handleSectionChange(hash as SectionId);
+      applyingHashRef.current = true;
+      try {
+        const settingsTarget = parseSettingsHash(hash);
+        if (settingsTarget) {
+          handleSectionChange("business-settings", settingsTarget);
+          return;
+        }
+        if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
+          handleSectionChange(hash as SectionId);
+        }
+      } finally {
+        applyingHashRef.current = false;
       }
     };
     applyHash();
@@ -2256,6 +2277,7 @@ export default function Home() {
     setBooksCurrency(resolvedBooksCurrency);
     booksCurrencyRef.current = resolvedBooksCurrency;
     setActiveBooksCurrency(resolvedBooksCurrency);
+    if (organization) setBooksCurrencyKnown(true);
     // Regional preferences: the organisation's saved time zone drives
     // event-time display (formatDateTime/formatTime read it from the
     // formatters module); an absent or invalid stored zone leaves the
@@ -2413,6 +2435,7 @@ export default function Home() {
       setBooksCurrency(cached.booksCurrency);
       booksCurrencyRef.current = cached.booksCurrency;
       setActiveBooksCurrency(cached.booksCurrency);
+      setBooksCurrencyKnown(true);
     }
     offlineIdentityRestoredRef.current = true;
     void fetchProducts(cached.organizationId);
@@ -5253,13 +5276,13 @@ export default function Home() {
     setLocationTrackingMessage(t('page.dutyEndedOk'));
   };
 
-  const handleCreateSalesInvoice = async (overrideConfirmed = false) => {
+  const handleCreateSalesInvoice = async (overrideConfirmed = false, printMultiple = true) => {
     if (saleSubmitLock.current) return;
     saleSubmitLock.current = true;
-    try { await saveSalesInvoice(overrideConfirmed); }
+    try { await saveSalesInvoice(overrideConfirmed, printMultiple); }
     finally { saleSubmitLock.current = false; }
   };
-  const saveSalesInvoice = async (overrideConfirmed = false) => {
+  const saveSalesInvoice = async (overrideConfirmed = false, printMultiple = true) => {
     if (!canUseSalesTool("invoice")) { setSalesError(t('page.salesInvoicePermRequired')); return; }
     if (salesInvoiceLoading) {
       return;
@@ -5531,7 +5554,13 @@ export default function Home() {
 
     // Slice 06E: a foreign-currency account needs its native amount +
     // that day's rate before the sale can save (never silently converted).
-    if (salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
+    const paymentParts = saleMultiplePayment ? salePartsRef.current : null;
+    if (saleMultiplePayment && (salesPaymentType === "credit" || !paymentParts || paymentParts.error)) {
+      setSalesError(paymentParts?.error ?? "Complete the multiple-payment amounts for a paid invoice.");
+      setSalesMessage(null);
+      return;
+    }
+    if (!saleMultiplePayment && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
       setSalesError(saleAccountError);
       setSalesMessage(null);
       return;
@@ -5545,7 +5574,7 @@ export default function Home() {
     // approve/reject before it becomes a confirmed invoice — unless the
     // owner has set staff sales to "direct", in which case staff fall
     // through to the normal save path below, exactly like an owner.
-    if (staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard") {
+    if (staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard" && !paymentParts) {
       setSalesInvoiceLoading(true);
       try {
         const res = await authorizedFetch("/api/sales/drafts", {
@@ -5642,7 +5671,7 @@ export default function Home() {
         // atomic RPC rejects an explicit 0 tender for card ("Cash
         // received is less than the sale total"), so a card sale must
         // send the total, never 0.
-        cash_received: resolveSaleCashReceived(salesPaymentType, posCashReceived, currentSalesInvoiceTotal ?? 0),
+        cash_received: paymentParts ? Number(currentSalesInvoiceTotal) : resolveSaleCashReceived(salesPaymentType, posCashReceived, currentSalesInvoiceTotal ?? 0),
         // Phase A: the sale note travels with the invoice. The atomic
         // RPC stores it in sales_transactions.notes once the Phase A
         // migration (src/lib/migrations/held_sale_notes_atomic_rpc.sql)
@@ -5653,7 +5682,8 @@ export default function Home() {
         // ignores these keys; they travel with the queued sale and are
         // attached after confirmation, so an offline sale keeps its
         // account choice and a failed attach only warns.
-        ...(salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccount?.paymentAccountId
+        ...(paymentParts ? { payment_parts: paymentParts.parts, request_split_review: staffSaleGateOutcome === "approval" && workspaceAccess?.mode !== "wizard" } : {}),
+        ...(!paymentParts && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccount?.paymentAccountId
           ? {
               payment_account_id: saleAccount.paymentAccountId,
               account_currency: saleAccount.accountCurrency,
@@ -5678,6 +5708,7 @@ export default function Home() {
       restoredPendingSaleRef.current = false;
       const saved = await createAtomicSale(supabase, scope, input, { isRetry: isRestoredRetry });
       if ("queued" in saved || "parked" in saved || "approval" in saved) {
+        if (paymentParts) setSaleMultiplePayment(false);
         // Offline (or still unconfirmed): the basket is safe in the queue.
         // Show a provisional receipt, clear the form like a confirmed save,
         // and let the queue sync it when the connection returns. No drawer
@@ -5714,7 +5745,9 @@ export default function Home() {
                 .replace('{number}', saved.attempt.provisionalNumber ?? t('offline.pendingLabel'))
                 .replace('{reason}', saved.reason)
               + (saved.confirmedCount > 0 ? " " + t('offline.syncedCount').replace('{count}', String(saved.confirmedCount)) : "")
-            : (isDesktopApp() ? t('offline.savedDesktop') : t('offline.savedOffline'))
+            : (paymentParts && !isDesktopApp()
+                ? "Connection unavailable. The invoice and all payment lines are saved in this browser, pending sync."
+                : isDesktopApp() ? t('offline.savedDesktop') : t('offline.savedOffline'))
               + (saved.confirmedCount > 0 ? " " + t('offline.syncedCount').replace('{count}', String(saved.confirmedCount)) : "")
               + (saved.rejectedMessages.length > 0 ? " " + saved.rejectedMessages.join(" ") : ""),
         );
@@ -5736,6 +5769,7 @@ export default function Home() {
       }
       const { result, previousPendingConfirmed } = saved;
       const transaction = result.transaction;
+      if (paymentParts) setSaleMultiplePayment(false);
       // AI Insight cache sync: the confirmed sale changed this customer's
       // overdue figures — invalidate the stale alerts (regenerate if owner).
       // The queued/parked branch above returns before this line, so an
@@ -5749,7 +5783,7 @@ export default function Home() {
       // Retail POS — the dialog below auto-opens the preview on save
       // (Phase B: no auto native print, so the tab never wedges).
       const saleCustomer = customers.find((c) => String(c.id) === String(transaction.customer_id));
-      setLastPOSReceipt(buildAtomicSaleReceipt(result, {
+      if (!paymentParts || printMultiple) setLastPOSReceipt(buildAtomicSaleReceipt(result, {
         scope,
         business: currentOrganization?.name || "Aankh",
         fallbackDate: salesInvoiceDate,
@@ -7137,13 +7171,17 @@ export default function Home() {
           throw new Error("Offline and no cached purchase transactions");
         }
         try {
-          const { data, error } = await supabase
+          const readPurchases = (splitColumn: string) => supabase
             .from("purchase_transactions")
-            .select("id, supplier_id, invoice_number, created_at, purchase_date, payment_type, expense_review_status, expense_reviewed_at, total_amount, request_key")
+            .select("id, supplier_id, invoice_number, created_at, purchase_date, payment_type, expense_review_status, expense_reviewed_at, total_amount, request_key" + splitColumn)
             .eq("organization_id", orgId)
             .order("created_at", { ascending: false });
+          let { data, error } = await readPurchases(", split_tender");
+          if (error?.code === "42703" && error.message.includes("split_tender")) {
+            ({ data, error } = await readPurchases(""));
+          }
           if (error) throw error;
-          const rows = data ?? [];
+          const rows = (data ?? []) as unknown as PurchaseTransaction[];
           if (scope && isDesktopApp()) void saveHistoryMirror("purchase_transaction", scope, rows);
           setPurchaseHistoryFromCache(null);
           return rows;
@@ -7371,17 +7409,22 @@ export default function Home() {
       return;
     }
 
-    let query = supabase
-      .from("sales_orders")
-      .select("id, organization_id, so_number, customer_id, order_date, expected_date, notes, status, payment_type, credit_days, invoice_discount, invoice_discount_type, tax_rate, cash_received, created_by_profile_id, created_at, updated_at")
-      .eq("organization_id", orgId)
-      .order("created_at", { ascending: false });
-    if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+    const readOrders = (splitColumn: string) => {
+      let query = supabase.from("sales_orders")
+        .select("id, organization_id, so_number, customer_id, order_date, expected_date, notes, status, payment_type, credit_days, invoice_discount, invoice_discount_type, tax_rate, cash_received, created_by_profile_id, created_at, updated_at" + splitColumn)
+        .eq("organization_id", orgId)
+        .order("created_at", { ascending: false });
+      if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+      return query;
+    };
     await readDashboardSource(
       "sales-orders",
       orgId,
       async () => {
-        const { data, error } = await query;
+        let { data, error } = await readOrders(", split_tender");
+        if (error?.code === "42703" && error.message.includes("split_tender")) {
+          ({ data, error } = await readOrders(""));
+        }
         if (error) throw error;
         return data ?? [];
       },
@@ -7712,6 +7755,16 @@ export default function Home() {
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
   const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
   const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
+  const [saleMultiplePayment, setSaleMultiplePayment] = useState(false);
+  const [purchaseMultiplePayment, setPurchaseMultiplePayment] = useState(false);
+  const salePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
+  const purchasePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
+  const updateSaleParts = useCallback((parts: InvoicePaymentPart[], error: string | null) => {
+    salePartsRef.current = { parts, error };
+  }, []);
+  const updatePurchaseParts = useCallback((parts: InvoicePaymentPart[], error: string | null) => {
+    purchasePartsRef.current = { parts, error };
+  }, []);
   const [customerPaymentLoading, setCustomerPaymentLoading] = useState(false);
   const [customerPaymentMessage, setCustomerPaymentMessage] = useState<string | null>(null);
   const [customerPaymentError, setCustomerPaymentError] = useState<string | null>(null);
@@ -9201,12 +9254,12 @@ export default function Home() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(NAV_PREF_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as { order?: string[]; hidden?: string[] };
-      if (Array.isArray(parsed.order)) setNavOrder(parsed.order);
-      if (Array.isArray(parsed.hidden)) setNavHidden(parsed.hidden);
+      const parsed = raw ? JSON.parse(raw) as { order?: string[]; hidden?: string[] } : null;
+      setNavOrder(Array.isArray(parsed?.order) ? parsed.order : null);
+      setNavHidden(Array.isArray(parsed?.hidden) ? parsed.hidden : null);
     } catch {
-      // ignore corrupt prefs
+      setNavOrder(null);
+      setNavHidden(null);
     }
   }, [NAV_PREF_KEY]);
 
@@ -9249,30 +9302,14 @@ export default function Home() {
   };
 
   const handleNavMove = (id: string, direction: "up" | "down") => {
-    const base = navigationItems.map((item) => item.id);
-    const currentOrder = navOrder ?? base;
-    const arr = [...currentOrder];
-    const idx = arr.indexOf(id);
-    if (idx < 0) return;
-    const target = direction === "up" ? idx - 1 : idx + 1;
-    if (target < 0 || target >= arr.length) return;
-    arr.splice(idx, 1);
-    arr.splice(target, 0, id);
+    const arr = moveGroupedNavigationItem(navigationItems, navOrder, id, direction);
     setNavOrder(arr);
     persistNavPrefs(arr, navHidden);
   };
 
   const handleNavDrop = (fromId: string, toId: string) => {
     if (fromId === toId) return;
-    const base = navigationItems.map((item) => item.id);
-    const currentOrder = navOrder ?? base;
-    const arr = [...currentOrder];
-    const fromIdx = arr.indexOf(fromId);
-    const toIdx = arr.indexOf(toId);
-    if (fromIdx < 0 || toIdx < 0) return;
-    arr.splice(fromIdx, 1);
-    const insertAt = arr.indexOf(toId);
-    arr.splice(insertAt, 0, fromId);
+    const arr = dropGroupedNavigationItem(navigationItems, navOrder, fromId, toId);
     setNavOrder(arr);
     persistNavPrefs(arr, navHidden);
   };
@@ -10472,12 +10509,13 @@ export default function Home() {
       "sales-transactions",
       orgId,
       async () => {
-        let query = supabase
-          .from("sales_transactions")
-          .select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number")
-          .eq("organization_id", orgId)
-          .order("created_at", { ascending: false });
-        if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+        const readSales = (splitColumn: string) => {
+          let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number" + splitColumn)
+            .eq("organization_id", orgId)
+            .order("created_at", { ascending: false });
+          if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+          return query;
+        };
         // Slice S4 — desktop history reads the SQLite mirror when the
         // network is gone (or the live fetch fails), exactly like the
         // product catalogue does. A mirrored history is stamped with
@@ -10500,9 +10538,12 @@ export default function Home() {
           throw new Error("Offline and no cached sales history");
         }
         try {
-          const { data, error } = await query;
+          let { data, error } = await readSales(", split_tender");
+          if (error?.code === "42703" && error.message.includes("split_tender")) {
+            ({ data, error } = await readSales(""));
+          }
           if (error) throw error;
-          const rows = data ?? [];
+          const rows = (data ?? []) as unknown as SalesTransaction[];
           setSalesHistoryFromCache(null);
           noteLedgerMirror("sales_transaction", null, false);
           if (scope && isDesktopApp()) void saveHistoryMirror("sales_transaction", scope, rows);
@@ -11612,7 +11653,7 @@ export default function Home() {
     setPurchaseLines(newLines);
   };
 
-  const handleCreatePurchaseInvoice = async () => {
+  const handleCreatePurchaseInvoice = async (printSplit = false) => {
     const invoiceLines = enteredInvoiceLines(purchaseLines);
     if (invoiceLoading) {
       return;
@@ -11645,7 +11686,13 @@ export default function Home() {
     // Slice 06E: foreign-currency account needs native amount + rate.
     const purchaseTotalForAccount = invoiceLines.reduce(
       (sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0);
-    if (purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
+    const paymentParts = purchaseMultiplePayment ? purchasePartsRef.current : null;
+    if (purchaseMultiplePayment && (purchasePaymentType === "credit" || !paymentParts || paymentParts.error)) {
+      setInvoiceError(paymentParts?.error ?? "Complete the multiple-payment amounts for a paid invoice.");
+      setInvoiceMessage(null);
+      return;
+    }
+    if (!purchaseMultiplePayment && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 && purchaseAccountError) {
       setInvoiceError(purchaseAccountError);
       setInvoiceMessage(null);
       return;
@@ -11668,18 +11715,23 @@ export default function Home() {
         return;
       }
 
+      if (paymentParts && !currentProfile?.id) throw new Error("Sign in before saving a multiple-payment purchase.");
+      const splitScope = paymentParts ? `${currentOrganizationId}:${currentProfile?.id}` : null;
+      const splitKey = paymentParts ? crypto.randomUUID() : undefined;
       const purchaseInput = {
+        ...(splitKey ? { request_key: splitKey } : {}),
         supplier_id: selectedSupplierId,
         supplier_invoice_number: supplierInvoiceNumber.trim() || null,
         purchase_date: toDateInputValue(new Date()),
         payment_type: purchasePaymentType,
+        ...(paymentParts ? { payment_parts: paymentParts.parts } : {}),
         lines: invoiceLines,
         // Slice 06E: account paid from (Cash = nulls). Travels with the
         // offline local row too, so a synced purchase keeps its account.
-        paymentAccountId: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.paymentAccountId ?? null : null,
-        accountCurrency: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountCurrency ?? null : null,
-        accountAmount: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountAmount ?? null : null,
-        exchangeRate: purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.exchangeRate ?? null : null,
+        paymentAccountId: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.paymentAccountId ?? null : null,
+        accountCurrency: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountCurrency ?? null : null,
+        accountAmount: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.accountAmount ?? null : null,
+        exchangeRate: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.exchangeRate ?? null : null,
       };
 
       // Slice S6 — desktop offline (or a POST that never reaches the
@@ -11693,7 +11745,7 @@ export default function Home() {
       // after sync; the synced purchase still lands in the history
       // list for review.)
       const savePurchaseLocally = async (requestKey?: string): Promise<boolean> => {
-        if (!isDesktopApp() || !currentOrganizationId || !currentProfile?.id) return false;
+        if ((!isDesktopApp() && !paymentParts) || !currentOrganizationId || !currentProfile?.id) return false;
         const scope = `${currentOrganizationId}:${currentProfile.id}`;
         try {
           // Slice 4 — reuse the request key the failed online attempt
@@ -11707,7 +11759,10 @@ export default function Home() {
           return false;
         }
         notifyLocalPurchasesChanged();
-        setInvoiceMessage(t('offline.purchaseSavedOffline'));
+        setInvoiceMessage(!isDesktopApp() && paymentParts
+          ? "Connection lost. Purchase and all payment lines are saved in this browser, pending sync."
+          : t('offline.purchaseSavedOffline'));
+        if (paymentParts) setPurchaseMultiplePayment(false);
         setSelectedSupplierId(null);
         setSupplierInvoiceNumber("");
         setPurchaseLines([]);
@@ -11716,9 +11771,9 @@ export default function Home() {
         return true;
       };
       const purchaseOffline =
-        isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine;
+        (isDesktopApp() || !!paymentParts) && typeof navigator !== "undefined" && !navigator.onLine;
       if (purchaseOffline) {
-        const savedOffline = await savePurchaseLocally();
+        const savedOffline = await savePurchaseLocally(splitKey);
         setInvoiceLoading(false);
         if (!savedOffline) {
           setInvoiceError(t('page.failedCreatePurchaseInvoice'));
@@ -11726,6 +11781,9 @@ export default function Home() {
         return;
       }
 
+      if (splitScope && splitKey) {
+        await getLocalPurchasesBackend().upsert(splitScope, newLocalPurchaseRow(purchaseInput, splitKey));
+      }
       let result: Awaited<ReturnType<typeof createPurchase>>;
       try {
         result = await createPurchase(purchaseInput);
@@ -11736,19 +11794,32 @@ export default function Home() {
         // still sync it exactly once with the same request key. A
         // server refusal (a 4xx: validation, fingerprint mismatch,
         // forbidden) is a real error and is never parked.
-        if (shouldParkPurchaseSaveError(caught)) {
+        if (shouldParkPurchaseSaveError(caught, !!paymentParts)) {
           const requestKey = (caught as { requestKey?: string } | null)?.requestKey;
-          const savedOffline = await savePurchaseLocally(requestKey);
+          const savedOffline = await savePurchaseLocally(requestKey ?? splitKey);
           setInvoiceLoading(false);
           if (!savedOffline) {
             setInvoiceError(t('page.failedCreatePurchaseInvoice'));
           }
           return;
         }
+        if (splitScope && splitKey) {
+          await getLocalPurchasesBackend().upsert(splitScope, {
+            ...newLocalPurchaseRow(purchaseInput, splitKey),
+            syncStatus: "rejected",
+            syncError: caught instanceof Error ? caught.message : "Purchase could not be saved.",
+          });
+          notifyLocalPurchasesChanged();
+        }
         throw caught;
+      }
+      if (splitScope && splitKey) {
+        await getLocalPurchasesBackend().remove(splitScope, splitKey).catch(console.error);
+        notifyLocalPurchasesChanged();
       }
       if ("approvalRequestId" in result) {
         setInvoiceMessage("Purchase sent for approval.");
+        if (paymentParts) setPurchaseMultiplePayment(false);
         setSelectedSupplierId(null);
         setSupplierInvoiceNumber("");
         setPurchaseLines([]);
@@ -11756,7 +11827,9 @@ export default function Home() {
         return;
       }
       const transactionId = result.transaction.id;
+      if (paymentParts) setPurchaseMultiplePayment(false);
       const systemInvoiceNumber = result.transaction.invoice_number;
+      if (printSplit && paymentParts) handlePrintPurchaseInvoice(result.transaction as PurchaseTransaction, result.items);
 
       setInvoiceMessage(t('page.purchaseInvoiceCreated')
         + ((result as { accountWarning?: string }).accountWarning ? " " + t('settings.paAttachWarning') : ""));
@@ -17189,6 +17262,8 @@ export default function Home() {
         <div><strong>${t('sell.saleDate')}:</strong> ${escapeHtml(formatDate(transaction.sale_date ?? transaction.created_at))}</div>
         <div><strong>${t('sell.customer')}:</strong> ${escapeHtml(customer?.customer_name ?? t('sell.unknownCustomer'))}</div>
         <div><strong>${t('sell.paymentType')}:</strong> ${escapeHtml(transaction.payment_type === "credit" ? t('sell.paymentCredit') : transaction.payment_type === "card" ? t('sell.paymentCard') : t('sell.paymentCash'))}</div>
+        ${invoicePaymentText((transaction as { split_tender?: unknown }).split_tender) ? `<div>${escapeHtml(invoicePaymentText((transaction as { split_tender?: unknown }).split_tender))}</div>` : ""}
+
         ${
           transaction.notes && transaction.notes.trim() !== ""
             ? `<div><strong>${t('sell.notesLabel')}:</strong> ${escapeHtml(transaction.notes)}</div>`
@@ -17236,9 +17311,9 @@ export default function Home() {
     );
   };
 
-  const handlePrintPurchaseInvoice = (transaction: PurchaseTransaction) => {
+  const handlePrintPurchaseInvoice = (transaction: PurchaseTransaction, items?: PurchaseItemRecord[]) => {
     const supplier = suppliers.find((item) => item.id === transaction.supplier_id);
-    const lineItems = purchaseItems.filter((item) => item.purchase_transaction_id === transaction.id);
+    const lineItems = items ?? purchaseItems.filter((item) => item.purchase_transaction_id === transaction.id);
     const linkedPurchaseExpenses = expenses.filter(
       (expense) => expense.purchase_transaction_id === transaction.id
     );
@@ -17290,6 +17365,8 @@ export default function Home() {
         <div><strong>${t('buy.purchaseDate')}:</strong> ${escapeHtml(formatDate(transaction.purchase_date ?? transaction.created_at))}</div>
         <div><strong>${t('buy.supplierPrefix')}</strong> ${escapeHtml(supplier?.supplier_name ?? t('print.unknownSupplier'))}</div>
         <div><strong>${t('buy.paymentStatus')}:</strong> ${escapeHtml(paymentStatus)}</div>
+        ${invoicePaymentText((transaction as { split_tender?: unknown }).split_tender) ? `<div>${escapeHtml(invoicePaymentText((transaction as { split_tender?: unknown }).split_tender))}</div>` : ""}
+
       </div>
       <table>
         <thead>${renderHeaderRows([t('sell.product'), t('sell.quantity'), t('products.purchasePrice'), t('buy.lineTotal'), t('print.batch'), t('print.expiry')])}</thead>
@@ -20382,14 +20459,20 @@ export default function Home() {
     if (sectionId === "business-settings") {
       setSettingsPage(settingsTarget);
     }
+    const sectionChanged = activeSectionRef.current !== sectionId;
     setActiveSection(sectionId);
     setMobileMenuOpen(false);
     if (typeof window !== "undefined") {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        sectionId === "business-settings" ? settingsHash(settingsTarget) : `#${sectionId}`,
-      );
+      const targetHash = sectionId === "business-settings" ? settingsHash(settingsTarget) : `#${sectionId}`;
+      // User navigation pushes a history entry so browser Back returns
+      // to the previous section (Quick Sale -> Dashboard) instead of
+      // exiting the app. Hash-applied changes (Back/Forward/deep link)
+      // only replace, so they never truncate the forward stack.
+      if (sectionChanged && !applyingHashRef.current && window.location.hash !== targetHash) {
+        window.history.pushState(window.history.state, "", targetHash);
+      } else {
+        window.history.replaceState(window.history.state, "", targetHash);
+      }
     }
     window.setTimeout(() => {
       document.getElementById("tradeos-main-content")?.scrollTo({ top: 0, behavior: "smooth" });
@@ -21293,6 +21376,54 @@ export default function Home() {
       </div>
     ) : null;
 
+  // Maps pin auto-extract: pasting a full Google Maps link fills
+  // latitude/longitude from the pin inside the URL immediately; a
+  // short share link (maps.app.goo.gl) carries no coordinates, so it
+  // is resolved server-side (redirect follow) and the pin fills when
+  // it returns — only if the link in the box is still that link.
+  // Manual coordinate edits afterwards always stand.
+  const handleBusinessSettingsMapsUrlChange = (value: string) => {
+    mapsUrlLatestRef.current = value;
+    setBusinessSettingsMapsUrl(value);
+    const pin = extractMapsPin(value);
+    if (pin) {
+      setBusinessSettingsLatitude(String(pin.latitude));
+      setBusinessSettingsLongitude(String(pin.longitude));
+      setMapsPinStatus("extracted");
+      return;
+    }
+    setMapsPinStatus(null);
+    if (!isGoogleMapsShortLink(value)) return;
+    setMapsPinStatus("resolving");
+    void (async () => {
+      try {
+        const response = await cloudFetch("/api/maps/resolve-pin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: value.trim() }),
+        });
+        const result = await response.json().catch(() => null);
+        const resolved = result?.pin as { latitude?: unknown; longitude?: unknown } | null;
+        if (
+          response.ok && result?.ok &&
+          typeof resolved?.latitude === "number" &&
+          typeof resolved?.longitude === "number"
+        ) {
+          // Apply only if the box still holds this exact link.
+          if (mapsUrlLatestRef.current === value) {
+            setBusinessSettingsLatitude(String(resolved.latitude));
+            setBusinessSettingsLongitude(String(resolved.longitude));
+            setMapsPinStatus("extracted");
+          }
+          return;
+        }
+        setMapsPinStatus((current) => (current === "resolving" ? null : current));
+      } catch {
+        setMapsPinStatus((current) => (current === "resolving" ? null : current));
+      }
+    })();
+  };
+
   const handleSaveSettingsPage = async (page: "profile" | "drawer") => {
     if (businessSettingsLoading || settingsSaveInFlightRef.current || !settingsReady || !settingsPageDirty(page)) return;
     setBusinessSettingsError(null);
@@ -21783,7 +21914,7 @@ export default function Home() {
     return buildTopProductRows(products.flatMap(product => {
       const total = totals.get(String(product.id));
       return total ? [{ name: product.name, unitType: product.unit_type ?? null, ...total }] : [];
-    }), value => formatDashboardMoney(displayCurrency, displayFxRate, value));
+    }), value => formatDashboardMoneyKnown(value));
   };
   const dashboardPeriodMetrics = (range: DashboardRange) => {
     const ids = new Set(salesTransactions.filter(tx =>
@@ -21803,7 +21934,7 @@ export default function Home() {
         else profit += revenue - cogs;
       }
     }
-    const money = (value: number) => formatDashboardMoney(displayCurrency, displayFxRate, value);
+    const money = (value: number) => formatDashboardMoneyKnown(value);
     return {
       sales: dashboardSalesGrant ? { value: money(sales) } : undefined,
       profit: dashboardProfitGrant ? { value: money(profit), unknownCostLines, unknownCostAmount: money(unknownCostRevenue) } : undefined,
@@ -22490,6 +22621,11 @@ export default function Home() {
       )}
           <div>
 
+        {/* Books-currency conversion pause: visible on every section
+            while a conversion runs, so nobody fills a sale/purchase
+            only to hit the server pause. Renders nothing otherwise. */}
+        <ConversionPauseBanner organizationId={currentOrganizationId} />
+
         {!activeSectionAllowed && staffPermissionsResolved && (
         <section className="rounded border border-destructive/20 bg-destructive/5 p-5">
           <h2 className="text-xl font-medium text-destructive/90">{t('sections.permissionRequired')}</h2>
@@ -22565,17 +22701,17 @@ export default function Home() {
             key={dashboardPeriodScope}
             userName={workspaceUserName}
             restricted
-            currencyCode={displayCurrency}
+            currencyCode={booksCurrencyKnown ? booksCurrency : undefined}
             periodToday={dashboardToday}
             periodScope={dashboardPeriodScope}
             periodMetrics={dashboardSalesGrant || dashboardProfitGrant ? dashboardPeriodMetrics : undefined}
             metricReadStates={dashboardMetricReadStates}
             todaySales={dashboardSalesGrant ? { value: "" } : undefined}
             todayProfit={dashboardProfitGrant ? { value: "" } : undefined}
-            inventoryValue={dashboardInventoryGrant ? { value: formatDashboardMoney(displayCurrency, displayFxRate, inventoryValue) } : undefined}
-            outstandingReceivables={dashboardReceivablesGrant ? { value: formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables) } : undefined}
-            outstandingPayables={dashboardPayablesGrant ? { value: formatDashboardMoney(displayCurrency, displayFxRate, totalPayables) } : undefined}
-            cashFlow={dashboardReceivablesGrant && dashboardPayablesGrant ? formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables - totalPayables) : undefined}
+            inventoryValue={dashboardInventoryGrant ? { value: formatDashboardMoneyKnown(inventoryValue) } : undefined}
+            outstandingReceivables={dashboardReceivablesGrant ? { value: formatDashboardMoneyKnown(totalReceivables) } : undefined}
+            outstandingPayables={dashboardPayablesGrant ? { value: formatDashboardMoneyKnown(totalPayables) } : undefined}
+            cashFlow={dashboardReceivablesGrant && dashboardPayablesGrant ? formatDashboardMoneyKnown(totalReceivables - totalPayables) : undefined}
           />
         )}
         {activeSection === "dashboard" && !staffDashboardData.isStaff && (
@@ -22585,8 +22721,8 @@ export default function Home() {
             periodScope={dashboardPeriodScope}
             periodMetrics={dashboardPeriodMetrics}
             exportActivity={dashboardActivityReady ? exportDashboardActivity : undefined}
-            cashFlow={formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables - totalPayables)}
-            currencyCode={displayCurrency}
+            cashFlow={formatDashboardMoneyKnown(totalReceivables - totalPayables)}
+            currencyCode={booksCurrencyKnown ? booksCurrency : undefined}
             metricReadStates={dashboardMetricReadStates}
             metricLastSuccessfulAt={dashboardMetricLastSuccessfulAt}
             onRetryFailedReads={retryFailedDashboardReads}
@@ -22604,15 +22740,15 @@ export default function Home() {
             onToggleCustomize={() => homeWidgets.setCustomizing((value) => !value)}
             droppedCards={droppedSectionCards}
             userName={workspaceUserName}
-            todaySales={{ value: formatDashboardMoney(displayCurrency, displayFxRate, todaySalesAmount) }}
-            todayProfit={{ value: formatDashboardMoney(displayCurrency, displayFxRate, todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoney(displayCurrency, displayFxRate, todayProfitTotals.unknownCostRevenue) }}
-            inventoryValue={{ value: formatDashboardMoney(displayCurrency, displayFxRate, inventoryValue) }}
-            outstandingReceivables={{ value: formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables) }}
-            outstandingPayables={{ value: formatDashboardMoney(displayCurrency, displayFxRate, totalPayables) }}
+            todaySales={{ value: formatDashboardMoneyKnown(todaySalesAmount) }}
+            todayProfit={{ value: formatDashboardMoneyKnown(todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoneyKnown(todayProfitTotals.unknownCostRevenue) }}
+            inventoryValue={{ value: formatDashboardMoneyKnown(inventoryValue) }}
+            outstandingReceivables={{ value: formatDashboardMoneyKnown(totalReceivables) }}
+            outstandingPayables={{ value: formatDashboardMoneyKnown(totalPayables) }}
             lowStockAlerts={{ value: String(reorderRecommendationSummary.urgentReorderCount), count: reorderRecommendationSummary.urgentReorderCount }}
             healthScore={businessHealthScore.score}
             healthMetrics={[
-              { label: t('dashboard.cashFlow'), readStatus: dashboardMetricReadStates["cash-flow"], value: formatDashboardMoney(displayCurrency, displayFxRate, totalReceivables - totalPayables), status: businessHealthCashFlowStatus(totalReceivables, totalPayables) },
+              { label: t('dashboard.cashFlow'), readStatus: dashboardMetricReadStates["cash-flow"], value: formatDashboardMoneyKnown(totalReceivables - totalPayables), status: businessHealthCashFlowStatus(totalReceivables, totalPayables) },
               { label: t('dashboard.inventoryHealth'), value: t('dashboard.lowStockCount').replace('{count}', String(lowStockProducts.length)), status: lowStockProducts.length > 5 ? "critical" as const : lowStockProducts.length > 2 ? "warning" as const : "good" as const },
               { label: t('dashboard.profitMargin'), value: businessIntelligenceAnalytics.overview.totalSalesAmount > 0 ? `${((businessIntelligenceAnalytics.overview.estimatedNetProfit / businessIntelligenceAnalytics.overview.totalSalesAmount) * 100).toFixed(1)}%` : "0%", status: businessHealthProfitMarginStatus(businessIntelligenceAnalytics.overview.totalSalesAmount > 0 ? (businessIntelligenceAnalytics.overview.estimatedNetProfit / businessIntelligenceAnalytics.overview.totalSalesAmount) * 100 : 0) },
               { label: t('dashboard.stockHealth'), value: t('dashboard.outOfStockCount').replace('{count}', String(reorderRecommendationSummary.outOfStockCount)), status: reorderRecommendationSummary.outOfStockCount > 3 ? "critical" as const : "good" as const },
@@ -22721,15 +22857,15 @@ export default function Home() {
             revenueData={buildRevenueTrendData(businessIntelligenceAnalytics.dailyTrends)}
             profitData={profitTrend.points}
             profitUnknownCostLines={profitTrend.unknownCostLines}
-            profitUnknownCostAmount={formatDashboardMoney(displayCurrency, displayFxRate, profitTrend.unknownCostRevenue)}
-            formatChartValue={(value: number) => formatDashboardMoney(displayCurrency, displayFxRate, value)}
+            profitUnknownCostAmount={formatDashboardMoneyKnown(profitTrend.unknownCostRevenue)}
+            formatChartValue={(value: number) => formatDashboardMoneyKnown(value)}
             topCustomers={buildTopCustomerRows(
               businessIntelligenceAnalytics.topCustomersBySales.map((c) => ({
                 name: c.customerName,
                 totalSales: c.totalSales,
                 previousTotalSales: previousBiRange ? c.previousTotalSales : null,
               })),
-              (value) => formatDashboardMoney(displayCurrency, displayFxRate, value),
+              (value) => formatDashboardMoneyKnown(value),
             )}
             onViewAllActivity={() => handleSectionChange("activity-logs")}
             topProducts={dashboardTopProductRows()}
@@ -23555,7 +23691,7 @@ export default function Home() {
                               <div className="text-xs text-warning-text">{t('profit.partialCostData')}</div>
                             )}
                           </td>
-                          <td className="py-2 pr-3 text-foreground/80">{product.quantitySold}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{formatQuantity(product.quantitySold)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.revenue)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.cost)}</td>
                           <td className="py-2 pr-3 font-medium text-foreground">
@@ -23744,9 +23880,9 @@ export default function Home() {
                   <tr key={item.productId}>
                     <td><CatalogIdentity title={item.productName} icon={<CatalogPackageIcon className="size-5" />} /></td>
                     <td className="whitespace-nowrap tabular-nums">{item.defaultSellingPrice == null ? "—" : formatBooksMoney(Number(item.defaultSellingPrice))}</td>
-                    <td className="tabular-nums">{item.purchasedQty}</td>
-                    <td className="tabular-nums">{item.soldQty}</td>
-                    <td className="font-semibold tabular-nums">{item.currentStock}</td>
+                    <td className="tabular-nums">{formatQuantity(item.purchasedQty)}</td>
+                    <td className="tabular-nums">{formatQuantity(item.soldQty)}</td>
+                    <td className="font-semibold tabular-nums">{formatQuantity(item.currentStock)}</td>
                     <td>
                       {(() => {
                         const snapshot = inventorySnapshots.find(
@@ -23829,15 +23965,15 @@ export default function Home() {
                             </div>
                           </td>
                           <td className="px-3 py-3">
-                            {recommendation.currentStock} {recommendation.unitType}
+                            {formatQuantity(recommendation.currentStock)} {recommendation.unitType}
                           </td>
                           <td className="px-3 py-3">
                             {recommendation.reorderLevel > 0
-                              ? `${recommendation.reorderLevel} ${recommendation.unitType}`
+                              ? `${formatQuantity(recommendation.reorderLevel)} ${recommendation.unitType}`
                               : t('inventory.setReorderFirst')}
                           </td>
                           <td className="px-3 py-3">
-                            {recommendation.recentSalesQuantity} {recommendation.unitType}
+                            {formatQuantity(recommendation.recentSalesQuantity)} {recommendation.unitType}
                           </td>
                           <td className="px-3 py-3">
                             {recommendation.dailyAverageSales > 0
@@ -23851,7 +23987,7 @@ export default function Home() {
                           </td>
                           <td className="px-3 py-3">
                             {recommendation.reorderLevel > 0
-                              ? `${recommendation.suggestedReorderQuantity} ${recommendation.unitType}`
+                              ? `${formatQuantity(recommendation.suggestedReorderQuantity)} ${recommendation.unitType}`
                               : t('inventory.setReorderFirst')}
                           </td>
                           <td className="px-3 py-3">
@@ -24398,7 +24534,17 @@ export default function Home() {
             {/* Phase D (user-visit UX): mini-tabs for concurrent invoices.
                 One strip above both sale surfaces — they share the live
                 sale state, so the active tab is the sale in either view. */}
-            <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} disabled={salesInvoiceLoading || productsLoading} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
+            <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} disabled={salesInvoiceLoading || productsLoading || saleMultiplePayment} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
+            {salesPaymentType !== "credit" && <label className="flex min-h-11 items-center gap-2">
+              <input className="size-5 focus-visible:ring-2 focus-visible:ring-ring" type="checkbox" checked={saleMultiplePayment}
+                onChange={event => { salePartsRef.current = null; setSaleMultiplePayment(event.target.checked); }} />
+              Multiple payment
+            </label>}
+            {salesPaymentType !== "credit" && saleMultiplePayment &&
+              <InvoiceMultiplePayment key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
+                request={cloudFetch} currency={booksCurrency} total={String(roundMoney(currentSalesInvoiceTotal ?? 0))}
+                onChange={updateSaleParts} onSave={() => void handleCreateSalesInvoice(false, false)} onPrint={() => void handleCreateSalesInvoice()}
+                busy={salesInvoiceLoading} />}
             {quickSaleMode && <RetailPOS key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
               sale={{ lines: salesLines, customerId: selectedCustomerIdForSale, date: salesInvoiceDate, paymentType: salesPaymentType, discount: salesDiscountAmount, discountType: salesDiscountType, tax: salesTaxRate, cashReceived: posCashReceived, scanUnit: saleScanUnit, notes: salesNotes }}
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
@@ -24517,10 +24663,9 @@ export default function Home() {
             </div>
 
 
-            {salesPaymentType !== "credit" && (
+            {salesPaymentType !== "credit" && !saleMultiplePayment && (
               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
-                booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
-                selectedId={saleAccountId}
+                booksAmount={String(currentSalesInvoiceTotal ?? "")} selectedId={saleAccountId}
                 onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
                 onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
             )}
@@ -25094,7 +25239,7 @@ export default function Home() {
                   }))
                 );
                 return (
-                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}</div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
+                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="font-medium text-foreground">{t('sell.invoiceLabel')}: {tx.invoice_number}</div>
                       {!isPendingHistory && (
@@ -25613,7 +25758,7 @@ export default function Home() {
                           const product = products.find((p) => String(p.id) === String(item.product_id));
                           return (
                             <div key={item.id}>
-                              {product?.name ?? t('sell.unknownProduct')} × {item.quantity_ordered}
+                              {product?.name ?? t('sell.unknownProduct')} × {formatQuantity(item.quantity_ordered)}
                             </div>
                           );
                         })}
@@ -25940,7 +26085,7 @@ export default function Home() {
                           const product = products.find((p) => String(p.id) === String(item.product_id));
                           return (
                             <div key={item.id}>
-                              {product?.name ?? t('sell.unknownProduct')} × {item.quantity} {unitLabelFor(product, item.unit_mode ?? "main")}
+                              {product?.name ?? t('sell.unknownProduct')} × {formatQuantity(item.quantity)} {unitLabelFor(product, item.unit_mode ?? "main")}
                               {item.batch_number ? ` (${t('sell.batch')} ${item.batch_number})` : ""}
                             </div>
                           );
@@ -26164,7 +26309,7 @@ export default function Home() {
                           return (
                             <tr key={productId} className="border-b border-border/50 last:border-0">
                               <td className="px-3 py-2">{product?.name ?? t('sell.unknownProduct')}</td>
-                              <td className="px-3 py-2">{totals.quantity}</td>
+                              <td className="px-3 py-2">{formatQuantity(totals.quantity)}</td>
                               <td className="px-3 py-2">{formatBooksMoney(totals.revenue)}</td>
                               <td className="px-3 py-2">{formatBooksMoney(totals.cost)}</td>
                               <td className="px-3 py-2">{formatBooksMoney(totals.revenue - totals.cost)}</td>
@@ -28237,7 +28382,7 @@ export default function Home() {
                                   {r.status === "Out of Stock" ? t('stock.outOfStock') : r.status === "Reorder Needed" ? t('products.statusReorderNeeded') : r.status === "No Reorder Level" ? t('inventory.missingReorderLevel') : t('stock.healthy')}
                                 </span>
                               </td>
-                              <td className="py-2 pr-3 text-foreground/80">{r.stock}</td>
+                              <td className="py-2 pr-3 text-foreground/80">{formatQuantity(r.stock)}</td>
                               <td className="py-2 pr-3 text-foreground/80">{r.sold30}</td>
                               <td className="py-2 text-foreground/80">
                                 {r.daysLeft === null ? "—" : Math.max(0, Math.round(r.daysLeft))}
@@ -28622,7 +28767,7 @@ export default function Home() {
                 selectedId={selectedCustomerId}
                 onSelectItem={(selection) => setSelectedCustomerId(selection?.id ?? null)}
                 onViewAll={() => customersListHeadingRef.current?.focus()}
-                status={customersReadStatus === "failed" ? "error" : customersReadStatus === "loading" || customersReadStatus === "not-loaded" ? "loading" : "ready"}
+                status={customers.length > 0 ? "ready" : customersReadStatus === "failed" ? "error" : customersReadStatus === "loading" || customersReadStatus === "not-loaded" ? "loading" : "ready"}
               />
             </div>
 
@@ -28633,7 +28778,7 @@ export default function Home() {
                   <CustomerCatalogErrorBanner onRetry={retryCustomersLoad} hasStaleData={customers.length > 0} />
                 </div>
               )}
-              {(customersReadStatus === "successful-populated" || customersReadStatus === "failed") && filteredCustomers.length > 0 ? (
+              {filteredCustomers.length > 0 ? (
                 <ul className="space-y-3">
                   {filteredCustomers.map((customer) => {
                     const policy = customer.credit_policy ?? "cash_only";
@@ -29300,12 +29445,23 @@ export default function Home() {
                     : t('buy.paymentTypeCashHint')}
                 </span>
               </label>
-              {purchasePaymentType !== "credit" && (
+              {purchasePaymentType !== "credit" && <label className="flex min-h-11 items-center gap-2">
+                <input className="size-5 focus-visible:ring-2 focus-visible:ring-ring" type="checkbox" checked={purchaseMultiplePayment}
+                  onChange={event => { purchasePartsRef.current = null; setPurchaseMultiplePayment(event.target.checked); }} />
+                Multiple payment
+              </label>}
+              {purchasePaymentType !== "credit" && (purchaseMultiplePayment ? (
+                <InvoiceMultiplePayment key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
+                  request={cloudFetch} currency={booksCurrency}
+                  total={String(roundMoney(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0)))}
+                  onChange={updatePurchaseParts} onSave={() => void handleCreatePurchaseInvoice()}
+                  onPrint={() => void handleCreatePurchaseInvoice(true)} busy={invoiceLoading} />
+              ) : (
                 <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
                   label={t('settings.paPaidFromAccount')}
                   booksAmount={String(purchaseLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.purchase_price) || 0), 0))}
                   onChange={(sel, err) => { setPurchaseAccount(sel); setPurchaseAccountError(err); }} />
-              )}
+              ))}
             </div>
 
             <div className="document-lines">
@@ -29445,7 +29601,7 @@ export default function Home() {
 
             <button
               type="button"
-              onClick={handleCreatePurchaseInvoice}
+              onClick={() => void handleCreatePurchaseInvoice()}
               disabled={invoiceLoading}
               className="document-save w-full rounded-lg px-4 py-2 transition disabled:cursor-not-allowed"
             >
@@ -29678,6 +29834,7 @@ export default function Home() {
                     </div>
 
                     <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      <InvoicePaymentBreakdown value={(transaction as { split_tender?: unknown }).split_tender} />
                       <button
                         type="button"
                         onClick={() => handlePrintPurchaseInvoice(transaction)}
@@ -29815,7 +29972,7 @@ export default function Home() {
                                 </div>
                                 <div>
                                   <div className="text-xs uppercase tracking-wide text-muted-foreground/80">{t('sell.quantity')}</div>
-                                  <div>{item.quantity}</div>
+                                  <div>{formatQuantity(item.quantity)}</div>
                                 </div>
                               </div>
                               <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -30194,7 +30351,7 @@ export default function Home() {
                                     />
                                   </div>
                                   <span>
-                                    {safeNumber(item.quantity_received)}/{item.quantity_ordered}
+                                    {formatQuantity(item.quantity_received)}/{formatQuantity(item.quantity_ordered)}
                                   </span>
                                 </div>
                               );
@@ -33446,8 +33603,14 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       </div>
                       <label className="flex min-w-0 flex-col gap-2 text-sm">
                         <span className="font-medium text-foreground">{t('settings.googleMapsLink')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
-                        <input type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={businessSettingsMapsUrl} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.google_maps_url)} onChange={(e) => setBusinessSettingsMapsUrl(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                        <input type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={businessSettingsMapsUrl} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.google_maps_url)} onChange={(e) => handleBusinessSettingsMapsUrlChange(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
                         <span className="text-xs text-muted-foreground">{t('settings.googleMapsHint')}</span>
+                        {mapsPinStatus === "extracted" && (
+                          <span role="status" className="text-xs font-medium text-success">{t('settings.mapsPinExtracted')}</span>
+                        )}
+                        {mapsPinStatus === "resolving" && (
+                          <span role="status" className="text-xs text-muted-foreground">{t('settings.mapsPinResolving')}</span>
+                        )}
                         {settingsFieldErrors.google_maps_url && (
                           <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.google_maps_url}</span>
                         )}
@@ -33542,6 +33705,25 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                           className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           {t('backup.webExport')}
                         </button>
+                        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
+                          {t('backup.webRestore')}
+                          <input type="file" accept="application/json,.json" className="sr-only" disabled={backupBusy}
+                            onChange={(e) => { void (async () => {
+                              const file = e.target.files?.[0]; e.target.value = "";
+                              if (!file) return;
+                              try {
+                                const parsed = JSON.parse(await file.text());
+                                const tables = parsed?.tables ?? {};
+                                const totalRows = Object.values(tables).reduce((n: number, rows: unknown) => n + (Array.isArray(rows) ? rows.length : 0), 0);
+                                if (parsed?.format !== "aankh-web-backup-v1" || parsed?.verified !== true
+                                  || typeof parsed?.exportedAt !== "string" || !parsed?.organization?.id) {
+                                  setBusinessSettingsError(t('backup.restoreInvalid')); return;
+                                }
+                                setWebRestoreConfirmed(false);
+                                setWebRestorePending({ backup: parsed, exportedAt: parsed.exportedAt, totalRows });
+                              } catch { setBusinessSettingsError(t('backup.restoreInvalid')); }
+                            })(); }} />
+                        </label>
                         {isDesktopApp() && (
                           <>
                             <button type="button" onClick={() => void handleExportBackup()} disabled={backupBusy}
@@ -33553,6 +33735,55 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                       </div>
                     ) : (
                       <p className="mt-3 text-sm text-muted-foreground">{t('settings.readOnlyOwner')}</p>
+                    )}
+                    {webRestorePending && isOwner() && (
+                      <div className="mt-4 rounded-xl border border-input bg-muted p-4">
+                        <p className="text-sm font-semibold text-foreground">
+                          {t('backup.restoreWarning').replace('{date}', new Date(webRestorePending.exportedAt).toLocaleString()).replace('{rows}', String(webRestorePending.totalRows))}
+                        </p>
+                        <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
+                          <input type="checkbox" checked={webRestoreConfirmed} disabled={backupBusy}
+                            onChange={(e) => setWebRestoreConfirmed(e.target.checked)} className="h-5 w-5 shrink-0" />
+                          {t('backup.restoreConfirm')}
+                        </label>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          <button type="button" disabled={backupBusy || !webRestoreConfirmed}
+                            onClick={() => { void (async () => {
+                              setBackupBusy(true);
+                              try {
+                                // Auto-backup current data FIRST; abort if it fails.
+                                const cur = await cloudFetch("/api/identity/organization/backup");
+                                if (!cur.ok) throw new Error("auto-backup");
+                                const blob = await cur.blob();
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = url; a.download = `aankh-before-restore-${new Date().toISOString().slice(0, 10)}.json`;
+                                a.click(); URL.revokeObjectURL(url);
+                                const res = await cloudFetch("/api/identity/organization/backup/restore", {
+                                  method: "POST",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ backup: webRestorePending.backup, confirmReplace: true, confirmExportedAt: webRestorePending.exportedAt }),
+                                });
+                                const data = await res.json().catch(() => null);
+                                if (!res.ok) throw new Error(data?.error || "restore");
+                                showSettingsToast("success", t('backup.restoredWeb'));
+                                window.setTimeout(() => window.location.reload(), 1200);
+                              } catch (err: unknown) {
+                                const msg = err instanceof Error ? err.message : "";
+                                setBusinessSettingsError(msg && msg !== "restore" && msg !== "auto-backup" ? msg : t('backup.restoreFailed'));
+                                setBackupBusy(false);
+                              }
+                            })(); }}
+                            className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            {t('backup.restoreNow')}
+                          </button>
+                          <button type="button" disabled={backupBusy}
+                            onClick={() => { setWebRestorePending(null); setWebRestoreConfirmed(false); }}
+                            className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            {t('common.cancel')}
+                          </button>
+                        </div>
+                      </div>
                     )}
                     {backupLegacyPending && isOwner() && (
                       <button type="button" onClick={() => void handleRestoreBackup(true)} disabled={backupBusy}
@@ -33845,7 +34076,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         <li key={item.sales_order_id + String(item.product_id)} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                           <span className="min-w-0 truncate text-foreground/90">{product?.name ?? t('draft.unknownProduct')}</span>
                           <span className="shrink-0 text-muted-foreground">
-                            {item.quantity_ordered} × {formatBooksMoney(Number(item.unit_price ?? 0))}
+                            {formatQuantity(item.quantity_ordered)} × {formatBooksMoney(Number(item.unit_price ?? 0))}
                             {Number(item.discount ?? 0) > 0 && <span className="ml-1 text-destructive">-{formatBooksMoney(Number(item.discount))}</span>}
                           </span>
                         </li>
@@ -33876,7 +34107,8 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                   )}
                 </div>
 
-                {order.payment_type === "cash" && draftReviewAction === "approve" && order.status === "pending_approval" && (
+                <InvoicePaymentBreakdown value={order.split_tender} />
+                {!order.split_tender && order.payment_type === "cash" && draftReviewAction === "approve" && order.status === "pending_approval" && (
                   <div className="mt-3">
                     <label className="mb-1 block text-xs font-medium text-foreground/80">{t('pos.cashReceived')}</label>
                     <input

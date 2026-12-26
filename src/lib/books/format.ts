@@ -4,9 +4,8 @@
  *
  * It never converts and never relabels: no FX rate is consulted, so a
  * stored 312.45 in a EUR-books org renders as €312.45 — exactly the
- * amount on the books. (The display-currency formatter formatPKR, by
- * contrast, divides by the display FX rate or silently relabels 1:1;
- * surfaces migrate here as the books model rolls out.)
+ * amount on the books. (The legacy formatPKR alias now delegates
+ * here too — its old display-FX division/relabel contract is gone.)
  *
  * Fraction digits come from the reviewed currency table
  * (src/lib/regional/settings.ts): 2 for PKR/EUR/USD/…, 0 for JPY,

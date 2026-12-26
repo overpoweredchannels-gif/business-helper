@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { describeControl, describeHelpId, getGuideTopics } from "@/lib/help/guide";
 import { useRegional } from "@/components/regional/RegionalProvider";
+import { shouldAutoShowTutorial, suppressTutorial } from "@/lib/preferences/tutorial";
 
 type HelpItem = { id: number; label: string; description: string; choices: string[]; host: HTMLElement };
 
@@ -29,7 +30,7 @@ export function HelpCenter({ userId }: { userId: string }) {
   const isOpen = selected !== null || tour !== null;
   useEffect(() => {
     try { setIcons(localStorage.getItem(`tradeos-help-icons:${userId}`) !== "hidden"); } catch { /* Browser storage is optional. */ }
-    try { if (!localStorage.getItem(`tradeos-guide-v1:${userId}`)) setTour(0); } catch { setTour(0); }
+    if (shouldAutoShowTutorial(userId)) setTour(0);
   }, [userId]);
   useEffect(() => {
     const element = dialog.current;
@@ -133,9 +134,9 @@ export function HelpCenter({ userId }: { userId: string }) {
     window.addEventListener("resize", schedule); schedule();
     return () => { observer.disconnect(); resize.disconnect(); cancelAnimationFrame(frame); hosts.forEach(host => host.remove()); parents.forEach((position, parent) => { parent.style.position = position; }); window.removeEventListener("resize", schedule); marked.forEach(element => { element.removeAttribute("data-context-help-target"); element.style.removeProperty("--tradeos-help-padding"); }); helpControlMap.current.clear(); /* helpControl.current is intentionally preserved: it was captured at activation and is consumed by the dialog-close restoration. */ };
   }, [icons, isOpen, language]);
-  const close = () => { setSelected(null); setTour(null); setSearch(""); };
+  const close = () => { if (tour !== null) { try { localStorage.setItem(`tradeos-guide-v1:${userId}`, "complete"); } catch {} } setSelected(null); setTour(null); setSearch(""); };
   const toggleIcons = () => setIcons(current => { try { localStorage.setItem(`tradeos-help-icons:${userId}`, current ? "hidden" : "visible"); } catch { /* Browser storage is optional. */ } return !current; });
-  const complete = () => { try { localStorage.setItem(`tradeos-guide-v1:${userId}`, "complete"); } catch { /* Help stays usable when browser storage is unavailable. */ } close(); };
+  const complete = () => { suppressTutorial(userId); close(); };
   const iconLayer = icons && !isOpen ? items.filter(item => item.host.isConnected).map(item => createPortal(<button data-app-help type="button" aria-label={`${t('help.helpPrefix')} ${item.label}`} title={`${t('help.helpPrefix')} ${item.label}`} onClick={event => { event.preventDefault(); event.stopPropagation(); // Retain the actual associated control (not the portal button).
         // Retrieved from the ref map populated during field collection.
         const ctrl = helpControlMap.current.get(item.id) || null;

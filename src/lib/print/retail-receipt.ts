@@ -1,5 +1,6 @@
 import { calculateSaleAmounts, calculateSaleLineTotal, roundMoney } from "@/lib/sales/sale-amounts";
 import type { AtomicSaleInput } from "@/lib/sales/atomic-sale-client";
+import { invoicePaymentText } from "@/lib/payments/invoice-payment-parts";
 import { formatDate, formatBooksMoney } from "@/lib/tradeos/formatters";
 import { calendarDateOf } from "@/lib/regional/dates";
 import { DEFAULT_PRINT_TEMPLATES } from "./default-templates";
@@ -35,6 +36,7 @@ export type Receipt = {
   payment: string;
   /** Free-text sale note, printed on the receipt when present. */
   notes?: string | null;
+  paymentBreakdown?: string;
   /**
    * Slice S2 (desktop only): the "Pending sync" label for a provisional
    * receipt, printed under the invoice number. Set only when `number` is
@@ -273,7 +275,8 @@ export function buildAtomicSaleReceipt(
     payment: String(transaction.payment_type ?? details.fallbackPayment),
     // sales_atomic_result returns the whole transaction row, so notes
     // arrives here with no extra select once the RPC stores it.
-    notes: typeof transaction.notes === "string" && transaction.notes.trim() !== "" ? transaction.notes : null,
+    notes: typeof transaction.notes === "string" ? transaction.notes.trim() : null,
+    paymentBreakdown: invoicePaymentText(transaction.split_tender),
     lines,
   };
 }
@@ -338,7 +341,8 @@ export function buildOfflineSaleReceipt(
       ? Math.max(0, input.cash_received - calculated.total)
       : 0,
     payment: input.payment_type,
-    notes: typeof input.notes === "string" && input.notes.trim() !== "" ? input.notes : null,
+    notes: typeof input.notes === "string" ? input.notes.trim() : null,
+    paymentBreakdown: invoicePaymentText(input.payment_parts),
     lines,
   };
 }
@@ -391,6 +395,7 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
   ].filter(Boolean).map(escapeHtml).join(" · ");
   // Sale note (Phase A): printed under the header meta when the sale
   // carried one, so the packer/cashier sees it on the paper copy.
+  const paymentLine = receipt.paymentBreakdown ? `<p>${escapeHtml(receipt.paymentBreakdown)}</p>` : "";
   const notesLine = receipt.notes
     ? `<p>${escapeHtml(chrome.notesLabel ?? "Notes")}: ${escapeHtml(receipt.notes)}</p>`
     : "";
@@ -423,5 +428,5 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
     .grand-total{border-top:1px solid ${template.page.rule};padding-top:1mm;font-size:${template.footer.valueSizePx}px}
     .footer{border-top:1px solid ${template.page.rule};margin-top:2mm;padding-top:1mm;font-size:${template.footer.footnoteSizePx}px}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${template.footer.showFootnote ? `<p class="footer">${escapeHtml(resolved.footnoteText)}</p>` : ""}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
+  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${template.footer.showFootnote ? `<p class="footer">${escapeHtml(resolved.footnoteText)}</p>` : ""}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
 }

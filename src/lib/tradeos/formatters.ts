@@ -3,14 +3,23 @@ import { formatCalendarDate } from "@/lib/regional/dates";
 import { isCurrency, parseTimeZone, type Currency, type RegionalLocale } from "@/lib/regional/settings";
 import { formatBooksAmount } from "@/lib/books/format";
 
-/** App-wide display currency. Amounts in TradeOS are plain numbers denominated
- * in the organisation's operating currency; this setting controls which
- * currency every formatted amount is labelled with, everywhere formatPKR /
- * formatCurrency is used. Default PKR preserves existing behaviour exactly.
- * The RegionalProvider owns this value (cookie-persisted) and pushes changes
- * here; components re-render via the provider when it changes. */
-let activeCurrency: Currency = "PKR";
+/** Number locale for formatted amounts. The RegionalProvider pushes
+ * the UI language's locale here; components re-render via the
+ * provider when it changes. */
 let activeNumberLocale = "en-PK";
+
+/**
+ * Legacy display-currency state. There is no separate display
+ * currency any more: every amount is denominated in the
+ * organization's books currency and formatted in it (formatBooksMoney
+ * below). These setters/getters survive only so the RegionalProvider
+ * and older call sites keep compiling — the values are recorded for
+ * the provider's snap-to-books logic but NEVER consulted when
+ * formatting: no FX division, no 1:1 relabelling, ever. That was the
+ * old formatPKR contract, and it mislabelled books amounts whenever
+ * a stale display cookie differed from the books currency.
+ */
+let activeCurrency: Currency = "PKR";
 
 export function setActiveCurrency(currency: Currency, numberLocale?: string) {
   activeCurrency = currency;
@@ -21,11 +30,9 @@ export function getActiveCurrency(): Currency {
   return activeCurrency;
 }
 
-/** Owner-entered FX rate: PKR per 1 unit of the active display currency.
- * When set (and the active currency is not PKR), formatted amounts are
- * converted: displayed = stored PKR / rate. Null means "no rate available" —
- * formatting then falls back to plain denomination display (no invented
- * conversion). The RegionalProvider owns fetching and pushing the rate. */
+/** Legacy display FX rate (PKR per 1 unit). Recorded, never applied
+ * to formatting — see setActiveCurrency above. The stored-rate
+ * machinery itself stays: it prices the books-currency SWITCH. */
 let activeRatePkrPerUnit: number | null = null;
 
 export function setActiveFxRate(ratePkrPerUnit: number | null) {
@@ -53,14 +60,6 @@ export function setActiveTimeZone(timeZone: string | null | undefined) {
 
 export function getActiveTimeZone(): string | null {
   return activeTimeZone;
-}
-
-function toDisplayValue(value: unknown): number {
-  const stored = safeNumber(value);
-  if (activeCurrency !== "PKR" && activeRatePkrPerUnit) {
-    return stored / activeRatePkrPerUnit;
-  }
-  return stored;
 }
 
 export const toDateInputValue = (date: Date) => {
@@ -118,24 +117,14 @@ export const getUsableTimestamp = (...dateValues: Array<unknown>) => {
   };
 };
 
-export const formatPKR = (value: unknown) =>
-  new Intl.NumberFormat(activeNumberLocale, {
-    style: "currency",
-    currency: activeCurrency,
-    maximumFractionDigits: 2,
-  }).format(toDisplayValue(value));
-
-export const formatCurrency = formatPKR;
-
 /** The active organization's books currency (organizations.books_currency,
  * resolved by the page when the organization loads — see
- * src/lib/books/currency.ts). Amounts on the migrated surfaces (dashboard,
- * POS, receipts) are denominated in this currency, so they are formatted
- * with it directly: formatBooksMoney NEVER divides by the display FX
- * rate and NEVER relabels — the exact opposite contract from formatPKR.
- * Defaults to PKR, which renders identically to formatPKR with no rate,
- * so un-migrated contexts are unchanged. */
-let activeBooksCurrency: Currency = "PKR";
+ * src/lib/books/currency.ts). Every stored amount is denominated in
+ * this currency, so every formatted amount uses it directly:
+ * formatBooksMoney NEVER divides by an FX rate and NEVER relabels.
+ * Defaults to PKR, the legacy denomination, until the org loads. */
+let activeBooksCurrency: Currency = (() => { try { const raw = typeof localStorage !== "undefined" ? localStorage.getItem("aankh:identity-cache:v1") : null; const c = raw ? JSON.parse(raw)?.booksCurrency : null; return isCurrency(c) ? c : "PKR"; } catch { return "PKR"; } })();
+export const formatQuantity = (value: unknown) => { const n = safeNumber(value); return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000); };
 
 export function setActiveBooksCurrency(currency: Currency) {
   if (isCurrency(currency)) activeBooksCurrency = currency;
@@ -147,6 +136,17 @@ export function getActiveBooksCurrency(): Currency {
 
 export const formatBooksMoney = (value: unknown, currency: Currency = activeBooksCurrency) =>
   formatBooksAmount(safeNumber(value), currency, activeNumberLocale);
+
+/**
+ * Deprecated aliases kept for import compatibility. They format in
+ * the BOOKS currency exactly like formatBooksMoney — the historical
+ * display-currency behaviour (divide by the display FX rate, or
+ * silently relabel 1:1 when no rate was saved) is gone, so no caller
+ * can mislabel a books amount through them. New code should call
+ * formatBooksMoney.
+ */
+export const formatPKR = formatBooksMoney;
+export const formatCurrency = formatBooksMoney;
 
 const DATE_ONLY_VALUE = /^\d{4}-\d{2}-\d{2}$/;
 

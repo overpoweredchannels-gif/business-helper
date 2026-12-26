@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveActor } from "@/lib/identity/api-context";
 import { getDraftSaleService } from "@/lib/sales/services/draft-sale-service";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
+import { conversionPauseRejection } from "@/lib/books/conversion-pause-route";
 
 export const runtime = "nodejs";
 
@@ -105,6 +106,13 @@ async function handlePost(request: NextRequest) {
 
   const { customerId, visitId, routeId, items, notes, expectedDate, saleDate, paymentType, creditDays, invoiceDiscount, invoiceDiscountType, taxRate, cashReceived, paymentAccountId, accountCurrency, accountAmount, exchangeRate } = body;
 
+  // Books-currency conversion pause: a draft entered mid-conversion
+  // carries old-currency prices. Database trigger is the backstop.
+  const pauseRejection = await conversionPauseRejection(context.actor.organizationId);
+  if (pauseRejection) {
+    return NextResponse.json(pauseRejection.body, { status: pauseRejection.status });
+  }
+
   if (!customerId || !items || !Array.isArray(items) || items.length === 0) {
     return NextResponse.json({ ok: false, error: "customerId and items are required" }, { status: 400 });
   }
@@ -112,11 +120,11 @@ async function handlePost(request: NextRequest) {
   if (grant?.allowed && !context.actor.isOwner) {
     let posting;
     try {
-      posting = employeePostingInput(body);
+      posting = employeePostingInput(body, true);
     } catch (error) {
       return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "Invalid payment." }, { status: 400 });
     }
-    if (posting.payment_account_id && (typeof body.requestId !== "string" ||
+    if ((posting.payment_account_id || posting.payment_parts) && (typeof body.requestId !== "string" ||
         !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.requestId))) {
       return NextResponse.json({ ok: false, error: "A request ID is required for an account-backed draft." }, { status: 400 });
     }
@@ -131,6 +139,9 @@ async function handlePost(request: NextRequest) {
     return NextResponse.json(result, { status: result.ok ? 201 : result.status });
   }
 
+  if (Object.hasOwn(body, "payment_parts")) {
+    return NextResponse.json({ ok: false, error: "Use the multiple-payment invoice form to submit this draft." }, { status: 400 });
+  }
   const service = getDraftSaleService();
   let result: Awaited<ReturnType<typeof service.createDraft>>;
   try {

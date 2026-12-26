@@ -180,4 +180,34 @@ assert.equal(
   true,
 );
 
+// Maps pin auto-extract (server backstop): link set + both coords
+// empty fills from the link pin; manual coords win; short links and
+// name-only links leave coords empty.
+{
+  const filled = profileWith({
+    google_maps_url: "https://www.google.com/maps/place/X/@31.5204,74.3587,17z/data=!8m2!3d31.5212345!4d74.3598765",
+  });
+  assert.equal(filled.ok, true);
+  if (filled.ok) {
+    assert.equal(filled.save.fields.latitude, 31.5212345);
+    assert.equal(filled.save.fields.longitude, 74.3598765);
+  }
+  const manual = profileWith({
+    google_maps_url: "https://www.google.com/maps/@31.5204,74.3587,17z",
+    latitude: 30.1,
+    longitude: 70.2,
+  });
+  assert.equal(manual.ok, true);
+  if (manual.ok) {
+    assert.equal(manual.save.fields.latitude, 30.1, "manual coordinates win over the link");
+    assert.equal(manual.save.fields.longitude, 70.2);
+  }
+  const short = profileWith({ google_maps_url: "https://maps.app.goo.gl/abc123" });
+  assert.equal(short.ok, true);
+  if (short.ok) {
+    assert.equal(short.save.fields.latitude, null, "short link cannot auto-fill server-side");
+    assert.equal(short.save.fields.longitude, null);
+  }
+}
+
 console.log("business-settings-safety: all assertions passed");

@@ -32,18 +32,19 @@ type Props = {
 
 const control = 'min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 const label = 'mb-1 block text-sm font-semibold text-foreground';
+let cachedPanel: { accounts: Account[]; ledger: Record<string, LedgerRow> } | null = null;
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function PaymentAccountsPanel({ request, canEdit, booksCurrency, businessName = '' }: Props) {
   const { t } = useRegional();
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  const [accounts, setAccounts] = useState<Account[] | null>(cachedPanel?.accounts ?? null);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<SaveFeedback | null>(null);
   const [editing, setEditing] = useState<Account | 'new' | null>(null);
   const [cardSelected, setCardSelected] = useState<string[] | null>(null);
-  const [ledger, setLedger] = useState<Record<string, LedgerRow>>({});
+  const [ledger, setLedger] = useState<Record<string, LedgerRow>>(cachedPanel?.ledger ?? {});
   const [historyOpen, setHistoryOpen] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transfer, setTransfer] = useState({ from: '', to: '', amount: '', date: today(), notes: '' });
@@ -52,28 +53,32 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
   const [form, setForm] = useState(blank);
 
   const load = useCallback(async () => {
+    // Accounts render as soon as they arrive; the ledger (full-history
+    // aggregation) fills balances in behind them. Awaiting both together
+    // left the page on "Loading" every visit and the cache was only
+    // populated after the slow ledger finished, so leaving early meant
+    // the next visit started from Loading again.
+    const ledgerPromise = canEdit
+      ? request('/api/identity/organization/payment-accounts/ledger').catch(() => null)
+      : Promise.resolve(null);
     try {
-      // Accounts and ledger in parallel: sequential loads left balances
-      // stale and buttons greyed for seconds after every save.
-      const [res, lr] = await Promise.all([
-        request('/api/identity/organization/payment-accounts'),
-        canEdit ? request('/api/identity/organization/payment-accounts/ledger').catch(() => null) : Promise.resolve(null),
-      ]);
+      const res = await request('/api/identity/organization/payment-accounts');
       const data = await res.json().catch(() => ({}));
       if (res.status === 503 && data.setupNeeded) { setSetupNeeded(true); setAccounts([]); return; }
       if (!res.ok) throw new Error(data.error || 'load');
-      setAccounts(data.accounts ?? []); setError(null);
-      // Balances/history are owner-only; employees never call the ledger.
-      if (!canEdit) { setLedger({}); return; }
-      if (lr) {
-        const ld = await lr.json().catch(() => ({}));
-        if (lr.ok && Array.isArray(ld.accounts)) {
-          const map: typeof ledger = {};
-          for (const row of ld.accounts) map[row.accountId ?? 'cash'] = row;
-          setLedger(map);
-        }
-      }
+      setAccounts(data.accounts ?? []); cachedPanel = { accounts: data.accounts ?? [], ledger: cachedPanel?.ledger ?? {} }; setError(null);
     } catch { setError(t('settings.paLoadError')); }
+    // Balances/history are owner-only; employees never call the ledger.
+    if (!canEdit) { setLedger({}); return; }
+    const lr = await ledgerPromise;
+    if (lr) {
+      const ld = await lr.json().catch(() => ({}));
+      if (lr.ok && Array.isArray(ld.accounts)) {
+        const map: Record<string, LedgerRow> = {};
+        for (const row of ld.accounts) map[row.accountId ?? 'cash'] = row;
+        setLedger(map); if (cachedPanel) cachedPanel.ledger = map;
+      }
+    }
   }, [request, t, canEdit]);
   useEffect(() => { void load(); }, [load]);
 
@@ -104,9 +109,11 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
     if (result === true) return;
     setAccounts((prev) => {
       const rows = prev ?? [];
-      return rows.some((a) => a.id === result.id)
+      const next = rows.some((a) => a.id === result.id)
         ? rows.map((a) => (a.id === result.id ? result : a))
         : [...rows, result];
+      cachedPanel = { accounts: next, ledger: cachedPanel?.ledger ?? {} };
+      return next;
     });
   };
   const save = async () => {
@@ -184,6 +191,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
         const toKey = transfer.to || 'cash';
         if (next[fromKey]) next[fromKey] = { ...next[fromKey], balance: next[fromKey].balance - amount, totalOut: next[fromKey].totalOut + amount };
         if (next[toKey]) next[toKey] = { ...next[toKey], balance: next[toKey].balance + amount, totalIn: next[toKey].totalIn + amount };
+        if (cachedPanel) cachedPanel.ledger = next;
         return next;
       });
       setToast({ id: Date.now(), kind: 'success', message: t('settings.paTransferSaved') });

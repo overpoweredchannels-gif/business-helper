@@ -18,7 +18,9 @@ async function main() {
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.actor',true),'')::uuid $$;
       create table organizations(id uuid primary key,books_currency text default 'PKR');
       create table customer_payments(id uuid primary key,organization_id uuid,payment_date date);
-      create table supplier_payments(id uuid primary key,organization_id uuid,payment_date date);
+      create table supplier_payments(id uuid primary key default gen_random_uuid(),organization_id uuid,payment_date date,
+        supplier_id uuid,amount numeric,payment_method text,notes text,created_by_profile_id uuid);
+      create table supplier_payment_allocations(organization_id uuid,supplier_payment_id uuid,purchase_transaction_id uuid,amount numeric);
       create table collections(id uuid primary key,organization_id uuid,created_at timestamptz);
       create table sales_orders(id uuid primary key,organization_id uuid);
       create table profiles(id uuid primary key,organization_id uuid,role text,is_active boolean default true);
@@ -274,6 +276,42 @@ async function main() {
     await db.exec("reset role");
     await db.exec("reset role");
     assert.deepEqual((await db.query("select quantity_ordered::int from purchase_order_items")).rows, [{ quantity_ordered: 2 }]);
+    await db.exec(`update payment_accounts set archived_at=null where id='${purchaseAccount}';
+      update employee_action_grants set settings='{"auto_approve":false}' where action_id='purchases.create'`);
+    const splitPayload = {
+      supplier_id: supplier, payment_type: "cash", lines: [{ product_id: product, quantity: 1, purchase_price: 1 }],
+      payment_parts: [
+        { amount: "0.6", payment_account_id: expenseAccount, account_currency: "PKR", account_amount: "0.6", exchange_rate: "1" },
+        { amount: "0.4", payment_account_id: purchaseAccount, account_currency: "EUR", account_amount: "0.2", exchange_rate: "2" },
+      ],
+    };
+    await become(actor, "service_role");
+    const submitSplit = (payload = splitPayload) => result<{ approvalRequestId: string }>(
+      "select submit_employee_create_request($1,$2,'purchases.create',$3,$4) data", [org,actor,uid(510),JSON.stringify(payload)]);
+    const splitReceipt = await submitSplit();
+    assert.deepEqual(await submitSplit(), splitReceipt);
+    await assert.rejects(submitSplit({ ...splitPayload, payment_parts: [
+      { ...splitPayload.payment_parts[0], amount: "0.5", account_amount: "0.5" },
+      { ...splitPayload.payment_parts[1], amount: "0.5", exchange_rate: "2.5" },
+    ] }), /different|already used/i);
+    const approveSplit = () => result<{ status: string; result: { transaction: { id: string } } }>(
+      "select review_employee_create_request($1,$2,true) data", [employee,splitReceipt.approvalRequestId]);
+    await db.exec(`reset role; update payment_accounts set is_enabled=false where id='${purchaseAccount}'`);
+    const before = await db.query("select count(*) from purchase_transactions");
+    await become(owner);
+    await assert.rejects(approveSplit(), /enabled organization account/);
+    await db.exec(`reset role; update payment_accounts set is_enabled=true where id='${purchaseAccount}'`);
+    assert.deepEqual((await db.query("select count(*) from purchase_transactions")).rows, before.rows);
+    await become(owner);
+    const splitPosted = await approveSplit();
+    assert.deepEqual(await approveSplit(), splitPosted);
+    await db.exec("reset role");
+    assert.deepEqual((await db.query(`select p.payment_account_id,a.amount::float8 from supplier_payment_allocations a
+      join supplier_payments p on p.id=a.supplier_payment_id where a.purchase_transaction_id=$1 order by a.amount desc`,
+      [splitPosted.result.transaction.id])).rows, [
+      { payment_account_id: expenseAccount, amount: 0.6 }, { payment_account_id: purchaseAccount, amount: 0.4 },
+    ]);
+    console.log("Atomic purchase split passed: approval snapshot, all parts, replay and rollback.");
     console.log("Purchase return, named-account purchase and expense posting/replay, and stock grant/deny SQL passed.");
   } finally {
     await db.close();

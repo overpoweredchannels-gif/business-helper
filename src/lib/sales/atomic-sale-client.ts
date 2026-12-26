@@ -8,6 +8,7 @@ import {
 import { parkSaleAsSyncIssue } from "@/lib/offline/sync-issues";
 import { afterSaleConfirmed } from "@/lib/offline/provisional-link";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import type { InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
 
 export { QUEUE_CHANGED_EVENT };
 
@@ -31,6 +32,8 @@ export type AtomicSaleInput = {
   account_currency?: string | null;
   account_amount?: string | null;
   exchange_rate?: string | null;
+  payment_parts?: InvoicePaymentPart[];
+  request_split_review?: boolean;
   credit_override_confirmed: boolean;
   lines: Array<{
     product_id: string;
@@ -231,7 +234,7 @@ async function submitAtomicSale(
   let error: { code?: string; message?: string } | null = null;
   try {
     const outcome = await withSaleRequestTimeout(
-      supabase.rpc("create_sales_invoice_atomic", {
+      supabase.rpc(attempt.input.payment_parts ? "create_sales_invoice_with_parts" : "create_sales_invoice_atomic", {
         p_request_id: attempt.requestId,
         p_input: attempt.input,
       }) as unknown as Promise<{ data: AtomicSaleResult | SaleApprovalSubmission | null; error: { code?: string; message?: string } | null }>,
@@ -272,7 +275,15 @@ async function submitAtomicSale(
   }
   if (!status.error && (status.data?.status === "access_revoked" ||
     status.data?.status === "unknown" && /^[0-9A-Z]{5}$/.test(error?.code ?? ""))) {
-    await removeAttempt(scope, attempt.requestId);
+    if (!attempt.input.payment_parts) await removeAttempt(scope, attempt.requestId);
+    // Books-currency conversion pause (database trigger): name the
+    // pause plainly instead of surfacing the raw books.* code. The
+    // basket stays in the UI, so the cashier retries after the switch.
+    if ((error?.message ?? "").includes("books.conversionInProgress")) {
+      throw new SaleRejectedError(
+        "Sales are paused while the business currency is being converted. Please wait a moment and save again.",
+      );
+    }
     throw new SaleRejectedError(error?.message || "Sale was rejected. Correct the sale details and try again.");
   }
 
@@ -399,7 +410,7 @@ async function processQueueLocked(
         // and the drain continues to the next sale (a parked head must
         // not block the queue behind it). The web build keeps its
         // existing behaviour: drop + queue notice.
-        if (isDesktopApp()) {
+        if (isDesktopApp() || head.input.payment_parts) {
           const parked = await parkSaleAsSyncIssue(supabase, scope, head, caught.message);
           if (parked) {
             if (own && head.requestId === own.requestId) {
@@ -407,6 +418,10 @@ async function processQueueLocked(
               parkedReason = caught.message;
             }
             continue;
+          }
+          if (head.input.payment_parts) {
+            rejectedMessages.push(caught.message);
+            break;
           }
           // The park itself failed: fall through to the notice path so
           // the refusal still surfaces instead of vanishing.

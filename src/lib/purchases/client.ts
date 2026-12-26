@@ -12,17 +12,17 @@ export type PurchaseSaveError = Error & { status?: number; requestKey?: string }
 /**
  * HYBRID Slice 4 — park this save locally instead of losing it?
  *
- * Desktop only. A network failure parks (as before); a server 5xx parks
+ * Desktop purchases and web split purchases are eligible. A network failure or 5xx parks
  * too — the server never confirmed the purchase, so the local row can
  * still sync it exactly once with the same key. A definitive refusal
  * (4xx: validation, fingerprint mismatch, forbidden) is a real error
  * and is never parked — retrying it with the same key can never succeed.
  */
-export function shouldParkPurchaseSaveError(error: unknown): boolean {
-  if (!isDesktopApp()) return false;
+export function shouldParkPurchaseSaveError(error: unknown, multiplePayment = false): boolean {
+  if (!isDesktopApp() && !multiplePayment) return false;
   if (isNetworkError(error)) return true;
   const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" && status >= 500;
+  return typeof status === "number" && (status >= 500 || (multiplePayment && status === 0));
 }
 
 /** Retain the same key after an uncertain network outcome, so retry cannot double stock. */
@@ -55,7 +55,7 @@ export async function createPurchase(input: Record<string, unknown>) {
         ? data.error
         : "Purchase could not be saved. Please retry.",
     ) as PurchaseSaveError;
-    error.status = response.status;
+    error.status = response.ok && input.payment_parts ? 0 : response.status;
     error.requestKey = key;
     throw error;
   }

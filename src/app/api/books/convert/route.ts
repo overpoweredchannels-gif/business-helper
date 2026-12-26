@@ -31,6 +31,11 @@ import {
   type BooksConversionEvent,
   type ControlTotals,
 } from '@/lib/books/service';
+import {
+  claimConversionPause,
+  releaseConversionPause,
+  type ConversionPauseClient,
+} from '@/lib/books/conversion-pause';
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from '@/lib/desktop/cors';
 
 export const runtime = 'nodejs';
@@ -46,6 +51,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   'books.currencyInvalid': 400,
   'books.invalidRate': 400,
   'books.sameCurrency': 409,
+  // Another conversion already holds the sales/purchases pause.
+  'books.conversionInProgress': 409,
   'books.unmappedColumn': 409,
   'books.forbidden': 403,
   'books.organizationNotFound': 404,
@@ -187,6 +194,13 @@ async function runPost(request: NextRequest) {
         currency: resolveBooksCurrency(data.books_currency, data.regional_preferences),
       };
     },
+    // Sales/purchases pause: claim before the RPC, release after —
+    // each its own committed update, visible to entry guards and the
+    // database triggers for the whole conversion window.
+    claimPause: (organizationId) =>
+      claimConversionPause(supabase as unknown as ConversionPauseClient, organizationId),
+    releasePause: (organizationId, claim) =>
+      releaseConversionPause(supabase as unknown as ConversionPauseClient, organizationId, claim),
     async execute(input) {
       const { data, error } = await supabase.rpc('convert_organization_books_currency', {
         p_organization_id: input.organizationId,

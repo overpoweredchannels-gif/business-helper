@@ -49,6 +49,17 @@ export interface BooksConversionDeps {
   loadState(
     organizationId: string,
   ): Promise<{ kind: 'ready'; currency: Currency } | { kind: 'missing' }>;
+  /**
+   * Claim the sales/purchases pause (see conversion-pause.ts) AFTER
+   * validation and the same-currency check, BEFORE execute — so a
+   * refused request never pauses entry, and a real conversion never
+   * runs unguarded. Throws books.conversionInProgress when another
+   * conversion already holds the pause. Returns the claim token.
+   */
+  claimPause(organizationId: string): Promise<string>;
+  /** Release a claim. Called in a finally around execute; must not
+   * throw (a stuck flag is developer-recovered, never masked). */
+  releasePause(organizationId: string, claim: string): Promise<void>;
   /** Runs the atomic database conversion and returns its audit event. */
   execute(input: {
     organizationId: string;
@@ -86,13 +97,23 @@ export async function runBooksConversion(
     throw new BooksConversionError('books.sameCurrency');
   }
 
-  const event = await deps.execute({
-    organizationId: request.organizationId,
-    actorProfileId: request.actorProfileId,
-    fromCurrency: state.currency,
-    toCurrency: request.toCurrency,
-    rateText: rate.text,
-  });
+  // Pause sales/purchases for the whole conversion window. The claim
+  // is committed before execute starts (the route's claim is its own
+  // update), so entry guards and database triggers see it in time;
+  // the finally releases it on success AND failure alike.
+  const claim = await deps.claimPause(request.organizationId);
+  let event: BooksConversionEvent;
+  try {
+    event = await deps.execute({
+      organizationId: request.organizationId,
+      actorProfileId: request.actorProfileId,
+      fromCurrency: state.currency,
+      toCurrency: request.toCurrency,
+      rateText: rate.text,
+    });
+  } finally {
+    await deps.releasePause(request.organizationId, claim);
+  }
 
   const violations = verifyControlTotals(
     event.controlTotalsBefore,

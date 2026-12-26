@@ -11,6 +11,7 @@
  * a stale tab gets a 409 instead of silently overwriting.
  *
  * Pure module: shared by the route and the unit tests. */
+import { extractMapsPin } from "../../lib/maps/maps-pin";
 
 // Slice 05: the Business Rules page is gone — a stale client PATCHing
 // page "business-rules" is rejected as an unknown page (400).
@@ -239,6 +240,24 @@ export function validateSettingsSave(
   if ("error" in expected && expected.error) return reject(expected.error, expected.fieldErrors ?? {});
 
   if (page === "profile") {
+    // Maps pin auto-extract (server backstop): a full Google Maps
+    // link carries its pin in the URL, so a save with the link set
+    // and both coordinates empty fills them from the link. Manual
+    // coordinates always win; short share links carry nothing and
+    // are resolved by the client through /api/maps/resolve-pin
+    // before save. Expected-values comparison is unaffected — it
+    // checks the stored row, not these derived fields.
+    if (
+      fields.values.latitude === null &&
+      fields.values.longitude === null &&
+      typeof fields.values.google_maps_url === "string"
+    ) {
+      const pin = extractMapsPin(fields.values.google_maps_url);
+      if (pin) {
+        fields.values.latitude = pin.latitude;
+        fields.values.longitude = pin.longitude;
+      }
+    }
     const hasLat = fields.values.latitude !== null;
     const hasLng = fields.values.longitude !== null;
     if (hasLat !== hasLng) {

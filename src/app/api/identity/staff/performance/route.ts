@@ -26,12 +26,16 @@ async function handleGet(request: NextRequest) {
     const db = createSupabaseService();
     const sales: PerformanceSale[] = [];
     for (let offset = 0; ; offset += 500) {
-      const result = await db.from("sales_transactions")
-        .select("id, invoice_number, sale_date, created_at, customer_id, total_amount, status, customers(customer_name, shop_name), sales_items(quantity, selling_price, discount, products(name, brand_id, brands(name)))")
+      const readRows = (splitColumn: string) => db.from("sales_transactions")
+        .select("id, invoice_number, sale_date, created_at, customer_id, total_amount, status, customers(customer_name, shop_name), sales_items(quantity, selling_price, discount, products(name, brand_id, brands(name)))" + splitColumn)
         .eq("organization_id", actor.organizationId)
         .eq("created_by_profile_id", actor.profileId)
         .order("created_at", { ascending: false }).order("id", { ascending: false })
         .range(offset, offset + 499);
+      let result = await readRows(", split_tender");
+      if (result.error?.code === "42703" && result.error.message.includes("split_tender")) {
+        result = await readRows("");
+      }
       if (result.error) throw new Error(result.error.message);
       sales.push(...(result.data as unknown as PerformanceSale[]).filter(sale => !eligible || eligible.has(String(sale.customer_id ?? ""))));
       if (result.data.length < 500) break;
