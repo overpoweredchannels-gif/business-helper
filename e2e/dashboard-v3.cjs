@@ -15,7 +15,6 @@ const groups = [
   ["Money", ["customer-payments", "supplier-payments", "expenses", "supplier-ledger"]],
   ["Reports & insights", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
   ["AI tools", ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"]],
-  ["Team & admin", ["employees", "setup-import", "business-settings"]],
 ];
 
 async function walkthrough(browser, url, output) {
@@ -34,6 +33,7 @@ async function walkthrough(browser, url, output) {
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
+  for (const id of ["employees", "setup-import", "business-settings"]) await select(id);
   await home();
   await shortcut("sales").click();
   await expect(page.getByTestId("destination")).toHaveText("sales");
@@ -96,7 +96,6 @@ async function walkthrough(browser, url, output) {
   await expect(detail).toHaveCount(0);
   await expect(recent.getByRole("button",{name:"View all"})).toBeFocused();
   // Use the actual appearance setting and language selector, not just initial CSS.
-  await sidebar.locator(".hybrid-group-toggle").filter({hasText:"Team & admin"}).click();
   await select("business-settings");
   await page.locator("main select").selectOption("dark");
   await expect(page.locator("html")).toHaveClass(/dark/);

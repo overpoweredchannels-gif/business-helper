@@ -94,22 +94,35 @@ async function main(){
         const n=await metrics(page);
         if(n.sidebar.right>width+1||n.footer.right>width+1||n.footer.x<-1||n.nav.right>width+1||n.footer.y<n.nav.bottom-1 || n.sidebar.scrollW>n.sidebar.clientW+1) failures.push({name,zoom,stage:"sidebar",m:n});
         if(!mobile && (zoom===100||zoom===125)) {
-          const oneScreen=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),footer=el.querySelector('.hybrid-footer');const b=nav.getBoundingClientRect();return {overflow:nav.scrollHeight-nav.clientHeight,asideOverflow:el.scrollHeight-el.clientHeight,footerBottom:footer.getBoundingClientRect().bottom,groups:[...nav.querySelectorAll('.hybrid-group-toggle')].map(btn=>({label:btn.textContent,visible:btn.getBoundingClientRect().top>=b.top-1&&btn.getBoundingClientRect().bottom<=b.bottom+1,wrapped:btn.querySelector('.hybrid-nav-label').getClientRects().length>1})),truncated:[...el.querySelectorAll('.hybrid-group-toggle .hybrid-nav-label,.workspace-customize-trigger .hybrid-nav-label')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent)};});
+          const oneScreen=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),footer=el.querySelector('.hybrid-footer');const b=nav.getBoundingClientRect();return {overflow:nav.scrollHeight-nav.clientHeight,asideOverflow:el.scrollHeight-el.clientHeight,footerBottom:footer.getBoundingClientRect().bottom,groups:[...nav.querySelectorAll('.hybrid-group-toggle,.hybrid-standalone .aankh-nav-item')].map(btn=>({label:btn.textContent,visible:btn.getBoundingClientRect().top>=b.top-1&&btn.getBoundingClientRect().bottom<=b.bottom+1,wrapped:btn.querySelector('.hybrid-nav-label').getClientRects().length>1})),truncated:[...el.querySelectorAll('.hybrid-group-toggle .hybrid-nav-label,.hybrid-standalone .hybrid-nav-label,.workspace-customize-trigger .hybrid-nav-label')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent)};});
           if(oneScreen.overflow>1||oneScreen.asideOverflow>1||oneScreen.footerBottom>height+1||oneScreen.groups.some(g=>!g.visible||g.wrapped)||oneScreen.truncated.length) failures.push({name,zoom,stage:"one-screen desktop sidebar",oneScreen});
           // All groups stay within the viewport even when a group is open.
           for(const [index,group] of (await sidebar.locator('.hybrid-group-toggle').all()).entries()) {
             await group.click();
-            const fit=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),b=nav.getBoundingClientRect(),children=nav.querySelector('.hybrid-children');const invisible=[...nav.querySelectorAll('.hybrid-group-toggle')].filter(btn=>btn.getBoundingClientRect().top<b.top-1||btn.getBoundingClientRect().bottom>b.bottom+1).map(btn=>btn.textContent);const overflow=nav.scrollHeight-nav.clientHeight;const last=children?.lastElementChild;let lastReachable=false;if(children&&last){children.scrollTop=children.scrollHeight;lastReachable=last.getBoundingClientRect().bottom<=children.getBoundingClientRect().bottom+1;children.scrollTop=0;}return {invisible,overflow,lastReachable,navHeight:nav.clientHeight,childHeight:children?.clientHeight,childScroll:children?.scrollHeight,top:nav.scrollTop};});
+            const fit=await sidebar.evaluate(el=>{const nav=el.querySelector('.hybrid-nav'),b=nav.getBoundingClientRect(),children=nav.querySelector('.hybrid-children');const invisible=[...nav.querySelectorAll('.hybrid-group-toggle,.hybrid-standalone .aankh-nav-item')].filter(btn=>btn.getBoundingClientRect().top<b.top-1||btn.getBoundingClientRect().bottom>b.bottom+1).map(btn=>btn.textContent);const overflow=nav.scrollHeight-nav.clientHeight;const last=children?.lastElementChild;let lastReachable=false;if(children&&last){children.scrollTop=children.scrollHeight;lastReachable=last.getBoundingClientRect().bottom<=children.getBoundingClientRect().bottom+1;children.scrollTop=0;}return {invisible,overflow,lastReachable,navHeight:nav.clientHeight,childHeight:children?.clientHeight,childScroll:children?.scrollHeight,top:nav.scrollTop};});
             if(fit.invisible.length||fit.overflow>1||!fit.lastReachable) failures.push({name,zoom,stage:"expanded group fit",group:await group.textContent(),fit});
             if(width===1144 && index===0) await page.screenshot({path:path.join(out,name+"-"+zoom+"-expanded-sidebar.png"),animations:"disabled"});
             await group.click();
           }
         }
         if(mobile && (zoom===100 || zoom===125)) {
-          const team=await sidebar.locator('.hybrid-admin .hybrid-group-toggle').boundingBox();
-          if(!team || team.y+team.height>n.nav.bottom+1 || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
+          const direct=await sidebar.locator('.hybrid-standalone .aankh-nav-item').all();
+          const boxes=await Promise.all(direct.map(row=>row.boundingBox()));
+          if(boxes.length!==4 || boxes.some(box=>!box || box.y+box.height>n.nav.bottom+1 || box.y<n.nav.y-1) || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
         }
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-sidebar.png"),animations:"disabled"});
+        if(!mobile && width===1366 && zoom===100) {
+          await sidebar.locator('.hybrid-workspace button[aria-expanded]').click();
+          await expect(sidebar).toHaveAttribute('data-compact','true');
+          await page.waitForFunction(()=>document.querySelector('.hybrid-sidebar').getBoundingClientRect().width===72);
+          const employees=sidebar.locator('[data-nav-id="employees"] button');
+          await employees.hover();
+          await expect(page.getByRole('tooltip')).toHaveText(lang==="ur"?"ملازمین":"Employees");
+          await page.screenshot({path:path.join(out,name+"-100-collapsed.png"),animations:"disabled"});
+          await sidebar.locator('.hybrid-workspace button[aria-expanded]').click();
+          await expect(sidebar).toHaveAttribute('data-compact','false');
+          await page.waitForFunction(()=>document.querySelector('.hybrid-sidebar').getBoundingClientRect().width===252);
+        }
         await sidebar.locator('[data-help-id="sidebar-customize"]').click();
         const dialog=page.locator("dialog[data-workspace-customize][open]");
         await expect(dialog).toBeVisible();
