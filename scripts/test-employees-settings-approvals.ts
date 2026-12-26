@@ -161,6 +161,14 @@ async function assertJson500(response: Response, label: string) {
   assert.ok(typeof body?.error === "string" && body.error.trim(), `${label}: 500 carries a non-empty error message`);
 }
 
+async function assertCurrencyGuardUnavailable(response: Response, label: string) {
+  assert.equal(response.status, 503, `${label}: fails closed when the currency state cannot be verified`);
+  assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/i, `${label}: 503 is JSON`);
+  const body = await response.json();
+  assert.equal(body.code, "books.conversionStateUnknown");
+  assert.match(body.error, /Could not verify the business currency state/);
+}
+
 async function assertOwner403(response: Response, label: string) {
   assert.equal(response.status, 403, `${label}: salesman gets 403`);
   const body = await response.json();
@@ -178,7 +186,7 @@ async function liveChecks() {
       await getLeave(authed("https://app.example.test/api/leave?scope=all&status=pending", OWNER_TOKEN)),
       "43. Leave GET (owner)",
     );
-    await assertJson500(
+    await assertCurrencyGuardUnavailable(
       await actDraft(
         authed("https://app.example.test/api/sales/drafts/fixture-draft", OWNER_TOKEN, {
           method: "POST",
@@ -241,7 +249,7 @@ async function liveChecks() {
     const mismatch = await resetPassword(resetRequest(OWNER_TOKEN), resetContext);
     assert.equal(mismatch.status, 400);
     assert.match((await mismatch.json()).error, /does not match/);
-    await assertJson500(
+    await assertCurrencyGuardUnavailable(
       await createDraft(
         authed("https://app.example.test/api/sales/drafts", OWNER_TOKEN, {
           method: "POST",
