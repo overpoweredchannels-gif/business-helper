@@ -503,8 +503,8 @@ async function authorizedFetch(input: string, init: RequestInit = {}): Promise<R
 // exactly that in the pre-snap window). Module-level (not a
 // render-scope closure): a closure here tripped the React Compiler's
 // preserve-manual-memoization check on an unrelated memo.
-function formatDashboardMoney(value: unknown) {
-  return formatBooksMoney(value);
+function formatDashboardMoney(value: unknown, known = true) {
+  return known ? formatBooksMoney(value) : "…";
 }
 
 // AI Insight freshness label — module-level (not a render-scope closure):
@@ -881,10 +881,12 @@ export default function Home() {
   // Resolved from the organization row in populateBusinessSettings; the
   // switch flow is owner-only and runs through POST /api/books/convert —
   // it is deliberately NOT part of the business-settings save payload.
-  const [booksCurrency, setBooksCurrency] = useState<Currency>("PKR");
+  const [booksCurrency, setBooksCurrency] = useState<Currency>(() => getActiveBooksCurrency());
+  const [booksCurrencyKnown, setBooksCurrencyKnown] = useState<boolean>(() => { try { const raw = typeof localStorage !== "undefined" ? localStorage.getItem("aankh:identity-cache:v1") : null; return !!(raw && JSON.parse(raw)?.booksCurrency); } catch { return false; } });
   // Live mirror of booksCurrency for callbacks with [] deps (onBrainChat):
   // reading the state there would capture the initial "PKR" forever.
-  const booksCurrencyRef = useRef<Currency>("PKR");
+  const booksCurrencyRef = useRef<Currency>(getActiveBooksCurrency());
+  const formatDashboardMoneyKnown = (value: unknown) => formatDashboardMoney(value, booksCurrencyKnown);
   const [businessSettingsLoading, setBusinessSettingsLoading] = useState(false);
   const [businessSettingsError, setBusinessSettingsError] = useState<string | null>(null);
   // Save feedback toast (animated tick) — replaces the small green line
@@ -904,6 +906,7 @@ export default function Home() {
   // organization can never populate the form.
   const [settingsFieldErrors, setSettingsFieldErrors] = useState<Record<string, string>>({});
   const settingsDirtyRef = useRef(false);
+  const applyingHashRef = useRef(false);
   const settingsSaveInFlightRef = useRef(false);
   const settingsOrgFetchSeqRef = useRef(0);
   const settingsOrgIdRef = useRef<string | null>(null);
@@ -1377,13 +1380,18 @@ export default function Home() {
       if (typeof window === "undefined") return;
       const hash = window.location.hash.replace(/^#/, "");
       if (!hash) return;
-      const settingsTarget = parseSettingsHash(hash);
-      if (settingsTarget) {
-        handleSectionChange("business-settings", settingsTarget);
-        return;
-      }
-      if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
-        handleSectionChange(hash as SectionId);
+      applyingHashRef.current = true;
+      try {
+        const settingsTarget = parseSettingsHash(hash);
+        if (settingsTarget) {
+          handleSectionChange("business-settings", settingsTarget);
+          return;
+        }
+        if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
+          handleSectionChange(hash as SectionId);
+        }
+      } finally {
+        applyingHashRef.current = false;
       }
     };
     applyHash();
@@ -2251,6 +2259,7 @@ export default function Home() {
     setBooksCurrency(resolvedBooksCurrency);
     booksCurrencyRef.current = resolvedBooksCurrency;
     setActiveBooksCurrency(resolvedBooksCurrency);
+    if (organization) setBooksCurrencyKnown(true);
     // Regional preferences: the organisation's saved time zone drives
     // event-time display (formatDateTime/formatTime read it from the
     // formatters module); an absent or invalid stored zone leaves the
@@ -2408,6 +2417,7 @@ export default function Home() {
       setBooksCurrency(cached.booksCurrency);
       booksCurrencyRef.current = cached.booksCurrency;
       setActiveBooksCurrency(cached.booksCurrency);
+      setBooksCurrencyKnown(true);
     }
     offlineIdentityRestoredRef.current = true;
     void fetchProducts(cached.organizationId);
@@ -20395,14 +20405,20 @@ export default function Home() {
     if (sectionId === "business-settings") {
       setSettingsPage(settingsTarget);
     }
+    const sectionChanged = activeSectionRef.current !== sectionId;
     setActiveSection(sectionId);
     setMobileMenuOpen(false);
     if (typeof window !== "undefined") {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        sectionId === "business-settings" ? settingsHash(settingsTarget) : `#${sectionId}`,
-      );
+      const targetHash = sectionId === "business-settings" ? settingsHash(settingsTarget) : `#${sectionId}`;
+      // User navigation pushes a history entry so browser Back returns
+      // to the previous section (Quick Sale -> Dashboard) instead of
+      // exiting the app. Hash-applied changes (Back/Forward/deep link)
+      // only replace, so they never truncate the forward stack.
+      if (sectionChanged && !applyingHashRef.current && window.location.hash !== targetHash) {
+        window.history.pushState(window.history.state, "", targetHash);
+      } else {
+        window.history.replaceState(window.history.state, "", targetHash);
+      }
     }
     window.setTimeout(() => {
       document.getElementById("tradeos-main-content")?.scrollTo({ top: 0, behavior: "smooth" });
@@ -21842,7 +21858,7 @@ export default function Home() {
     return buildTopProductRows(products.flatMap(product => {
       const total = totals.get(String(product.id));
       return total ? [{ name: product.name, unitType: product.unit_type ?? null, ...total }] : [];
-    }), value => formatDashboardMoney(value));
+    }), value => formatDashboardMoneyKnown(value));
   };
   const dashboardPeriodMetrics = (range: DashboardRange) => {
     const ids = new Set(salesTransactions.filter(tx =>
@@ -21862,7 +21878,7 @@ export default function Home() {
         else profit += revenue - cogs;
       }
     }
-    const money = (value: number) => formatDashboardMoney(value);
+    const money = (value: number) => formatDashboardMoneyKnown(value);
     return {
       sales: dashboardSalesGrant ? { value: money(sales) } : undefined,
       profit: dashboardProfitGrant ? { value: money(profit), unknownCostLines, unknownCostAmount: money(unknownCostRevenue) } : undefined,
@@ -22629,17 +22645,17 @@ export default function Home() {
             key={dashboardPeriodScope}
             userName={workspaceUserName}
             restricted
-            currencyCode={booksCurrency}
+            currencyCode={booksCurrencyKnown ? booksCurrency : undefined}
             periodToday={dashboardToday}
             periodScope={dashboardPeriodScope}
             periodMetrics={dashboardSalesGrant || dashboardProfitGrant ? dashboardPeriodMetrics : undefined}
             metricReadStates={dashboardMetricReadStates}
             todaySales={dashboardSalesGrant ? { value: "" } : undefined}
             todayProfit={dashboardProfitGrant ? { value: "" } : undefined}
-            inventoryValue={dashboardInventoryGrant ? { value: formatDashboardMoney(inventoryValue) } : undefined}
-            outstandingReceivables={dashboardReceivablesGrant ? { value: formatDashboardMoney(totalReceivables) } : undefined}
-            outstandingPayables={dashboardPayablesGrant ? { value: formatDashboardMoney(totalPayables) } : undefined}
-            cashFlow={dashboardReceivablesGrant && dashboardPayablesGrant ? formatDashboardMoney(totalReceivables - totalPayables) : undefined}
+            inventoryValue={dashboardInventoryGrant ? { value: formatDashboardMoneyKnown(inventoryValue) } : undefined}
+            outstandingReceivables={dashboardReceivablesGrant ? { value: formatDashboardMoneyKnown(totalReceivables) } : undefined}
+            outstandingPayables={dashboardPayablesGrant ? { value: formatDashboardMoneyKnown(totalPayables) } : undefined}
+            cashFlow={dashboardReceivablesGrant && dashboardPayablesGrant ? formatDashboardMoneyKnown(totalReceivables - totalPayables) : undefined}
           />
         )}
         {activeSection === "dashboard" && !staffDashboardData.isStaff && (
@@ -22649,8 +22665,8 @@ export default function Home() {
             periodScope={dashboardPeriodScope}
             periodMetrics={dashboardPeriodMetrics}
             exportActivity={dashboardActivityReady ? exportDashboardActivity : undefined}
-            cashFlow={formatDashboardMoney(totalReceivables - totalPayables)}
-            currencyCode={booksCurrency}
+            cashFlow={formatDashboardMoneyKnown(totalReceivables - totalPayables)}
+            currencyCode={booksCurrencyKnown ? booksCurrency : undefined}
             metricReadStates={dashboardMetricReadStates}
             metricLastSuccessfulAt={dashboardMetricLastSuccessfulAt}
             onRetryFailedReads={retryFailedDashboardReads}
@@ -22668,15 +22684,15 @@ export default function Home() {
             onToggleCustomize={() => homeWidgets.setCustomizing((value) => !value)}
             droppedCards={droppedSectionCards}
             userName={workspaceUserName}
-            todaySales={{ value: formatDashboardMoney(todaySalesAmount) }}
-            todayProfit={{ value: formatDashboardMoney(todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoney(todayProfitTotals.unknownCostRevenue) }}
-            inventoryValue={{ value: formatDashboardMoney(inventoryValue) }}
-            outstandingReceivables={{ value: formatDashboardMoney(totalReceivables) }}
-            outstandingPayables={{ value: formatDashboardMoney(totalPayables) }}
+            todaySales={{ value: formatDashboardMoneyKnown(todaySalesAmount) }}
+            todayProfit={{ value: formatDashboardMoneyKnown(todayProfitAmount), unknownCostLines: todayProfitTotals.unknownCostLines, unknownCostAmount: formatDashboardMoneyKnown(todayProfitTotals.unknownCostRevenue) }}
+            inventoryValue={{ value: formatDashboardMoneyKnown(inventoryValue) }}
+            outstandingReceivables={{ value: formatDashboardMoneyKnown(totalReceivables) }}
+            outstandingPayables={{ value: formatDashboardMoneyKnown(totalPayables) }}
             lowStockAlerts={{ value: String(reorderRecommendationSummary.urgentReorderCount), count: reorderRecommendationSummary.urgentReorderCount }}
             healthScore={businessHealthScore.score}
             healthMetrics={[
-              { label: t('dashboard.cashFlow'), readStatus: dashboardMetricReadStates["cash-flow"], value: formatDashboardMoney(totalReceivables - totalPayables), status: businessHealthCashFlowStatus(totalReceivables, totalPayables) },
+              { label: t('dashboard.cashFlow'), readStatus: dashboardMetricReadStates["cash-flow"], value: formatDashboardMoneyKnown(totalReceivables - totalPayables), status: businessHealthCashFlowStatus(totalReceivables, totalPayables) },
               { label: t('dashboard.inventoryHealth'), value: t('dashboard.lowStockCount').replace('{count}', String(lowStockProducts.length)), status: lowStockProducts.length > 5 ? "critical" as const : lowStockProducts.length > 2 ? "warning" as const : "good" as const },
               { label: t('dashboard.profitMargin'), value: businessIntelligenceAnalytics.overview.totalSalesAmount > 0 ? `${((businessIntelligenceAnalytics.overview.estimatedNetProfit / businessIntelligenceAnalytics.overview.totalSalesAmount) * 100).toFixed(1)}%` : "0%", status: businessHealthProfitMarginStatus(businessIntelligenceAnalytics.overview.totalSalesAmount > 0 ? (businessIntelligenceAnalytics.overview.estimatedNetProfit / businessIntelligenceAnalytics.overview.totalSalesAmount) * 100 : 0) },
               { label: t('dashboard.stockHealth'), value: t('dashboard.outOfStockCount').replace('{count}', String(reorderRecommendationSummary.outOfStockCount)), status: reorderRecommendationSummary.outOfStockCount > 3 ? "critical" as const : "good" as const },
@@ -22785,15 +22801,15 @@ export default function Home() {
             revenueData={buildRevenueTrendData(businessIntelligenceAnalytics.dailyTrends)}
             profitData={profitTrend.points}
             profitUnknownCostLines={profitTrend.unknownCostLines}
-            profitUnknownCostAmount={formatDashboardMoney(profitTrend.unknownCostRevenue)}
-            formatChartValue={(value: number) => formatDashboardMoney(value)}
+            profitUnknownCostAmount={formatDashboardMoneyKnown(profitTrend.unknownCostRevenue)}
+            formatChartValue={(value: number) => formatDashboardMoneyKnown(value)}
             topCustomers={buildTopCustomerRows(
               businessIntelligenceAnalytics.topCustomersBySales.map((c) => ({
                 name: c.customerName,
                 totalSales: c.totalSales,
                 previousTotalSales: previousBiRange ? c.previousTotalSales : null,
               })),
-              (value) => formatDashboardMoney(value),
+              (value) => formatDashboardMoneyKnown(value),
             )}
             onViewAllActivity={() => handleSectionChange("activity-logs")}
             topProducts={dashboardTopProductRows()}
@@ -23808,9 +23824,9 @@ export default function Home() {
                   <tr key={item.productId}>
                     <td><CatalogIdentity title={item.productName} icon={<CatalogPackageIcon className="size-5" />} /></td>
                     <td className="whitespace-nowrap tabular-nums">{item.defaultSellingPrice == null ? "—" : formatBooksMoney(Number(item.defaultSellingPrice))}</td>
-                    <td className="tabular-nums">{item.purchasedQty}</td>
-                    <td className="tabular-nums">{item.soldQty}</td>
-                    <td className="font-semibold tabular-nums">{item.currentStock}</td>
+                    <td className="tabular-nums">{formatQuantity(item.purchasedQty)}</td>
+                    <td className="tabular-nums">{formatQuantity(item.soldQty)}</td>
+                    <td className="font-semibold tabular-nums">{formatQuantity(item.currentStock)}</td>
                     <td>
                       {(() => {
                         const snapshot = inventorySnapshots.find(
@@ -23893,15 +23909,15 @@ export default function Home() {
                             </div>
                           </td>
                           <td className="px-3 py-3">
-                            {recommendation.currentStock} {recommendation.unitType}
+                            {formatQuantity(recommendation.currentStock)} {recommendation.unitType}
                           </td>
                           <td className="px-3 py-3">
                             {recommendation.reorderLevel > 0
-                              ? `${recommendation.reorderLevel} ${recommendation.unitType}`
+                              ? `${formatQuantity(recommendation.reorderLevel)} ${recommendation.unitType}`
                               : t('inventory.setReorderFirst')}
                           </td>
                           <td className="px-3 py-3">
-                            {recommendation.recentSalesQuantity} {recommendation.unitType}
+                            {formatQuantity(recommendation.recentSalesQuantity)} {recommendation.unitType}
                           </td>
                           <td className="px-3 py-3">
                             {recommendation.dailyAverageSales > 0
@@ -23915,7 +23931,7 @@ export default function Home() {
                           </td>
                           <td className="px-3 py-3">
                             {recommendation.reorderLevel > 0
-                              ? `${recommendation.suggestedReorderQuantity} ${recommendation.unitType}`
+                              ? `${formatQuantity(recommendation.suggestedReorderQuantity)} ${recommendation.unitType}`
                               : t('inventory.setReorderFirst')}
                           </td>
                           <td className="px-3 py-3">
@@ -25685,7 +25701,7 @@ export default function Home() {
                           const product = products.find((p) => String(p.id) === String(item.product_id));
                           return (
                             <div key={item.id}>
-                              {product?.name ?? t('sell.unknownProduct')} × {item.quantity_ordered}
+                              {product?.name ?? t('sell.unknownProduct')} × {formatQuantity(item.quantity_ordered)}
                             </div>
                           );
                         })}
@@ -26012,7 +26028,7 @@ export default function Home() {
                           const product = products.find((p) => String(p.id) === String(item.product_id));
                           return (
                             <div key={item.id}>
-                              {product?.name ?? t('sell.unknownProduct')} × {item.quantity} {unitLabelFor(product, item.unit_mode ?? "main")}
+                              {product?.name ?? t('sell.unknownProduct')} × {formatQuantity(item.quantity)} {unitLabelFor(product, item.unit_mode ?? "main")}
                               {item.batch_number ? ` (${t('sell.batch')} ${item.batch_number})` : ""}
                             </div>
                           );
@@ -29890,7 +29906,7 @@ export default function Home() {
                                 </div>
                                 <div>
                                   <div className="text-xs uppercase tracking-wide text-muted-foreground/80">{t('sell.quantity')}</div>
-                                  <div>{item.quantity}</div>
+                                  <div>{formatQuantity(item.quantity)}</div>
                                 </div>
                               </div>
                               <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -33994,7 +34010,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         <li key={item.sales_order_id + String(item.product_id)} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                           <span className="min-w-0 truncate text-foreground/90">{product?.name ?? t('draft.unknownProduct')}</span>
                           <span className="shrink-0 text-muted-foreground">
-                            {item.quantity_ordered} × {formatBooksMoney(Number(item.unit_price ?? 0))}
+                            {formatQuantity(item.quantity_ordered)} × {formatBooksMoney(Number(item.unit_price ?? 0))}
                             {Number(item.discount ?? 0) > 0 && <span className="ml-1 text-destructive">-{formatBooksMoney(Number(item.discount))}</span>}
                           </span>
                         </li>
