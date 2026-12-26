@@ -130,8 +130,8 @@ export function validatePurchaseOrderInput(input: PurchaseOrderInputLike): Valid
         errors.push(`${label}: quantity must be greater than zero.`);
       }
       const unitPrice = normalizeOptionalNumber(line.unit_price);
-      if (unitPrice !== null && unitPrice < 0) {
-        errors.push(`${label}: unit price cannot be negative.`);
+      if (unitPrice === null || unitPrice <= 0) {
+        errors.push(`${label}: unit price must be greater than zero.`);
       }
       const batch = normalizeOptionalText(line.batch_number);
       if (batch && batch.length > MAX_BATCH_NUMBER_LENGTH) {
@@ -180,8 +180,8 @@ export function validateReceiveQuantities(lines: ReceiveLineLike[]): ValidationR
       errors.push(`${label}: receive quantity cannot exceed the remaining quantity (${remaining}).`);
     }
     const unitPrice = normalizeOptionalNumber(line.unit_price);
-    if (unitPrice !== null && unitPrice < 0) {
-      errors.push(`${label}: unit price cannot be negative.`);
+    if (unitPrice === null || unitPrice <= 0) {
+      errors.push(`${label}: unit price must be greater than zero.`);
     }
     // Rows that are not being received are skipped above, so a stale date on
     // an untouched row never blocks the receipt. A receipt happens today,
@@ -326,8 +326,8 @@ export function validatePurchaseTransactionInput(input: PurchaseTransactionInput
         errors.push(`${label}: quantity must be greater than zero.`);
       }
       const purchasePrice = normalizeOptionalNumber(line.purchase_price);
-      if (purchasePrice === null || purchasePrice < 0) {
-        errors.push(`${label}: purchase price is required and cannot be negative.`);
+      if (purchasePrice === null || purchasePrice <= 0) {
+        errors.push(`${label}: purchase price must be greater than zero.`);
       }
       const sellingPrice = normalizeOptionalNumber(line.selling_price);
       if (sellingPrice !== null && sellingPrice < 0) {

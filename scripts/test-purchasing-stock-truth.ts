@@ -150,6 +150,12 @@ function main() {
     true,
   );
 
+  // Zero/empty price blocked on PO create, receive, purchase transaction.
+  assert.equal(validatePurchaseOrderInput({supplier_id:"supplier",lines:[{product_id:"product",quantity:10,unit_price:0}]}).ok,false);
+  assert.equal(validatePurchaseOrderInput({supplier_id:"supplier",lines:[{product_id:"product",quantity:10,unit_price:""}]}).ok,false);
+  assert.equal(validateReceiveQuantities([{product_id:"product",remaining:10,receive_quantity:5,unit_price:0}]).ok,false);
+  assert.equal(validatePurchaseTransactionInput({...purchaseBase,lines:[{...purchaseBase.lines[0],purchase_price:0}]}).ok,false);
+
   // ─── 4. Purchase returns ─────────────────────────────────────────────────
   assert.equal(
     validatePurchaseReturnInput({
