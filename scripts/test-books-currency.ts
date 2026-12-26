@@ -72,6 +72,7 @@ import {
   releaseConversionPause,
   type ConversionPauseClient,
 } from "../src/lib/books/conversion-pause";
+import { conversionPauseRejection } from "../src/lib/books/conversion-pause-route";
 import {
   heldSaleCurrencyStatus,
   parseHeldSales,
@@ -576,16 +577,24 @@ async function main() {
     const makeClient = (row: { flag: string | null }, opts: { missingColumn?: boolean; readError?: boolean } = {}) => {
       const missing = { code: "42703", message: "column organizations.books_conversion_started_at does not exist" };
       const client: ConversionPauseClient = {
-        from: () => ({
-          select: () => ({
-            eq: () => ({
-              maybeSingle: async () => {
-                if (opts.missingColumn) return { data: null, error: missing };
-                if (opts.readError) return { data: null, error: { code: "XX000", message: "boom" } };
-                return { data: { books_conversion_started_at: row.flag }, error: null };
+        from: (table) => ({
+          select: (columns) => {
+            assert.equal(table, "organizations");
+            assert.equal(columns, "books_conversion_started_at");
+            return {
+              eq: (column, value) => {
+                assert.equal(column, "id");
+                assert.equal(value, ORG, "Guard reads only the actor's organization");
+                return {
+                  maybeSingle: async () => {
+                    if (opts.missingColumn) return { data: null, error: missing };
+                    if (opts.readError) return { data: null, error: { code: "XX000", message: "boom" } };
+                    return { data: { books_conversion_started_at: row.flag }, error: null };
+                  },
+                };
               },
-            }),
-          }),
+            };
+          },
           update: (values) => ({
             eq: () => ({
               is: () => ({
@@ -612,10 +621,16 @@ async function main() {
     const client = makeClient(row);
     assert.deepEqual(await readConversionPause(client, ORG), { paused: false, startedAt: null });
     await assertEntryNotPaused(client, ORG);
+    assert.equal(await conversionPauseRejection(ORG, () => client), null, "Unpaused entry can proceed");
     const claim = await claimConversionPause(client, ORG, new Date("2026-12-25T10:00:00.000Z"));
     assert.equal(claim, "2026-12-25T10:00:00.000Z");
     assert.equal((await readConversionPause(client, ORG)).paused, true);
     await expectCode(assertEntryNotPaused(client, ORG), "books.conversionInProgress");
+    const pausedRejection = await conversionPauseRejection(ORG, () => client);
+    assert.ok(pausedRejection);
+    assert.equal(pausedRejection.status, 409);
+    assert.equal(pausedRejection.body.code, "books.conversionInProgress");
+    assert.ok(pausedRejection.body.error.trim());
     await expectCode(claimConversionPause(client, ORG), "books.conversionInProgress");
     // A stale release token must not clear someone else's claim.
     await releaseConversionPause(client, ORG, "2026-12-25T09:00:00.000Z");
@@ -635,6 +650,12 @@ async function main() {
     const broken = makeClient({ flag: null }, { readError: true });
     await expectCode(readConversionPause(broken, ORG), "books.conversionStateUnknown");
     await expectCode(assertEntryNotPaused(broken, ORG), "books.conversionStateUnknown");
+    const unavailableRejection = await conversionPauseRejection(ORG, () => broken);
+    assert.ok(unavailableRejection);
+    assert.equal(unavailableRejection.status, 503);
+    assert.equal(unavailableRejection.body.code, "books.conversionStateUnknown");
+    assert.ok(unavailableRejection.body.error.trim());
+    assert.deepEqual(await conversionPauseRejection(ORG, () => { throw new Error("private configuration detail"); }), unavailableRejection, "Missing configuration fails closed without exposing internal details");
 
     // Service: claim refusal prevents execute; execute failure still releases.
     {

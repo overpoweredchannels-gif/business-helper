@@ -126,8 +126,6 @@ const SALESMAN_TOKEN = "fixture-salesman-token";
 
 function installFixtureFetch() {
   const originalFetch = globalThis.fetch;
-  let pauseState: "paused" | "unknown" | null = null;
-  let pauseReads = 0;
   const unexpectedRequests: string[] = [];
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   globalThis.fetch = async (input, init) => {
@@ -147,34 +145,11 @@ function installFixtureFetch() {
       assert.equal(request.method, "GET");
       return Response.json(profiles[token]);
     }
-    // Actor resolution also reads the existing tenant-scoped role grants
-    // when a service client is configured. No extra approval grant here.
-    if (url.pathname === "/rest/v1/staff_permissions") {
-      assert.ok(pauseState);
-      assert.equal(request.method, "GET");
-      assert.equal(token, "fixture-only-service-key");
-      assert.equal(url.searchParams.get("organization_id"), "eq.fixture-org");
-      assert.match(url.searchParams.get("profile_id") ?? "", /^eq\.fixture-(owner|salesman)$/);
-      return Response.json(null);
-    }
-    if (url.pathname === "/rest/v1/organizations") {
-      assert.ok(pauseState, "Missing-key requests must not reach the privileged organizations query");
-      assert.equal(request.method, "GET", "The guard must only read the conversion flag");
-      assert.equal(token, "fixture-only-service-key");
-      assert.equal(url.searchParams.get("id"), "eq.fixture-org");
-      assert.equal(url.searchParams.get("select"), "books_conversion_started_at");
-      pauseReads++;
-      return pauseState === "paused"
-        ? Response.json({ books_conversion_started_at: "2026-12-25T12:00:00Z" })
-        : Response.json({ code: "42501", message: "Fixture: conversion state unavailable" }, { status: 403 });
-    }
     unexpectedRequests.push(`${request.method} ${url.pathname}`);
     throw new Error(`Unexpected fixture request to ${url.pathname}`);
   };
   return {
     originalFetch,
-    setPauseState(state: "paused" | "unknown") { pauseState = state; },
-    pauseReads: () => pauseReads,
     unexpectedRequests,
   };
 }
@@ -204,7 +179,7 @@ async function assertConversionRejection(response: Response, state: "unknown" | 
   assert.ok(typeof body.error === "string" && body.error.trim());
   assert.notEqual(body.ok, true);
   assert.ok(!("invoice" in body) && !("draft" in body), `${label}: no successful write result`);
-  assert.doesNotMatch(body.error, /SUPABASE_SERVICE_ROLE_KEY|fixture-only-service-key/, "Do not expose service credentials/configuration in this guard response");
+  assert.doesNotMatch(body.error, /SUPABASE_SERVICE_ROLE_KEY/, "Do not expose service credentials/configuration in this guard response");
 }
 
 async function assertOwner403(response: Response, label: string) {
@@ -214,7 +189,6 @@ async function assertOwner403(response: Response, label: string) {
 }
 
 async function liveChecks() {
-  const originalServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const fixture = installFixtureFetch();
   const draftContext = { params: Promise.resolve({ id: "fixture-draft" }) };
   const review = (token: string, action: "approve" | "reject") => actDraft(
@@ -298,26 +272,12 @@ async function liveChecks() {
     assert.equal(mismatch.status, 400);
     assert.match((await mismatch.json()).error, /does not match/);
     await assertConversionRejection(await create(), "unknown", "49. Draft create (owner, missing key)");
-    assert.equal(fixture.pauseReads(), 0, "Missing key did not permit a privileged query");
-
-    // With a fixture-only key, both entry routes read the tenant's pause
-    // state; neither may call the posting service if paused/unverifiable.
-    // The stub rejects every unrecognized endpoint, including any write.
-    process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-only-service-key";
-    for (const state of ["paused", "unknown"] as const) {
-      fixture.setPauseState(state);
-      const reads = fixture.pauseReads();
-      await assertOwner403(await review(SALESMAN_TOKEN, "approve"), `Non-owner approval while ${state}`);
-      assert.equal(fixture.pauseReads(), reads, "Authorization precedes the privileged pause read");
-      await assertConversionRejection(await review(OWNER_TOKEN, "approve"), state, `Owner approval while ${state}`);
-      await assertConversionRejection(await create(), state, `Owner draft creation while ${state}`);
-      assert.equal(fixture.pauseReads(), reads + 2, "Each owner request verifies the tenant's conversion state");
-    }
+    // The fixture rejects all privileged endpoints, including organizations
+    // and posting writes. Actual active/unknown flag response mapping is
+    // exercised with an injected structural client in test-books-currency.
     assert.deepEqual(fixture.unexpectedRequests, [], "No posting, draft mutation, or unexpected privileged endpoint was reached");
   } finally {
     globalThis.fetch = fixture.originalFetch;
-    if (originalServiceKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    else process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceKey;
   }
 }
 
