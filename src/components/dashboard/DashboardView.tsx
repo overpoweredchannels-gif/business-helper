@@ -1,6 +1,8 @@
 "use client";
 import { OverviewTrend } from "./OverviewTrend";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { DashboardMobileTabsOutlet } from "./DashboardMobileTabs";
 import { dashboardRange, type DashboardPeriod, type DashboardRange } from "@/lib/dashboard/period";
 
 import {
@@ -191,6 +193,7 @@ export function DashboardView({
   const [expanded, setExpanded] = useState(false);
   const desktop = useSyncExternalStore(subscribeDesktop, () => window.matchMedia(desktopQuery).matches, () => true);
   const [mobilePanel, setMobilePanel] = useState<DashboardPanel>("Overview");
+  const mobileTabsOutlet = useContext(DashboardMobileTabsOutlet);
   const [detailPanel, setDetailPanel] = useState<DashboardPanel | null>(null);
   const detailDialog = useRef<HTMLDialogElement>(null);
   const compact = !restricted && !customizingWidgets && Boolean(periodMetrics);
@@ -514,6 +517,9 @@ export function DashboardView({
     </div>
     {detailLink(navigationText("Tools",language), "Tools")}
   </section>;
+  const mobileTabs = compact && <div className="v3-mobile-tabs" role="group" aria-label={navigationText("Navigation and workspace",language)}>
+    {dashboardPanels.map(panel => { const Icon = panelIcons[panel]; return <button key={panel} type="button" aria-pressed={mobilePanel === panel || (mobilePanel === "All widgets" && panel === "Overview")} onClick={() => selectMobilePanel(panel)}><Icon className="size-4" />{navigationText(panel,language)}</button>; })}
+  </div>;
 
   return (
     <div className={cn("aankh-dashboard mx-auto w-full max-w-[1440px]", compact && "dashboard-v3-compact")}>
@@ -544,9 +550,7 @@ export function DashboardView({
         {onQuickSale && <button type="button" onClick={onQuickSale} className="overview-sale aankh-action flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Receipt className="size-4" />{t('dashboard.quickSaleTitle')}</button>}
 
       {!hero && controls}
-      {compact && <div className="v3-mobile-tabs" role="group" aria-label={navigationText("Navigation and workspace",language)}>
-        {dashboardPanels.map(panel => { const Icon = panelIcons[panel]; return <button key={panel} type="button" aria-pressed={mobilePanel === panel || (mobilePanel === "All widgets" && panel === "Overview")} onClick={() => selectMobilePanel(panel)}><Icon className="size-4" />{navigationText(panel,language)}</button>; })}
-      </div>}
+      {mobileTabsOutlet === undefined ? mobileTabs : mobileTabsOutlet && createPortal(mobileTabs, mobileTabsOutlet)}
       <h2 id="dashboard-today-heading" className="sr-only">{t('dashboard.todayBalances')}</h2>
       {compact ? <>
         {desktop || mobilePanel === "Overview" ? <>

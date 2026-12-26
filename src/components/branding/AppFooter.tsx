@@ -7,12 +7,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { authCopy } from "@/lib/regional/auth-copy";
 import { DesktopUpdates } from "./DesktopUpdates";
 
-const FOOTER_LINKS = [
-  { label: "Website", href: "https://oppresso.site/" },
-  { label: "WhatsApp", href: "https://wa.me/923255355151" },
-  { label: "Email", href: "mailto:contact@oppresso.site" },
-  { label: "LinkedIn", href: "https://www.linkedin.com/in/umair-abid-5140aa35b/" },
-] as const;
+import { FOOTER_LINKS } from "./footer-links";
 
 function ContactIcon({ label }: { label: typeof FOOTER_LINKS[number]["label"] }) {
   if (label === "Website") return <Globe size={20} aria-hidden="true" />;

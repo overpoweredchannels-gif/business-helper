@@ -10,6 +10,7 @@ import { ConversionPauseBanner } from "@/components/regional/ConversionPauseBann
 import { extractMapsPin, isGoogleMapsShortLink } from "@/lib/maps/maps-pin";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
+import { dropGroupedNavigationItem, moveGroupedNavigationItem } from "@/lib/dashboard/navigation-groups";
 import type { MessageKey } from "@/lib/regional/messages";
 import { allPages } from "@/lib/supabase/all-pages";
 import { highlightSearchMatches, rankSearchResults, rankSearchResultsWithTiers, type SearchRankFields } from "@/lib/products/search-rank";
@@ -9299,12 +9300,12 @@ export default function Home() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(NAV_PREF_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as { order?: string[]; hidden?: string[] };
-      if (Array.isArray(parsed.order)) setNavOrder(parsed.order);
-      if (Array.isArray(parsed.hidden)) setNavHidden(parsed.hidden);
+      const parsed = raw ? JSON.parse(raw) as { order?: string[]; hidden?: string[] } : null;
+      setNavOrder(Array.isArray(parsed?.order) ? parsed.order : null);
+      setNavHidden(Array.isArray(parsed?.hidden) ? parsed.hidden : null);
     } catch {
-      // ignore corrupt prefs
+      setNavOrder(null);
+      setNavHidden(null);
     }
   }, [NAV_PREF_KEY]);
 
@@ -9347,30 +9348,14 @@ export default function Home() {
   };
 
   const handleNavMove = (id: string, direction: "up" | "down") => {
-    const base = navigationItems.map((item) => item.id);
-    const currentOrder = navOrder ?? base;
-    const arr = [...currentOrder];
-    const idx = arr.indexOf(id);
-    if (idx < 0) return;
-    const target = direction === "up" ? idx - 1 : idx + 1;
-    if (target < 0 || target >= arr.length) return;
-    arr.splice(idx, 1);
-    arr.splice(target, 0, id);
+    const arr = moveGroupedNavigationItem(navigationItems, navOrder, id, direction);
     setNavOrder(arr);
     persistNavPrefs(arr, navHidden);
   };
 
   const handleNavDrop = (fromId: string, toId: string) => {
     if (fromId === toId) return;
-    const base = navigationItems.map((item) => item.id);
-    const currentOrder = navOrder ?? base;
-    const arr = [...currentOrder];
-    const fromIdx = arr.indexOf(fromId);
-    const toIdx = arr.indexOf(toId);
-    if (fromIdx < 0 || toIdx < 0) return;
-    arr.splice(fromIdx, 1);
-    const insertAt = arr.indexOf(toId);
-    arr.splice(insertAt, 0, fromId);
+    const arr = dropGroupedNavigationItem(navigationItems, navOrder, fromId, toId);
     setNavOrder(arr);
     persistNavPrefs(arr, navHidden);
   };

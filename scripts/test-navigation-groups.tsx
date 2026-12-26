@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Sidebar } from "../src/components/dashboard/Sidebar";
-import { groupNavigationItems } from "../src/lib/dashboard/navigation-groups";
+import { groupNavigationItems, moveGroupedNavigationItem } from "../src/lib/dashboard/navigation-groups";
 import { navigationLabel } from "../src/lib/regional/navigation";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
@@ -25,6 +25,13 @@ assert.match(html, /aankh-nav-group/, "permitted groups are rendered");
 assert.match(html, /aria-current="page"/);
 assert.doesNotMatch(html, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "hidden and ungranted pages stay out of navigation");
 const editing = render(true);
-assert.match(editing, /data-nav-id="customer-payments"/, "customization can restore a hidden permitted page");
-assert.doesNotMatch(editing, /class="aankh-nav-group|data-nav-id="business-settings"/, "customization keeps the permitted flat list; workspace utilities may still expand");
+assert.doesNotMatch(editing, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "customization never replaces grouped navigation");
+assert.match(editing, /aankh-nav-group/, "grouped navigation stays stable");
+const moved = moveGroupedNavigationItem(navigationItems, null, "sales", "up");
+assert.ok(moved.indexOf("sales") < moved.indexOf("customers"));
+assert.deepEqual(moved.filter(id=>id!=="sales"&&id!=="customers"),navigationItems.map(item=>item.id).filter(id=>id!=="sales"&&id!=="customers"));
+const saved = ["brands","products","inventory"];
+const restored = moveGroupedNavigationItem(navigationItems,saved,"products","up");
+assert.equal(restored[0],"products");
+assert.equal(restored.length,navigationItems.length);
 console.log("Navigation groups passed: destination coverage, permissions boundary, saved ordering, hidden pages, active page and customization.");
