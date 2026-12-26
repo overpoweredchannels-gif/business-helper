@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, X, RotateCcw, Star, LayoutGrid, Receipt, Warehouse, ShoppingCart, Banknote, TrendingUp, Sparkles, Settings } from "lucide-react";
 import { groupNavigationItems, type NavigationItem } from "@/lib/dashboard/navigation-groups";
 import { navigationText } from "@/lib/regional/navigation";
@@ -12,6 +12,7 @@ import { DesktopUpdates } from "@/components/branding/DesktopUpdates";
 import type { SectionId } from "@/lib/tradeos/types";
 
 type Tab = "navigation" | "favourites" | "display" | "support";
+type DragItem = { id: SectionId; group: string; pointerId: number; x: number; y: number; handle: HTMLButtonElement };
 const groupIcons = { "Sales & customers": Receipt, "Stock & products": Warehouse, Purchasing: ShoppingCart, Money: Banknote, "Reports & insights": TrendingUp, "AI tools": Sparkles, "Team & admin": Settings, Home: LayoutGrid, More: LayoutGrid };
 type Props = {
   tab: Tab | null; onTab: (tab: Tab | null) => void; items: NavigationItem[];
@@ -28,6 +29,7 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const open = tab !== null;
@@ -42,10 +44,65 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
       if (trigger.current?.isConnected) trigger.current.focus();
     }
   }, [open]);
-  const close = () => { setConfirmReset(false); onTab(null); };
+  const drag = useRef<DragItem | null>(null);
+  const frame = useRef(0);
+  const [dragged, setDragged] = useState<SectionId | null>(null);
+  const [dropTarget, setDropTarget] = useState<SectionId | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const reorderHint = useId();
+  const rowAt = (active: DragItem) => {
+    const row = document.elementFromPoint(active.x, active.y)?.closest<HTMLElement>("[data-customize-id]");
+    return row?.closest("[data-customize-group]")?.getAttribute("data-customize-group") === active.group
+      ? row.getAttribute("data-customize-id") as SectionId : null;
+  };
+  const finishDrag = (commit: boolean) => {
+    const active = drag.current;
+    if (!active) return;
+    const target = commit ? rowAt(active) : null;
+    drag.current = null;
+    cancelAnimationFrame(frame.current);
+    setDragged(null);
+    setDropTarget(null);
+    if (active.handle.hasPointerCapture(active.pointerId)) active.handle.releasePointerCapture(active.pointerId);
+    if (target && target !== active.id) {
+      onDrop?.(active.id, target);
+      const group = groups.find(value => value.label === active.group);
+      const targetIndex = group?.items.findIndex(item => item.id === target) ?? -1;
+      setAnnouncement(`${group?.items.find(item => item.id === active.id)?.label ?? ""} · ${targetIndex + 1}/${group?.items.length ?? 0}`);
+    }
+  };
+  const startDrag = (event: PointerEvent<HTMLButtonElement>, id: SectionId, group: string) => {
+    if (!onDrop || !event.isPrimary || event.button !== 0 || drag.current) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { id, group, pointerId: event.pointerId, x: event.clientX, y: event.clientY, handle: event.currentTarget };
+    setDragged(id);
+    const tick = () => {
+      const active = drag.current;
+      if (!active) return;
+      const scroller = body.current;
+      if (scroller) {
+        const bounds = scroller.getBoundingClientRect();
+        if (active.y < bounds.top + 32) scroller.scrollTop -= 8;
+        else if (active.y > bounds.bottom - 32) scroller.scrollTop += 8;
+      }
+      const target = rowAt(active);
+      setDropTarget(target === active.id ? null : target);
+      frame.current = requestAnimationFrame(tick);
+    };
+    frame.current = requestAnimationFrame(tick);
+  };
+  const moveDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    if (drag.current?.pointerId === event.pointerId) {
+      drag.current.x = event.clientX;
+      drag.current.y = event.clientY;
+    }
+  };
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const close = () => { finishDrag(false); setConfirmReset(false); onTab(null); };
   const groups = groupNavigationItems(items);
   const hidden = new Set(hiddenIds);
-  const [dragged, setDragged] = useState<{ id: SectionId; group: string } | null>(null);
   const tabs: { id: Tab; label: string }[] = [
     ...(canCustomize ? [{ id: "navigation" as const, label: "Navigation" }] : []),
     { id: "favourites", label: "Favourites" }, { id: "display", label: "Display" },
@@ -57,11 +114,13 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
         <button type="button" className="workspace-customize-icon" onClick={close} aria-label={tr("Close")}><X className="size-5" /></button>
       </header>
       {tab !== "support" && <nav aria-label={tr("Customize your workspace")} className="workspace-customize-tabs border-b border-border px-4">
-        {tabs.map(item => <button type="button" key={item.id} aria-pressed={tab === item.id} onClick={() => { setConfirmReset(false); onTab(item.id); }} className="workspace-customize-tab">{tr(item.label)}</button>)}
+        {tabs.map(item => <button type="button" key={item.id} aria-pressed={tab === item.id} onClick={() => { finishDrag(false); setConfirmReset(false); onTab(item.id); }} className="workspace-customize-tab">{tr(item.label)}</button>)}
       </nav>}
-      <div className="workspace-customize-body p-4">
+      <div ref={body} className="workspace-customize-body p-4">
         {tab === "navigation" && canCustomize && <>
-          <p className="mb-3 text-sm text-muted-foreground">{tr("Reorder pages within their task groups. Use the eye to show or hide a page.")}</p>
+          <p className="mb-3 text-sm text-muted-foreground">{tr("Drag the handle to reorder within a group. Use the eye to show or hide a page.")}</p>
+          <p id={reorderHint} className="sr-only">{tr("Focus a drag handle and use the Up or Down arrow key to reorder.")}</p>
+          <span className="sr-only" role="status">{announcement}</span>
           {groups.map(group => {
             const GroupIcon = groupIcons[group.label as keyof typeof groupIcons] ?? LayoutGrid;
             return <section key={group.label} data-customize-group={group.label} className="mb-3 overflow-hidden rounded-lg border border-border">
@@ -69,17 +128,16 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
               {group.items.map((item, index) => {
                 const Icon = navIconMap[item.id];
                 const isHidden = hidden.has(item.id);
-                return <div key={item.id} data-customize-id={item.id} draggable={Boolean(onDrop) && group.items.length > 1}
-                  onDragStart={event => { setDragged({id:item.id,group:group.label}); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.id); }}
-                  onDragEnd={() => setDragged(null)}
-                  onDragOver={event => { if (dragged?.group === group.label) event.preventDefault(); }}
-                  onDrop={event => { event.preventDefault(); if (dragged?.group === group.label && dragged.id !== item.id) onDrop?.(dragged.id,item.id); setDragged(null); }}
+                return <div key={item.id} data-customize-id={item.id} data-dragging={dragged === item.id || undefined} data-drop-target={dropTarget === item.id || undefined}
                   className="workspace-customize-row border-t border-border px-2">
-                  <span className="flex min-w-0 flex-1 items-center gap-2 text-sm">{group.items.length > 1 && <GripVertical className="size-4 shrink-0 text-muted-foreground" />}{Icon && <Icon className="size-4 shrink-0 text-muted-foreground" />}<span className="min-w-0 break-words">{item.label}{isHidden && <span className="block text-xs text-muted-foreground">{tr("Hidden")}</span>}</span></span>
+                  {group.items.length > 1 && onDrop ? <button type="button" className="workspace-customize-icon workspace-reorder-handle" aria-label={tr("Drag to reorder") + ": " + item.label} aria-describedby={reorderHint}
+                    onPointerDown={event => startDrag(event,item.id,group.label)} onPointerMove={moveDrag} onPointerUp={event => { if (drag.current?.pointerId === event.pointerId) { moveDrag(event); finishDrag(true); } }} onPointerCancel={() => finishDrag(false)} onLostPointerCapture={() => finishDrag(false)}
+                    onKeyDown={event => { const direction = event.key === "ArrowUp" ? "up" : event.key === "ArrowDown" ? "down" : null; if (!direction) return; event.preventDefault(); const targetIndex = index + (direction === "up" ? -1 : 1); if (targetIndex < 0 || targetIndex >= group.items.length) return; onMove?.(item.id,direction); setAnnouncement(`${item.label} · ${targetIndex+1}/${group.items.length}`); }}><GripVertical aria-hidden="true" className="size-5" /></button> : <span className="workspace-reorder-spacer" aria-hidden="true" />}
+                  <span className="flex min-w-0 flex-1 items-center gap-2 text-sm">{Icon && <Icon className="size-4 shrink-0 text-muted-foreground" />}<span className="min-w-0 break-words">{item.label}{isHidden && <span className="block text-xs text-muted-foreground">{tr("Hidden")}</span>}</span></span>
                   <div className="flex shrink-0 items-center">
-                    <button type="button" className="workspace-customize-icon" disabled={index === 0} onClick={() => onMove?.(item.id,"up")} aria-label={tr("Move up") + ": " + item.label}><ArrowUp className="size-4" /></button>
-                    <button type="button" className="workspace-customize-icon" disabled={index === group.items.length - 1} onClick={() => onMove?.(item.id,"down")} aria-label={tr("Move down") + ": " + item.label}><ArrowDown className="size-4" /></button>
-                    <button type="button" className="workspace-customize-icon" onClick={() => onToggleHidden?.(item.id)} aria-label={tr(isHidden ? "Unhide section" : "Hide section") + ": " + item.label} aria-pressed={!isHidden}>{isHidden ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button>
+                    <button type="button" className="workspace-customize-icon workspace-reorder-arrow" disabled={index === 0} onClick={() => onMove?.(item.id,"up")} aria-label={tr("Move up") + ": " + item.label}><ArrowUp className="size-4" /></button>
+                    <button type="button" className="workspace-customize-icon workspace-reorder-arrow" disabled={index === group.items.length - 1} onClick={() => onMove?.(item.id,"down")} aria-label={tr("Move down") + ": " + item.label}><ArrowDown className="size-4" /></button>
+                    <button type="button" className="workspace-customize-icon workspace-visibility-toggle" onClick={() => onToggleHidden?.(item.id)} aria-label={tr(isHidden ? "Unhide section" : "Hide section") + ": " + item.label} aria-pressed={!isHidden}>{isHidden ? <EyeOff aria-hidden="true" className="size-5" /> : <Eye aria-hidden="true" className="size-5" />}</button>
                   </div>
                 </div>;
               })}

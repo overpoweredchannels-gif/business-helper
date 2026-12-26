@@ -60,6 +60,8 @@ const chrome:Record<string,readonly [string,string,string]>={
   'No menu sections to show.':['No hay secciones de menú para mostrar.','Nessuna sezione di menu da mostrare.','دکھانے کے لیے مینو کے حصے نہیں ہیں۔'],
   'Customize your workspace':['Personaliza tu espacio de trabajo','Personalizza il tuo spazio di lavoro','اپنی ورک اسپیس ترتیب دیں'],
   'Reorder pages within their task groups. Use the eye to show or hide a page.':['Reordena las páginas dentro de sus grupos de tareas. Usa el ojo para mostrar u ocultar una página.','Riordina le pagine nei rispettivi gruppi di attività. Usa l’occhio per mostrare o nascondere una pagina.','صفحات کو ان کے ٹاسک گروپوں میں ترتیب دیں۔ صفحہ دکھانے یا چھپانے کے لیے آنکھ کا نشان استعمال کریں۔'],
+  'Drag the handle to reorder within a group. Use the eye to show or hide a page.':['Arrastra el asa para reordenar dentro de un grupo. Usa el ojo para mostrar u ocultar una página.','Trascina la maniglia per riordinare nel gruppo. Usa l’occhio per mostrare o nascondere una pagina.','گروپ کے اندر ترتیب بدلنے کے لیے ہینڈل گھسیٹیں۔ صفحہ دکھانے یا چھپانے کے لیے آنکھ کا نشان استعمال کریں۔'],
+  'Focus a drag handle and use the Up or Down arrow key to reorder.':['Enfoca el asa y usa la flecha arriba o abajo para reordenar.','Metti a fuoco la maniglia e usa la freccia su o giù per riordinare.','ہینڈل کو فوکس کریں اور ترتیب بدلنے کے لیے اوپر یا نیچے کی تیر والی کلید استعمال کریں۔'],
   'Reorder / hide sections':['Reordenar / ocultar secciones','Riordina / nascondi sezioni','حصے ترتیب دیں / چھپائیں'],
   'Collapse':['Contraer','Comprimi','سمیٹیں'],
   'Screen zoom':['Zoom de pantalla','Zoom schermo','اسکرین زوم'],

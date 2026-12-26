@@ -54,6 +54,20 @@ async function main(){
           const sticky=await page.evaluate(()=>({header:document.querySelector(".aankh-workspace-header").getBoundingClientRect().bottom,tabs:document.querySelector(".v3-mobile-tabs").getBoundingClientRect().top}));
           if(sticky.tabs<sticky.header-1) failures.push({name,zoom,stage:"sticky tabs",sticky});
           if(zoom===200) {
+            // Force a synchronous intrinsic-height change while scrolled. The
+            // previous measured-offset implementation overlapped here before
+            // ResizeObserver could deliver its new measurement.
+            const reflow=await page.evaluate(()=>{
+              const header=document.querySelector(".aankh-workspace-header");
+              const tabs=document.querySelector(".v3-mobile-tabs");
+              const sample=()=>({header:header.getBoundingClientRect().bottom,tabs:tabs.getBoundingClientRect().top,scroll:window.scrollY});
+              const before=sample();
+              header.style.setProperty("min-height",(header.offsetHeight+32)+"px","important");
+              const after=sample();
+              header.style.removeProperty("min-height");
+              return {before,after};
+            });
+            if(reflow.after.header<reflow.before.header+31 || reflow.after.tabs<reflow.after.header-1 || reflow.after.scroll<1) failures.push({name,zoom,stage:"synchronous header reflow",sticky:reflow});
             // Also exercise both directions of the extreme-scale transition
             // synchronously, without allowing any resize observer or extra frame.
             const transition=await page.evaluate(()=>{
@@ -78,6 +92,10 @@ async function main(){
         await expect(sidebar).toBeVisible();
         const n=await metrics(page);
         if(n.sidebar.right>width+1||n.footer.right>width+1||n.footer.x<-1||n.nav.right>width+1||n.footer.y<n.nav.bottom-1 || n.sidebar.scrollW>n.sidebar.clientW+1) failures.push({name,zoom,stage:"sidebar",m:n});
+        if(mobile && (zoom===100 || zoom===125)) {
+          const team=await sidebar.locator('.hybrid-admin .hybrid-group-toggle').boundingBox();
+          if(!team || team.y+team.height>n.nav.bottom+1 || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
+        }
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-sidebar.png"),animations:"disabled"});
         await sidebar.locator('[data-help-id="sidebar-customize"]').click();
         const dialog=page.locator("dialog[data-workspace-customize][open]");
@@ -154,6 +172,58 @@ async function main(){
     await expect(side.locator('[data-shortcut-id="brands"]')).toBeVisible();
     console.log("Saved legacy ordering, hidden pages, favourites, zoom, reset and focus restoration passed");
     await page.close();
+    // Real Chromium touch input, not a synthetic HTML drag event. Verify the
+    // grip works on touch, the keyboard fallback and eye states still work,
+    // and hidden favourite/order preferences survive a reload.
+    for(const theme of ["light","dark"]) {
+      const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
+      await mobile.goto(url+"/?theme="+theme);
+      const openMenu=()=>mobile.locator("header button[aria-expanded]").first().tap();
+      await openMenu();
+      const side=mobile.locator(".hybrid-sidebar:visible");
+      await side.locator('[data-help-id="sidebar-customize"]').tap();
+      const editor=mobile.locator("dialog[data-workspace-customize][open]");
+      const sales=editor.locator('[data-customize-group="Sales & customers"]');
+      const first=sales.locator("[data-customize-id]").first();
+      const source=sales.locator('[data-customize-id="sales"] .workspace-reorder-handle');
+      await expect(first).toHaveAttribute("data-customize-id","customers");
+      assert.equal(await editor.locator(".workspace-reorder-arrow:visible").count(),0,"mobile arrows not visible");
+      await sales.scrollIntoViewIfNeeded();
+      const a=await source.boundingBox(), b=await first.boundingBox();
+      assert.ok(a.width>=44 && a.height>=44,"grip has a touch-sized target");
+      const x=a.x+a.width/2, y=a.y+a.height/2, toY=b.y+b.height/2;
+      const cdp=await mobile.context().newCDPSession(mobile);
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
+      for(let i=1;i<=8;i++) await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x,y:y+(toY-y)*i/8}]});
+      await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      await expect(first).toHaveAttribute("data-customize-id","sales");
+      await source.focus();
+      await mobile.keyboard.press("ArrowDown");
+      await expect(first).toHaveAttribute("data-customize-id","customers");
+      await mobile.keyboard.press("ArrowUp");
+      await expect(first).toHaveAttribute("data-customize-id","sales");
+      const eye=sales.locator('[data-customize-id="sales"] .workspace-visibility-toggle');
+      await expect(eye).toHaveAttribute("aria-pressed","true");
+      await eye.tap();
+      await expect(eye).toHaveAttribute("aria-pressed","false");
+      await expect(eye.locator(".lucide-eye-off")).toHaveCount(1);
+      await editor.screenshot({path:path.join(out,"390-en-"+theme+"-mobile-customize.png"),animations:"disabled"});
+      await editor.locator(".workspace-customize-done").tap();
+      await expect(side.locator('[data-shortcut-id="sales"]')).toHaveCount(0);
+      await mobile.locator("dialog.mobile-navigation[open] .mobile-navigation-close").tap();
+      await mobile.reload();
+      await openMenu();
+      await expect(side.locator('[data-shortcut-id="sales"]')).toHaveCount(0);
+      await side.locator('[data-help-id="sidebar-customize"]').tap();
+      await expect(first).toHaveAttribute("data-customize-id","sales");
+      await eye.tap();
+      await expect(eye).toHaveAttribute("aria-pressed","true");
+      await expect(eye.locator(".lucide-eye")).toHaveCount(1);
+      await editor.locator(".workspace-customize-done").tap();
+      await expect(side.locator('[data-shortcut-id="sales"]')).toBeVisible();
+      await mobile.close();
+    }
+    console.log("Mobile touch drag, keyboard reordering, eye toggle, favourite consistency and reload persistence passed in light and dark");
     // Tutorial regression: opt-out, reload, same account remount, other
     // account, manual help, and storage-error fallback.
     const helpPage=await browser.newPage({viewport:{width:1366,height:768}});
