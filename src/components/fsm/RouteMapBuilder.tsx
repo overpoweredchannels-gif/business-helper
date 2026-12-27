@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getGoogleMaps } from "@/lib/maps/client-loader";
+import { withinTerritoryRadius } from "@/lib/sales/route-pins";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 export interface RouteMapStop {
@@ -79,6 +80,10 @@ export default function RouteMapBuilder({
 
   const selectMapPlace = useCallback((place: { name: string; address: string; lat: number; lng: number }) => {
     if (dialog.current?.open) return;
+    if (territoryArea && !withinTerritoryRadius(territoryArea, place.lat, place.lng)) {
+      setSelectionError(`That pin is outside the territory (${territoryArea.radiusKm} km radius). Pick a shop inside the highlighted area.`);
+      return;
+    }
     requestId.current = "";
     setNewName("");
     setSelectedCustomerId("");
@@ -97,7 +102,7 @@ export default function RouteMapBuilder({
       mapRef.current.setCenter({ lat: place.lat, lng: place.lng });
       mapRef.current.setZoom(17);
     }
-  }, []);
+  }, [territoryArea]);
 
   const clearPickedPlace = () => {
     setPickedPlace(null);
@@ -398,6 +403,7 @@ export default function RouteMapBuilder({
         </div>}
       </dialog>
 
+      {selectionError && !pickedPlace && <p role="alert" className="mb-2 rounded-lg bg-warning/10 p-3 text-sm text-warning-text">{selectionError}</p>}
       <div
         ref={canvasRef}
         style={{ width: "100%", height: "340px", borderRadius: "0.5rem", border: "1px solid #e5e7eb" }}

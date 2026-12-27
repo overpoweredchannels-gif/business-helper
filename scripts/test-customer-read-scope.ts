@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { pinAssignment, routePins } from "../src/lib/sales/route-pins";
+import { pinAssignment, routePins, withinTerritoryRadius } from "../src/lib/sales/route-pins";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readCustomerCredit } from "../src/lib/accounting/customer-credit-read";
 import { scopeBusinessCustomerData } from "../src/lib/brain/supabase-loader";
@@ -28,6 +28,10 @@ async function main() {
     [["Market, Lalamusa", ["two", "three"]], ["Station, Lalamusa", ["seven"]]]);
   assert.equal(savedCustomerPin(32.7, 73.9), "https://www.google.com/maps/search/?api=1&query=32.7%2C73.9");
   assert.equal(savedCustomerPin(0, 0), "https://www.google.com/maps/search/?api=1&query=0%2C0");
+  const area = { centerLat: 32.7, centerLng: 73.9, radiusKm: 3 };
+  assert.equal(withinTerritoryRadius(area, 32.71, 73.91), true, "pin inside 3 km territory radius");
+  assert.equal(withinTerritoryRadius(area, 32.8, 74.0), false, "pin outside territory radius is rejected");
+  assert.equal(withinTerritoryRadius({ ...area, radiusKm: 2 }, 32.72, 73.9), false, "2 km radius is tighter");
   assert.equal(savedCustomerPin(null, 73.9), null);
   assert.equal(savedCustomerPin(93, 73.9), null);
   assert.deepEqual(directoryArea({ ...assignment, assigned_territory_id: "", assigned_route_id: "" }), lalamusa);

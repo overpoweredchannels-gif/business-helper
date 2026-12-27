@@ -32471,22 +32471,20 @@ export default function Home() {
 
         {activeSectionAllowed && activeSection === "employees" && (
         <section className="workspace-section operations-screen">
-          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="sr-only">{t('sections.employees')}</h2>
-            {canImportExport && (
-              <ImportExportSection
-                entityKey="employees"
-                entityLabel={t('sections.employees')}
-                supabase={supabase}
-                organizationId={currentOrganizationId}
-                actorProfileId={currentProfile?.id ?? null}
-                createAuditLog={createAuditLog}
-                onImported={() => setFsmReloadKey((k) => k + 1)}
-              />
-            )}
-          </div>
+          <h2 className="sr-only">{t('sections.employees')}</h2>
           {currentOrganization?.id === currentOrganizationId
-            ? <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} currency={booksCurrency} />
+            ? <EmployeeSettingsHub key={fsmReloadKey} isOwner={currentProfile?.role === "owner"} currency={booksCurrency}
+                directoryActions={canImportExport ? (
+                  <ImportExportSection
+                    entityKey="employees"
+                    entityLabel={t('sections.employees')}
+                    supabase={supabase}
+                    organizationId={currentOrganizationId}
+                    actorProfileId={currentProfile?.id ?? null}
+                    createAuditLog={createAuditLog}
+                    onImported={() => setFsmReloadKey((k) => k + 1)}
+                  />
+                ) : undefined} />
             : <p role="status" className="p-4 text-sm text-body">{t('fsm.employees.loadingEmployees')}</p>}
         </section>
         )}
