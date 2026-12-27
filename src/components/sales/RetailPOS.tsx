@@ -6,7 +6,7 @@ import { ScanLine } from "lucide-react";
 import { BarcodeInput } from "@/components/invoices/BarcodeInput";
 import { useScannerCapture } from "@/components/invoices/scanner-capture";
 import { ProductSearchSelect } from "@/components/invoices/ProductSearchSelect";
-import { isSamePosPaymentEnter } from "@/components/invoices/entry-navigation";
+import { clearPosPaymentEnter, isSamePosPaymentEnter } from "@/components/invoices/entry-navigation";
 import { buildCustomerSuggestionData } from "@/components/search/suggestion-items";
 import { type BarcodeLine } from "@/lib/invoices/barcode";
 import { hasExactBarcodeMatch, isBarcodeShaped } from "@/lib/invoices/scan-submit";
@@ -505,10 +505,6 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     }
     focusVisible("#pos-invoice-discount");
   };
-  const attemptSave = () => {
-    if (saveDisabled) { focusFirstIssueField(); return; }
-    onSave();
-  };
   const handleLineDiscountKeyDown = (index: number, event: ReactKeyboardEvent) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -591,11 +587,17 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     event.stopPropagation();
     focusVisible('[data-pay-option][aria-pressed="true"]') || focusVisible("[data-pay-option]");
   };
+  // Cash Received Enter only lands on Pay & Save (never saves): the
+  // cashier sees the button focused and a second Enter saves. Clearing
+  // the payment-Enter stamp keeps that second Enter from being eaten
+  // by the same-press guard when the walk was fast.
   const handleCashReceivedKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    attemptSave();
+    clearPosPaymentEnter();
+    if (saveDisabled) { focusFirstIssueField(); return; }
+    focusVisible("[data-pos-pay-save]");
   };
   const emptyBasket = (
     <div className="retail-pos-empty">

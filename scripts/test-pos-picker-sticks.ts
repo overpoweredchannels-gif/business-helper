@@ -89,4 +89,6 @@ assert.match(split, /focusAmount\(neighbour\.id\)/, "remove line focuses neighbo
 assert.match(split, /never fall through to discount/, "last split Enter stays off discount when Pay disabled");
 const retail = readFileSync("src/components/sales/RetailPOS.tsx", "utf8");
 assert.match(retail, /isSamePosPaymentEnter/, "Pay & Save ignores same-press payment Enter");
+assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?focusVisible\("\[data-pos-pay-save\]"\)/, "Cash Received Enter focuses Pay & Save, second Enter saves");
+assert.doesNotMatch(retail, /handleCashReceivedKeyDown[\s\S]*?attemptSave\(\);\s*\};/, "Cash Received Enter never saves directly");
 console.log("POS Enter focus checks passed.");
