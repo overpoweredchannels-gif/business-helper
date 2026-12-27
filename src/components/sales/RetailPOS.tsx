@@ -691,7 +691,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
       {!sale.lines.length && emptyBasket}
     </div>
     {draftResult.issues.filter(issue => issue.field === "invoice_discount").map(issue => <p key={issue.message} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{issue.message}</p>)}
-    <div data-pos-payment-bar className="flex flex-col gap-4 rounded-xl border border-primary/30 bg-card p-4 shadow-lg">
+    <div data-pos-payment-bar className="relative z-auto flex flex-col gap-4 rounded-xl border border-primary/30 bg-card p-4 shadow-lg">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center" role="group" aria-label={t("sell.paymentType")}>
         {(["cash", "card"] as const).map(type => <button key={type} type="button" data-pos-payment-method={type} disabled={busy} aria-pressed={sale.paymentType === type} onClick={() => onPaymentType(type)} onKeyDown={event => handlePaymentKeyDown(type, event)} className={`min-h-12 flex-1 rounded-lg px-5 font-semibold disabled:opacity-40 ${sale.paymentType === type ? "bg-primary text-primary-foreground" : "border border-input bg-background"}`}>{type === "cash" ? t("sell.paymentCash") : t("sell.paymentCard")}</button>)}
         {sale.paymentType === "credit" && <span className="text-sm font-medium text-muted-foreground">{t("sell.paymentCredit")}</span>}

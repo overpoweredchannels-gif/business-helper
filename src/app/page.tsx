@@ -8601,6 +8601,10 @@ export default function Home() {
     clearCreditOverrideState(); setSaleScanFocus(value => value + 1);
     void fetchProducts();
   };
+  const restoreTabPayment = (tab?: { paymentAccountId?: string; splitRows?: Array<{ id: string; amount: string; selection: SplitRow["selection"] }> | null }) => {
+    setSaleAccountId(tab?.paymentAccountId ?? "");
+    setSaleSplitRows(tab?.splitRows ? tab.splitRows.map(r => ({ ...r, error: null })) : null);
+  };
   const clearCounterSale = () => {
     // A fresh basket after a hold keeps the cashier's scan-unit
     // preference (it is a preference, not sale data); tender and notes
@@ -8643,7 +8647,7 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return null;
     return {
-      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale() } : tab)),
+      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale(), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, selection: r.selection })) ?? null } : tab)),
       activeId,
     };
   };
@@ -8668,7 +8672,7 @@ export default function Home() {
     const snapshot = snapshotActiveTab();
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
     persistMiniTabs({ tabs, activeId: id });
-    restoreCounterSale(target.sale);
+    restoreCounterSale(target.sale); restoreTabPayment(target);
     setSaleScanFocus((value) => value + 1);
   };
   const newMiniTab = () => {
@@ -8680,7 +8684,7 @@ export default function Home() {
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
     const tab = createMiniTab(freshTabSale(), getActiveBooksCurrency());
     persistMiniTabs({ tabs: [...tabs, tab], activeId: tab.id });
-    restoreCounterSale(tab.sale);
+    restoreCounterSale(tab.sale); restoreTabPayment();
     setSaleScanFocus((value) => value + 1);
   };
   const duplicateMiniTab = () => {
@@ -8691,9 +8695,9 @@ export default function Home() {
     if (!activeMiniTabIdRef.current) return;
     const snapshot = snapshotActiveTab();
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
-    const tab = createMiniTab(currentCounterSale(), getActiveBooksCurrency());
+    const tab = { ...createMiniTab(currentCounterSale(), getActiveBooksCurrency()), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, selection: r.selection })) ?? null };
     persistMiniTabs({ tabs: [...tabs, tab], activeId: tab.id });
-    restoreCounterSale(tab.sale);
+    restoreCounterSale(tab.sale); restoreTabPayment(tab);
     setSaleScanFocus((value) => value + 1);
   };
   const closeMiniTab = (id: string) => {
@@ -8710,7 +8714,7 @@ export default function Home() {
         tabs: [{ ...tab, currency: getActiveBooksCurrency(), sale: empty, savedAt: new Date().toISOString() }],
         activeId: tab.id,
       });
-      restoreCounterSale(empty);
+      restoreCounterSale(empty); restoreTabPayment();
       setSalesMessage(t("pos.tabClosed"));
       return;
     }
@@ -8720,7 +8724,7 @@ export default function Home() {
       ? tabs[Math.min(index, tabs.length - 1)]
       : current.find((tab) => tab.id === activeMiniTabIdRef.current) ?? tabs[0];
     persistMiniTabs({ tabs, activeId: nextActive.id });
-    if (wasActive) restoreCounterSale(nextActive.sale);
+    if (wasActive) { restoreCounterSale(nextActive.sale); restoreTabPayment(nextActive); }
     setSalesMessage(t("pos.tabClosed"));
     setSaleScanFocus((value) => value + 1);
   };
@@ -8741,13 +8745,13 @@ export default function Home() {
         tabs: [{ ...tab, currency: getActiveBooksCurrency(), sale: empty, savedAt: new Date().toISOString() }],
         activeId: tab.id,
       });
-      restoreCounterSale(empty);
+      restoreCounterSale(empty); restoreTabPayment();
       return;
     }
     const tabs = current.filter((tab) => tab.id !== activeId);
     const nextActive = tabs[Math.min(index, tabs.length - 1)];
     persistMiniTabs({ tabs, activeId: nextActive.id });
-    restoreCounterSale(nextActive.sale);
+    restoreCounterSale(nextActive.sale); restoreTabPayment(nextActive);
     setSaleScanFocus((value) => value + 1);
   };
   // Load tabs once per scope and restore the active tab's sale. Runs
@@ -8788,7 +8792,7 @@ export default function Home() {
     setMiniTabs(store.tabs);
     setActiveMiniTabId(active?.id ?? null);
     if (active && miniTabCurrencyStatus(active, getActiveBooksCurrency()) !== "stale") {
-      restoreCounterSale(active.sale);
+      restoreCounterSale(active.sale); restoreTabPayment(active);
     } else if (active) {
       setSalesError(
         t("pos.tabCurrencyMismatch")
@@ -8808,8 +8812,9 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return;
     const sale = currentCounterSale();
-    if (JSON.stringify(current[index].sale) === JSON.stringify(sale)) return;
-    const next = current.map((tab, i) => (i === index ? { ...tab, sale } : tab));
+    const splitRows = saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, selection: r.selection })) ?? null;
+    if (JSON.stringify(current[index].sale) === JSON.stringify(sale) && current[index].paymentAccountId === saleAccountId && JSON.stringify(current[index].splitRows ?? null) === JSON.stringify(splitRows)) return;
+    const next = current.map((tab, i) => (i === index ? { ...tab, sale, paymentAccountId: saleAccountId, splitRows } : tab));
     try {
       window.localStorage.setItem(
         miniTabsStorageKey(miniTabsScope),
@@ -8819,7 +8824,7 @@ export default function Home() {
       // Storage failure: keep the tabs in memory.
     }
     setMiniTabs(next);
-  }, [salesLines, selectedCustomerIdForSale, salesInvoiceDate, salesPaymentType, salesDiscountAmount, salesDiscountType, salesTaxRate, posCashReceived, saleScanUnit, salesNotes, activeMiniTabId, miniTabsScope]);
+  }, [salesLines, selectedCustomerIdForSale, salesInvoiceDate, salesPaymentType, salesDiscountAmount, salesDiscountType, salesTaxRate, posCashReceived, saleScanUnit, salesNotes, activeMiniTabId, miniTabsScope, saleAccountId, saleSplitRows]);
   // Slice 5 (HYBRID) — Walk-in preparation. On desktop the Walk-in
   // customer is a LOCAL seed: the deterministic row (same id the server
   // route would create) is upserted into the local-customer store and
@@ -24460,7 +24465,7 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={<PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={setSaleSplitRows} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button></div>) : (<div className="flex flex-col gap-3"><PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button></div>)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             <div className={quickSaleMode ? "hidden" : "document-composer space-y-4"}>
             <div className="trading-entry">

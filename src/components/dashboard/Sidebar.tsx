@@ -136,7 +136,7 @@ export function Sidebar({
               <button
                 type="button"
                 aria-label={item.label}
-                aria-current={activeSection === item.id ? "page" : undefined}
+                aria-current={activeSection === item.id && kind !== "pin" && kind !== "recent" ? "page" : undefined}
                 onClick={() => selectDestination(item.id)}
                 draggable={canDropOnDashboard(item.id)}
                 onDragStart={(event) => {
@@ -147,7 +147,7 @@ export function Sidebar({
                 className={cn(
                   "aankh-nav-item relative min-h-11 w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-150",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark",
-                  activeSection === item.id
+                  activeSection === item.id && kind !== "pin" && kind !== "recent"
                     ? "bg-nav-active text-nav-active-foreground font-semibold"
                     : "text-nav-muted hover:text-panel-foreground hover:bg-nav-surface",
                   canDropOnDashboard(item.id) && "cursor-grab active:cursor-grabbing",
