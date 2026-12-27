@@ -18,7 +18,7 @@ type Props = {
   booksCurrency: string;
   /** Books-currency amount being recorded (string from the form). */
   booksAmount: string;
-  onChange: (selection: PostingSelection | null, error: string | null) => void;
+  onChange: (selection: PostingSelection | null, error: string | null, account?: Selectable) => void;
   /** Override for money-out forms ("Paid from account"); default is the
    * money-in label. Native label keeps its {currency} placeholder. */
   label?: string;
@@ -68,10 +68,10 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
 
   useEffect(() => {
     const emit = (selection: PostingSelection | null, error: string | null) => {
-      const key = JSON.stringify([selection, error]);
+      const key = JSON.stringify([selectedId, selection, error, selected?.accountType, selected?.displayName]);
       if (lastEmitted.current === key) return;
       lastEmitted.current = key;
-      onChange(selection, error);
+      onChange(selection, error, selected ?? undefined);
     };
     if (!selected) {
       emit(null, selectedId ? t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable') : null);
@@ -107,7 +107,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
     if ('error' in parsed) emit(null, parsed.error);
     else emit(parsed.value, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, selected?.id, selected?.currency, lookupPending, nativeAmount, rate, booksAmount, booksCurrency, t]);
+  }, [selectedId, selected?.id, selected?.currency, selected?.accountType, selected?.displayName, lookupPending, nativeAmount, rate, booksAmount, booksCurrency, t]);
 
   return (
     <div className="flex flex-col gap-2">

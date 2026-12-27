@@ -1,6 +1,9 @@
 'use client';
 import { useRegional } from '@/components/regional/RegionalProvider';
-import type { PostingSelection } from '@/features/business-settings/payment-posting';
+import { validateSplitLines, type PostingSelection } from '@/features/business-settings/payment-posting';
+import { invoicePaymentPart } from '@/lib/payments/invoice-payment-parts';
+import type { Currency } from '@/lib/regional/settings';
+import type { MiniTab } from '@/lib/sales/mini-tabs';
 import { PaymentAccountSelect } from './PaymentAccountSelect';
 
 /** Slice 06E — split tender rows for customer/supplier payments
@@ -17,11 +20,44 @@ export interface SplitRow {
    * parsed selection is null while the amount is empty/invalid or a
    * foreign native amount/rate is still blank, and deriving the picker
    * value from it snapped the picker back to Cash. */
- 
+  accountId?: string;
+  method?: string;
+  label?: string;
   selection: PostingSelection | null;
   error: string | null;
-  accountId?: string;
   initialSelection?: PostingSelection | null;
+}
+
+export function splitAccountId(row: Pick<SplitRow, 'accountId' | 'selection'>) {
+  return row.accountId ?? row.selection?.paymentAccountId ?? '';
+}
+
+type StoredRow = NonNullable<MiniTab['splitRows']>[number];
+
+export function storeSplitRow(row: SplitRow): StoredRow {
+  const accountId = splitAccountId(row);
+  const selection = row.selection ?? (accountId === row.initialSelection?.paymentAccountId ? row.initialSelection : null);
+  return { id: row.id, amount: row.amount, accountId, selection };
+}
+
+export function restoreSplitRow(row: StoredRow): SplitRow {
+  const accountId = splitAccountId(row);
+  const selection = accountId === row.selection?.paymentAccountId ? row.selection : null;
+  return { id: row.id, amount: row.amount, accountId, selection, initialSelection: selection, error: null };
+}
+
+export function saleSplitParts(rows: SplitRow[], total: string, currency: Currency) {
+  const check = validateSplitLines(total, rows.map(row => ({ booksAmount: row.amount })), currency);
+  const error = rows.find(row => row.error)?.error
+    ?? (rows.length < 2 || rows.length > 50 ? 'Enter between two and fifty payment lines.' : null)
+    ?? (rows.some(row => !/^\d{1,12}(\.\d{1,2})?$/.test(row.amount)) ? 'Enter exact positive payment amounts.' : null)
+    ?? ('error' in check ? check.error : null)
+    ?? (rows.some(row => splitAccountId(row) !== (row.selection?.paymentAccountId ?? '')
+      || (splitAccountId(row) && (!row.method || !row.label))) ? 'Check the selected payment accounts.' : null);
+  const parts = error ? [] : rows.map(row => row.selection?.paymentAccountId
+    ? invoicePaymentPart(row.amount, row.selection, row.method!, row.label!)
+    : invoicePaymentPart(row.amount, null, 'cash', 'Cash'));
+  return { parts, error };
 }
 
 export function newSplitRow(amount = '', selection: PostingSelection | null = null): SplitRow {
@@ -75,7 +111,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             booksCurrency={booksCurrency}
             booksAmount={row.amount}
             label={accountLabel}
-            selectedId={row.accountId}
+            selectedId={splitAccountId(row)}
             saved={row.initialSelection?.paymentAccountId ? {
               id: row.initialSelection.paymentAccountId,
               currency: row.initialSelection.accountCurrency ?? '',
@@ -83,12 +119,11 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
               rate: row.initialSelection.exchangeRate ?? '',
             } : undefined}
             onUserSelect={(accountId) => update(row.id, { accountId, selection: null, error: accountId ? t('settings.paAccountChecking') : null })}
-            onChange={(selection, error) => {
+            onChange={(selection, error, account) => {
               onChange((current) => {
                 const live = current.find((r) => r.id === row.id);
-                if (!live || live.accountId !== row.accountId) return current;
-                if (live.error === error && JSON.stringify(live.selection) === JSON.stringify(selection)) return current;
-                return patchSplitRow(current, row.id, { selection, error });
+                if (!live || splitAccountId(live) !== splitAccountId(row) || live.amount !== row.amount) return current;
+                return patchSplitRow(current, row.id, { selection, error, method: account?.accountType, label: account?.displayName });
               });
             }}
           />
@@ -104,8 +139,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
         </div>
       ))}
       <div>
-        <button type="button" className={button} disabled={rows.length >= 50}
-          onClick={() => onChange((current) => [...current, newSplitRow()])}>
+        <button type="button" className={button} disabled={rows.length >= 50} onClick={() => onChange((current) => [...current, newSplitRow()])}>
           {t('settings.paSplitAddLine')}
         </button>
       </div>
