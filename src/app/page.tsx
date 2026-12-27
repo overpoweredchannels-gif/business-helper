@@ -128,8 +128,8 @@ import type { SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { BusinessSettingsView, BusinessSettingsSaveBar } from "@/components/settings/BusinessSettingsView";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
 import { InvoiceMultiplePayment, InvoicePaymentBreakdown } from "@/components/settings/InvoiceMultiplePayment";
-import { invoicePaymentPart, invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
-import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
+import { invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
+import { SplitPaymentRows, newSplitRow, storeSplitRow, restoreSplitRow, saleSplitParts, type SplitRow } from "@/components/settings/SplitPaymentRows";
 import { type PostingSelection } from "@/features/business-settings/payment-posting";
 import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
 import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
@@ -3307,6 +3307,7 @@ export default function Home() {
 
   const handleSalesPaymentTypeChange = (paymentType: "cash" | "card" | "credit") => {
     setSalesPaymentType(paymentType);
+    if (paymentType === "credit") { setSaleSplitRows(null); setSaleMultiplePayment(false); }
     // Payment type and account must agree: Cash type means the built-in
     // Cash account, never a named account left selected underneath.
     if (paymentType === "cash") setSaleAccountId("");
@@ -5555,27 +5556,15 @@ export default function Home() {
 
     // Slice 06E: a foreign-currency account needs its native amount +
     // that day's rate before the sale can save (never silently converted).
-    // POS split rows (Retail POS slot / advanced block) post through the
-    // same atomic payment_parts path as the multiple-payment panel —
-    // never silently dropped in favour of the single-account picker.
-    const splitRowParts = !saleMultiplePayment && saleSplitRows && salesPaymentType !== "credit" ? (() => {
-      const rowError = saleSplitRows.find((row) => row.error)?.error
-        ?? (saleSplitRows.some((row) => row.accountId && !row.selection) ? t('settings.paAccountChecking') : null);
-      const total = roundMoney(saleSplitRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
-      const error = rowError ?? (saleSplitRows.length < 2 || total !== roundMoney(currentSalesInvoiceTotal ?? 0)
-        ? "Split payment amounts must add up to the invoice total." : null);
-      return { error, parts: saleSplitRows.map((row) => invoicePaymentPart(
-        String(roundMoney(Number(row.amount) || 0)), row.selection,
-        row.selection?.paymentAccountId ? "card" : "cash",
-        row.selection?.paymentAccountId ? "Card" : "Cash")) };
-    })() : null;
-    const paymentParts = saleMultiplePayment ? salePartsRef.current : splitRowParts;
-    if ((saleMultiplePayment || splitRowParts) && (salesPaymentType === "credit" || !paymentParts || paymentParts.error)) {
+    const paymentParts = saleSplitRows
+      ? saleSplitParts(saleSplitRows, String(roundMoney(currentSalesInvoiceTotal ?? 0)), booksCurrency)
+      : saleMultiplePayment ? salePartsRef.current : null;
+    if ((saleMultiplePayment || saleSplitRows) && (salesPaymentType === "credit" || !paymentParts || paymentParts.error)) {
       setSalesError(paymentParts?.error ?? "Complete the multiple-payment amounts for a paid invoice.");
       setSalesMessage(null);
       return;
     }
-    if (!saleMultiplePayment && !splitRowParts && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
+    if (!paymentParts && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
       setSalesError(saleAccountError);
       setSalesMessage(null);
       return;
@@ -8549,6 +8538,8 @@ export default function Home() {
     return () => { cancelled = true; cancelAnimationFrame(frame); };
   }, [detailFocusFor, salesLines.length]);
   const restoreCounterSale = (sale: CounterSale) => {
+    setSaleSplitRows(null);
+    setSaleMultiplePayment(false);
     salesPricingRequest.current += 1;
     // Held sales and baskets saved before per-line discount types exist
     // carry no discount_type; they default to flat (the old semantics).
@@ -8563,9 +8554,9 @@ export default function Home() {
     clearCreditOverrideState(); setSaleScanFocus(value => value + 1);
     void fetchProducts();
   };
-  const restoreTabPayment = (tab?: { paymentAccountId?: string; splitRows?: Array<{ id: string; amount: string; accountId?: string; selection: SplitRow["selection"] }> | null }) => {
+  const restoreTabPayment = (tab?: Pick<MiniTab, "paymentAccountId" | "splitRows">) => {
     setSaleAccountId(tab?.paymentAccountId ?? "");
-    setSaleSplitRows(tab?.splitRows ? tab.splitRows.map(r => ({ ...r, error: null, initialSelection: r.selection })) : null);
+    setSaleSplitRows(tab?.splitRows ? tab.splitRows.map(restoreSplitRow) : null);
   };
   const clearCounterSale = () => {
     // A fresh basket after a hold keeps the cashier's scan-unit
@@ -8609,7 +8600,7 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return null;
     return {
-      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale(), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null } : tab)),
+      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale(), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(storeSplitRow) ?? null } : tab)),
       activeId,
     };
   };
@@ -8657,7 +8648,7 @@ export default function Home() {
     if (!activeMiniTabIdRef.current) return;
     const snapshot = snapshotActiveTab();
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
-    const tab = { ...createMiniTab(currentCounterSale(), getActiveBooksCurrency()), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null };
+    const tab = { ...createMiniTab(currentCounterSale(), getActiveBooksCurrency()), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(storeSplitRow) ?? null };
     persistMiniTabs({ tabs: [...tabs, tab], activeId: tab.id });
     restoreCounterSale(tab.sale); restoreTabPayment(tab);
     setSaleScanFocus((value) => value + 1);
@@ -8774,7 +8765,7 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return;
     const sale = currentCounterSale();
-    const splitRows = saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null;
+    const splitRows = saleSplitRows?.map(storeSplitRow) ?? null;
     if (JSON.stringify(current[index].sale) === JSON.stringify(sale) && current[index].paymentAccountId === saleAccountId && JSON.stringify(current[index].splitRows ?? null) === JSON.stringify(splitRows)) return;
     const next = current.map((tab, i) => (i === index ? { ...tab, sale, paymentAccountId: saleAccountId, splitRows } : tab));
     try {
@@ -24532,7 +24523,7 @@ export default function Home() {
                 One strip above both sale surfaces — they share the live
                 sale state, so the active tab is the sale in either view. */}
             <MiniTabBar tabs={miniTabs} activeId={activeMiniTabId} customers={customers} products={activeProducts} disabled={salesInvoiceLoading || productsLoading || saleMultiplePayment} onSwitch={switchMiniTab} onNew={newMiniTab} onDuplicate={duplicateMiniTab} onClose={closeMiniTab} />
-            {salesPaymentType !== "credit" && <label className="flex min-h-11 items-center gap-2">
+            {!saleSplitRows && salesPaymentType !== "credit" && <label className="flex min-h-11 items-center gap-2">
               <input className="size-5 focus-visible:ring-2 focus-visible:ring-ring" type="checkbox" checked={saleMultiplePayment}
                 onChange={event => { salePartsRef.current = null; setSaleMultiplePayment(event.target.checked); }} />
               Multiple payment
@@ -24547,7 +24538,7 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button></div>) : (<div className="flex flex-col gap-3"><PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button></div>)} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleMultiplePayment ? null : saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button></div>) : (<div className="flex flex-col gap-3"><PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button></div>)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             <div className={quickSaleMode ? "hidden" : "document-composer space-y-4"}>
             <div className="trading-entry">
@@ -24660,12 +24651,12 @@ export default function Home() {
             </div>
 
 
-            {!quickSaleMode && salesPaymentType !== "credit" && (saleSplitRows && !saleMultiplePayment ? (
+            {!quickSaleMode && !saleMultiplePayment && salesPaymentType !== "credit" && (saleSplitRows ? (
               <div className="flex flex-col gap-3">
                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} />
                 <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button>
               </div>
-            ) : !saleMultiplePayment ? (
+            ) : (
               <div className="flex flex-col gap-3">
                 <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
                   booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
@@ -24674,7 +24665,7 @@ export default function Home() {
                   onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
                 <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
               </div>
-            ) : null)}
+            ))}
 
             {salesPaymentType === "credit" && selectedSalesCustomer && (
               <div className="rounded border border-primary/10 bg-primary/5 p-4 text-sm text-primary/90">

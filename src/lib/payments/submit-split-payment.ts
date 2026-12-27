@@ -29,7 +29,7 @@ export function prepareSplitPayment(
   const distributed = distributeSplitAllocations(amounts, allocations, currency);
   return rows.map((row, index) => {
     if (row.error) throw new Error(`Split line ${index + 1}: ${row.error}`);
-    if ((row.selection?.paymentAccountId ?? "") !== (row.accountId ?? "")) {
+    if (row.accountId !== undefined && (row.selection?.paymentAccountId ?? "") !== row.accountId) {
       throw new Error(`The selected account on split line ${index + 1} has not been validated.`);
     }
     const parsed = parsePostingSelection(row.selection ?? {}, null, currency);

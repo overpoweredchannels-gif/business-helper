@@ -27,6 +27,9 @@ async function checkSplitSubmission() {
     } },
   ] satisfies Parameters<typeof prepareSplitPayment>[1];
   const parts = prepareSplitPayment("0.30", rows, [{ invoice_id: ID, amount: 0.30 }], "PKR");
+  const legacy = rows.map(({ amount, selection, error }) => ({ amount, selection, error }));
+  assert.equal(prepareSplitPayment("0.30", legacy, [], "PKR")[0].payment_account_id, ID);
+  assert.throws(() => prepareSplitPayment("0.30", [{ ...legacy[0], accountId: "" }, legacy[1]], [], "PKR"), /not been validated/);
   assert.deepStrictEqual(parts.map(part => part.payment_account_id), [ID, ID2]);
   assert.deepStrictEqual(parts.map(part => part.allocations[0].amount), [0.1, 0.2]);
   assert.deepStrictEqual(savedPaymentSelection(parts[1]), { id: ID2, currency: "EUR", nativeAmount: "0.10", rate: "2" });
