@@ -504,8 +504,7 @@ export function BusinessSettingsView({
               {settingsPage === "backup" && (
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                    <h3 className="text-base font-bold text-foreground">{t('settings.backup')}</h3>
-                    <p className="mt-1 text-sm text-muted-foreground">{t('backup.webHint')}</p>
+                    <p className="text-sm text-muted-foreground">{t('backup.webHint')}</p>
                     {owner ? (
                       <div className="mt-4 flex flex-wrap gap-3">
                         <button type="button" disabled={backupBusy}

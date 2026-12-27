@@ -33,6 +33,10 @@ async function main(){
       for(const route of routes){
         await page.evaluate(r=>{location.hash=r==="home"?"#settings":"#settings/"+r;},route);
         await expect(page.locator("[data-business-settings]")).toHaveAttribute("data-settings-page",route);
+        if(route==="backup"){
+          const title=await page.locator(".bs-detail-title").innerText();
+          await expect(page.locator(".bs-detail").getByRole("heading",{name:title,exact:true})).toHaveCount(1);
+        }
         if(route==="payment-accounts")await expect(page.locator(".bs-payment-panel")).toBeVisible();
         // Real loaded components have asynchronous in-memory request effects.
         if(route==="currency") await expect(page.locator("#fx-rates-title")).toBeVisible();
