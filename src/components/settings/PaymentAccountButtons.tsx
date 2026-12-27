@@ -1,0 +1,136 @@
+'use client';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRegional } from '@/components/regional/RegionalProvider';
+import { parsePostingSelection, type PostingSelection } from '@/features/business-settings/payment-posting';
+
+/** POS payment options as buttons, never a dropdown (Umair review
+ * 2026-12-27): Cash, Card and every enabled Business Settings account
+ * (Bank/Easypaisa/JazzCash/Other) sit side by side. Arrow keys move
+ * between the buttons, Enter selects the focused one and advances
+ * (onConfirm), so the whole payment step is keyboard-only. Foreign
+ * accounts still ask native amount + that day's rate, never silently
+ * converted. Employee masked pick-list comes from the API as before. */
+
+interface Selectable {
+  id: string; accountType: string; displayName: string; currency: string;
+  maskedIdentifier?: string | null; isEnabled?: boolean; archivedAt?: string | null;
+}
+export type PaymentOptionKind = 'cash' | 'card' | 'account' | 'split';
+type Props = {
+  request: (url: string, init?: RequestInit) => Promise<Response>;
+  booksCurrency: string;
+  booksAmount: string;
+  /** Selected option key: 'cash', 'card', or an account id. */
+  selectedKey: string;
+  includeCard?: boolean;
+  /** Extra trailing option (Split across accounts) in the same arrow flow. */
+  splitLabel?: string;
+  onPick: (kind: PaymentOptionKind, accountId: string) => void;
+  /** Enter on an option: selection is applied, then advance (cash
+   * received / next split line / Pay & Save). Split opens instead. */
+  onConfirm?: (kind: PaymentOptionKind, accountId: string) => void;
+  onChange: (selection: PostingSelection | null, error: string | null) => void;
+  label?: string;
+};
+
+let cachedAccounts: Selectable[] | null = null;
+const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+export function PaymentAccountButtons({ request, booksCurrency, booksAmount, selectedKey, includeCard = false, splitLabel, onPick, onConfirm, onChange, label }: Props) {
+  const { t } = useRegional();
+  const [accounts, setAccounts] = useState<Selectable[]>(cachedAccounts ?? []);
+  const [nativeAmount, setNativeAmount] = useState('');
+  const [rate, setRate] = useState('');
+  const lastEmitted = useRef<string | null>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    request('/api/identity/organization/payment-accounts')
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!live || !res.ok) return;
+        const rows = (data.accounts ?? []) as Selectable[];
+        cachedAccounts = rows.filter((a) => a.isEnabled !== false && !a.archivedAt); setAccounts(cachedAccounts);
+      })
+      .catch(() => { /* Cash/Card remain available */ });
+    return () => { live = false; };
+  }, [request]);
+
+  const selected = accounts.find((a) => a.id === selectedKey) ?? null;
+  const foreign = !!selected && selected.currency.toUpperCase() !== booksCurrency.toUpperCase();
+
+  useEffect(() => {
+    const emit = (selection: PostingSelection | null, error: string | null) => {
+      const key = JSON.stringify([selection, error]);
+      if (lastEmitted.current === key) return;
+      lastEmitted.current = key;
+      onChange(selection, error);
+    };
+    if (!selected) { if (selectedKey === 'cash' || selectedKey === 'card') emit(null, null); return; }
+    const parsed = parsePostingSelection(
+      { paymentAccountId: selected.id, accountCurrency: selected.currency, accountAmount: foreign ? nativeAmount : booksAmount, exchangeRate: foreign ? rate : '1' },
+      selected.currency, booksCurrency,
+    );
+    if ('error' in parsed) emit(null, parsed.error);
+    else emit(parsed.value, null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, nativeAmount, rate, booksAmount, booksCurrency, accounts]);
+
+  const options: Array<{ key: string; kind: PaymentOptionKind; accountId: string; text: string }> = [
+    { key: 'cash', kind: 'cash', accountId: '', text: t('sell.paymentCash') },
+    ...(includeCard ? [{ key: 'card', kind: 'card' as const, accountId: '', text: t('sell.paymentCard') }] : []),
+    ...accounts.map((a) => ({ key: a.id, kind: 'account' as const, accountId: a.id, text: `${a.displayName}${a.maskedIdentifier ? ` ${a.maskedIdentifier}` : ''} · ${a.currency}` })),
+    ...(splitLabel ? [{ key: 'split', kind: 'split' as const, accountId: '', text: splitLabel }] : []),
+  ];
+
+  const pick = (option: (typeof options)[number]) => {
+    setNativeAmount(''); setRate('');
+    onPick(option.kind, option.accountId);
+  };
+  const handleKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      event.preventDefault(); event.stopPropagation();
+      const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+      const buttons = Array.from(groupRef.current?.querySelectorAll<HTMLButtonElement>('[data-pay-option]') ?? []);
+      buttons[(index + delta + buttons.length) % buttons.length]?.focus();
+      return;
+    }
+    if (event.key !== 'Enter') return;
+    event.preventDefault(); event.stopPropagation();
+    const option = options[index];
+    pick(option);
+    if (option.kind !== 'split') onConfirm?.(option.kind, option.accountId);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      {label && <span className="text-xs font-medium text-foreground/80">{label}</span>}
+      <div ref={groupRef} role="group" aria-label={label ?? t('sell.paymentType')} className="flex flex-wrap gap-2">
+        {options.map((option, index) => {
+          const active = option.key === selectedKey;
+          return (
+            <button key={option.key} type="button" data-pay-option={option.key} aria-pressed={active}
+              onClick={() => pick(option)} onKeyDown={(e) => handleKeyDown(index, e)}
+              className={`min-h-12 flex-1 basis-28 rounded-lg px-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-primary text-primary-foreground' : 'border border-input bg-background text-foreground hover:bg-muted/40'}`}>
+              {option.text}
+            </button>
+          );
+        })}
+      </div>
+      {foreign && selected && (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1 text-xs text-foreground/80">
+            <span>{t('settings.paNativeAmount').replace('{currency}', selected.currency)}</span>
+            <input type="number" inputMode="decimal" value={nativeAmount} onChange={(e) => setNativeAmount(e.target.value)} className={control} />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-foreground/80">
+            <span>{t('settings.paExchangeRate')}</span>
+            <input type="number" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} className={control} />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}

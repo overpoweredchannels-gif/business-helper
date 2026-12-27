@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { validateSaleDraft } from "@/lib/sales/sale-draft";
@@ -69,6 +69,24 @@ export function MiniTabBar({
 
   const atLimit = tabs.length >= MINI_TABS_LIMIT;
 
+  // Tab switch keys (Umair review 2026-12-27): F2 = previous invoice
+  // tab, F3 = next, wrapping around — one key each way while typing a
+  // sale, no mouse. Mentioned in the corner of the strip below.
+  useEffect(() => {
+    if (disabled || tabs.length < 2) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "F2" && event.key !== "F3") return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      event.preventDefault();
+      const idx = tabs.findIndex((tab) => tab.id === activeId);
+      const delta = event.key === "F3" ? 1 : -1;
+      const next = tabs[(idx + delta + tabs.length) % tabs.length];
+      if (next) onSwitch(next.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tabs, activeId, disabled, onSwitch]);
+
   return (
     <div>
       <div role="tablist" aria-label={t("pos.miniTabs")} className="flex flex-wrap items-stretch gap-2">
@@ -133,6 +151,9 @@ export function MiniTabBar({
           {t("pos.duplicateTab")}
         </button>
       </div>
+      {tabs.length > 1 && (
+        <p className="mt-2 text-right text-xs text-muted-foreground">{t("pos.tabKeysHint")}</p>
+      )}
       {atLimit && (
         <p className="mt-2 text-xs text-muted-foreground">{t("pos.tabLimit")}</p>
       )}

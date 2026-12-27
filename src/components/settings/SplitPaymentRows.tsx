@@ -2,6 +2,7 @@
 import { useRegional } from '@/components/regional/RegionalProvider';
 import type { PostingSelection } from '@/features/business-settings/payment-posting';
 import { PaymentAccountSelect } from './PaymentAccountSelect';
+import { PaymentAccountButtons } from './PaymentAccountButtons';
 
 /** Slice 06E — split tender rows for customer/supplier payments
  * (approved default #1: split payments allowed). Each row is one
@@ -38,6 +39,8 @@ type Props = {
   onChange: (update: (rows: SplitRow[]) => SplitRow[]) => void;
   /** Money-out forms pass the "Paid from account" label. */
   accountLabel?: string;
+  /** POS: account options as buttons with arrow/Enter flow, no dropdown. */
+  buttons?: boolean;
 };
 
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -48,7 +51,7 @@ export function patchSplitRow(rows: SplitRow[], id: string, patch: Partial<Split
   return rows.map((row) => (row.id === id ? { ...row, ...patch } : row));
 }
 
-export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel }: Props) {
+export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false }: Props) {
   const { t } = useRegional();
   const update = (id: string, patch: Partial<SplitRow>) =>
     onChange((current) => patchSplitRow(current, id, patch));
@@ -57,32 +60,68 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
     <div className="flex flex-col gap-3">
       <span className="text-xs font-medium text-foreground/80">{t('settings.paSplitTitle')}</span>
       {rows.map((row) => (
-        <div key={row.id} className="grid gap-2 rounded border border-border p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+        <div key={row.id} data-split-row={row.id} className="grid gap-2 rounded border border-border p-3 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
           <label className="flex flex-col gap-1 text-xs text-foreground/80">
             <span>{t('settings.paSplitLineAmount')}</span>
             <input
               type="number"
               inputMode="decimal"
+              data-split-amount={row.id}
               value={row.amount}
               onChange={(e) => update(row.id, { amount: e.target.value })}
+              onKeyDown={buttons ? (e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                e.preventDefault(); e.stopPropagation();
+                const wrap = e.currentTarget.closest('[data-split-row]');
+                const target = wrap?.querySelector<HTMLButtonElement>('[data-pay-option][aria-pressed="true"]') ?? wrap?.querySelector<HTMLButtonElement>('[data-pay-option]');
+                target?.focus();
+              } : undefined}
               className={`${control} tabular-nums`}
             />
           </label>
+          {buttons ? (
+            <PaymentAccountButtons
+              request={request}
+              booksCurrency={booksCurrency}
+              booksAmount={row.amount}
+              label={accountLabel}
+              selectedKey={(row.accountId ?? row.selection?.paymentAccountId) || 'cash'}
+              onPick={(_kind, id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
+              onConfirm={() => {
+                // Enter on the account: next line's amount, or Pay & Save
+                // after the last line — keyboard flow never needs the mouse.
+                const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')).filter((el) => el.getClientRects().length > 0);
+                const idx = amounts.findIndex((el) => el.dataset.splitAmount === row.id);
+                const next = amounts[idx + 1];
+                if (next) { next.focus(); next.select(); return; }
+                const pay = document.querySelector<HTMLButtonElement>('[data-pos-pay-save]');
+                if (pay && !pay.disabled) pay.focus();
+              }}
+              onChange={(selection, error) => {
+                onChange((current) => {
+                  const live = current.find((r) => r.id === row.id);
+                  if (!live || (live.selection === selection && live.error === error)) return current;
+                  return patchSplitRow(current, row.id, { selection, error });
+                });
+              }}
+            />
+          ) : (
           <PaymentAccountSelect
-            request={request}
-            booksCurrency={booksCurrency}
-            booksAmount={row.amount}
-            label={accountLabel}
-            selectedId={row.accountId ?? row.selection?.paymentAccountId ?? ''}
-            onUserSelect={(id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
-            onChange={(selection, error) => {
-              onChange((current) => {
-                const live = current.find((r) => r.id === row.id);
-                if (!live || (live.selection === selection && live.error === error)) return current;
-                return patchSplitRow(current, row.id, { selection, error });
-              });
-            }}
-          />
+              request={request}
+              booksCurrency={booksCurrency}
+              booksAmount={row.amount}
+              label={accountLabel}
+              selectedId={row.accountId ?? row.selection?.paymentAccountId ?? ''}
+              onUserSelect={(id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
+              onChange={(selection, error) => {
+                onChange((current) => {
+                  const live = current.find((r) => r.id === row.id);
+                  if (!live || (live.selection === selection && live.error === error)) return current;
+                  return patchSplitRow(current, row.id, { selection, error });
+                });
+              }}
+            />
+          )}
           <button
             type="button"
             className={button}
