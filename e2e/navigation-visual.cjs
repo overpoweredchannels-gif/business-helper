@@ -6,7 +6,7 @@ const http = require('node:http');
 const { build } = require('esbuild');
 const postcss = require('postcss');
 const tailwind = require('@tailwindcss/postcss');
-const { chromium } = require('@playwright/test');
+const { chromium, expect } = require('@playwright/test');
 
 (async () => {
   const root = path.resolve(__dirname, '..');
@@ -31,8 +31,15 @@ const { chromium } = require('@playwright/test');
       await page.goto(`http://127.0.0.1:${server.address().port}`);
       const nav = page.getByRole('navigation', { name: 'Main navigation' });
       await nav.waitFor();
-      assert.equal(await nav.locator('.aankh-nav-group').count(), 7);
-      const ids = new Set(["dashboard"]);
+      assert.equal(await nav.locator('.aankh-nav-group').count(), 6);
+      const ids = new Set();
+      for (const row of await nav.locator('.hybrid-standalone [data-nav-id]').all()) {
+        ids.add(await row.getAttribute('data-nav-id'));
+        const destination = row.locator('button.aankh-nav-item');
+        await destination.click();
+        assert.equal(await destination.getAttribute('aria-current'), 'page');
+        assert.ok((await destination.boundingBox()).height >= (width >= 1024 ? 24 : 44));
+      }
       for (const group of await nav.locator('.hybrid-group-toggle').all()) {
         if (await group.getAttribute('aria-expanded') !== 'true') await group.click();
         const rows = group.locator('..').locator('[data-nav-id]');
@@ -60,7 +67,7 @@ const { chromium } = require('@playwright/test');
       await page.getByText('Customize your workspace', { exact: true }).click();
       const editor=page.locator('dialog[data-workspace-customize][open]');
       assert.ok(await editor.locator('[data-customize-id="brands"]').isVisible(), 'hidden permitted pages remain customizable');
-      assert.ok(await nav.locator('.aankh-nav-group').count() === 7, 'editing never flattens the sidebar');
+      assert.ok(await nav.locator('.aankh-nav-group').count() === 6, 'editing never flattens the sidebar');
       await page.getByRole('button', { name: 'Done customizing' }).click();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal page overflow');
       for (const summary of await nav.locator('summary').all()) assert.ok((await summary.boundingBox()).height >= 44);
@@ -123,7 +130,7 @@ const { chromium } = require('@playwright/test');
     await compact.goto(`http://127.0.0.1:${server.address().port}/?layout=1`);
     const desktopSidebar = compact.locator('.aankh-sidebar:visible');
     assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 252);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 1);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 4);
     await desktopSidebar.getByRole('button', {name:'Stock & products'}).click();
     const brands = desktopSidebar.getByRole('button', { name: 'Brands', exact: true });
     await brands.click();
@@ -148,6 +155,13 @@ const { chromium } = require('@playwright/test');
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 72);
     assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 25);
+    const employeeIcon=desktopSidebar.locator('[data-nav-id="employees"] button');
+    await employeeIcon.hover();
+    await expect(compact.getByRole('tooltip')).toHaveText('Employees');
+    await employeeIcon.focus();
+    await expect(compact.getByRole('tooltip')).toHaveText('Employees');
+    await employeeIcon.click();
+    await expect(employeeIcon).toHaveAttribute('aria-current','page');
     assert.ok(await desktopSidebar.locator('nav').evaluate(el => el.scrollWidth <= el.clientWidth));
     await desktopSidebar.getByRole('button', {name:'Customize your workspace'}).click();
     await editor.getByRole('button', { name: 'Display',exact:true }).click();

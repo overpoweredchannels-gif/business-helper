@@ -6,14 +6,14 @@ import { navigationLabel } from "../src/lib/regional/navigation";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
 const groups = groupNavigationItems(navigationItems);
-assert.deepEqual(groups.find(group => group.label === "Team & admin")?.items.map(item => item.id), ["setup-import", "business-settings", "employees"]);
+assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Employees", ["employees"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
 for (const [language, label] of [["en", "Employees"], ["es", "Empleados"], ["it", "Dipendenti"], ["ur", "ملازمین"]] as const) {
   assert.equal(navigationLabel("employees", "Employee Settings", language), label);
 }
 for (const id of ["territories", "routes", "live-tracking", "staff-duty", "staff-permissions", "approvals", "collections", "notifications"]) {
   assert.ok(!navigationItems.some(item => item.id === id), `${id} is outside the sidebar`);
 }
-assert.deepEqual(groups.map(group => group.label), ["Home", "Sales & customers", "Stock & products", "Purchasing", "Money", "Reports & insights", "AI tools", "Team & admin"]);
+assert.deepEqual(groups.map(group => group.label), ["Home", "Sales & customers", "Employees", "Stock & products", "Purchasing", "Money", "Reports & insights", "AI tools", "Setup & Data Import", "Settings"]);
 assert.deepEqual(groups.flatMap(group => group.items.map(item => item.id)).sort(), navigationItems.map(item => item.id).sort(), "every permitted destination occurs exactly once");
 const restricted = navigationItems.filter(item => ["dashboard", "sales", "customer-payments"].includes(item.id));
 assert.deepEqual(groupNavigationItems(restricted).map(group => group.label), ["Home", "Sales & customers", "Money"]);
@@ -34,4 +34,5 @@ const saved = ["brands","products","inventory"];
 const restored = moveGroupedNavigationItem(navigationItems,saved,"products","up");
 assert.equal(restored[0],"products");
 assert.equal(restored.length,navigationItems.length);
+assert.deepEqual(moveGroupedNavigationItem(navigationItems,saved,"employees","up"), moveGroupedNavigationItem(navigationItems,saved,"employees","down"), "direct destinations are not reordered into other groups");
 console.log("Navigation groups passed: destination coverage, permissions boundary, saved ordering, hidden pages, active page and customization.");

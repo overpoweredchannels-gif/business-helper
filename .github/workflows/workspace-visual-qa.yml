@@ -1,0 +1,51 @@
+name: Workspace visual QA
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/components/dashboard/**'
+      - 'src/components/help/**'
+      - 'src/lib/preferences/appearance.ts'
+      - 'src/lib/regional/navigation.ts'
+      - 'src/app/globals.css'
+      - 'src/app/workspace.css'
+      - 'e2e/workspace-alignment.cjs'
+      - 'e2e/fixtures/dashboard-v3.tsx'
+      - '.github/workflows/workspace-visual-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  responsive-workspace:
+    name: Workspace responsive and visual regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix e2e
+      - run: npx --prefix e2e playwright install --with-deps chromium
+      - name: Run full workspace matrix and preference regression
+        run: node e2e/workspace-alignment.cjs
+      - name: Run dashboard and navigation regression fixtures
+        if: always()
+        run: |
+          node e2e/dashboard-v3.cjs
+          node e2e/navigation-visual.cjs
+          node e2e/dashboard-data-states.cjs
+      - name: Upload implemented UI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-visual-qa
+          path: e2e/test-results/workspace-alignment/
+          if-no-files-found: warn
