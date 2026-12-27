@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRegional } from '@/components/regional/RegionalProvider';
 import { parsePostingSelection, type PostingSelection } from '@/features/business-settings/payment-posting';
 
@@ -39,6 +39,12 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
   const selectedId = controlledId ?? ownSelectedId;
   const [nativeAmount, setNativeAmount] = useState('');
   const [rate, setRate] = useState('');
+  // Last emitted (selection, error): the parse effect re-runs whenever
+  // the accounts list identity changes (each mounted picker fetches its
+  // own copy), and re-emitting an identical selection made parents
+  // rewrite row state from stale snapshots — reverting a just-picked
+  // account to Cash. Emit only on a real change.
+  const lastEmitted = useRef<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -57,7 +63,13 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
   const foreign = !!selected && selected.currency.toUpperCase() !== booksCurrency.toUpperCase();
 
   useEffect(() => {
-    if (!selected) { if (!selectedId) onChange(null, null); return; }
+    const emit = (selection: PostingSelection | null, error: string | null) => {
+      const key = JSON.stringify([selection, error]);
+      if (lastEmitted.current === key) return;
+      lastEmitted.current = key;
+      onChange(selection, error);
+    };
+    if (!selected) { if (!selectedId) emit(null, null); return; }
     const parsed = parsePostingSelection(
       {
         paymentAccountId: selected.id,
@@ -68,8 +80,8 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
       selected.currency,
       booksCurrency,
     );
-    if ('error' in parsed) onChange(null, parsed.error);
-    else onChange(parsed.value, null);
+    if ('error' in parsed) emit(null, parsed.error);
+    else emit(parsed.value, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, nativeAmount, rate, booksAmount, booksCurrency, accounts]);
 
@@ -78,6 +90,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
       <label className="flex flex-col gap-1 text-xs text-foreground/80">
         <span>{label ?? t('settings.paSelectAccount')}</span>
         <select
+          data-entry-no-advance
           value={selectedId}
           onChange={(e) => { setOwnSelectedId(e.target.value); onUserSelect?.(e.target.value); setNativeAmount(''); setRate(''); }}
           className={control}
