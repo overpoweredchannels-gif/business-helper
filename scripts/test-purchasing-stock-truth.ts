@@ -155,6 +155,12 @@ function main() {
   assert.equal(validatePurchaseOrderInput({supplier_id:"supplier",lines:[{product_id:"product",quantity:10,unit_price:""}]}).ok,false);
   assert.equal(validateReceiveQuantities([{product_id:"product",remaining:10,receive_quantity:5,unit_price:0}]).ok,false);
   assert.equal(validatePurchaseTransactionInput({...purchaseBase,lines:[{...purchaseBase.lines[0],purchase_price:0}]}).ok,false);
+  // Qty 0 with a valid price reports only the quantity error, not price.
+  const qtyZero = validatePurchaseOrderInput({supplier_id:"supplier",lines:[{product_id:"product",quantity:0,unit_price:100}]});
+  assert.equal(qtyZero.ok,false);
+  assert.equal(qtyZero.errors.length,1);
+  assert.match(qtyZero.errors[0],/quantity/);
+  assert.equal(validatePurchaseOrderInput({supplier_id:"supplier",lines:[{product_id:"product",quantity:10,unit_price:100}]}).ok,true);
 
   // ─── 4. Purchase returns ─────────────────────────────────────────────────
   assert.equal(

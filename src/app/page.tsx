@@ -11939,7 +11939,7 @@ export default function Home() {
       order_date: poOrderDate,
       expected_date: poExpectedDate,
       notes: poNotes,
-      lines: poLines,
+      lines: poLines.map((line) => ({ ...line, unit_price: line.purchase_price })),
     });
     if (!validation.ok) {
       setPoError(validation.errors.join(" "));
@@ -12322,7 +12322,7 @@ export default function Home() {
       supplier_id: returnSupplierId || null,
       return_date: returnDate,
       reason: returnReason,
-      lines: returnLines,
+      lines: returnLines.map((line) => ({ ...line, unit_price: line.purchase_price })),
     });
     if (!validation.ok) {
       setReturnError(validation.errors.join(" "));
