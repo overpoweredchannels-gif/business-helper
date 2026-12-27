@@ -7756,10 +7756,12 @@ export default function Home() {
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
   const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
   const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
+const [saleSplitRows, setSaleSplitRows] = useState<SplitRow[] | null>(null);
   const [saleMultiplePayment, setSaleMultiplePayment] = useState(false);
   const [purchaseMultiplePayment, setPurchaseMultiplePayment] = useState(false);
   const salePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
   const purchasePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
+
   const updateSaleParts = useCallback((parts: InvoicePaymentPart[], error: string | null) => {
     salePartsRef.current = { parts, error };
   }, []);
