@@ -50,9 +50,9 @@ assert.ok(saleSplitParts([pending, rows[1]], "1500", "EUR").error);
 assert.equal(restoreSplitRow({ ...legacy, accountId: "" }).selection, null);
 const ready = [{ ...legacy, method: "bank", label: "Shop" }, rows[1]];
 assert.ok(saleSplitParts(ready, "1499", "EUR").error);
-const split = saleSplitParts(ready, "1500", "EUR");
-assert.equal(split.error, null);
-assert.deepEqual(split.parts.map(p => [p.payment_account_id, p.method, p.account_amount]),
+const postedSplit = saleSplitParts(ready, "1500", "EUR");
+assert.equal(postedSplit.error, null);
+assert.deepEqual(postedSplit.parts.map(p => [p.payment_account_id, p.method, p.account_amount]),
   [[bank, "bank", "1000.00"], [null, "cash", null]]);
 
 // Picking Cash again clears only that row.
@@ -74,3 +74,21 @@ const nav = readFileSync("src/components/invoices/entry-navigation.ts", "utf8");
 assert.match(nav, /data-entry-no-advance/, "entry navigation honours no-advance pickers");
 
 console.log("POS picker sticks checks passed: functional row updates compose, picked account survives queued effect emits, single mounted sale picker, focus stays on picker.");
+
+// Keyboard payment buttons (Umair review 2026-12-27): POS payment
+// options are buttons (Cash/Card/accounts/Split), never a dropdown;
+// split lines carry account buttons + amount; F2/F3 switch invoice tabs.
+const buttons = readFileSync("src/components/settings/PaymentAccountButtons.tsx", "utf8");
+assert.match(buttons, /data-pay-option/, "payment options render as buttons");
+assert.doesNotMatch(buttons, /<select/, "no payment dropdown in POS buttons");
+assert.match(buttons, /ArrowRight/, "arrow keys move between payment buttons");
+assert.match(page, /<PaymentAccountButtons includeCard splitLabel=/, "POS slot uses payment buttons with Card + Split options");
+assert.match(page, /<SplitPaymentRows buttons /, "POS split lines use account buttons");
+const split = readFileSync("src/components/settings/SplitPaymentRows.tsx", "utf8");
+assert.match(split, /data-split-amount/, "split amount Enter reaches account buttons");
+assert.match(split, /data-pos-pay-save/, "last split line Enter reaches Pay & Save");
+const tabBar = readFileSync("src/components/sales/MiniTabBar.tsx", "utf8");
+assert.match(tabBar, /"F2"/, "F2 previous tab");
+assert.match(tabBar, /"F3"/, "F3 next tab");
+assert.match(tabBar, /pos\.tabKeysHint/, "tab keys mentioned in the corner");
+console.log("POS keyboard payment buttons + F2/F3 tab keys checks passed.");
