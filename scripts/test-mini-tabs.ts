@@ -253,6 +253,19 @@ assert.deepEqual(
   "tabs already stamped with the books currency are untouched",
 );
 
+// 11. A split row's chosen account survives storage even while its
+// parsed selection is still null (amount not typed yet) — deriving the
+// picker from the selection alone snapped it back to Cash.
+const splitTab = tabA({
+  paymentAccountId: "acct-bank",
+  splitRows: [{ id: "r1", amount: "", accountId: "acct-bank", selection: null }],
+});
+assert.deepEqual(
+  parseMiniTabs(JSON.stringify(store({ tabs: [splitTab] }))).tabs[0].splitRows,
+  splitTab.splitRows,
+  "split row accountId round-trips with a null selection",
+);
+
 console.log(
   "Mini-tabs Phase D checks passed: two-tab round-trip with active tab, per-tab isolation (customer, lines, discount, payment mode, notes, tender), 4-tab limit, strict validation, legacy normalization, corrupt-store quarantine, currency guard, empty/new tab builders, empty-tab currency heal.",
 );

@@ -128,7 +128,7 @@ import type { SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { BusinessSettingsView, BusinessSettingsSaveBar } from "@/components/settings/BusinessSettingsView";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
 import { InvoiceMultiplePayment, InvoicePaymentBreakdown } from "@/components/settings/InvoiceMultiplePayment";
-import { invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
+import { invoicePaymentPart, invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
 import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
 import { type PostingSelection } from "@/features/business-settings/payment-posting";
 import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
@@ -5555,13 +5555,27 @@ export default function Home() {
 
     // Slice 06E: a foreign-currency account needs its native amount +
     // that day's rate before the sale can save (never silently converted).
-    const paymentParts = saleMultiplePayment ? salePartsRef.current : null;
-    if (saleMultiplePayment && (salesPaymentType === "credit" || !paymentParts || paymentParts.error)) {
+    // POS split rows (Retail POS slot / advanced block) post through the
+    // same atomic payment_parts path as the multiple-payment panel —
+    // never silently dropped in favour of the single-account picker.
+    const splitRowParts = !saleMultiplePayment && saleSplitRows && salesPaymentType !== "credit" ? (() => {
+      const rowError = saleSplitRows.find((row) => row.error)?.error
+        ?? (saleSplitRows.some((row) => row.accountId && !row.selection) ? t('settings.paAccountChecking') : null);
+      const total = roundMoney(saleSplitRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
+      const error = rowError ?? (saleSplitRows.length < 2 || total !== roundMoney(currentSalesInvoiceTotal ?? 0)
+        ? "Split payment amounts must add up to the invoice total." : null);
+      return { error, parts: saleSplitRows.map((row) => invoicePaymentPart(
+        String(roundMoney(Number(row.amount) || 0)), row.selection,
+        row.selection?.paymentAccountId ? "card" : "cash",
+        row.selection?.paymentAccountId ? "Card" : "Cash")) };
+    })() : null;
+    const paymentParts = saleMultiplePayment ? salePartsRef.current : splitRowParts;
+    if ((saleMultiplePayment || splitRowParts) && (salesPaymentType === "credit" || !paymentParts || paymentParts.error)) {
       setSalesError(paymentParts?.error ?? "Complete the multiple-payment amounts for a paid invoice.");
       setSalesMessage(null);
       return;
     }
-    if (!saleMultiplePayment && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
+    if (!saleMultiplePayment && !splitRowParts && salesPaymentType !== "credit" && (currentSalesInvoiceTotal ?? 0) > 0 && saleAccountError) {
       setSalesError(saleAccountError);
       setSalesMessage(null);
       return;
@@ -5709,7 +5723,7 @@ export default function Home() {
       restoredPendingSaleRef.current = false;
       const saved = await createAtomicSale(supabase, scope, input, { isRetry: isRestoredRetry });
       if ("queued" in saved || "parked" in saved || "approval" in saved) {
-        if (paymentParts) setSaleMultiplePayment(false);
+        if (paymentParts) { setSaleMultiplePayment(false); setSaleSplitRows(null); }
         // Offline (or still unconfirmed): the basket is safe in the queue.
         // Show a provisional receipt, clear the form like a confirmed save,
         // and let the queue sync it when the connection returns. No drawer
@@ -5770,7 +5784,7 @@ export default function Home() {
       }
       const { result, previousPendingConfirmed } = saved;
       const transaction = result.transaction;
-      if (paymentParts) setSaleMultiplePayment(false);
+      if (paymentParts) { setSaleMultiplePayment(false); setSaleSplitRows(null); }
       // AI Insight cache sync: the confirmed sale changed this customer's
       // overdue figures — invalidate the stale alerts (regenerate if owner).
       // The queued/parked branch above returns before this line, so an
@@ -7756,10 +7770,12 @@ export default function Home() {
   const [purchaseAccountError, setPurchaseAccountError] = useState<string | null>(null);
   const [customerSplitRows, setCustomerSplitRows] = useState<SplitRow[] | null>(null);
   const [supplierSplitRows, setSupplierSplitRows] = useState<SplitRow[] | null>(null);
+  const [saleSplitRows, setSaleSplitRows] = useState<SplitRow[] | null>(null);
   const [saleMultiplePayment, setSaleMultiplePayment] = useState(false);
   const [purchaseMultiplePayment, setPurchaseMultiplePayment] = useState(false);
   const salePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
   const purchasePartsRef = useRef<{ parts: InvoicePaymentPart[]; error: string | null } | null>(null);
+
   const updateSaleParts = useCallback((parts: InvoicePaymentPart[], error: string | null) => {
     salePartsRef.current = { parts, error };
   }, []);
@@ -8547,6 +8563,10 @@ export default function Home() {
     clearCreditOverrideState(); setSaleScanFocus(value => value + 1);
     void fetchProducts();
   };
+  const restoreTabPayment = (tab?: { paymentAccountId?: string; splitRows?: Array<{ id: string; amount: string; accountId?: string; selection: SplitRow["selection"] }> | null }) => {
+    setSaleAccountId(tab?.paymentAccountId ?? "");
+    setSaleSplitRows(tab?.splitRows ? tab.splitRows.map(r => ({ ...r, error: null, initialSelection: r.selection })) : null);
+  };
   const clearCounterSale = () => {
     // A fresh basket after a hold keeps the cashier's scan-unit
     // preference (it is a preference, not sale data); tender and notes
@@ -8589,7 +8609,7 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return null;
     return {
-      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale() } : tab)),
+      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale(), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null } : tab)),
       activeId,
     };
   };
@@ -8614,7 +8634,7 @@ export default function Home() {
     const snapshot = snapshotActiveTab();
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
     persistMiniTabs({ tabs, activeId: id });
-    restoreCounterSale(target.sale);
+    restoreCounterSale(target.sale); restoreTabPayment(target);
     setSaleScanFocus((value) => value + 1);
   };
   const newMiniTab = () => {
@@ -8626,7 +8646,7 @@ export default function Home() {
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
     const tab = createMiniTab(freshTabSale(), getActiveBooksCurrency());
     persistMiniTabs({ tabs: [...tabs, tab], activeId: tab.id });
-    restoreCounterSale(tab.sale);
+    restoreCounterSale(tab.sale); restoreTabPayment();
     setSaleScanFocus((value) => value + 1);
   };
   const duplicateMiniTab = () => {
@@ -8637,9 +8657,9 @@ export default function Home() {
     if (!activeMiniTabIdRef.current) return;
     const snapshot = snapshotActiveTab();
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
-    const tab = createMiniTab(currentCounterSale(), getActiveBooksCurrency());
+    const tab = { ...createMiniTab(currentCounterSale(), getActiveBooksCurrency()), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null };
     persistMiniTabs({ tabs: [...tabs, tab], activeId: tab.id });
-    restoreCounterSale(tab.sale);
+    restoreCounterSale(tab.sale); restoreTabPayment(tab);
     setSaleScanFocus((value) => value + 1);
   };
   const closeMiniTab = (id: string) => {
@@ -8656,7 +8676,7 @@ export default function Home() {
         tabs: [{ ...tab, currency: getActiveBooksCurrency(), sale: empty, savedAt: new Date().toISOString() }],
         activeId: tab.id,
       });
-      restoreCounterSale(empty);
+      restoreCounterSale(empty); restoreTabPayment();
       setSalesMessage(t("pos.tabClosed"));
       return;
     }
@@ -8666,7 +8686,7 @@ export default function Home() {
       ? tabs[Math.min(index, tabs.length - 1)]
       : current.find((tab) => tab.id === activeMiniTabIdRef.current) ?? tabs[0];
     persistMiniTabs({ tabs, activeId: nextActive.id });
-    if (wasActive) restoreCounterSale(nextActive.sale);
+    if (wasActive) { restoreCounterSale(nextActive.sale); restoreTabPayment(nextActive); }
     setSalesMessage(t("pos.tabClosed"));
     setSaleScanFocus((value) => value + 1);
   };
@@ -8687,13 +8707,13 @@ export default function Home() {
         tabs: [{ ...tab, currency: getActiveBooksCurrency(), sale: empty, savedAt: new Date().toISOString() }],
         activeId: tab.id,
       });
-      restoreCounterSale(empty);
+      restoreCounterSale(empty); restoreTabPayment();
       return;
     }
     const tabs = current.filter((tab) => tab.id !== activeId);
     const nextActive = tabs[Math.min(index, tabs.length - 1)];
     persistMiniTabs({ tabs, activeId: nextActive.id });
-    restoreCounterSale(nextActive.sale);
+    restoreCounterSale(nextActive.sale); restoreTabPayment(nextActive);
     setSaleScanFocus((value) => value + 1);
   };
   // Load tabs once per scope and restore the active tab's sale. Runs
@@ -8734,7 +8754,7 @@ export default function Home() {
     setMiniTabs(store.tabs);
     setActiveMiniTabId(active?.id ?? null);
     if (active && miniTabCurrencyStatus(active, getActiveBooksCurrency()) !== "stale") {
-      restoreCounterSale(active.sale);
+      restoreCounterSale(active.sale); restoreTabPayment(active);
     } else if (active) {
       setSalesError(
         t("pos.tabCurrencyMismatch")
@@ -8754,8 +8774,9 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return;
     const sale = currentCounterSale();
-    if (JSON.stringify(current[index].sale) === JSON.stringify(sale)) return;
-    const next = current.map((tab, i) => (i === index ? { ...tab, sale } : tab));
+    const splitRows = saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null;
+    if (JSON.stringify(current[index].sale) === JSON.stringify(sale) && current[index].paymentAccountId === saleAccountId && JSON.stringify(current[index].splitRows ?? null) === JSON.stringify(splitRows)) return;
+    const next = current.map((tab, i) => (i === index ? { ...tab, sale, paymentAccountId: saleAccountId, splitRows } : tab));
     try {
       window.localStorage.setItem(
         miniTabsStorageKey(miniTabsScope),
@@ -8765,7 +8786,7 @@ export default function Home() {
       // Storage failure: keep the tabs in memory.
     }
     setMiniTabs(next);
-  }, [salesLines, selectedCustomerIdForSale, salesInvoiceDate, salesPaymentType, salesDiscountAmount, salesDiscountType, salesTaxRate, posCashReceived, saleScanUnit, salesNotes, activeMiniTabId, miniTabsScope]);
+  }, [salesLines, selectedCustomerIdForSale, salesInvoiceDate, salesPaymentType, salesDiscountAmount, salesDiscountType, salesTaxRate, posCashReceived, saleScanUnit, salesNotes, activeMiniTabId, miniTabsScope, saleAccountId, saleSplitRows]);
   // Slice 5 (HYBRID) — Walk-in preparation. On desktop the Walk-in
   // customer is a LOCAL seed: the deterministic row (same id the server
   // route would create) is upserted into the local-customer store and
@@ -24526,7 +24547,7 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={<PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button></div>) : (<div className="flex flex-col gap-3"><PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button></div>)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             <div className={quickSaleMode ? "hidden" : "document-composer space-y-4"}>
             <div className="trading-entry">
@@ -24639,12 +24660,21 @@ export default function Home() {
             </div>
 
 
-            {salesPaymentType !== "credit" && !saleMultiplePayment && (
-              <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
-                booksAmount={String(currentSalesInvoiceTotal ?? "")} selectedId={saleAccountId}
-                onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
-                onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
-            )}
+            {!quickSaleMode && salesPaymentType !== "credit" && (saleSplitRows && !saleMultiplePayment ? (
+              <div className="flex flex-col gap-3">
+                <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} />
+                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button>
+              </div>
+            ) : !saleMultiplePayment ? (
+              <div className="flex flex-col gap-3">
+                <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                  booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)}
+                  selectedId={saleAccountId}
+                  onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
+                  onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
+                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
+              </div>
+            ) : null)}
 
             {salesPaymentType === "credit" && selectedSalesCustomer && (
               <div className="rounded border border-primary/10 bg-primary/5 p-4 text-sm text-primary/90">
@@ -26448,7 +26478,7 @@ export default function Home() {
              customerSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
-                   rows={customerSplitRows} onChange={setCustomerSplitRows} />
+                   rows={customerSplitRows} onChange={(update) => setCustomerSplitRows((prev) => (prev ? update(prev) : prev))} />
                  <div>
                    <button type="button"
                      className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -26910,7 +26940,7 @@ export default function Home() {
              supplierSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
-                   rows={supplierSplitRows} onChange={setSupplierSplitRows}
+                   rows={supplierSplitRows} onChange={(update) => setSupplierSplitRows((prev) => (prev ? update(prev) : prev))}
                    accountLabel={t('settings.paPaidFromAccount')} />
                  <div>
                    <button type="button"
