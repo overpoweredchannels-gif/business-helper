@@ -82,6 +82,13 @@ const descriptions: Record<string, string> = {
   "mobile": "Mobile access and readiness information. Browser responsiveness and a native mobile build are different; device testing and deployment are still required.",
   "ai": guideTopics[11].description,
   "market": "Market intelligence and research depend on configured sources/providers. Check freshness and evidence before acting on a suggestion.",
+  "restore web backup": "Restoring REPLACES all current data of this business with the chosen verified backup file — it does not merge, and data recorded after the backup date is lost. A fresh backup of current data downloads first, and only the owner can restore.",
+  "download web backup": "Downloads one verified file with customers, stock, sales, purchases, payments and payment accounts. Keep 2-3 copies somewhere safe; a file marked Not fully verified is incomplete — download a new one.",
+  "backup": "Download a verified copy of your business data and keep 2-3 copies safe. Restore replaces all current data with the backup (no merge) and is owner-only; a fresh backup downloads first.",
+  "whatsapp": "The business WhatsApp number customers contact and the WhatsApp payment card shows. Use 'same as phone' if it is your phone number; leave it empty only if the business has no WhatsApp.",
+  "cash drawer": "Controls whether staff may open the drawer with No Sale, and shows drawer activity. Filter by action/result; totals follow the filter. Every No Sale open is recorded for the owner.",
+  "payment account": "Cash, bank, Easypaisa or JazzCash accounts where business money is kept. Sales and purchases pick an account; balances and history are owner-only, employees only select.",
+  "business currency": "The currency the books are kept in. Switching converts at your saved rate after your consent; payment accounts keep their own currency and sales pause during conversion.",
   "settings": guideTopics[11].description,
 };
 
