@@ -90,10 +90,10 @@ export const sectionPermissionGroups: Array<{ group: string; sections: Array<{ i
       { id: "categories", label: "Categories" },
     ],
   },
+  { group: "Sales", sections: [{ id: "sales", label: "Sales" }] },
   {
-    group: "Sales & Customers",
+    group: "Customers",
     sections: [
-      { id: "sales", label: "Sales" },
       { id: "customers", label: "Customers" },
       { id: "customer-credit", label: "Customer Credit" },
     ],
