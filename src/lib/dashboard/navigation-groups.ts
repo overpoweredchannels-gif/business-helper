@@ -3,7 +3,8 @@ import type { SectionId } from "@/lib/tradeos/types";
 export type NavigationItem = { id: SectionId; label: string };
 const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolean }> = [
   { label: "Home", ids: ["dashboard"], standalone: true },
-  { label: "Sales & customers", ids: ["sales", "customers", "customer-credit"] },
+  { label: "Sales", ids: ["sales"] },
+  { label: "Customers", ids: ["customers", "customer-credit"] },
   { label: "Employees", ids: ["employees"], standalone: true },
   { label: "Stock & products", ids: ["products", "inventory", "brands", "categories"] },
   { label: "Purchasing", ids: ["purchases", "suppliers"] },

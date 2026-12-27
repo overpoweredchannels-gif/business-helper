@@ -20,6 +20,7 @@ export function MiniTabBar({
   tabs,
   activeId,
   customers,
+  products = [],
   disabled = false,
   onSwitch,
   onNew,
@@ -29,6 +30,7 @@ export function MiniTabBar({
   tabs: MiniTab[];
   activeId: string | null;
   customers: Customer[];
+  products?: Array<{ id: string; product_name?: string; name?: string }>;
   disabled?: boolean;
   onSwitch: (id: string) => void;
   onNew: () => void;
@@ -54,7 +56,8 @@ export function MiniTabBar({
 
   const tabSummary = (tab: MiniTab): string => {
     const total = tabTotal(tab);
-    return `${t("pos.basketLines").replace("{count}", String(tab.sale.lines.length))} · ${
+    const items = tab.sale.lines.slice(0, 2).map(line => products.find(p => String(p.id) === String(line.product_id))?.product_name ?? products.find(p => String(p.id) === String(line.product_id))?.name).filter(Boolean).join(", ");
+    return `${items ? items + " · " : ""}${t("pos.basketLines").replace("{count}", String(tab.sale.lines.length))} · ${tab.sale.paymentType} · ${
       total === null ? t("pos.totalUnavailable") : formatBooksMoney(total)
     }`;
   };
