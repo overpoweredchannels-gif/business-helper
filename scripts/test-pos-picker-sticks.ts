@@ -78,3 +78,15 @@ assert.match(tabBar, /"F2"/, "F2 previous tab");
 assert.match(tabBar, /"F3"/, "F3 next tab");
 assert.match(tabBar, /pos\.tabKeysHint/, "tab keys mentioned in the corner");
 console.log("POS keyboard payment buttons + F2/F3 tab keys checks passed.");
+
+// Enter-focus fixes: payment Enter selects/advances only, never saves;
+// split open/add/remove keep focus; last split Enter lands Pay & Save.
+assert.match(buttons, /markPosPaymentEnter/, "payment Enter stamps same-press guard");
+assert.match(buttons, /onKeyUp=\{handleKeyUp\}/, "payment Enter keyup cannot activate Pay & Save");
+assert.match(buttons, /onConfirm\?\.\(option\.kind/, "split Enter also confirms to focus amount 1");
+assert.match(split, /focusAmount\(row\.id\)/, "add line focuses new amount");
+assert.match(split, /focusAmount\(neighbour\.id\)/, "remove line focuses neighbour amount");
+assert.match(split, /never fall through to discount/, "last split Enter stays off discount when Pay disabled");
+const retail = readFileSync("src/components/sales/RetailPOS.tsx", "utf8");
+assert.match(retail, /isSamePosPaymentEnter/, "Pay & Save ignores same-press payment Enter");
+console.log("POS Enter focus checks passed.");

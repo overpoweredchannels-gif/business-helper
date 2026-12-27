@@ -69,3 +69,12 @@ export const entryNavigationHandlers = {
     });
   },
 };
+
+/** Same-press guard: Enter on a POS payment button selects + advances
+ * focus (possibly onto Pay & Save); that same press must never save. */
+export function markPosPaymentEnter() {
+  document.documentElement.dataset.posPaymentEnterAt = String(performance.now());
+}
+export function isSamePosPaymentEnter() {
+  return performance.now() - Number(document.documentElement.dataset.posPaymentEnterAt ?? 0) < 500;
+}
