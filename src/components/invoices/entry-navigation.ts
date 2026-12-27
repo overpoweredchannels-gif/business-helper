@@ -78,3 +78,8 @@ export function markPosPaymentEnter() {
 export function isSamePosPaymentEnter() {
   return performance.now() - Number(document.documentElement.dataset.posPaymentEnterAt ?? 0) < 500;
 }
+/** A later, deliberate Enter (Cash Received -> Pay & Save focus) ends the
+ * same-press window, so the next Enter on Pay & Save really saves. */
+export function clearPosPaymentEnter() {
+  delete document.documentElement.dataset.posPaymentEnterAt;
+}
