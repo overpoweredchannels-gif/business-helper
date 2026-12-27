@@ -74,10 +74,10 @@ export function RegionalSettingsPanel({request,canEdit,variant='regional',busine
   const previewDate=preferences?new Intl.DateTimeFormat(preferences.locale,{timeZone:preferences.timeZone,year:'numeric',month:'short',day:'2-digit'}).format(previewNow):'';
   const previewTime=preferences?new Intl.DateTimeFormat(preferences.locale,{timeZone:preferences.timeZone,timeStyle:'short'}).format(previewNow):'';
   const previewNumber=preferences?new Intl.NumberFormat(preferences.locale).format(1234567.89):'';
-  return <section aria-labelledby="regional-title" className="min-w-0 space-y-5 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
+  return <section aria-labelledby="regional-title" className="bs-regional-panel min-w-0 space-y-5 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
     <SaveFeedbackToast feedback={toast} onDismiss={()=>setToast(null)}/>
     <div>
-      <h3 id="regional-title" className="text-lg font-bold tracking-tight text-foreground">{t('regional.title')}</h3>
+      <h3 id="regional-title" className="text-lg font-bold tracking-tight text-foreground">{t(variant==='currency'?'settings.currencyPreviewTitle':'regional.title')}</h3>
       <p className="mt-1 text-sm text-muted-foreground">{t('regional.history')}</p>
     </div>
     {variant==='regional'&&<div className="space-y-2">
@@ -134,7 +134,7 @@ export function RegionalSettingsPanel({request,canEdit,variant='regional',busine
             <div className="min-w-0"><dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('settings.previewNumber')}</dt><dd className="mt-0.5 font-medium tabular-nums text-foreground"><bdi>{previewNumber}</bdi> · <bdi>{formatDocumentMoney({amount:'1234.56',currency:preferences.accountingCurrency},preferences.locale)}</bdi></dd></div>
           </dl>
         </div>
-        {canEdit?(dirty&&<div data-testid="settings-save-bar" data-context-help-skip="" className="animate-settingsToast sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card p-2.5 ps-4 shadow-workspace-card-hover sm:bottom-5">
+        {canEdit?(dirty&&<div data-testid="settings-save-bar" data-context-help-skip="" className="bs-save-bar animate-settingsToast sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card p-2.5 ps-4 shadow-workspace-card-hover sm:bottom-5">
           <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning"/>
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{t('settings.unsavedChanges')}</span>
           <button type="button" onClick={discard} disabled={busy} className="min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">{t('settings.discard')}</button>
