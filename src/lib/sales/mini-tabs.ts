@@ -34,7 +34,7 @@ export type MiniTab = {
   currency?: Currency;
   sale: HeldCounterSale;
   paymentAccountId?: string;
-  splitRows?: Array<{ id: string; amount: string; selection: PostingSelection | null }> | null;
+  splitRows?: Array<{ id: string; amount: string; accountId?: string; selection: PostingSelection | null }> | null;
 };
 
 export type MiniTabsStore = {

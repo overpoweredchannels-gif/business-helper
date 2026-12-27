@@ -8601,7 +8601,7 @@ export default function Home() {
     clearCreditOverrideState(); setSaleScanFocus(value => value + 1);
     void fetchProducts();
   };
-  const restoreTabPayment = (tab?: { paymentAccountId?: string; splitRows?: Array<{ id: string; amount: string; selection: SplitRow["selection"] }> | null }) => {
+  const restoreTabPayment = (tab?: { paymentAccountId?: string; splitRows?: Array<{ id: string; amount: string; accountId?: string; selection: SplitRow["selection"] }> | null }) => {
     setSaleAccountId(tab?.paymentAccountId ?? "");
     setSaleSplitRows(tab?.splitRows ? tab.splitRows.map(r => ({ ...r, error: null })) : null);
   };
@@ -8647,7 +8647,7 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return null;
     return {
-      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale(), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, selection: r.selection })) ?? null } : tab)),
+      tabs: current.map((tab, i) => (i === index ? { ...tab, sale: currentCounterSale(), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null } : tab)),
       activeId,
     };
   };
@@ -8695,7 +8695,7 @@ export default function Home() {
     if (!activeMiniTabIdRef.current) return;
     const snapshot = snapshotActiveTab();
     const tabs = snapshot ? snapshot.tabs : miniTabsRef.current;
-    const tab = { ...createMiniTab(currentCounterSale(), getActiveBooksCurrency()), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, selection: r.selection })) ?? null };
+    const tab = { ...createMiniTab(currentCounterSale(), getActiveBooksCurrency()), paymentAccountId: saleAccountId, splitRows: saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null };
     persistMiniTabs({ tabs: [...tabs, tab], activeId: tab.id });
     restoreCounterSale(tab.sale); restoreTabPayment(tab);
     setSaleScanFocus((value) => value + 1);
@@ -8812,7 +8812,7 @@ export default function Home() {
     const index = current.findIndex((tab) => tab.id === activeId);
     if (index < 0) return;
     const sale = currentCounterSale();
-    const splitRows = saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, selection: r.selection })) ?? null;
+    const splitRows = saleSplitRows?.map(r => ({ id: r.id, amount: r.amount, accountId: r.accountId ?? r.selection?.paymentAccountId ?? "", selection: r.selection })) ?? null;
     if (JSON.stringify(current[index].sale) === JSON.stringify(sale) && current[index].paymentAccountId === saleAccountId && JSON.stringify(current[index].splitRows ?? null) === JSON.stringify(splitRows)) return;
     const next = current.map((tab, i) => (i === index ? { ...tab, sale, paymentAccountId: saleAccountId, splitRows } : tab));
     try {
