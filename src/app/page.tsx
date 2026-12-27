@@ -24465,7 +24465,7 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addBarcodeLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={setSaleSplitRows} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button></div>) : (<div className="flex flex-col gap-3"><PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button></div>)} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={() => void handleCreateSalesInvoice()} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button></div>) : (<div className="flex flex-col gap-3"><PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedId={saleAccountId} onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} /><button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button></div>)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             <div className={quickSaleMode ? "hidden" : "document-composer space-y-4"}>
             <div className="trading-entry">
@@ -24578,9 +24578,9 @@ export default function Home() {
             </div>
 
 
-            {salesPaymentType !== "credit" && (saleSplitRows ? (
+            {!quickSaleMode && salesPaymentType !== "credit" && (saleSplitRows ? (
               <div className="flex flex-col gap-3">
-                <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={setSaleSplitRows} />
+                <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} />
                 <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows(null)}>{t('common.cancel')}</button>
               </div>
             ) : (
@@ -26394,7 +26394,7 @@ export default function Home() {
              customerSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
-                   rows={customerSplitRows} onChange={setCustomerSplitRows} />
+                   rows={customerSplitRows} onChange={(update) => setCustomerSplitRows((prev) => (prev ? update(prev) : prev))} />
                  <div>
                    <button type="button"
                      className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -26854,7 +26854,7 @@ export default function Home() {
              supplierSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
-                   rows={supplierSplitRows} onChange={setSupplierSplitRows}
+                   rows={supplierSplitRows} onChange={(update) => setSupplierSplitRows((prev) => (prev ? update(prev) : prev))}
                    accountLabel={t('settings.paPaidFromAccount')} />
                  <div>
                    <button type="button"
@@ -29366,7 +29366,7 @@ export default function Home() {
               </label>
               {purchasePaymentType !== "credit" && (purchaseSplitRows ? (
                 <div className="flex flex-col gap-3">
-                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={purchaseSplitRows} onChange={setPurchaseSplitRows} accountLabel={t('settings.paPaidFromAccount')} />
+                  <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={purchaseSplitRows} onChange={(update) => setPurchaseSplitRows((prev) => (prev ? update(prev) : prev))} accountLabel={t('settings.paPaidFromAccount')} />
                   <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setPurchaseSplitRows(null)}>{t('common.cancel')}</button>
                 </div>
               ) : (

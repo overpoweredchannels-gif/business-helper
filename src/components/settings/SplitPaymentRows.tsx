@@ -30,7 +30,12 @@ type Props = {
   request: (url: string, init?: RequestInit) => Promise<Response>;
   booksCurrency: string;
   rows: SplitRow[];
-  onChange: (rows: SplitRow[]) => void;
+  /** Functional update, never a value snapshot: each row's picker
+   * emits its parsed selection from an effect, and a value built from
+   * the rows prop captured at that render overwrites a choice the user
+   * just made in another row (the picker visibly reverted to Cash).
+   * Updaters compose against the latest state instead. */
+  onChange: (update: (rows: SplitRow[]) => SplitRow[]) => void;
   /** Money-out forms pass the "Paid from account" label. */
   accountLabel?: string;
 };
@@ -38,10 +43,15 @@ type Props = {
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const button = 'min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
+/** Patch one row against the CURRENT rows (see Props.onChange). */
+export function patchSplitRow(rows: SplitRow[], id: string, patch: Partial<SplitRow>): SplitRow[] {
+  return rows.map((row) => (row.id === id ? { ...row, ...patch } : row));
+}
+
 export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel }: Props) {
   const { t } = useRegional();
   const update = (id: string, patch: Partial<SplitRow>) =>
-    onChange(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+    onChange((current) => patchSplitRow(current, id, patch));
 
   return (
     <div className="flex flex-col gap-3">
@@ -66,16 +76,18 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             selectedId={row.accountId ?? row.selection?.paymentAccountId ?? ''}
             onUserSelect={(id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
             onChange={(selection, error) => {
-              if (row.selection !== selection || row.error !== error) {
-                update(row.id, { selection, error });
-              }
+              onChange((current) => {
+                const live = current.find((r) => r.id === row.id);
+                if (!live || (live.selection === selection && live.error === error)) return current;
+                return patchSplitRow(current, row.id, { selection, error });
+              });
             }}
           />
           <button
             type="button"
             className={button}
             disabled={rows.length <= 1}
-            onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
+            onClick={() => onChange((current) => current.filter((r) => r.id !== row.id))}
           >
             {t('settings.paSplitRemoveLine')}
           </button>
@@ -83,7 +95,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
         </div>
       ))}
       <div>
-        <button type="button" className={button} onClick={() => onChange([...rows, newSplitRow()])}>
+        <button type="button" className={button} onClick={() => onChange((current) => [...current, newSplitRow()])}>
           {t('settings.paSplitAddLine')}
         </button>
       </div>
