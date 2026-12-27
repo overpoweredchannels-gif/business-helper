@@ -35,7 +35,7 @@ const { chromium, expect } = require('@playwright/test');
       assert.equal(await nav.locator('.aankh-nav-group').count(), expectedGroups.length);
       assert.deepEqual(await nav.locator('.hybrid-group-toggle .hybrid-nav-label').allTextContents(), expectedGroups);
       const ids = new Set();
-      for (const row of await nav.locator('.hybrid-standalone [data-nav-id]').all()) {
+      for (const row of await nav.locator('.hybrid-standalone [data-nav-id], .hybrid-direct [data-nav-id]').all()) {
         ids.add(await row.getAttribute('data-nav-id'));
         const destination = row.locator('button.aankh-nav-item');
         await destination.click();

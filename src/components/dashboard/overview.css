@@ -493,9 +493,9 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
 .workspace-customize-dialog svg, .workspace-edit-home svg { stroke-width: 1.8; }
 .hybrid-sidebar .aankh-nav-item[aria-current=page] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-sidebar-focus) 24%, transparent); }
 .hybrid-sidebar .hybrid-standalone[data-standalone-group="Employees"] .aankh-nav-item,
-.hybrid-sidebar .hybrid-standalone[data-standalone-group="Setup & Data Import"] .aankh-nav-item,
-.hybrid-sidebar .hybrid-standalone[data-standalone-group="Settings"] .aankh-nav-item { font-weight: 600; }
-.hybrid-sidebar .hybrid-standalone[data-standalone-group="Setup & Data Import"] { border-top: 1px solid var(--color-nav-border); }
+.hybrid-sidebar .hybrid-direct[data-standalone-group="Setup & Data Import"] .aankh-nav-item,
+.hybrid-sidebar .hybrid-direct[data-standalone-group="Settings"] .aankh-nav-item { font-weight: 600; }
+.hybrid-sidebar .hybrid-direct[data-standalone-group="Setup & Data Import"] { border-top: 1px solid var(--color-nav-border); }
 .hybrid-sidebar .hybrid-edit-favourites { color: var(--color-sidebar-focus); }
 .hybrid-sidebar .hybrid-edit-favourites:hover { background: var(--color-nav-surface); }
 .hybrid-sidebar .hybrid-nav :is(button,a):focus-visible,
