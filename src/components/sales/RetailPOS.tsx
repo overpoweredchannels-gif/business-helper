@@ -588,36 +588,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    focusVisible(`[data-pos-payment-method="${sale.paymentType === "credit" ? "cash" : sale.paymentType}"]`);
-  };
-  const handlePaymentKeyDown = (type: "cash" | "card", event: ReactKeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
-    // Arrow keys move the selection; Enter confirms the CURRENT
-    // selection. Pressing Enter on a button that is not yet selected
-    // only selects it (a second Enter then confirms) — the save must
-    // never run against the previous payment type.
-    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
-      event.preventDefault();
-      event.stopPropagation();
-      const next = type === "cash" ? "card" : "cash";
-      onPaymentType(next);
-      // Focus follows the new selection on the next paint, once the
-      // parent has applied it; the button itself stays focusable.
-      requestAnimationFrame(() => focusVisible(`[data-pos-payment-method="${next}"]`));
-      return;
-    }
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (sale.paymentType !== type) {
-      onPaymentType(type);
-      // The Cash Received field only renders once the parent has
-      // applied the new payment type, so focus it on the next paint.
-      if (type === "cash") requestAnimationFrame(() => focusVisible("#pos-cash-received"));
-      return;
-    }
-    if (type === "cash") focusVisible("#pos-cash-received");
-    else attemptSave();
+    focusVisible('[data-pay-option][aria-pressed="true"]') || focusVisible("[data-pay-option]");
   };
   const handleCashReceivedKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -692,10 +663,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     </div>
     {draftResult.issues.filter(issue => issue.field === "invoice_discount").map(issue => <p key={issue.message} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{issue.message}</p>)}
     <div data-pos-payment-bar className="relative z-auto flex flex-col gap-4 rounded-xl border border-primary/30 bg-card p-4 shadow-lg">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center" role="group" aria-label={t("sell.paymentType")}>
-        {(["cash", "card"] as const).map(type => <button key={type} type="button" data-pos-payment-method={type} disabled={busy} aria-pressed={sale.paymentType === type} onClick={() => onPaymentType(type)} onKeyDown={event => handlePaymentKeyDown(type, event)} className={`min-h-12 flex-1 rounded-lg px-5 font-semibold disabled:opacity-40 ${sale.paymentType === type ? "bg-primary text-primary-foreground" : "border border-input bg-background"}`}>{type === "cash" ? t("sell.paymentCash") : t("sell.paymentCard")}</button>)}
-        {sale.paymentType === "credit" && <span className="text-sm font-medium text-muted-foreground">{t("sell.paymentCredit")}</span>}
-      </div>
+      {sale.paymentType === "credit" && <span className="text-sm font-medium text-muted-foreground">{t("sell.paymentCredit")}</span>}
       {sale.paymentType !== "credit" && paymentAccountSlot}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0"><div className="retail-pos-total"><span className="text-sm">{t("pos.totalPayable").replace("{method}", sale.paymentType === "card" ? t("sell.paymentCard") : sale.paymentType === "credit" ? t("sell.paymentCredit") : t("sell.paymentCash"))}</span><div className="text-3xl font-bold tabular-nums">{total === null ? <span className="text-lg">{t("sell.unavailable")}</span> : formatBooksMoney(total)}</div></div>{total === null && <p className="mt-1 text-sm text-destructive">{t("pos.totalHint")}</p>}{draftResult.issues.filter(issue => issue.lineIndex === undefined && issue.field !== "cash_received" && issue.field !== "invoice_discount").map(issue => <p key={issue.field + issue.message} className="mt-1 text-sm text-destructive" role="alert">{issue.message}</p>)}{Number(sale.tax) > 0 && <small>{t("pos.taxNote")}</small>}
@@ -713,7 +681,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
           keeps the Enter walk unchanged — the walk still ends at Pay &
           Save; the cashier reaches Notes by tap/click when needed. */}
       <div><label className="block text-sm font-medium" htmlFor="pos-sale-notes">{t("sell.notesOptional")}<input id="pos-sale-notes" data-pos-sale-notes data-entry-skip type="text" maxLength={500} value={sale.notes ?? ""} disabled={busy} onChange={event => onNotes(event.target.value)} placeholder={t("sell.notesOptional")} className="mt-1 block min-h-11 w-full rounded border border-input bg-background px-3 text-base" /></label></div>
-      <div className="flex flex-col gap-2 sm:flex-row"><button type="button" disabled={busy || !sale.lines.length || !storageReady} onClick={hold} className="min-h-12 rounded-lg border border-primary px-5 font-semibold disabled:opacity-40">{t("pos.holdSale")}</button><button data-entry-add type="button" disabled={busy || !sale.lines.length || !sale.customerId || !draftResult.valid} onClick={onSave} className="min-h-12 w-full rounded-lg bg-primary px-6 font-semibold text-primary-foreground disabled:opacity-40 sm:w-auto">{busy ? t("pos.saving") : owner || staffDirectSale ? sale.paymentType === "credit" ? t("pos.saveCreditSale") : t("pos.payAndSave") : t("pos.sendForApproval")}</button>{onCustomizeReceipt && <button type="button" onClick={onCustomizeReceipt} className="min-h-12 rounded-lg border border-border px-5 font-semibold text-foreground/80 hover:bg-muted/40">{t("pos.customizeReceipt")}</button>}</div>
+      <div className="flex flex-col gap-2 sm:flex-row"><button type="button" disabled={busy || !sale.lines.length || !storageReady} onClick={hold} className="min-h-12 rounded-lg border border-primary px-5 font-semibold disabled:opacity-40">{t("pos.holdSale")}</button><button data-entry-add data-pos-pay-save type="button" disabled={busy || !sale.lines.length || !sale.customerId || !draftResult.valid} onClick={onSave} className="min-h-12 w-full rounded-lg bg-primary px-6 font-semibold text-primary-foreground disabled:opacity-40 sm:w-auto">{busy ? t("pos.saving") : owner || staffDirectSale ? sale.paymentType === "credit" ? t("pos.saveCreditSale") : t("pos.payAndSave") : t("pos.sendForApproval")}</button>{onCustomizeReceipt && <button type="button" onClick={onCustomizeReceipt} className="min-h-12 rounded-lg border border-border px-5 font-semibold text-foreground/80 hover:bg-muted/40">{t("pos.customizeReceipt")}</button>}</div>
       </div>
       {saveHint && <p data-pos-save-hint role="status" className="text-sm text-muted-foreground">{saveHint}{walkInState === "failed" && onRetryWalkIn && <button type="button" onClick={onRetryWalkIn} className="ml-3 min-h-11 rounded border border-input px-3 font-medium text-foreground">{t("pos.retry")}</button>}</p>}
     </div>
