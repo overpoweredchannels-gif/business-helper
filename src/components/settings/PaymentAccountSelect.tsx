@@ -57,7 +57,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
   const foreign = !!selected && selected.currency.toUpperCase() !== booksCurrency.toUpperCase();
 
   useEffect(() => {
-    if (!selected) { onChange(null, null); return; }
+    if (!selected) { if (!selectedId) onChange(null, null); return; }
     const parsed = parsePostingSelection(
       {
         paymentAccountId: selected.id,
@@ -71,7 +71,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
     if ('error' in parsed) onChange(null, parsed.error);
     else onChange(parsed.value, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, nativeAmount, rate, booksAmount, booksCurrency]);
+  }, [selectedId, nativeAmount, rate, booksAmount, booksCurrency, accounts]);
 
   return (
     <div className="flex flex-col gap-2">

@@ -58,6 +58,8 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             booksCurrency={booksCurrency}
             booksAmount={row.amount}
             label={accountLabel}
+            selectedId={row.selection?.paymentAccountId ?? ''}
+            onUserSelect={(id) => { if (!id) update(row.id, { selection: null, error: null }); }}
             onChange={(selection, error) => {
               if (row.selection !== selection || row.error !== error) {
                 update(row.id, { selection, error });
