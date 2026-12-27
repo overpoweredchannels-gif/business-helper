@@ -93,6 +93,16 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
   const { t } = useRegional();
   const update = (id: string, patch: Partial<SplitRow>) =>
     onChange((current) => patchSplitRow(current, id, patch));
+  // Focus a split amount after React commits the row change (add/remove/
+  // open); retry once so a slow commit never drops focus to the body.
+  const focusAmount = (id: string) => {
+    const go = () => {
+      const el = document.querySelector<HTMLInputElement>(`[data-split-amount="${id}"]`);
+      if (el && el.getClientRects().length > 0) { el.focus(); el.select(); return true; }
+      return false;
+    };
+    requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); });
+  };
 
   const pick = (row: SplitRow, accountId: string) => {
     if (accountId === splitAccountId(row)) return;
@@ -148,7 +158,10 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
                 const next = amounts[idx + 1];
                 if (next) { next.focus(); next.select(); return; }
                 const pay = document.querySelector<HTMLButtonElement>('[data-pos-pay-save]');
-                if (pay && !pay.disabled) pay.focus();
+                if (pay && !pay.disabled) { pay.focus(); return; }
+                // Pay & Save disabled (split sum/draft invalid): stay on
+                // this account button, never fall through to discount.
+                document.querySelector<HTMLButtonElement>(`[data-split-row="${row.id}"] [data-pay-option][aria-pressed="true"]`)?.focus();
               }}
               onChange={parsed(row)}
             />
@@ -173,7 +186,12 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             type="button"
             className={button}
             disabled={rows.length <= 2}
-            onClick={() => onChange((current) => current.filter((r) => r.id !== row.id))}
+            onClick={() => {
+              const idx = rows.findIndex((r) => r.id === row.id);
+              const neighbour = rows[idx - 1] ?? rows[idx + 1];
+              onChange((current) => current.filter((r) => r.id !== row.id));
+              if (buttons && neighbour) focusAmount(neighbour.id);
+            }}
           >
             {t('settings.paSplitRemoveLine')}
           </button>
@@ -181,7 +199,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
         </div>
       ))}
       <div>
-        <button type="button" className={button} disabled={rows.length >= 50} onClick={() => onChange((current) => [...current, newSplitRow()])}>
+        <button type="button" data-split-add-line disabled={rows.length >= 50} className={button} onClick={() => { const row = newSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
           {t('settings.paSplitAddLine')}
         </button>
       </div>

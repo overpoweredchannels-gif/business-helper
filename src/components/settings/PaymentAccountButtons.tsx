@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useRegional } from '@/components/regional/RegionalProvider';
 import { parsePostingSelection, type PostingSelection } from '@/features/business-settings/payment-posting';
+import { markPosPaymentEnter } from '@/components/invoices/entry-navigation';
 
 /** POS payment options as buttons, never a dropdown (Umair review
  * 2026-12-27): Cash, Card and every enabled Business Settings account
@@ -108,10 +109,18 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
       return;
     }
     if (event.key !== 'Enter') return;
+    // Enter only selects + advances focus, never saves: stop the native
+    // button activation, and stamp the press so Pay & Save (which this
+    // Enter may focus) ignores a same-press keyboard click/keyup.
     event.preventDefault(); event.stopPropagation();
+    markPosPaymentEnter();
     const option = options[index];
     pick(option);
-    if (option.kind !== 'split') onConfirm?.(option.kind, option.accountId);
+    onConfirm?.(option.kind, option.accountId);
+  };
+  const handleKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault(); event.stopPropagation();
   };
 
   return (
@@ -122,7 +131,7 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
           const active = option.key === selectedKey;
           return (
             <button key={option.key} type="button" data-pay-option={option.key} aria-pressed={active}
-              onClick={() => pick(option)} onKeyDown={(e) => handleKeyDown(index, e)}
+              onClick={() => pick(option)} onKeyDown={(e) => handleKeyDown(index, e)} onKeyUp={handleKeyUp}
               className={`min-h-12 flex-1 basis-28 rounded-lg px-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-primary text-primary-foreground' : 'border border-input bg-background text-foreground hover:bg-muted/40'}`}>
               {option.text}
             </button>
@@ -133,11 +142,11 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
         <div className="grid grid-cols-2 gap-2">
           <label className="flex flex-col gap-1 text-xs text-foreground/80">
             <span>{t('settings.paNativeAmount').replace('{currency}', selected.currency)}</span>
-            <input type="number" inputMode="decimal" value={nativeAmount} onChange={(e) => setNativeAmount(e.target.value)} className={control} />
+            <input type="number" inputMode="decimal" data-pay-native value={nativeAmount} onChange={(e) => setNativeAmount(e.target.value)} onKeyDown={(e) => { if (e.key !== 'Enter' || e.nativeEvent.isComposing) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.closest('div')?.parentElement?.querySelector<HTMLInputElement>('[data-pay-rate]')?.focus(); }} className={control} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-foreground/80">
             <span>{t('settings.paExchangeRate')}</span>
-            <input type="number" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} className={control} />
+            <input type="number" inputMode="decimal" data-pay-rate value={rate} onChange={(e) => setRate(e.target.value)} onKeyDown={(e) => { if (e.key !== 'Enter' || e.nativeEvent.isComposing) return; e.preventDefault(); e.stopPropagation(); markPosPaymentEnter(); onConfirm?.(selected ? 'account' : 'cash', selected?.id ?? ''); }} className={control} />
           </label>
         </div>
       )}
