@@ -1,0 +1,129 @@
+/* Business Settings — uses the same workspace tokens and semantic controls as
+   the dashboard. Container queries follow actual content width, including
+   collapsed sidebar, RTL, short screens and the existing app text scale. */
+.business-settings { container: business-settings / inline-size; max-width: 1192px; padding-block-end: 24px; }
+.bs-main-header { margin-block-end: 20px; }
+.bs-title { color: var(--color-foreground); font-size: clamp(24px, 1.65rem, 36px); line-height: 1.2; font-weight: 650; letter-spacing: -.035em; margin-block-end: 6px; }
+.bs-layout, .bs-main, .bs-detail, .bs-hub, .bs-profile { min-width: 0; }
+.bs-main { container: business-settings-content / inline-size; }
+.bs-local-navigation { display: none; }
+.bs-hub, .bs-detail, .bs-profile, .bs-profile-form, .bs-hub-groups { display: grid; gap: 16px; min-width: 0; }
+.bs-hub-group h3 { color: var(--color-muted-foreground); font-weight: 650; font-size: .8125rem; margin: 0 0 8px; }
+.bs-hub-card, .bs-section-card, .bs-identity-card { border: 1px solid var(--color-border); background: var(--color-card); border-radius: 14px; box-shadow: var(--shadow-workspace-card); min-width: 0; }
+.bs-identity-card { display: flex; width: 100%; align-items: center; gap: 14px; padding: 18px; min-height: 76px; text-align: start; }
+.bs-identity-card:hover { border-color: var(--color-sidebar-focus); }
+.bs-edit-affordance { color: var(--color-primary); display: inline-flex; align-items: center; gap: 6px; border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--color-border)); border-radius: 9px; padding: 9px 12px; font-size: .8125rem; font-weight: 650; flex-shrink: 0; }
+.bs-edit-affordance svg, .bs-card-title svg, .bs-inline-action svg { width: 18px; height: 18px; stroke-width: 1.8; flex-shrink: 0; }
+.bs-identity-card:hover .bs-edit-affordance { background: var(--color-primary-light); }
+.bs-hub-card { overflow: hidden; }
+.bs-hub-row { display: flex; align-items: center; width: 100%; gap: 12px; padding: 15px 16px; min-height: 66px; text-align: start; transition: background-color .15s; }
+.bs-hub-row:not(:last-child) { border-block-end: 1px solid var(--color-border); }
+.bs-hub-row:hover { background: var(--color-muted); }
+.bs-symbol { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 11px; color: var(--color-primary); background: var(--color-primary-light); flex-shrink: 0; }
+.bs-symbol svg { width: 21px; height: 21px; stroke-width: 1.8; }
+.bs-row-title { display: block; font-size: .9375rem; font-weight: 650; line-height: 1.3; color: var(--color-foreground); overflow-wrap: anywhere; }
+.bs-row-hint { display: block; color: var(--color-muted-foreground); font-size: .8125rem; line-height: 1.45; margin-block-start: 3px; overflow-wrap: anywhere; }
+.bs-row-value { display: inline-flex; margin-block-start: 6px; color: var(--color-primary); background: var(--color-primary-light); border-radius: 6px; padding: 2px 7px; font-size: .75rem; font-weight: 650; }
+.bs-chevron { width: 18px; height: 18px; color: var(--color-muted-foreground); flex-shrink: 0; stroke-width: 1.8; }
+.bs-appearance > label { padding: 14px 16px; border-radius: 14px; }
+.bs-detail-heading { display: flex; gap: 12px; align-items: center; padding-block: 4px 5px; }
+.bs-detail-title { color: var(--color-foreground); font-size: clamp(20px, 1.375rem, 30px); line-height: 1.25; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.bs-back { width: fit-content; }
+.bs-section-card { padding: 18px; }
+.bs-card-title { display: flex; align-items: center; gap: 8px; color: var(--color-foreground); font-size: 1rem; font-weight: 650; }
+.bs-card-title svg { color: var(--color-primary); }
+.business-settings :is(input:not([type=checkbox]):not([type=file]),select,textarea) { min-height: 44px; max-width: 100%; }
+.business-settings :is(button,label:has(input[type=file]),a):focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+.business-settings :is(button,label:has(input[type=file])) { max-width: 100%; overflow-wrap: anywhere; }
+.bs-save-bar { flex-wrap: wrap; justify-content: flex-end; bottom: 12px; padding: 10px 12px; border-radius: 12px; }
+.bs-save-bar > span:nth-child(2) { white-space: normal; overflow: visible; flex: 1 1 110px; font-size: .8125rem; }
+.bs-save-bar > button { min-height: 44px; padding-inline: 12px; }
+.bs-inline-action, .bs-warning-title { display: inline-flex; align-items: center; gap: 7px; }
+.bs-toggle-row input { accent-color: var(--color-primary); }
+.bs-restore-warning { border-inline-start-width: 3px; }
+.bs-drawer-totals > div { min-width: 0; overflow-wrap: anywhere; }
+.business-settings .bs-section-card, .business-settings :is(section,form,ul).bg-card { border-radius: 14px; }
+@container business-settings (min-width: 820px) {
+  .bs-layout { display: grid; grid-template-columns: minmax(172px, 209px) minmax(0,1fr); align-items: start; gap: 24px; }
+  .bs-local-navigation { display: grid; gap: 8px; padding: 10px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: 14px; position: sticky; top: 12px; }
+  .bs-nav-group { display: grid; gap: 2px; }
+  .bs-nav-group > p { font-size: 11px; font-weight: 650; color: var(--color-muted-foreground); padding: 8px 10px 2px; }
+  .bs-nav-row { display: flex; align-items: center; gap: 9px; min-height: 40px; color: var(--color-foreground); text-align: start; border-radius: 8px; padding: 7px 10px; font-weight: 550; font-size: 13px; position: relative; }
+  .bs-nav-row > svg { width: 17px; height: 17px; flex-shrink: 0; stroke-width: 1.8; color: var(--color-muted-foreground); }
+  .bs-nav-row:hover { background: var(--color-muted); }
+  .bs-nav-row[aria-current="page"] { color: var(--color-primary); background: var(--color-primary-light); font-weight: 650; }
+  .bs-nav-row[aria-current="page"] > svg { color: var(--color-primary); }
+  .bs-nav-row[aria-current="page"]::before { content: ""; width: 3px; position: absolute; inset-inline-start: 0; inset-block: 8px; background: var(--color-primary); border-radius: 3px; }
+}
+@container business-settings-content (min-width: 630px) {
+  .bs-hub-groups { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 18px; }
+  .bs-hub-group:first-child { grid-column: 1/-1; }
+  .bs-section-card { padding: 22px; }
+}
+@container business-settings-content (max-width: 479px) {
+  .bs-identity-card { padding: 12px; gap: 10px; }
+  .bs-edit-affordance { padding: 8px; }
+  .bs-edit-affordance span { font-size: .75rem; }
+  .bs-hub-row { padding: 13px 12px; }
+  .bs-symbol { width: 38px; height: 38px; border-radius: 10px; }
+  .bs-section-card { padding: 14px; }
+  .bs-field-pair, .bs-drawer-totals { grid-template-columns: minmax(0,1fr); }
+  .bs-save-bar { bottom: 8px; }
+  .bs-save-bar > span:nth-child(2) { flex: 1 1 calc(100% - 20px); }
+  .bs-save-bar > button { flex: 1 1 auto; }
+}
+@media (max-height: 650px) {
+  .bs-local-navigation { position: static; }
+}
+.bs-payment-actions button { display: inline-flex; align-items: center; gap: 7px; }
+.bs-payment-row { gap: 12px; align-items: center; }
+.bs-payment-identity { flex-basis: 150px; overflow-wrap: anywhere; }
+.bs-payment-balance { max-width: 100%; overflow-wrap: anywhere; }
+.bs-payment-row-actions { gap: 2px; }
+.bs-payment-row-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.bs-payment-panel pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+@container business-settings-content (max-width: 599px) {
+  .bs-payment-row { gap: 9px; }
+  .bs-payment-balance { flex-basis: calc(100% - 52px); margin-inline-start: 52px; text-align: start; }
+  .bs-payment-row-actions { flex-basis: 100%; }
+  .bs-payment-row-actions button { padding-inline: 9px; }
+}
+
+/* Keep the existing user text scaling intact, but do not multiply the
+   page gutters and nested card padding by that scale. At 200% on a
+   360px phone, usable form width matters more than decorative spacing. */
+.business-settings.workspace-section {
+  width: calc(100% - 24px);
+  margin-block: 16px;
+  padding: clamp(12px, 2vw, 24px);
+  padding-block-end: 24px;
+}
+.business-settings .bs-profile-form.operations-controls {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.business-settings :is(.bs-detail, .bs-profile, .bs-profile-form, .bs-hub, .bs-hub-groups) > * { min-width: 0; }
+.business-settings :is(p, h3, h4, label, span, dd) { overflow-wrap: anywhere; }
+.bs-back { max-width: 100%; min-width: 44px; white-space: normal; text-align: start; }
+.bs-back > span { min-width: 0; }
+.bs-back > svg { flex-shrink: 0; }
+.business-settings .bs-profile-form select:has(+ input[type="tel"]) {
+  width: min(5.75rem, 40%);
+  min-width: 0;
+  padding-inline: 8px;
+}
+.business-settings .bs-profile-form input[type="tel"] { min-width: 0; }
+.bs-drawer-filters > label { flex: 1 1 150px; min-width: 0; max-width: 100%; }
+.bs-drawer-filters select { width: 100%; min-width: 0; }
+.business-settings .bs-section-card :is(.flex, .grid) > label { min-width: 0; max-width: 100%; }
+@container business-settings-content (max-width: 479px) {
+  .bs-identity-card { flex-wrap: wrap; }
+  .bs-identity-card > :first-child { width: 56px; height: 56px; }
+  .bs-identity-card > .flex-1 { min-width: min(120px, 100%); }
+  .bs-edit-affordance { margin-inline-start: auto; max-width: 100%; white-space: normal; }
+  .bs-profile > :first-child > :first-child { width: 56px; height: 56px; }
+  .business-settings .bs-detail > :is(section,div).bg-card { padding: 14px; }
+  .bs-payment-panel .bs-payment-row-actions,
+  .bs-payment-panel .bs-payment-actions { min-width: 0; max-width: 100%; }
+}

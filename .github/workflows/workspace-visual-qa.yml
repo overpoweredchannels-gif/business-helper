@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'src/components/dashboard/**'
+      - 'src/components/settings/**'
+      - 'src/components/regional/**'
+      - 'e2e/business-settings-visual.cjs'
+      - 'e2e/fixtures/business-settings.tsx'
       - 'src/components/help/**'
       - 'src/lib/preferences/appearance.ts'
       - 'src/lib/regional/navigation.ts'
@@ -49,3 +53,29 @@ jobs:
           name: workspace-visual-qa
           path: e2e/test-results/workspace-alignment/
           if-no-files-found: warn
+
+  responsive-business-settings:
+    name: Business Settings responsive and visual regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix e2e
+      - run: npx --prefix e2e playwright install --with-deps chromium
+      - name: Run every settings page at every offered display scale
+        run: node e2e/business-settings-visual.cjs
+      - name: Upload settings evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: business-settings-visual-qa
+          path: e2e/test-results/business-settings/
+          if-no-files-found: error

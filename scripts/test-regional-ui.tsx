@@ -32,6 +32,8 @@ for(const language of ['en','es','it','ur'] as const){
     const currency=renderToStaticMarkup(<RegionalProvider initialLanguage={language}><RegionalSettingsPanel variant="currency" canEdit={canEdit} request={request}/></RegionalProvider>);
     assert.match(currency,/<p role="status">/,'Do not invent an accounting currency before the authoritative value loads');
     assert.ok(currency.includes('id="regional-currency-note"'));
+    assert.ok(currency.includes(messages[language]['settings.currencyPreviewTitle']),
+      'Currency preview must be labelled separately from language and regional settings');
     assert.equal((currency.match(/<select\b/g)??[]).length,1,'Only the independent currency preview is selectable');
     for(const code of Object.keys(currencies))assert.match(currency,new RegExp(`<option value="${code}"(?: selected="")?>${code}</option>`),`${language}: preview offers ${code}`);
     assert.match(currency,/<output\b[^>]*><bdi>[^<]+<\/bdi><\/output>/,'Money previews must isolate mixed-direction text');
