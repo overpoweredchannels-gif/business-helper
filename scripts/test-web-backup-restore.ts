@@ -92,7 +92,7 @@ for (const needle of ["actor.isOwner", "confirmReplace", "confirmExportedAt",
 }
 
 // UI contract: auto-backup download before restore POST, confirm checkbox.
-const page = readFileSync("src/app/page.tsx", "utf8");
+const page = readFileSync("src/components/settings/BusinessSettingsView.tsx", "utf8");
 const autoIdx = page.indexOf("aankh-before-restore-");
 const postIdx = page.indexOf("/api/identity/organization/backup/restore");
 assert.ok(autoIdx > 0 && postIdx > autoIdx, "auto-backup must download before restore");
