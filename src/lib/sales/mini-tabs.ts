@@ -1,6 +1,7 @@
 import { isCurrency, type Currency } from "@/lib/regional/settings";
 import { currencyStampStatus, type CurrencyStampStatus } from "./currency-stamp";
 import { HELD_SALE_NOTES_MAX_LENGTH, type HeldCounterSale } from "./held-sales";
+import type { PostingSelection } from "@/features/business-settings/payment-posting";
 
 /**
  * Mini-tabs browser storage for the sale screen (Phase D, user-visit UX).
@@ -32,6 +33,8 @@ export type MiniTab = {
    */
   currency?: Currency;
   sale: HeldCounterSale;
+  paymentAccountId?: string;
+  splitRows?: Array<{ id: string; amount: string; accountId?: string; selection: PostingSelection | null }> | null;
 };
 
 export type MiniTabsStore = {
@@ -101,6 +104,8 @@ export function parseMiniTabs(raw: string | null): MiniTabsStore {
         typeof tab.id !== "string" ||
         typeof tab.savedAt !== "string" ||
         (tab.currency !== undefined && !isCurrency(tab.currency)) ||
+        (tab.paymentAccountId !== undefined && typeof tab.paymentAccountId !== "string") ||
+        (tab.splitRows !== undefined && tab.splitRows !== null && !Array.isArray(tab.splitRows)) ||
         !isValidSale(tab.sale)
       );
     })

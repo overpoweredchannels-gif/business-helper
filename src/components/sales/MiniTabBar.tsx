@@ -72,7 +72,7 @@ export function MiniTabBar({
   return (
     <div>
       <div role="tablist" aria-label={t("pos.miniTabs")} className="flex flex-wrap items-stretch gap-2">
-        {tabs.map((tab) => {
+        {tabs.map((tab, tabIndex) => {
           const active = tab.id === activeId;
           return (
             <div
@@ -93,7 +93,7 @@ export function MiniTabBar({
                     : "bg-card text-foreground/80 hover:bg-muted/40"
                 }`}
               >
-                <span className="block max-w-44 truncate">{tabCustomerName(tab)}</span>
+                <span className="block max-w-44 truncate">{tabIndex + 1}. {tabCustomerName(tab)}</span>
                 <span className={`block text-xs ${active ? "text-primary-foreground/80" : "text-muted-foreground"}`}>
                   {tabSummary(tab)}
                 </span>

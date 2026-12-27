@@ -14,6 +14,11 @@ import { PaymentAccountSelect } from './PaymentAccountSelect';
 export interface SplitRow {
   id: string;
   amount: string;
+  /** Chosen account id ('' = Cash), kept apart from `selection`: the
+   * parsed selection is null while the amount is empty/invalid or a
+   * foreign native amount/rate is still blank, and deriving the picker
+   * value from it snapped the picker back to Cash. */
+ 
   selection: PostingSelection | null;
   error: string | null;
   accountId: string;
