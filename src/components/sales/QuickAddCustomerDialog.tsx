@@ -67,7 +67,7 @@ export function QuickAddCustomerDialog({
   };
 
   return createPortal(
-    <div data-context-help-skip role="dialog" aria-modal="true" aria-label={t("pos.quickAddCustomerTitle")} className="fixed inset-0 z-[100] overflow-auto bg-black/30 p-4">
+    <div data-context-help-skip role="dialog" aria-modal="true" aria-label={t("pos.quickAddCustomerTitle")} className="sales-dialog fixed inset-0 z-[100] overflow-auto bg-black/30 p-4">
       <div className="mx-auto max-w-md space-y-4 rounded-xl bg-card p-4 shadow-xl">
         <h3 className="font-semibold">{t("pos.quickAddCustomerTitle")}</h3>
         <form onSubmit={submit} className="space-y-4">

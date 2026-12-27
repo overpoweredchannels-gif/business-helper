@@ -23,6 +23,7 @@ import { fillWhatsAppTemplate, firstWhatsAppLink, parseWhatsAppNumber } from "@/
 import { formatAvailableStock } from "@/lib/products/stock-display";
 import { RetailPOS, type CounterSale } from "@/components/sales/RetailPOS";
 import { MiniTabBar } from "@/components/sales/MiniTabBar";
+import { SalesWorkspaceNav } from "@/components/sales/SalesWorkspaceNav";
 import {
   MINI_TABS_LIMIT,
   emptyMiniTabSale,
@@ -24430,10 +24431,8 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "sales" && (
-        <div className="workspace-flow trading-screen">
-        <div className="workspace-tabs">
-          {salesTools.filter(tool => canUseSalesTool(tool.id)).map(tool => <button key={tool.id} type="button" aria-pressed={salesTab === tool.id} onClick={() => setSalesTab(tool.id)} className={`rounded px-4 py-2 text-sm font-medium ${salesTab === tool.id ? "bg-primary" : "border border-border bg-card"}`}>{({ invoice: t('sell.tabCreateInvoice'), history: t('sell.tabLedger'), orders: t('sell.tabOrders'), returns: t('sell.tabReturns'), report: t('sell.tabReport'), loadform: t('sell.tabLoadForm'), invoices: t('sell.tabInvoiceGenerator') } as Record<string, string>)[tool.id] ?? tool.label}</button>)}
-        </div>
+        <div className="workspace-flow trading-screen sales-workspace" data-sales-tool={salesTab}>
+        <SalesWorkspaceNav active={salesTab} allowed={canUseSalesTool} onSelect={setSalesTab} />
         {!canUseSalesTool(salesTab) && <p className="text-sm text-muted-foreground">{t('sell.selectPermittedOption')}</p>}
         {salesTab === "history" && canUseSalesTool("history") && !isOwner() && <MySalesPerformance />}
         {((salesTab === "invoice" && canUseSalesTool("invoice")) || (salesTab === "history" && isOwner())) && (
@@ -25067,6 +25066,7 @@ export default function Home() {
               value={salesHistorySearch}
               onChange={(e) => setSalesHistorySearch(e.target.value)}
               placeholder={t('sell.searchHistory')}
+              aria-label={t('sell.searchHistory')}
               className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
             />
             <input
@@ -25074,6 +25074,7 @@ export default function Home() {
               value={salesHistoryProductSearch}
               onChange={(e) => setSalesHistoryProductSearch(e.target.value)}
               placeholder={t('sell.searchByProduct')}
+              aria-label={t('sell.searchByProduct')}
               className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
             />
             <input
@@ -26303,7 +26304,7 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "customer-payments" && (
-        <section className="workspace-section trading-screen">
+        <section className="workspace-section trading-screen sales-payment-workspace">
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">{t('payments.title')}</h2>
             <div className="flex flex-wrap gap-2">
@@ -27553,7 +27554,7 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "customer-credit" && (
-        <section className="workspace-section trading-screen">
+        <section className="workspace-section trading-screen sales-credit-workspace">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">{t('credit.title')}</h2>
             {isOwner() && (

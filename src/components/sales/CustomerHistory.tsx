@@ -250,7 +250,7 @@ export default function CustomerHistory({ organizationId, customerId }: Props) {
     finally { setAssignmentSaving(false); }
   };
 
-  return <div className="space-y-6">
+  return <div className="sales-customer-history space-y-6">
     {!customerId && <div className="grid gap-4 md:grid-cols-2">
       <label className="flex flex-col gap-1 text-sm"><span>{t('history.searchLabel')}</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('history.searchPlaceholder')} className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
       <label className="flex flex-col gap-1 text-sm"><span>{t('sell.customer')}</span><select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><option value="">{t('history.selectCustomer')}</option>{matchingCustomers.map((row) => <option key={row.id} value={row.id}>{row.customer_name}{row.shop_name ? ` — ${row.shop_name}` : ""}</option>)}</select></label>
