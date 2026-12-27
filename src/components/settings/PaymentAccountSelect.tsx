@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRegional } from '@/components/regional/RegionalProvider';
 import { parsePostingSelection, type PostingSelection } from '@/features/business-settings/payment-posting';
 
@@ -42,6 +42,12 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
   const [nativeAmount, setNativeAmount] = useState(saved?.nativeAmount ?? '');
   const [rate, setRate] = useState(saved?.rate ?? '');
   const [originalBooksAmount] = useState(booksAmount);
+  // Last emitted (selection, error): the parse effect re-runs whenever
+  // the accounts list identity changes (each mounted picker fetches its
+  // own copy), and re-emitting an identical selection made parents
+  // rewrite row state from stale snapshots — reverting a just-picked
+  // account to Cash. Emit only on a real change.
+  const lastEmitted = useRef<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -61,14 +67,20 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
   const foreign = !!selected && selected.currency.toUpperCase() !== booksCurrency.toUpperCase();
 
   useEffect(() => {
+    const emit = (selection: PostingSelection | null, error: string | null) => {
+      const key = JSON.stringify([selection, error]);
+      if (lastEmitted.current === key) return;
+      lastEmitted.current = key;
+      onChange(selection, error);
+    };
     if (!selected) {
-      onChange(null, selectedId ? t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable') : null);
+      emit(null, selectedId ? t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable') : null);
       return;
     }
     const preservingSaved = saved?.id === selected.id && saved.currency !== "" &&
       originalBooksAmount === booksAmount && saved.nativeAmount === nativeAmount && saved.rate === rate;
     if (preservingSaved && saved.currency !== selected.currency) {
-      onChange(null, t('settings.paSavedAccountUnavailable'));
+      emit(null, t('settings.paSavedAccountUnavailable'));
       return;
     }
     if (preservingSaved) {
@@ -78,8 +90,8 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
         paymentAccountId: selected.id, accountCurrency: selected.currency,
         accountAmount: nativeAmount, exchangeRate: rate,
       }, selected.currency, rate === '1' ? selected.currency : '');
-      if ('error' in historical) onChange(null, historical.error);
-      else onChange(historical.value, null);
+      if ('error' in historical) emit(null, historical.error);
+      else emit(historical.value, null);
       return;
     }
     const parsed = parsePostingSelection(
@@ -92,8 +104,8 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
       selected.currency,
       booksCurrency,
     );
-    if ('error' in parsed) onChange(null, parsed.error);
-    else onChange(parsed.value, null);
+    if ('error' in parsed) emit(null, parsed.error);
+    else emit(parsed.value, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, selected?.id, selected?.currency, lookupPending, nativeAmount, rate, booksAmount, booksCurrency, t]);
 
@@ -102,6 +114,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
       <label className="flex flex-col gap-1 text-xs text-foreground/80">
         <span>{label ?? t('settings.paSelectAccount')}</span>
         <select
+          data-entry-no-advance
           value={selectedId}
           onChange={(e) => { setOwnSelectedId(e.target.value); onUserSelect?.(e.target.value); setNativeAmount(''); setRate(''); }}
           className={control}

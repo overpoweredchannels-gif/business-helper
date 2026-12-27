@@ -5,7 +5,7 @@ import type { PaymentKind, PaymentSubmitInput } from "./submit-payment";
 
 export function prepareSplitPayment(
   total: string,
-  rows: Array<{ amount: string; accountId: string; selection: PostingSelection | null; error: string | null }>,
+  rows: Array<{ amount: string; accountId?: string; selection: PostingSelection | null; error: string | null }>,
   allocations: PaymentSubmitInput["allocations"],
   currency: Currency,
 ) {
@@ -29,7 +29,7 @@ export function prepareSplitPayment(
   const distributed = distributeSplitAllocations(amounts, allocations, currency);
   return rows.map((row, index) => {
     if (row.error) throw new Error(`Split line ${index + 1}: ${row.error}`);
-    if ((row.selection?.paymentAccountId ?? "") !== row.accountId) {
+    if ((row.selection?.paymentAccountId ?? "") !== (row.accountId ?? "")) {
       throw new Error(`The selected account on split line ${index + 1} has not been validated.`);
     }
     const parsed = parsePostingSelection(row.selection ?? {}, null, currency);

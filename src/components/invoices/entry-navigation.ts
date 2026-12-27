@@ -58,6 +58,10 @@ export const entryNavigationHandlers = {
   onChange(event: ChangeEvent<HTMLElement>) {
     const target = event.target;
     if (!(target instanceof HTMLSelectElement) || !target.checkValidity()) return;
+    // Pickers that must keep focus after a choice (payment account):
+    // advancing focus to the next field made the choice look reverted
+    // and sent the next keystrokes to a different select.
+    if (target.hasAttribute("data-entry-no-advance")) return;
     const root = event.currentTarget;
     // Let React apply dependent fields first; never steal focus if the user moved on.
     requestAnimationFrame(() => {

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+// The component import chain reaches the Supabase browser client,
+// which needs a URL/key at module load; the npm script supplies dummy
+// values (no network call is made by this test).
+import { patchSplitRow, type SplitRow } from "../src/components/settings/SplitPaymentRows";
+
+// Regression (2026-12-27, after PR #66): the POS card/split account
+// picker still reverted to Cash. Root-cause class: row updates were
+// VALUES built from the rows prop captured at render time. Each row's
+// picker emits its parsed selection from an effect, and the sale
+// screen mounted two copies of the split rows (Retail POS slot + the
+// hidden advanced-invoice block) sharing one state — an effect emit
+// built from a snapshot taken before the user's pick overwrote the
+// pick wholesale. Updates are functional now and compose against the
+// latest rows; only one picker copy mounts at a time; choosing an
+// account no longer advances focus to the next field.
+
+const bank = "11111111-1111-4111-8111-111111111111";
+const rows: SplitRow[] = [
+  { id: "r1", amount: "1000", accountId: "", selection: null, error: null },
+  { id: "r2", amount: "500", accountId: "", selection: null, error: null },
+];
+
+// Simulate the parent: functional updates applied to latest state.
+let state = rows;
+const apply = (update: (current: SplitRow[]) => SplitRow[]) => { state = update(state); };
+
+// User picks the bank account on row 1.
+apply((current) => patchSplitRow(current, "r1", { accountId: bank }));
+// A picker effect emit that was queued from the pre-pick snapshot now
+// lands for row 2 (selection null) and row 1 (parsed selection). With
+// value snapshots these rewrote row 1 back to Cash; functionally they
+// patch only their own row against current state.
+apply((current) => patchSplitRow(current, "r2", { selection: null, error: null }));
+apply((current) => patchSplitRow(current, "r1", {
+  selection: { paymentAccountId: bank, accountCurrency: "EUR", accountAmount: "1000.00", exchangeRate: "1" },
+  error: null,
+}));
+assert.equal(state[0].accountId, bank, "row 1 keeps the picked bank account");
+assert.equal(state[0].selection?.paymentAccountId, bank);
+assert.equal(state[1].accountId, "", "row 2 stays Cash");
+
+// Picking Cash again clears only that row.
+apply((current) => patchSplitRow(current, "r1", { accountId: "", selection: null, error: null }));
+assert.equal(state[0].accountId, "");
+assert.equal(state[1].amount, "500", "other rows untouched");
+
+// Wiring guards: functional onChange at every call site, one mounted
+// sale picker, focus stays on the account picker after a choice.
+const page = readFileSync("src/app/page.tsx", "utf8");
+assert.doesNotMatch(page, /<SplitPaymentRows[^>]*onChange=\{set\w+SplitRows\}/,
+  "no split call site passes a raw value setter");
+assert.match(page, /\{!quickSaleMode && salesPaymentType !== "credit" && \(saleSplitRows/,
+  "advanced block does not mount a second picker while POS is live");
+const picker = readFileSync("src/components/settings/PaymentAccountSelect.tsx", "utf8");
+assert.match(picker, /data-entry-no-advance/, "account picker keeps focus after choosing");
+assert.match(picker, /lastEmitted/, "identical selection emits are deduped");
+const nav = readFileSync("src/components/invoices/entry-navigation.ts", "utf8");
+assert.match(nav, /data-entry-no-advance/, "entry navigation honours no-advance pickers");
+
+console.log("POS picker sticks checks passed: functional row updates compose, picked account survives queued effect emits, single mounted sale picker, focus stays on picker.");
