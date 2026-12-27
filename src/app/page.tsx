@@ -3,9 +3,6 @@
 import { entryNavigationHandlers, focusNextEntryField } from "@/components/invoices/entry-navigation";
 import { PhoneWithCode } from "@/components/customers/PhoneWithCode";
 import { initKeyboardModality, wasLastInputKeyboard } from "@/lib/keyboard-modality";
-import { RegionalSettingsPanel } from "@/components/regional/RegionalSettingsPanel";
-import { FxRatesPanel } from "@/components/regional/FxRatesPanel";
-import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
 import { ConversionPauseBanner } from "@/components/regional/ConversionPauseBanner";
 import { extractMapsPin, isGoogleMapsShortLink } from "@/lib/maps/maps-pin";
 import { useRegional } from "@/components/regional/RegionalProvider";
@@ -106,7 +103,7 @@ import { staffSaleOutcome } from "@/lib/sales/staff-sale-gate";
 import { noSaleOutcome, parseDrawerNoSaleStaffAllowed, type NoSaleReasonCode } from "@/lib/sales/drawer-gate";
 import { drawerEventTypeForReturn, drawerEventTypeForSale, kickDrawer, type DrawerEventType } from "@/lib/print/drawer";
 import { readDrawerSettings } from "@/lib/print/drawer-settings";
-import { countNoSaleEvents, createDrawerEventRecorder, summarizeDrawerEvents, DRAWER_EVENTS_TABLE, filterDrawerEvents, readDrawerOutbox, type DrawerEventRow } from "@/lib/print/drawer-events";
+import { createDrawerEventRecorder, DRAWER_EVENTS_TABLE, readDrawerOutbox, type DrawerEventRow } from "@/lib/print/drawer-events";
 import { connectDrawerSerial, connectDrawerUsb, createBrowserDrawerTransports } from "@/lib/print/drawer-transport";
 import { readSellMode, writeSellMode } from "@/lib/sales/sell-mode";
 import { buildSalesInvoicePreviewRowsHtml } from "@/lib/sales/sales-invoice-preview";
@@ -123,9 +120,8 @@ import { MyPendingSales } from "@/components/salesman/MyPendingSales";
 import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
 import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, Wallet, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
-import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
-import AppearanceSetting from "@/components/settings/AppearanceSetting";
-import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
+import type { SaveFeedback } from "@/components/settings/SaveFeedbackToast";
+import { BusinessSettingsView, BusinessSettingsSaveBar } from "@/components/settings/BusinessSettingsView";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
 import { SplitPaymentRows, newSplitRow, type SplitRow } from "@/components/settings/SplitPaymentRows";
 import { distributeSplitAllocations, validateSplitLines, type PostingSelection } from "@/features/business-settings/payment-posting";
@@ -21299,32 +21295,7 @@ export default function Home() {
   // guard (ready/loading/dirty) and page-specific payload.
   const renderSettingsSaveBar = (page: "profile" | "drawer") =>
     settingsReady && isOwner() && settingsPageDirty(page) ? (
-      <div
-        data-testid="settings-save-bar"
-        data-context-help-skip=""
-        className="animate-settingsToast sticky bottom-3 z-40 flex items-center gap-2 rounded-2xl border border-border bg-card p-2.5 ps-4 shadow-workspace-card-hover sm:bottom-5"
-      >
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-          {t('settings.unsavedChanges')}
-        </span>
-        <button
-          type="button"
-          onClick={() => discardSettingsPage(page)}
-          disabled={businessSettingsLoading}
-          className="min-h-11 shrink-0 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        >
-          {t('settings.discard')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void handleSaveSettingsPage(page)}
-          disabled={!settingsReady || businessSettingsLoading || !settingsPageDirty(page)}
-          className="min-h-11 shrink-0 rounded-lg bg-primary px-5 text-sm font-semibold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-        >
-          {businessSettingsLoading ? t('common.saving') : t('settings.saveChanges')}
-        </button>
-      </div>
+      <BusinessSettingsSaveBar saving={businessSettingsLoading} saveDisabled={!settingsReady || businessSettingsLoading || !settingsPageDirty(page)} onDiscard={() => discardSettingsPage(page)} onSave={() => void handleSaveSettingsPage(page)} />
     ) : null;
 
   // Maps pin auto-extract: pasting a full Google Maps link fills
@@ -33276,604 +33247,74 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
         )}
 
         {activeSectionAllowed && activeSection === "business-settings" && (
-        <section className="workspace-section operations-screen mx-auto w-full min-w-0 max-w-3xl">
-          <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{t('settings.title')}</h2>
-          <p className="mb-5 mt-1.5 text-sm text-muted-foreground">{t('settings.homeSubtitle')}</p>
-          <SaveFeedbackToast feedback={settingsToast} onDismiss={() => setSettingsToast(null)} />
-          {settingsLoadState === "loading" && (
-            <p role="status" className="mb-4 text-sm text-muted-foreground">{t('settings.loading')}</p>
-          )}
-          {businessSettingsError && (
-            <p role="alert" className="mb-4 whitespace-pre-wrap break-words rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{businessSettingsError}</p>
-          )}
-          {!isOwner() && settingsPage !== "home" && (
-            <p role="note" className="mb-4 rounded-xl border border-border bg-muted px-4 py-3 text-sm font-medium text-muted-foreground">{t('settings.readOnlyOwner')}</p>
-          )}
-
-          {settingsPage === "home" && (
-            <div className="space-y-4 sm:space-y-5">
-              <button
-                type="button"
-                onClick={() => navigateSettings("profile")}
-                className="group flex min-h-11 w-full items-center gap-3 rounded-2xl border border-border bg-card p-4 text-start shadow-workspace-card transition hover:border-primary/40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-4 sm:p-5"
-              >
-                {businessSettingsLogoUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- owner-uploaded logo from public storage
-                  <img src={businessSettingsLogoUrl} alt="" className="size-12 shrink-0 rounded-full border border-border bg-background object-contain sm:size-14" />
-                ) : (
-                  <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary-light text-lg font-bold text-primary sm:size-14 sm:text-xl">
-                    {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
-                  </span>
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-bold uppercase tracking-wider text-primary">{t('settings.profile')}</span>
-                  <span className="mt-0.5 block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
-                    {businessSettingsName || t('settings.profile')}
-                  </span>
-                  <span className="mt-0.5 block truncate text-sm text-muted-foreground">
-                    {[businessSettingsCity, businessSettingsPhone].filter(Boolean).join(" · ") || t('settings.profileHint')}
-                  </span>
-                </span>
-                <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
-              </button>
-              <AppearanceSetting />
-              {([
-                [t('settings.general'), [
-                  ["regional", t('settings.regional'), t('settings.regionalHint'), Languages, ({ en: "English", es: "Español", it: "Italiano", ur: "اردو" } as Record<string, string>)[language] ?? language],
-                  ["currency", t('settings.currency'), t('settings.currencyHint'), Coins, booksCurrency],
-                  ["payment-accounts", t('settings.paymentAccounts'), t('settings.paymentAccountsHint'), Wallet, ""],
-                ]],
-                [t('settings.operations'), [
-                  ["drawer", t('settings.drawer'), t('settings.drawerHint'), Banknote, ""],
-                  ["backup", t('settings.backup'), t('settings.backupHint'), Wallet, ""],
-                ]],
-              ] as Array<[string, Array<[SettingsPage, string, string, typeof Building2, string]>]>).map(([group, rows]) => (
-                <div key={group}>
-                  <h3 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">{group}</h3>
-                  <nav aria-label={group} className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
-                    {rows.map(([page, title, hint, Icon, value]) => (
-                      <button
-                        key={page}
-                        type="button"
-                        onClick={() => navigateSettings(page)}
-                        className="group flex min-h-11 w-full items-center gap-3 border-b border-border px-4 py-3.5 text-start transition last:border-b-0 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:gap-4 sm:px-5 sm:py-4"
-                      >
-                        <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-light text-primary transition group-hover:bg-primary group-hover:text-primary-foreground">
-                          <Icon className="size-5" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[15px] font-semibold leading-snug text-foreground">{title}</span>
-                          <span className="mt-0.5 block truncate text-sm text-muted-foreground">{hint}</span>
-                        </span>
-                        {value && (
-                          <span className="shrink-0 text-sm font-semibold text-muted-foreground">{value}</span>
-                        )}
-                        <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground transition group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
-                      </button>
-                    ))}
-                  </nav>
-                </div>
-              ))}
-            {isDesktopApp() && isOwner() && (
-              <div className="rounded-lg border border-border bg-background p-4">
-                <h3 className="text-base font-semibold text-foreground">{t('backup.title')}</h3>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t('backup.description')}
-                </p>
-                <div className="mt-4 flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleExportBackup()}
-                    disabled={backupBusy}
-                    className="min-h-11 rounded bg-primary px-4 py-2 text-white hover:bg-primary/90 disabled:bg-primary/30"
-                  >
-                    {t('backup.export')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleRestoreBackup()}
-                    disabled={backupBusy}
-                    className="min-h-11 rounded border border-input bg-background px-4 py-2 text-foreground hover:bg-muted disabled:opacity-50"
-                  >
-                    {t('backup.restore')}
-                  </button>
-                </div>
-                {backupLegacyPending && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRestoreBackup(true)}
-                    disabled={backupBusy}
-                    className="mt-3 min-h-11 rounded border border-input bg-background px-4 py-2 text-foreground hover:bg-muted disabled:opacity-50"
-                  >
-                    {t('backup.restoreLegacyConfirm')}
-                  </button>
-                )}
-                {backupBusy && <p className="mt-3 text-sm text-muted-foreground">{t('backup.working')}</p>}
-              </div>
-            )}
-            </div>
-          )}
-
-          {settingsPage !== "home" && (
-            <div className="min-w-0 space-y-4 sm:space-y-5">
-              <button
-                type="button"
-                onClick={() => navigateSettings("home")}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
-                {t('settings.back')}
-              </button>
-              <div>
-                <h3 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                  {settingsPage === "profile" ? t('settings.profile')
-                    : settingsPage === "regional" ? t('settings.regional')
-                    : settingsPage === "currency" ? t('settings.currency')
-                    : settingsPage === "payment-accounts" ? t('settings.paymentAccounts')
-                    : settingsPage === "backup" ? t('settings.backup')
-                    : t('settings.drawer')}
-                </h3>
-                {businessSettingsName && (
-                  <p className="mt-0.5 truncate text-sm text-muted-foreground">{businessSettingsName}</p>
-                )}
-              </div>
-
-              {settingsPage === "regional" && (
-                <RegionalSettingsPanel key={searchScopeKey} variant="regional" businessName={businessSettingsName} request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
-              )}
-              {settingsPage === "currency" && (
-                <>
-                  {currentProfile?.role === 'owner' && currentProfile?.is_active === true && (
-                    <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                      <h4 className="text-base font-bold text-foreground">{t('settings.currency')} · {booksCurrency}</h4>
-                      <p className="mb-3 mt-1 text-sm text-muted-foreground">{t('settings.currencySwitchHint')}</p>
-                      <CurrencySwitcher canSwitch align="left" />
-                    </div>
-                  )}
-                  <RegionalSettingsPanel key={searchScopeKey} variant="currency" request={authorizedFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} />
-                  {currentProfile?.role === 'owner' && currentProfile?.is_active === true && <FxRatesPanel />}
-                </>
-              )}
-
-              {settingsPage === "payment-accounts" && (
-                <PaymentAccountsPanel key={searchScopeKey} request={cloudFetch} canEdit={currentProfile?.role === 'owner' && currentProfile?.is_active === true} booksCurrency={booksCurrency} businessName={businessSettingsName} />
-              )}
-
-              {settingsPage === "profile" && (
-                <div className="min-w-0 space-y-4 sm:space-y-5">
-                  {/* Identity preview: how the business appears on documents. */}
-                  <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:gap-4 sm:p-5">
-                    {businessSettingsLogoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- owner-uploaded logo from public storage
-                      <img src={businessSettingsLogoUrl} alt="" className="size-14 shrink-0 rounded-2xl border border-border bg-background object-contain sm:size-16" />
-                    ) : (
-                      <span aria-hidden className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-primary-light text-xl font-bold text-primary sm:size-16 sm:text-2xl">
-                        {(businessSettingsName || t('settings.profile')).trim().charAt(0).toUpperCase()}
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-lg font-bold tracking-tight text-foreground sm:text-xl">
-                        {businessSettingsName || t('settings.profile')}
-                      </span>
-                      <span className="mt-0.5 block truncate text-sm text-muted-foreground">
-                        {[businessSettingsCity, businessSettingsPhone].filter(Boolean).join(" · ") || t('settings.profileIdentityHint')}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground">{t('settings.profileIdentityHint')}</span>
-                    </span>
-                  </div>
-
-                  {!profileExtrasAvailable && (
-                    <p role="note" className="rounded-xl border border-border bg-muted px-4 py-3 text-sm font-medium text-muted-foreground">{t('settings.profileExtrasUnavailable')}</p>
-                  )}
-
-                  <div className="operations-controls space-y-5 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                    {/* Logo */}
-                    <div className="flex min-w-0 flex-wrap items-center gap-3">
-                      <div className="min-w-0 flex-1 basis-48">
-                        <p className="text-sm font-medium text-foreground">{t('settings.profileLogo')}</p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">{t('settings.logoHint')}</p>
-                        {settingsFieldErrors.logo_url && (
-                          <p role="alert" className="mt-1 text-sm font-medium text-destructive">{settingsFieldErrors.logo_url}</p>
-                        )}
-                      </div>
-                      {isOwner() && (
-                        <div className="flex shrink-0 flex-wrap gap-2">
-                          <label className={`inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-input bg-background px-4 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring ${!settingsReady || !profileExtrasAvailable || logoUploading ? "pointer-events-none opacity-50" : ""}`}>
-                            {logoUploading ? t('common.saving') : businessSettingsLogoUrl ? t('settings.changeLogo') : t('settings.uploadLogo')}
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp"
-                              className="sr-only"
-                              disabled={!settingsReady || !profileExtrasAvailable || logoUploading}
-                              onChange={(e) => { void handleUploadBusinessLogo(e.target.files?.[0] ?? null); e.target.value = ""; }}
-                            />
-                          </label>
-                          {businessSettingsLogoUrl && (
-                            <button type="button" disabled={!settingsReady || !profileExtrasAvailable} onClick={() => setBusinessSettingsLogoUrl("")} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-destructive transition hover:bg-destructive-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-                              {t('settings.removeLogo')}
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Contact */}
-                    <div className="space-y-4">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('settings.profileContact')}</h4>
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('settings.businessName')}</span>
-                          <input type="text" value={businessSettingsName} disabled={!settingsReady || !isOwner()} aria-invalid={Boolean(settingsFieldErrors.name)} onChange={(e) => setBusinessSettingsName(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                          {settingsFieldErrors.name && (
-                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.name}</span>
-                          )}
-                        </label>
-                        <div className="min-w-0 sm:max-w-xs">
-                          <PhoneWithCode compact label={t('customers.phone')} value={businessSettingsPhone} disabled={!settingsReady || !isOwner()} onChange={setBusinessSettingsPhone} />
-                        </div>
-                        <div className="min-w-0 sm:max-w-xs">
-                          <PhoneWithCode compact label={t('customers.whatsapp')} value={businessSettingsWhatsapp} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} onChange={setBusinessSettingsWhatsapp} />
-                          {settingsFieldErrors.whatsapp_number && (
-                            <span role="alert" className="mt-1 block text-sm font-medium text-destructive">{settingsFieldErrors.whatsapp_number}</span>
-                          )}
-                        </div>
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('customers.email')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
-                          <input type="email" inputMode="email" autoComplete="email" value={businessSettingsEmail} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.email)} onChange={(e) => setBusinessSettingsEmail(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                          {settingsFieldErrors.email && (
-                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.email}</span>
-                          )}
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Location */}
-                    <div className="space-y-4">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('settings.profileLocation')}</h4>
-                      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('customers.address')}</span>
-                          <input type="text" value={businessSettingsAddress} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsAddress(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        </label>
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('customers.city')}</span>
-                          <input type="text" value={businessSettingsCity} disabled={!settingsReady || !isOwner()} onChange={(e) => setBusinessSettingsCity(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        </label>
-                      </div>
-                      <label className="flex min-w-0 flex-col gap-2 text-sm">
-                        <span className="font-medium text-foreground">{t('settings.googleMapsLink')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
-                        <input type="url" inputMode="url" placeholder="https://maps.app.goo.gl/…" value={businessSettingsMapsUrl} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.google_maps_url)} onChange={(e) => handleBusinessSettingsMapsUrlChange(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                        <span className="text-xs text-muted-foreground">{t('settings.googleMapsHint')}</span>
-                        {mapsPinStatus === "extracted" && (
-                          <span role="status" className="text-xs font-medium text-success">{t('settings.mapsPinExtracted')}</span>
-                        )}
-                        {mapsPinStatus === "resolving" && (
-                          <span role="status" className="text-xs text-muted-foreground">{t('settings.mapsPinResolving')}</span>
-                        )}
-                        {settingsFieldErrors.google_maps_url && (
-                          <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.google_maps_url}</span>
-                        )}
-                        {businessSettingsMapsUrl.trim().startsWith("https://") && (
-                          <a href={businessSettingsMapsUrl.trim()} target="_blank" rel="noreferrer" className="inline-flex min-h-11 w-fit items-center text-sm font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            {t('settings.openInMaps')}
-                          </a>
-                        )}
-                      </label>
-                      <div className="grid max-w-md grid-cols-2 gap-3 sm:gap-4">
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('settings.latitude')}</span>
-                          <input type="text" inputMode="decimal" placeholder="31.5204" value={businessSettingsLatitude} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.latitude)} onChange={(e) => setBusinessSettingsLatitude(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                          {settingsFieldErrors.latitude && (
-                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.latitude}</span>
-                          )}
-                        </label>
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('settings.longitude')}</span>
-                          <input type="text" inputMode="decimal" placeholder="74.3587" value={businessSettingsLongitude} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.longitude)} onChange={(e) => setBusinessSettingsLongitude(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                          {settingsFieldErrors.longitude && (
-                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.longitude}</span>
-                          )}
-                        </label>
-                      </div>
-                      <p className="text-xs text-muted-foreground">{t('settings.coordsHint')}</p>
-                    </div>
-
-                    {/* Tax */}
-                    <div className="space-y-4">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{t('settings.profileTax')}</h4>
-                      <div className="grid max-w-md grid-cols-2 gap-3 sm:gap-4">
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('settings.ntn')}</span>
-                          <input type="text" value={businessSettingsNtn} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.ntn)} onChange={(e) => setBusinessSettingsNtn(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                          {settingsFieldErrors.ntn && (
-                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.ntn}</span>
-                          )}
-                        </label>
-                        <label className="flex min-w-0 flex-col gap-2 text-sm">
-                          <span className="font-medium text-foreground">{t('settings.strn')}</span>
-                          <input type="text" value={businessSettingsStrn} disabled={!settingsReady || !isOwner() || !profileExtrasAvailable} aria-invalid={Boolean(settingsFieldErrors.strn)} onChange={(e) => setBusinessSettingsStrn(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
-                          {settingsFieldErrors.strn && (
-                            <span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.strn}</span>
-                          )}
-                        </label>
-                      </div>
-                      <p className="text-xs text-muted-foreground">{t('settings.taxHint')}</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {settingsPage === "profile" && renderSettingsSaveBar("profile")}
-
-              {settingsPage === "backup" && (
-                <div className="space-y-4">
-                  <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                    <h3 className="text-base font-bold text-foreground">{t('settings.backup')}</h3>
-                    <p className="mt-1 text-sm text-muted-foreground">{t('backup.webHint')}</p>
-                    {isOwner() ? (
-                      <div className="mt-4 flex flex-wrap gap-3">
-                        <button type="button" disabled={backupBusy}
-                          onClick={() => { void (async () => {
-                            setBackupBusy(true);
-                            try {
-                              const res = await cloudFetch("/api/identity/organization/backup");
-                              if (!res.ok) throw new Error("backup");
-                              const blob = await res.blob();
-                              // Read the manifest back so the last-3 list
-                              // shows the file's real verified state
-                              // (skipped tables mean not fully verified).
-                              let verified = false;
-                              try {
-                                const parsed = JSON.parse(await blob.text()) as { verified?: unknown; skippedTables?: unknown };
-                                verified = parsed.verified === true
-                                  && (!Array.isArray(parsed.skippedTables) || parsed.skippedTables.length === 0);
-                              } catch { verified = false; }
-                              setBackupHistory((prev) => {
-                                const next = [{ at: new Date().toISOString(), size: blob.size, verified }, ...prev].slice(0, 3);
-                                try { window.localStorage.setItem("aankh-backup-history", JSON.stringify(next)); } catch { /* list is best-effort */ }
-                                return next;
-                              });
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement("a");
-                              a.href = url; a.download = `aankh-backup-${new Date().toISOString().slice(0, 10)}.json`;
-                              a.click(); URL.revokeObjectURL(url);
-                              showSettingsToast(verified ? "success" : "error", t(verified ? 'backup.downloaded' : 'backup.downloadedNotVerified'));
-                            } catch { setBusinessSettingsError(t('backup.exportFailed')); }
-                            setBackupBusy(false);
-                          })(); }}
-                          className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                          {t('backup.webExport')}
-                        </button>
-                        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
-                          {t('backup.webRestore')}
-                          <input type="file" accept="application/json,.json" className="sr-only" disabled={backupBusy}
-                            onChange={(e) => { void (async () => {
-                              const file = e.target.files?.[0]; e.target.value = "";
-                              if (!file) return;
-                              try {
-                                const parsed = JSON.parse(await file.text());
-                                const tables = parsed?.tables ?? {};
-                                const totalRows = Object.values(tables).reduce((n: number, rows: unknown) => n + (Array.isArray(rows) ? rows.length : 0), 0);
-                                if (parsed?.format !== "aankh-web-backup-v1" || parsed?.verified !== true
-                                  || typeof parsed?.exportedAt !== "string" || !parsed?.organization?.id) {
-                                  setBusinessSettingsError(t('backup.restoreInvalid')); return;
-                                }
-                                setWebRestoreConfirmed(false);
-                                setWebRestorePending({ backup: parsed, exportedAt: parsed.exportedAt, totalRows });
-                              } catch { setBusinessSettingsError(t('backup.restoreInvalid')); }
-                            })(); }} />
-                        </label>
-                        {isDesktopApp() && (
-                          <>
-                            <button type="button" onClick={() => void handleExportBackup()} disabled={backupBusy}
-                              className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.export')}</button>
-                            <button type="button" onClick={() => void handleRestoreBackup()} disabled={backupBusy}
-                              className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.restore')}</button>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="mt-3 text-sm text-muted-foreground">{t('settings.readOnlyOwner')}</p>
-                    )}
-                    {webRestorePending && isOwner() && (
-                      <div className="mt-4 rounded-xl border border-input bg-muted p-4">
-                        <p className="text-sm font-semibold text-foreground">
-                          {t('backup.restoreWarning').replace('{date}', new Date(webRestorePending.exportedAt).toLocaleString()).replace('{rows}', String(webRestorePending.totalRows))}
-                        </p>
-                        <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
-                          <input type="checkbox" checked={webRestoreConfirmed} disabled={backupBusy}
-                            onChange={(e) => setWebRestoreConfirmed(e.target.checked)} className="h-5 w-5 shrink-0" />
-                          {t('backup.restoreConfirm')}
-                        </label>
-                        <div className="mt-3 flex flex-wrap gap-3">
-                          <button type="button" disabled={backupBusy || !webRestoreConfirmed}
-                            onClick={() => { void (async () => {
-                              setBackupBusy(true);
-                              try {
-                                // Auto-backup current data FIRST; abort if it fails.
-                                const cur = await cloudFetch("/api/identity/organization/backup");
-                                if (!cur.ok) throw new Error("auto-backup");
-                                const blob = await cur.blob();
-                                const url = URL.createObjectURL(blob);
-                                const a = document.createElement("a");
-                                a.href = url; a.download = `aankh-before-restore-${new Date().toISOString().slice(0, 10)}.json`;
-                                a.click(); URL.revokeObjectURL(url);
-                                const res = await cloudFetch("/api/identity/organization/backup/restore", {
-                                  method: "POST",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ backup: webRestorePending.backup, confirmReplace: true, confirmExportedAt: webRestorePending.exportedAt }),
-                                });
-                                const data = await res.json().catch(() => null);
-                                if (!res.ok) throw new Error(data?.error || "restore");
-                                showSettingsToast("success", t('backup.restoredWeb'));
-                                window.setTimeout(() => window.location.reload(), 1200);
-                              } catch (err: unknown) {
-                                const msg = err instanceof Error ? err.message : "";
-                                setBusinessSettingsError(msg && msg !== "restore" && msg !== "auto-backup" ? msg : t('backup.restoreFailed'));
-                                setBackupBusy(false);
-                              }
-                            })(); }}
-                            className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            {t('backup.restoreNow')}
-                          </button>
-                          <button type="button" disabled={backupBusy}
-                            onClick={() => { setWebRestorePending(null); setWebRestoreConfirmed(false); }}
-                            className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            {t('common.cancel')}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {backupLegacyPending && isOwner() && (
-                      <button type="button" onClick={() => void handleRestoreBackup(true)} disabled={backupBusy}
-                        className="mt-3 min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('backup.restoreLegacyConfirm')}</button>
-                    )}
-                    {backupBusy && <p className="mt-3 text-sm text-muted-foreground">{t('backup.working')}</p>}
-                  </div>
-                  <div className="rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                    <h4 className="text-base font-bold text-foreground">{t('backup.recent')}</h4>
-                    {backupHistory.length === 0 ? (
-                      <p className="mt-1 text-sm text-muted-foreground">{t('backup.recentEmpty')}</p>
-                    ) : (
-                      <ul className="mt-2 space-y-1">
-                        {backupHistory.map((entry) => (
-                          <li key={entry.at} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
-                            <span className="text-foreground">{new Date(entry.at).toLocaleString()}</span>
-                            <span className="tabular-nums text-muted-foreground">
-                              {entry.size >= 1048576 ? `${(entry.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(entry.size / 1024))} KB`}
-                              {" · "}{entry.verified ? t('backup.verified') : t('backup.notVerified')}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {settingsPage === "drawer" && (
-                <div className="space-y-4">
-                  {isOwner() && (
-                    <div className="operations-controls space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-                      <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                        <span className="flex min-h-11 items-center gap-3">
-                          <input type="checkbox" checked={businessSettingsDrawerNoSaleStaffAllowed} disabled={!settingsReady} onChange={(e) => { if (e.target.checked && !window.confirm(t('settings.drawerNoSaleStaffHint'))) return; setBusinessSettingsDrawerNoSaleStaffAllowed(e.target.checked); }} className="h-5 w-5 shrink-0" />
-                          {t('settings.drawerNoSaleStaff')}
-                        </span>
-                        <span className="text-xs text-muted-foreground/80">{t('settings.drawerNoSaleStaffHint')}</span>
-                      </label>
-                    </div>
-                  )}
-              {renderSettingsSaveBar("drawer")}
-          {isOwner() && (
-            <div className="mt-2 min-w-0 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-base font-bold text-foreground">{t('drawer.activityTitle')}</h3>
-                <button
-                  type="button"
-                  onClick={() => void fetchDrawerEvents()}
-                  disabled={drawerEventsLoading}
-                  className="min-h-11 rounded border border-input px-3 text-sm font-medium disabled:opacity-50"
-                >
-                  {t('drawer.refresh')}
-                </button>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">{t('drawer.activityHint')}</p>
-              <div className="mt-3 flex flex-wrap gap-3">
-                <label className="flex flex-col gap-1 text-sm text-foreground/80">
-                  <span>{t('drawer.filterType')}</span>
-                  <select
-                    value={drawerEventTypeFilter}
-                    onChange={(e) => setDrawerEventTypeFilter(e.target.value)}
-                    className="min-h-11 rounded border border-border bg-background px-3 py-2"
-                  >
-                    <option value="">{t('drawer.filterAll')}</option>
-                    <option value="cash-sale">{t('drawer.eventCashSale')}</option>
-                    <option value="cash-refund">{t('drawer.eventCashRefund')}</option>
-                    <option value="no-sale">{t('drawer.eventNoSale')}</option>
-                    <option value="pay-in">{t('drawer.eventPayIn')}</option>
-                    <option value="drop">{t('drawer.eventDrop')}</option>
-                    <option value="test">{t('drawer.eventTest')}</option>
-                  </select>
-                </label>
-                <label className="flex flex-col gap-1 text-sm text-foreground/80">
-                  <span>{t('drawer.filterResult')}</span>
-                  <select
-                    value={drawerEventResultFilter}
-                    onChange={(e) => setDrawerEventResultFilter(e.target.value)}
-                    className="min-h-11 rounded border border-border bg-background px-3 py-2"
-                  >
-                    <option value="">{t('drawer.filterAll')}</option>
-                    <option value="sent">{t('drawer.resultSent')}</option>
-                    <option value="failed">{t('drawer.resultFailed')}</option>
-                  </select>
-                </label>
-              </div>
-              <p className="mt-3 text-sm font-medium text-foreground">
-                {t('drawer.noSaleCount').replace('{count}', String(countNoSaleEvents(drawerEvents)))}
-              </p>
-              {(() => { const sum = summarizeDrawerEvents(drawerEvents); return (
-                <div className="mt-3 grid grid-cols-3 gap-3">
-                  <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.cashIn')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.cashIn)}</div></div>
-                  <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.cashOut')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.cashOut)}</div></div>
-                  <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.net')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.net)}</div></div>
-                </div> ); })()}
-              {(() => {
-                const visibleDrawerEvents = filterDrawerEvents(drawerEvents, {
-                  eventType: drawerEventTypeFilter || null,
-                  result: drawerEventResultFilter || null,
-                });
-                const drawerEventLabels: Record<string, string> = {
-                  "cash-sale": t('drawer.eventCashSale'),
-                  "cash-refund": t('drawer.eventCashRefund'),
-                  "no-sale": t('drawer.eventNoSale'),
-                  "pay-in": t('drawer.eventPayIn'),
-                  "drop": t('drawer.eventDrop'),
-                  "test": t('drawer.eventTest'),
-                };
-                const drawerReasonLabels: Record<string, string> = {
-                  "making-change": t('drawer.reasonMakingChange'),
-                  "counting-drawer": t('drawer.reasonCounting'),
-                  "pay-in": t('drawer.reasonPayIn'),
-                  "pay-out": t('drawer.reasonPayOut'),
-                  "other": t('drawer.reasonOther'),
-                };
-                if (!visibleDrawerEvents.length) {
-                  return <p className="mt-3 text-sm text-muted-foreground">{t('drawer.noEvents')}</p>;
-                }
-                return (
-                  <ul className="mt-3 space-y-2">
-                    {visibleDrawerEvents.map((row, index) => {
-                      const isIn = row.event_type === "cash-sale" || row.event_type === "pay-in";
-                      const isOut = row.event_type === "cash-refund" || row.event_type === "drop";
-                      return (
-                        <li key={row.id ?? `pending-${index}`} className={`flex min-w-0 flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${row.result === "failed" || row.event_type === "no-sale" ? "border-warning/20 bg-warning/5" : "border-border bg-muted/30"}`}>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-bold text-foreground">
-                              {drawerEventLabels[row.event_type] ?? row.event_type}
-                              {row.amount != null ? ` · ${isOut ? "−" : isIn ? "+" : ""}${formatBooksMoney(Math.abs(row.amount))}` : ""}
-                            </span>
-                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                              {[row.actor_name ?? "", row.reason_code ? drawerReasonLabels[row.reason_code] ?? row.reason_code : "", row.reason_note ?? "", row.error ?? ""].filter(Boolean).join(" · ")}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-end text-xs text-muted-foreground">
-                            <span className="block">{row.pending ? t('drawer.pendingSync') : row.created_at ? new Date(row.created_at).toLocaleString() : ""}</span>
-                            <span className={`block font-semibold ${row.result === "failed" ? "text-destructive" : "text-success"}`}>{row.result === "failed" ? t('drawer.resultFailed') : t('drawer.resultSent')}</span>
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                );
-              })()}
-            </div>
-          )}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
+          <BusinessSettingsView
+            businessSettingsName={businessSettingsName}
+            setBusinessSettingsName={setBusinessSettingsName}
+            businessSettingsPhone={businessSettingsPhone}
+            setBusinessSettingsPhone={setBusinessSettingsPhone}
+            businessSettingsAddress={businessSettingsAddress}
+            setBusinessSettingsAddress={setBusinessSettingsAddress}
+            businessSettingsCity={businessSettingsCity}
+            setBusinessSettingsCity={setBusinessSettingsCity}
+            businessSettingsLogoUrl={businessSettingsLogoUrl}
+            setBusinessSettingsLogoUrl={setBusinessSettingsLogoUrl}
+            businessSettingsWhatsapp={businessSettingsWhatsapp}
+            setBusinessSettingsWhatsapp={setBusinessSettingsWhatsapp}
+            businessSettingsEmail={businessSettingsEmail}
+            setBusinessSettingsEmail={setBusinessSettingsEmail}
+            businessSettingsMapsUrl={businessSettingsMapsUrl}
+            businessSettingsLatitude={businessSettingsLatitude}
+            setBusinessSettingsLatitude={setBusinessSettingsLatitude}
+            businessSettingsLongitude={businessSettingsLongitude}
+            setBusinessSettingsLongitude={setBusinessSettingsLongitude}
+            businessSettingsNtn={businessSettingsNtn}
+            setBusinessSettingsNtn={setBusinessSettingsNtn}
+            businessSettingsStrn={businessSettingsStrn}
+            setBusinessSettingsStrn={setBusinessSettingsStrn}
+            owner={isOwner()}
+            activeOwner={currentProfile?.role === 'owner' && currentProfile?.is_active === true}
+            desktop={isDesktopApp()}
+            settingsPage={settingsPage}
+            navigateSettings={navigateSettings}
+            settingsLoadState={settingsLoadState}
+            settingsReady={settingsReady}
+            settingsToast={settingsToast}
+            setSettingsToast={setSettingsToast}
+            showSettingsToast={showSettingsToast}
+            businessSettingsError={businessSettingsError}
+            setBusinessSettingsError={setBusinessSettingsError}
+            settingsFieldErrors={settingsFieldErrors}
+            booksCurrency={booksCurrency}
+            searchScopeKey={searchScopeKey}
+            authorizedFetch={authorizedFetch}
+            cloudFetch={cloudFetch}
+            profileExtrasAvailable={profileExtrasAvailable}
+            logoUploading={logoUploading}
+            handleUploadBusinessLogo={handleUploadBusinessLogo}
+            handleBusinessSettingsMapsUrlChange={handleBusinessSettingsMapsUrlChange}
+            mapsPinStatus={mapsPinStatus}
+            renderSettingsSaveBar={renderSettingsSaveBar}
+            backupBusy={backupBusy}
+            setBackupBusy={setBackupBusy}
+            backupLegacyPending={backupLegacyPending}
+            handleExportBackup={handleExportBackup}
+            handleRestoreBackup={handleRestoreBackup}
+            backupHistory={backupHistory}
+            setBackupHistory={setBackupHistory}
+            webRestorePending={webRestorePending}
+            setWebRestorePending={setWebRestorePending}
+            webRestoreConfirmed={webRestoreConfirmed}
+            setWebRestoreConfirmed={setWebRestoreConfirmed}
+            businessSettingsDrawerNoSaleStaffAllowed={businessSettingsDrawerNoSaleStaffAllowed}
+            setBusinessSettingsDrawerNoSaleStaffAllowed={setBusinessSettingsDrawerNoSaleStaffAllowed}
+            drawerEvents={drawerEvents}
+            drawerEventsLoading={drawerEventsLoading}
+            fetchDrawerEvents={fetchDrawerEvents}
+            drawerEventTypeFilter={drawerEventTypeFilter}
+            setDrawerEventTypeFilter={setDrawerEventTypeFilter}
+            drawerEventResultFilter={drawerEventResultFilter}
+            setDrawerEventResultFilter={setDrawerEventResultFilter}
+          />
         )}
 
         {saleAlert && (

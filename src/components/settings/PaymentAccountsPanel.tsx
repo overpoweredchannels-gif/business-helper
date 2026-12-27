@@ -5,6 +5,7 @@ import { SaveFeedbackToast, type SaveFeedback } from './SaveFeedbackToast';
 import { CREATABLE_PAYMENT_ACCOUNT_TYPES, type PaymentAccountType } from '@/features/business-settings/payment-accounts';
 import { buildPaymentCardText, buildPaymentCardShareLink, preTickedAccountIds, type PaymentCardAccount } from '@/features/business-settings/payment-card';
 import { currencies } from '@/lib/regional/settings';
+import { Banknote, Landmark, Smartphone, Plus, ArrowLeftRight, SquarePen, History, WalletCards } from 'lucide-react';
 
 /** Slice 06A — Payment Accounts management (owner). Compact list + add/edit
  * form. Cash is built in and not addable here (R05). Archive, never delete
@@ -271,17 +272,23 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
   const historyButton = (key: string) => canEdit && ledger[key] ? (
     <button type="button" aria-expanded={historyOpen === key}
       onClick={() => setHistoryOpen(historyOpen === key ? null : key)}
-      className="min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {t('settings.paHistory')}
+      className="bs-inline-action min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <History aria-hidden="true" className="size-4"/> {t('settings.paHistory')}
     </button>
   ) : null;
   const transferSides = (accounts ?? []).filter((a) => a.isEnabled && !a.archivedAt);
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="bs-payment-panel min-w-0 space-y-4">
       <SaveFeedbackToast feedback={toast} onDismiss={() => setToast(null)} />
       <p className="text-sm text-muted-foreground">{t('settings.paIntro')}</p>
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive">{error}</p>}
+      {canEdit && accounts !== null && editing === null && !transferOpen && (
+        <div className="bs-payment-actions flex flex-wrap gap-3">
+          <button type="button" onClick={openNew} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Plus aria-hidden="true" className="size-4"/> {t('settings.paAdd')}</button>
+          <button type="button" onClick={() => { setError(null); setTransferOpen(true); }} className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeftRight aria-hidden="true" className="size-4"/> {t('settings.paTransfer')}</button>
+        </div>
+      )}
       {accounts === null && (
         <ul aria-busy="true" aria-label={t('settings.loading')} className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
           {[0, 1, 2].map((i) => (
@@ -294,14 +301,15 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
       )}
       {accounts !== null && (
         <ul className="overflow-hidden rounded-2xl border border-border bg-card shadow-workspace-card">
-          <li className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 sm:px-5">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[15px] font-semibold text-foreground">{t('settings.paType.cash')}</span>
-              <span className="mt-0.5 block truncate text-sm text-muted-foreground">{t('settings.paCashBuiltIn')}</span>
+          <li className="bs-payment-row flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 sm:px-5">
+            <span className="bs-symbol"><Banknote aria-hidden="true"/></span>
+            <span className="bs-payment-identity min-w-0 flex-1">
+              <span className="block break-words text-[15px] font-semibold text-foreground">{t('settings.paType.cash')}</span>
+              <span className="mt-0.5 block break-words text-sm text-muted-foreground">{t('settings.paCashBuiltIn')}</span>
             </span>
             {canEdit && !ledger.cash && accounts !== null && (<span className="shrink-0 text-end text-sm text-muted-foreground" aria-label={t('settings.loading')}>…</span>)}
             {canEdit && ledger.cash && (
-              <span className="shrink-0 text-end">
+              <span className="bs-payment-balance shrink-0 text-end">
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('settings.paBalance')}</span>
                 <span className={`block text-sm font-semibold tabular-nums ${ledger.cash.balance < 0 ? 'text-destructive' : 'text-foreground'}`}>{ledger.cash.currency} {fmtMoney(ledger.cash.balance)}{ledger.cash.balance < 0 ? ' ⚠' : ''}</span>
                 <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {fmtMoney(ledger.cash.totalIn)} · {t('settings.paMoneyOut')} {fmtMoney(ledger.cash.totalOut)}</span>
@@ -311,21 +319,22 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
             {renderHistory('cash')}
           </li>
           {accounts.map((a) => (
-            <li key={a.id} className="flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0 sm:px-5">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] font-semibold text-foreground">{a.displayName}
+            <li key={a.id} className="bs-payment-row flex min-w-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3.5 last:border-b-0 sm:px-5">
+              <span className="bs-symbol">{a.accountType === 'easypaisa' || a.accountType === 'jazzcash' ? <Smartphone aria-hidden="true"/> : a.accountType === 'bank' ? <Landmark aria-hidden="true"/> : <WalletCards aria-hidden="true"/>}</span>
+              <span className="bs-payment-identity min-w-0 flex-1">
+                <span className="block break-words text-[15px] font-semibold text-foreground">{a.displayName}
                   {canEdit && (a.archivedAt
                     ? <span className="ms-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">{t('settings.paArchived')}</span>
                     : !a.isEnabled && <span className="ms-2 rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">{t('settings.paDisabled')}</span>)}
                 </span>
-                <span className="mt-0.5 block truncate text-sm text-muted-foreground">
+                <span className="mt-0.5 block break-words text-sm text-muted-foreground">
                   {canEdit
                     ? [typeLabel(a.accountType), a.providerName, a.walletNumber || a.iban || a.accountNumber, a.currency].filter(Boolean).join(' · ')
                     : [typeLabel(a.accountType), a.maskedIdentifier, a.currency].filter(Boolean).join(' · ')}
                 </span>
               </span>
               {canEdit && (
-                <span className="shrink-0 text-end">
+                <span className="bs-payment-balance shrink-0 text-end">
                   <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{ledger[a.id] ? t('settings.paBalance') : t('settings.paOpening')}</span>
                   <span className={`block text-sm font-semibold tabular-nums ${(ledger[a.id]?.balance ?? Number(a.openingBalance ?? 0)) < 0 ? 'text-destructive' : 'text-foreground'}`}>{a.currency} {fmtMoney(ledger[a.id]?.balance ?? Number(a.openingBalance ?? 0))}{(ledger[a.id]?.balance ?? Number(a.openingBalance ?? 0)) < 0 ? ' ⚠' : ''}</span>
                   {ledger[a.id] && <span className="block text-xs tabular-nums text-muted-foreground">{t('settings.paMoneyIn')} {fmtMoney(ledger[a.id].totalIn)} · {t('settings.paMoneyOut')} {fmtMoney(ledger[a.id].totalOut)}</span>}
@@ -333,8 +342,8 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
               )}
               {historyButton(a.id)}
               {canEdit && (
-                <span className="flex shrink-0">
-                  <button type="button" onClick={() => openEdit(a)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paEdit')}</button>
+                <span className="bs-payment-row-actions flex shrink-0 flex-wrap">
+                  <button type="button" onClick={() => openEdit(a)} className="bs-inline-action min-h-11 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><SquarePen aria-hidden="true" className="size-4"/> {t('settings.paEdit')}</button>
                   {archiveConfirmId === a.id && !a.archivedAt ? (<>
                     <button type="button" disabled={busy} onClick={() => { setArchiveConfirmId(null); void archiveToggle(a); }} className="min-h-11 rounded-lg bg-destructive px-3 text-sm font-bold text-destructive-foreground transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paArchive')}?</button>
                     <button type="button" disabled={busy} onClick={() => setArchiveConfirmId(null)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-muted-foreground transition hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.discard')}</button>
@@ -349,14 +358,8 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
           ))}
         </ul>
       )}
-      {canEdit && accounts !== null && editing === null && !transferOpen && (
-        <div className="flex flex-wrap gap-3">
-          <button type="button" onClick={openNew} className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paAdd')}</button>
-          <button type="button" onClick={() => { setError(null); setTransferOpen(true); }} className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('settings.paTransfer')}</button>
-        </div>
-      )}
       {canEdit && transferOpen && editing === null && (
-        <form className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5" onSubmit={(e) => { e.preventDefault(); void saveTransfer(); }}>
+        <form className="bs-section-card space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5" onSubmit={(e) => { e.preventDefault(); void saveTransfer(); }}>
           <h4 className="text-base font-bold text-foreground">{t('settings.paTransfer')}</h4>
           <p className="text-sm text-muted-foreground">{t('settings.paTransferHint')}</p>{transfer.from === transfer.to && <p role="alert" className="text-sm font-medium text-destructive">{t('settings.paTransferDifferent')}</p>}
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
@@ -415,7 +418,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
         );
       })()}
       {canEdit && editing !== null && (
-        <form ref={formRef} className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form ref={formRef} className="bs-section-card space-y-4 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <h4 className="text-base font-bold text-foreground">{editing === 'new' ? t('settings.paAdd') : t('settings.paEdit')}</h4>
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
             <div><label className={label} htmlFor="pa-type">{t('settings.paType')}</label>
