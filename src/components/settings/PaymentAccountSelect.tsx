@@ -83,6 +83,11 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
           className={control}
         >
           <option value="">{t('money.cash')}</option>
+          {/* A chosen account that is not in the loaded list yet (still
+              fetching, or since archived/disabled) must keep its own
+              option: without it the select has no matching value and
+              the browser shows Cash, as if the choice reverted. */}
+          {selectedId && !selected && <option value={selectedId}>{t('common.loading')}</option>}
           {accounts.map((a) => (
             <option key={a.id} value={a.id}>
               {a.displayName}{a.maskedIdentifier ? ` ${a.maskedIdentifier}` : ''} · {a.currency}

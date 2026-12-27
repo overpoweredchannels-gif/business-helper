@@ -13,12 +13,17 @@ import { PaymentAccountSelect } from './PaymentAccountSelect';
 export interface SplitRow {
   id: string;
   amount: string;
+  /** Chosen account id ('' = Cash), kept apart from `selection`: the
+   * parsed selection is null while the amount is empty/invalid or a
+   * foreign native amount/rate is still blank, and deriving the picker
+   * value from it snapped the picker back to Cash. */
+  accountId?: string;
   selection: PostingSelection | null;
   error: string | null;
 }
 
 export function newSplitRow(amount = ''): SplitRow {
-  return { id: crypto.randomUUID(), amount, selection: null, error: null };
+  return { id: crypto.randomUUID(), amount, accountId: '', selection: null, error: null };
 }
 
 type Props = {
@@ -58,8 +63,8 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             booksCurrency={booksCurrency}
             booksAmount={row.amount}
             label={accountLabel}
-            selectedId={row.selection?.paymentAccountId ?? ''}
-            onUserSelect={(id) => { if (!id) update(row.id, { selection: null, error: null }); }}
+            selectedId={row.accountId ?? row.selection?.paymentAccountId ?? ''}
+            onUserSelect={(id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
             onChange={(selection, error) => {
               if (row.selection !== selection || row.error !== error) {
                 update(row.id, { selection, error });
