@@ -114,7 +114,7 @@ assert.doesNotMatch(managerOverview, /\/manager\/drafts/, "38. Manager overview 
 const draftCloudCalls = page.match(/cloudFetch\(\s*`\/api\/sales\/drafts\/\$\{/g) ?? [];
 assert.equal(draftCloudCalls.length, 2, "39. page.tsx approves drafts through cloudFetch (both review flows)");
 assert.doesNotMatch(page, /authorizedFetch\(`\/api\/sales\/drafts\/\$\{/, "40. page.tsx has no direct draft-approval fetch left");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\} \/>/, "41. page.tsx passes isOwner and the workspace books currency into the hub");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\}\s+directoryActions=/, "41. page.tsx passes isOwner and the workspace books currency into the hub");
 
 // 10. Live checks: reads/rejections/provisioning still answer JSON 500 if
 //     the service key is missing. New entry and approval first run the
