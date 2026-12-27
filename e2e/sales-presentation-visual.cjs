@@ -57,8 +57,8 @@ async function main(){
     const picker=account.locator("select").filter({has:account.locator("option[value=demo-eur]")});
     await expect(picker).toHaveCount(1);await picker.selectOption("demo-eur");
     await expect(account.locator("[data-pos-payment-bar] input[type=number]")).toHaveCount(2);
-    await expect(account.locator("[data-pos-payment-method=card]")).toHaveAttribute("aria-pressed","true");
-    await picker.selectOption("");await expect(account.locator("[data-pos-payment-method=cash]")).toHaveAttribute("aria-pressed","true");
+    await expect(picker).toHaveValue('demo-eur'); await expect(account.locator('[data-pos-cash-received]')).toHaveCount(0);
+    await picker.selectOption(''); await expect(picker).toHaveValue(''); await expect(account.locator('[data-pos-cash-received]')).toHaveCount(1);
     await account.close();console.log("POS payment-account picker and foreign-currency controls passed");
   }catch(error){failures.push({error:String(error),stack:error.stack});}
   finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
