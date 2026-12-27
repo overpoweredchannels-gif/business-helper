@@ -531,7 +531,7 @@ export function BusinessSettingsView({
                             } catch { setBusinessSettingsError(t('backup.exportFailed')); }
                             setBackupBusy(false);
                           })(); }}
-                          className="min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          className="bs-inline-action min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <Download aria-hidden="true" className="size-4"/> {t('backup.webExport')}
                         </button>
                         <label className="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">

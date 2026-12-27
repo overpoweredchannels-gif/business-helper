@@ -77,7 +77,7 @@ export function RegionalSettingsPanel({request,canEdit,variant='regional',busine
   return <section aria-labelledby="regional-title" className="bs-regional-panel min-w-0 space-y-5 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-5">
     <SaveFeedbackToast feedback={toast} onDismiss={()=>setToast(null)}/>
     <div>
-      <h3 id="regional-title" className="text-lg font-bold tracking-tight text-foreground">{t('regional.title')}</h3>
+      <h3 id="regional-title" className="text-lg font-bold tracking-tight text-foreground">{t(variant==='currency'?'settings.currencyPreviewTitle':'regional.title')}</h3>
       <p className="mt-1 text-sm text-muted-foreground">{t('regional.history')}</p>
     </div>
     {variant==='regional'&&<div className="space-y-2">
