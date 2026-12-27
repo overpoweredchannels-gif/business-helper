@@ -1,6 +1,6 @@
 "use client";
 
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { ArrowLeft, Banknote, ChevronRight, Coins, Languages, Store, SquarePen, HardDriveDownload, LayoutGrid, CreditCard, MapPin, Camera, FileCheck2, RefreshCw, Download, Upload, ShieldAlert } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationText } from "@/lib/regional/navigation";
@@ -17,7 +17,7 @@ import type { SettingsPage } from "@/features/business-settings/settings-route";
 import "./business-settings.css";
 
 type RequestFn = (url: string, init?: RequestInit) => Promise<Response>;
-type BackupEntry = { at: string; size: number; verified: boolean };
+type BackupEntry = { at: string; size: number; verified: boolean; skipped?: number };
 type WebRestore = { backup: unknown; exportedAt: string; totalRows: number };
 export type BusinessSettingsViewProps = {
   businessSettingsName: string;
@@ -159,6 +159,8 @@ export function BusinessSettingsView({
   setDrawerEventResultFilter,
 }: BusinessSettingsViewProps) {
   const { t, language } = useRegional();
+  const [restorePreWarn, setRestorePreWarn] = useState(false);
+  const fmtWhen = (iso: string) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat(language === "ur" ? "ur-PK" : language, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(d) : iso; };
   const navGroups: { title: string; entries: { page: SettingsPage; label: string; Icon: typeof Store; hint: string; value: string }[] }[] = [
     { title: t('settings.general'), entries: [
       { page: "profile" as const, label: t('settings.profile'), Icon: Store, hint: t('settings.profileHint'), value: "" },
@@ -406,6 +408,10 @@ export function BusinessSettingsView({
                           {settingsFieldErrors.whatsapp_number && (
                             <span role="alert" className="mt-1 block text-sm font-medium text-destructive">{settingsFieldErrors.whatsapp_number}</span>
                           )}
+                          {businessSettingsPhone && businessSettingsWhatsapp !== businessSettingsPhone && (
+                            <button type="button" disabled={!settingsReady || !owner || !profileExtrasAvailable} onClick={() => setBusinessSettingsWhatsapp(businessSettingsPhone)} className="mt-1 min-h-11 self-start rounded-lg px-2 text-sm font-semibold text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">{t('settings.whatsappSameAsPhone')}</button>
+                          )}
+                          {!businessSettingsWhatsapp && <span className="mt-1 block text-xs text-muted-foreground">{t('settings.whatsappEmptyHint')}</span>}
                         </div>
                         <label className="flex min-w-0 flex-col gap-2 text-sm">
                           <span className="font-medium text-foreground">{t('customers.email')} <span className="font-normal text-muted-foreground">({t('settings.optional')})</span></span>
@@ -512,14 +518,14 @@ export function BusinessSettingsView({
                               // Read the manifest back so the last-3 list
                               // shows the file's real verified state
                               // (skipped tables mean not fully verified).
-                              let verified = false;
+                              let verified = false; let skipped = 0;
                               try {
                                 const parsed = JSON.parse(await blob.text()) as { verified?: unknown; skippedTables?: unknown };
-                                verified = parsed.verified === true
-                                  && (!Array.isArray(parsed.skippedTables) || parsed.skippedTables.length === 0);
+                                skipped = Array.isArray(parsed.skippedTables) ? parsed.skippedTables.length : 0;
+                                verified = parsed.verified === true && skipped === 0;
                               } catch { verified = false; }
                               setBackupHistory((prev) => {
-                                const next = [{ at: new Date().toISOString(), size: blob.size, verified }, ...prev].slice(0, 3);
+                                const next = [{ at: new Date().toISOString(), size: blob.size, verified, skipped }, ...prev].slice(0, 3);
                                 try { window.localStorage.setItem("aankh-backup-history", JSON.stringify(next)); } catch { /* list is best-effort */ }
                                 return next;
                               });
@@ -534,8 +540,16 @@ export function BusinessSettingsView({
                           className="bs-inline-action min-h-11 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           <Download aria-hidden="true" className="size-4"/> {t('backup.webExport')}
                         </button>
-                        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
+                        {!restorePreWarn && (
+                        <button type="button" disabled={backupBusy} onClick={() => setRestorePreWarn(true)} className="inline-flex min-h-11 items-center rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
                           <Upload aria-hidden="true" className="me-2 size-4"/> {t('backup.webRestore')}
+                        </button>)}
+                        {restorePreWarn && (
+                        <span className="flex w-full flex-col gap-3 rounded-xl border border-warning/40 bg-warning-light p-4">
+                          <span className="flex items-start gap-2 text-sm font-semibold text-foreground"><ShieldAlert aria-hidden="true" className="size-5 shrink-0"/>{t('backup.restorePreWarning')}</span>
+                          <span className="flex flex-wrap gap-3">
+                        <label className="inline-flex min-h-11 cursor-pointer items-center rounded-xl bg-destructive px-5 py-2.5 text-sm font-bold text-destructive-foreground transition hover:opacity-90 focus-within:outline-none focus-within:ring-2 focus-within:ring-ring">
+                          <Upload aria-hidden="true" className="me-2 size-4"/> {t('backup.restoreChooseFile')}
                           <input type="file" accept="application/json,.json" className="sr-only" disabled={backupBusy}
                             onChange={(e) => { void (async () => {
                               const file = e.target.files?.[0]; e.target.value = "";
@@ -553,6 +567,9 @@ export function BusinessSettingsView({
                               } catch { setBusinessSettingsError(t('backup.restoreInvalid')); }
                             })(); }} />
                         </label>
+                          <button type="button" onClick={() => setRestorePreWarn(false)} className="min-h-11 rounded-xl border border-input px-5 py-2.5 text-sm font-semibold text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('common.cancel')}</button>
+                          </span>
+                        </span>)}
                         {desktop && (
                           <>
                             <button type="button" onClick={() => void handleExportBackup()} disabled={backupBusy}
@@ -568,7 +585,7 @@ export function BusinessSettingsView({
                     {webRestorePending && owner && (
                       <div className="bs-restore-warning mt-4 rounded-xl border border-warning/40 bg-warning-light p-4">
                         <p className="bs-warning-title text-sm font-semibold text-foreground">
-                          <ShieldAlert aria-hidden="true" className="size-5 shrink-0"/> {t('backup.restoreWarning').replace('{date}', new Date(webRestorePending.exportedAt).toLocaleString()).replace('{rows}', String(webRestorePending.totalRows))}
+                          <ShieldAlert aria-hidden="true" className="size-5 shrink-0"/> {t('backup.restoreWarning').replace('{date}', fmtWhen(webRestorePending.exportedAt)).replace('{rows}', String(webRestorePending.totalRows))}
                         </p>
                         <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
                           <input type="checkbox" checked={webRestoreConfirmed} disabled={backupBusy}
@@ -628,11 +645,12 @@ export function BusinessSettingsView({
                       <ul className="mt-2 space-y-1">
                         {backupHistory.map((entry) => (
                           <li key={entry.at} className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
-                            <span className="text-foreground">{new Date(entry.at).toLocaleString()}</span>
+                            <span className="text-foreground">{fmtWhen(entry.at)}</span>
                             <span className="tabular-nums text-muted-foreground">
                               {entry.size >= 1048576 ? `${(entry.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(entry.size / 1024))} KB`}
                               {" · "}{entry.verified ? t('backup.verified') : t('backup.notVerified')}
                             </span>
+                            {!entry.verified && <span className="w-full text-xs text-warning">{entry.skipped ? t('backup.notVerifiedSkipped').replace('{count}', String(entry.skipped)) : t('backup.notVerifiedReason')} {t('backup.reverifyHint')}</span>}
                           </li>
                         ))}
                       </ul>
@@ -700,9 +718,9 @@ export function BusinessSettingsView({
                 </label>
               </div>
               <p className="mt-3 text-sm font-medium text-foreground">
-                {t('drawer.noSaleCount').replace('{count}', String(countNoSaleEvents(drawerEvents)))}
+                {t('drawer.noSaleCount').replace('{count}', String(countNoSaleEvents(filterDrawerEvents(drawerEvents, { eventType: drawerEventTypeFilter || null, result: drawerEventResultFilter || null }))))}{(drawerEventTypeFilter || drawerEventResultFilter) ? ` · ${t('drawer.totalsFiltered')}` : ` · ${t('drawer.totalsAll')}`}
               </p>
-              {(() => { const sum = summarizeDrawerEvents(drawerEvents); return (
+              {(() => { const sum = summarizeDrawerEvents(filterDrawerEvents(drawerEvents, { eventType: drawerEventTypeFilter || null, result: drawerEventResultFilter || null })); return (
                 <div className="bs-drawer-totals mt-3 grid grid-cols-3 gap-3">
                   <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.cashIn')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.cashIn)}</div></div>
                   <div className="rounded-xl bg-muted p-3"><div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t('drawer.cashOut')}</div><div className="text-sm font-bold tabular-nums text-foreground">{formatBooksMoney(sum.cashOut)}</div></div>
@@ -729,7 +747,7 @@ export function BusinessSettingsView({
                   "other": t('drawer.reasonOther'),
                 };
                 if (!visibleDrawerEvents.length) {
-                  return <p className="mt-3 text-sm text-muted-foreground">{t('drawer.noEvents')}</p>;
+                  return <p className="mt-3 text-sm text-muted-foreground">{drawerEvents.length ? t('drawer.noMatchingEvents') : t('drawer.noEvents')}</p>;
                 }
                 return (
                   <ul className="mt-3 space-y-2">
@@ -748,7 +766,7 @@ export function BusinessSettingsView({
                             </span>
                           </span>
                           <span className="shrink-0 text-end text-xs text-muted-foreground">
-                            <span className="block">{row.pending ? t('drawer.pendingSync') : row.created_at ? new Date(row.created_at).toLocaleString() : ""}</span>
+                            <span className="block">{row.pending ? t('drawer.pendingSync') : row.created_at ? fmtWhen(row.created_at) : ""}</span>
                             <span className={`block font-semibold ${row.result === "failed" ? "text-destructive" : "text-success"}`}>{row.result === "failed" ? t('drawer.resultFailed') : t('drawer.resultSent')}</span>
                           </span>
                         </li>
