@@ -119,7 +119,7 @@ import type { SuggestionStatus } from "@/components/search/SuggestionPopover";
 import { MyPendingSales } from "@/components/salesman/MyPendingSales";
 import { MySalesPerformance } from "@/components/salesman/MySalesPerformance";
 import { withSessionRetry } from "@/lib/supabase/session-retry";
-import { Bell, X, ChevronRight, ArrowLeft, Building2, Languages, Coins, Banknote, Wallet, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
+import { Bell, X, Package as CatalogPackageIcon, Shapes as CatalogCategoryIcon, Tags as CatalogBrandIcon } from "lucide-react";
 import type { SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { BusinessSettingsView, BusinessSettingsSaveBar } from "@/components/settings/BusinessSettingsView";
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";

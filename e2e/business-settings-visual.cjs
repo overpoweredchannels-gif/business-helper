@@ -37,7 +37,8 @@ async function main(){
         // Real loaded components have asynchronous in-memory request effects.
         if(route==="currency") await expect(page.locator("#fx-rates-title")).toBeVisible();
         for(const zoom of presets){
-          await page.evaluate(z=>{document.documentElement.style.setProperty("--app-scale",String(z/100));window.scrollTo(0,0);},zoom);
+          await page.evaluate(z=>{document.documentElement.style.setProperty("--app-scale",String(z/100));localStorage.setItem("tradeos_display_zoom",String(z/100));window.scrollTo(0,0);},zoom);
+          await page.waitForFunction(z=>Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize)-16*z/100)<0.2,zoom);
           await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
           const metrics=await page.evaluate(()=>{
             const root=document.documentElement,settings=document.querySelector("[data-business-settings]");
@@ -49,13 +50,14 @@ async function main(){
               if(el.closest(".overflow-x-auto"))return false;
               return r.left<mainRect.left-2||r.right>mainRect.right+2;
             }).map(el=>({text:(el.getAttribute("aria-label")||el.textContent||el.getAttribute("type")||"").slice(0,100),tag:el.tagName,rect:[el.getBoundingClientRect().left,el.getBoundingClientRect().right]}));
-            return {width:root.scrollWidth,viewport:innerWidth,settings:[rect.left,rect.right,settings.scrollWidth,settings.clientWidth],main:[mainRect.left,mainRect.right,main.scrollWidth,main.clientWidth],outside};
+            return {width:root.scrollWidth,viewport:innerWidth,rootSize:parseFloat(getComputedStyle(root).fontSize),settings:[rect.left,rect.right,settings.scrollWidth,settings.clientWidth],main:[mainRect.left,mainRect.right,main.scrollWidth,main.clientWidth],outside};
           });
           tested++;
-          if(metrics.width>width+1||metrics.settings[2]>metrics.settings[3]+2||metrics.main[2]>metrics.main[3]+2||metrics.outside.length)failures.push({width,height,lang,theme,route,zoom,metrics});
+          if(Math.abs(metrics.rootSize-16*zoom/100)>0.2||metrics.width>width+1||metrics.settings[2]>metrics.settings[3]+2||metrics.main[2]>metrics.main[3]+2||metrics.outside.length)failures.push({width,height,lang,theme,route,zoom,metrics});
           if(zoom===100&&[1366,390].includes(width)&&(lang==="en"||["home","profile"].includes(route))){
             await page.screenshot({path:path.join(out,"settings-"+width+"-"+lang+"-"+theme+"-"+route+".png"),fullPage:true,animations:"disabled"});
           }
+          if([125,200].includes(zoom)&&[1144,360].includes(width)&&["home","profile"].includes(route)) await page.screenshot({path:path.join(out,"settings-"+width+"-"+lang+"-"+theme+"-"+route+"-"+zoom+".png"),fullPage:true,animations:"disabled"});
         }
       }
       if(errors.length)failures.push({width,height,lang,theme,errors});
@@ -70,6 +72,7 @@ async function main(){
     const bar=page.getByTestId("settings-save-bar");await expect(bar).toBeVisible();
     await bar.getByRole("button",{name:"Discard"}).click();await expect(businessName).toHaveValue("Demo Trading");await expect(bar).toHaveCount(0);walkthrough++;
     await businessName.fill("Demo Trading QA");await bar.getByRole("button",{name:"Save changes"}).click();await expect(bar).toHaveCount(0);
+    await page.waitForFunction(()=>Boolean(document.body.dataset.savedPayload));
     const saved=await page.evaluate(()=>JSON.parse(document.body.dataset.savedPayload));if(saved.fields.name!=="Demo Trading QA"||saved.expected.name!=="Demo Trading")throw Error("Incorrect profile payload");walkthrough++;
     await businessName.fill("Demo Trading");await bar.getByRole("button",{name:"Save changes"}).click();await expect(bar).toHaveCount(0);walkthrough++;
     await page.locator(".bs-back").click();await expect(page.locator("[data-business-settings]")).toHaveAttribute("data-settings-page","home");walkthrough++;

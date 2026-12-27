@@ -58,7 +58,9 @@ function Fixture() {
   const [confirmed,setConfirmed]=useState(false);
   const [type,setType]=useState("");
   const [result,setResult]=useState("");
-  const showToast=(kind:SaveFeedback["kind"],message:string)=>setToast({id:Date.now(),kind,message});
+  const [savedPayload,setSavedPayload]=useState("");
+  useEffect(()=>{document.body.dataset.savedPayload=savedPayload;},[savedPayload]);
+  const showToast=(kind:SaveFeedback["kind"],message:string)=>setToast(previous=>({id:(previous?.id??0)+1,kind,message}));
   const dirty=(name:"profile"|"drawer")=>name==="profile"?JSON.stringify(fields)!==JSON.stringify(baseline):drawer!==savedDrawer;
   const navigate=(target:SettingsPage)=>{
     if((page==="profile"||page==="drawer")&&dirty(page)&&!confirm("Discard unsaved changes?"))return;
@@ -70,7 +72,7 @@ function Fixture() {
     const payload={page:name,fields:name==="profile"?buildProfilePayload(fields):buildDrawerPayload(drawer),expected:name==="profile"?buildProfilePayload(baseline):buildDrawerPayload(savedDrawer)};
     const validation=validateSettingsSave(payload);
     if(!validation.ok){setErrors(validation.rejection.fieldErrors);setError(validation.rejection.error);return;}
-    document.body.dataset.savedPayload=JSON.stringify(payload);
+    setSavedPayload(JSON.stringify(payload));
     setBaseline(fields);setSavedDrawer(drawer);setError(null);setErrors({});showToast("success","Saved (fixture)");
   };
   return <DashboardLayout navigationItems={navigationItems} activeSection="business-settings" onSectionChange={()=>navigate("home")} organizationName="Demo Trading" userName="Sara Khan" searchScopeKey="settings-fixture" canCustomize={owner}>

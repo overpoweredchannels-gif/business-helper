@@ -297,7 +297,7 @@ export function BusinessSettingsView({
                 className="bs-back inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-primary transition hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
-                {t('settings.back')}
+                <span>{t('settings.back')}</span>
               </button>
               <header className="bs-detail-heading">
                 {current && <span className="bs-symbol"><current.Icon aria-hidden="true"/></span>}
@@ -669,7 +669,7 @@ export function BusinessSettingsView({
                 </button>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">{t('drawer.activityHint')}</p>
-              <div className="mt-3 flex flex-wrap gap-3">
+              <div className="bs-drawer-filters mt-3 flex flex-wrap gap-3">
                 <label className="flex flex-col gap-1 text-sm text-foreground/80">
                   <span>{t('drawer.filterType')}</span>
                   <select
