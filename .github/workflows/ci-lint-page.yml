@@ -129,12 +129,18 @@ jobs:
           exit "$compare_exit"
 
       - name: Comment lint compare on PR
-        if: always() && github.event_name == 'pull_request'
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           { echo '## Lint baseline compare'; echo '```'; head -c 6000 /tmp/compare.txt; echo; grep -E '^(Errors|Warnings|ESLint)' /tmp/summary.txt; echo '```'; } > /tmp/comment.txt
-          gh pr comment "${{ github.event.pull_request.number }}" --body-file /tmp/comment.txt
+          pr_number="${{ github.event.pull_request.number }}"
+          if [ -z "$pr_number" ]; then
+            pr_number="$(gh pr list --head "$GITHUB_REF_NAME" --json number --jq '.[0].number // empty')"
+          fi
+          if [ -n "$pr_number" ]; then
+            gh pr comment "$pr_number" --body-file /tmp/comment.txt
+          fi
 
       - name: Upload lint report
         if: always() && hashFiles('lint-report.json') != ''
