@@ -602,12 +602,38 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     if (saveDisabled) { focusFirstIssueField(); return; }
     onSave();
   };
+  // Complete the sale at a preset amount (Exact/Round/...): cash
+  // received is set to the preset, Pay & Save runs with that exact
+  // amount (override, so a stale typed value cannot save), and the
+  // receipt auto-prints. Validity is judged with the preset amount,
+  // not the amount typed so far — an empty/short Cash Received must
+  // not block Exact.
+  const completeCashPreset = (value: number) => {
+    clearPosPaymentEnter();
+    onCashReceived(String(value));
+    const presetValid = !busy && sale.lines.length > 0 && Boolean(sale.customerId) &&
+      !draftResult.issues.some(issue => issue.field !== "cash_received");
+    if (!presetValid) { focusFirstIssueField(); return; }
+    onSave(String(value), true);
+  };
   // Cash Received Enter saves (Umair flow 2026-12-28) and receipt opens.
+  // E = Exact (Umair 2026-12-28): pressing E here sets cash received to
+  // the exact total and completes the sale at once, same as Enter on
+  // the Exact preset. ArrowDown reaches the Exact/Round/500/1000
+  // presets — handled in the capture phase with a retry, because after
+  // typing an amount the bubble-phase handler intermittently lost the
+  // key to re-render/focus churn and focus stayed in the amount field.
   const handleCashReceivedKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "ArrowDown") {
       event.preventDefault(); event.stopPropagation();
-      focusVisible("[data-pos-cash-preset]");
+      const go = () => Boolean(focusVisible('[data-pos-cash-preset="0"]'));
+      if (!go()) requestAnimationFrame(go);
+      return;
+    }
+    if ((event.key === "e" || event.key === "E") && total !== null) {
+      event.preventDefault(); event.stopPropagation();
+      completeCashPreset(total);
       return;
     }
     if (event.key !== "Enter") return;
@@ -624,10 +650,10 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
   // amount (override, so a stale state value cannot save), and the
   // receipt auto-prints. A click only fills the amount for review.
   const handleCashPresetKeyDown = (presetIndex: number, value: number, event: ReactKeyboardEvent) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "ArrowDown") {
       event.preventDefault(); event.stopPropagation();
       const presets = Array.from(document.querySelectorAll<HTMLElement>("[data-pos-cash-preset]")).filter(el => el.getClientRects().length > 0);
-      const next = presets[(presetIndex + (event.key === "ArrowRight" ? 1 : presets.length - 1)) % presets.length];
+      const next = presets[(presetIndex + (event.key === "ArrowLeft" ? presets.length - 1 : 1)) % presets.length];
       next?.focus();
       return;
     }
@@ -636,16 +662,14 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
       focusVisible("#pos-cash-received");
       return;
     }
+    if ((event.key === "e" || event.key === "E") && !event.ctrlKey && !event.metaKey && !event.altKey && total !== null) {
+      event.preventDefault(); event.stopPropagation();
+      completeCashPreset(total);
+      return;
+    }
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault(); event.stopPropagation();
-    clearPosPaymentEnter();
-    onCashReceived(String(value));
-    // Validity judged with the preset amount, not the amount typed so
-    // far: an empty/short Cash Received must not block Exact.
-    const presetValid = !busy && sale.lines.length > 0 && Boolean(sale.customerId) &&
-      !draftResult.issues.some(issue => issue.field !== "cash_received");
-    if (!presetValid) { focusFirstIssueField(); return; }
-    onSave(String(value), true);
+    completeCashPreset(value);
   };
   const emptyBasket = (
     <div className="retail-pos-empty">
@@ -725,7 +749,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
         <input id="pos-invoice-discount" data-pos-invoice-discount aria-label={sale.discountType === "percent" ? t("pos.discountPercentAria") : t("pos.discountAmountAria")} type="text" inputMode="decimal" value={sale.discount} disabled={busy} onChange={event => onDiscount(event.target.value)} onKeyDown={handleTotalBillDiscountKeyDown} placeholder={sale.discountType === "percent" ? "0–100" : "0.00"} className="min-h-11 w-32 rounded border border-input bg-background px-3 text-base tabular-nums" />
       </div>}
       {owner && draftResult.amounts && Number(sale.discount) > 0 && <p className="mt-2 text-sm tabular-nums">{t("pos.discountBeforeTax").replace("{amount}", formatBooksMoney(draftResult.amounts.invoiceDiscount))}</p>}</div>
-      {sale.paymentType === "cash" && <div className="sm:min-w-52"><label className="block text-sm">{t("pos.cashReceived")}<input id="pos-cash-received" data-pos-cash-received aria-label={t("pos.cashReceived")} type="text" inputMode="decimal" value={cashReceived} placeholder={total === null ? t("pos.saleTotalUnavailable") : String(total)} onChange={event => onCashReceived(event.target.value)} onKeyDown={handleCashReceivedKeyDown} disabled={busy} className="mt-1 block min-h-11 w-full rounded border border-input bg-background px-3 tabular-nums sm:w-40" /></label><div className="mt-2 flex flex-wrap gap-2">{quickCashPresets.map((preset, presetIndex) => <button key={preset.label} type="button" data-pos-cash-preset={presetIndex} disabled={busy} className="min-h-11 rounded border px-2 text-xs disabled:opacity-40" onKeyDown={event => handleCashPresetKeyDown(presetIndex, preset.value, event)} onClick={() => onCashReceived(String(preset.value))}>{preset.label}</button>)}</div>{draftResult.issues.filter(issue => issue.field === "cash_received").map(issue => <p key={issue.message} className="mt-2 text-sm text-destructive" role="alert">{draftResult.cashSummary?.status === "cash-short" ? <>{t("pos.cashShortBy")}{" "}<span className="tabular-nums">{formatBooksMoney(draftResult.cashSummary.shortfall)}</span>.</> : issue.message}</p>)}{!draftResult.issues.some(issue => issue.field === "cash_received") && (cashReceived.trim() === "" ? <p className="mt-2 text-sm text-muted-foreground">{t("pos.cashBlankHint")}</p> : draftResult.cashSummary ? <p className="mt-2 text-sm">{t("pos.changeDueLabel")}{" "}<span className="tabular-nums">{formatBooksMoney(draftResult.cashSummary.change)}</span></p> : <p className="mt-2 text-sm text-muted-foreground">{t("pos.cashSummaryUnavailable")}</p>)}</div>}
+      {sale.paymentType === "cash" && <div className="sm:min-w-52"><label className="block text-sm">{t("pos.cashReceived")}<input id="pos-cash-received" data-pos-cash-received aria-label={t("pos.cashReceived")} type="text" inputMode="decimal" value={cashReceived} placeholder={total === null ? t("pos.saleTotalUnavailable") : String(total)} onChange={event => onCashReceived(event.target.value)} onKeyDownCapture={handleCashReceivedKeyDown} disabled={busy} className="mt-1 block min-h-11 w-full rounded border border-input bg-background px-3 tabular-nums sm:w-40" /></label><div className="mt-2 flex flex-wrap gap-2">{quickCashPresets.map((preset, presetIndex) => <button key={preset.label} type="button" data-pos-cash-preset={presetIndex} aria-keyshortcuts={presetIndex === 0 ? "e" : undefined} disabled={busy} className="min-h-11 rounded border px-2 text-xs disabled:opacity-40" onKeyDown={event => handleCashPresetKeyDown(presetIndex, preset.value, event)} onClick={() => onCashReceived(String(preset.value))}>{preset.label}{presetIndex === 0 ? " (E)" : ""}</button>)}</div>{draftResult.issues.filter(issue => issue.field === "cash_received").map(issue => <p key={issue.message} className="mt-2 text-sm text-destructive" role="alert">{draftResult.cashSummary?.status === "cash-short" ? <>{t("pos.cashShortBy")}{" "}<span className="tabular-nums">{formatBooksMoney(draftResult.cashSummary.shortfall)}</span>.</> : issue.message}</p>)}{!draftResult.issues.some(issue => issue.field === "cash_received") && (cashReceived.trim() === "" ? <p className="mt-2 text-sm text-muted-foreground">{t("pos.cashBlankHint")}</p> : draftResult.cashSummary ? <p className="mt-2 text-sm">{t("pos.changeDueLabel")}{" "}<span className="tabular-nums">{formatBooksMoney(draftResult.cashSummary.change)}</span></p> : <p className="mt-2 text-sm text-muted-foreground">{t("pos.cashSummaryUnavailable")}</p>)}</div>}
       {/* Sale notes (Phase A): written here, held with the sale, saved
           with the invoice and printed on its receipt. data-entry-skip
           keeps the Enter walk unchanged — the walk still ends at Pay &
