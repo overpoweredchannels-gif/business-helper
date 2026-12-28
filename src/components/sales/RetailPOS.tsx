@@ -114,6 +114,12 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
   const [drawerConnectState, setDrawerConnectState] = useState<"idle" | "connected" | "failed">("idle");
   const [searchKey, setSearchKey] = useState(0);
   const [focusQuantityFor, setFocusQuantityFor] = useState<number | null>(null);
+  // Umair POS flow (2026-12-28): first product in a fresh tab asks
+  // customer next, then returns to that line's unit/quantity. Later
+  // products go straight to their line.
+  const customerStepPending = useRef(false);
+  const customerStepDone = useRef(false);
+  useEffect(() => { if (!sale.lines.length) { customerStepPending.current = false; customerStepDone.current = false; } }, [sale.lines.length]);
   // Barcode auto-focus must survive the walk-in preparation: the barcode
   // box mounts disabled while the walk-in customer is being prepared, so
   // the mount-time autoFocus can never land, and nothing refocused it
@@ -284,7 +290,10 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     // (which pops open on keyboard focus); a one-unit product skips it
     // and lands on Quantity directly.
     const product = products.find(item => String(item.id) === productId);
-    if (product && hasSubunit(product)) setFocusUnitFor(targetIndex);
+    if (!sale.lines.length && !customerStepDone.current) {
+      customerStepPending.current = true;
+      requestAnimationFrame(() => focusVisible("[data-pos-customer] input"));
+    } else if (product && hasSubunit(product)) setFocusUnitFor(targetIndex);
     else setFocusQuantityFor(targetIndex);
     return true;
   };
@@ -509,11 +518,10 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    // Next line's Quantity, or the Total Bill Discount TYPE select on the
-    // last line: the cashier picks Amount/% there first (changing the
-    // select auto-advances to the value field), then Enter on the value
-    // moves to the Cash/Card selector.
-    if (!focusVisible(`[data-pos-quantity="${index + 1}"]`)) focusVisible("#pos-invoice-discount-type");
+    // Discount done: land on this row's Add Product Line (beside
+    // Remove). Enter/ArrowRight there opens Find product for another
+    // line; ArrowDown continues to payment.
+    if (!focusVisible(`[data-pos-add-line="${index}"]`) && !focusVisible("[data-pay-option][aria-pressed=\"true\"]")) focusVisible("[data-pay-option]");
   };
   // Keyboard-only sale flow, discount-type step (2026-10-26): Enter on a
   // line's Price goes to that line's discount TYPE select first (it
@@ -585,19 +593,21 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    focusVisible('[data-pay-option][aria-pressed="true"]') || focusVisible("[data-pay-option]");
+    // Payment was chosen before discount: cash asks Cash Received next;
+    // card/bank/split Enter here saves and opens the receipt.
+    if (sale.paymentType === "cash" && !document.querySelector("[data-split-amount]")) { focusVisible("#pos-cash-received"); return; }
+    clearPosPaymentEnter();
+    if (saveDisabled) { focusFirstIssueField(); return; }
+    onSave();
   };
-  // Cash Received Enter only lands on Pay & Save (never saves): the
-  // cashier sees the button focused and a second Enter saves. Clearing
-  // the payment-Enter stamp keeps that second Enter from being eaten
-  // by the same-press guard when the walk was fast.
+  // Cash Received Enter saves (Umair flow 2026-12-28) and receipt opens.
   const handleCashReceivedKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
     clearPosPaymentEnter();
     if (saveDisabled) { focusFirstIssueField(); return; }
-    focusVisible("[data-pos-pay-save]");
+    onSave();
   };
   const emptyBasket = (
     <div className="retail-pos-empty">
@@ -625,9 +635,9 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
         // error there, and ProductSearchSelect blocks its fuzzy fallback
         // so a near-match stranger is never added instead.
         return handleScannedCode(text, { reportNotFound: isBarcodeShaped(text) });
-      }} onChange={id => { if (id) { const picked = products.find(item => String(item.id) === id); if (picked && hasSubunit(picked)) setFocusUnitFor(sale.lines.length); else setFocusQuantityFor(sale.lines.length); onAdd(id); setSearchKey(key => key + 1); } }} /></div>
+      }} onChange={id => { if (id) { const picked = products.find(item => String(item.id) === id); if (!sale.lines.length && !customerStepDone.current) { customerStepPending.current = true; requestAnimationFrame(() => focusVisible("[data-pos-customer] input")); } else if (picked && hasSubunit(picked)) setFocusUnitFor(sale.lines.length); else setFocusQuantityFor(sale.lines.length); onAdd(id); setSearchKey(key => key + 1); } }} /></div>
         <label className="flex items-center gap-3 text-sm">{t("pos.addOne")}<select data-pos-scan-unit value={scanUnit} onChange={event => onUnit(event.target.value as "main" | "subunit")} className="min-h-11 rounded border border-input bg-background px-3"><option value="subunit">{t("pos.scanUnitPiece")}</option><option value="main">{t("pos.scanUnitBox")}</option></select></label>
-        <label className="block text-sm font-medium">{t("pos.customer")}</label><ProductSearchSelect label={t("pos.customer")} value={sale.customerId ?? ""} rankedFields={customerRankFields} products={customerOptions} onChange={onCustomer} />
+        <label className="block text-sm font-medium">{t("pos.customer")}</label><div data-pos-customer><ProductSearchSelect label={t("pos.customer")} value={sale.customerId ?? ""} rankedFields={customerRankFields} products={customerOptions} onChange={onCustomer} onChoose={() => { if (!customerStepPending.current) return false; customerStepPending.current = false; customerStepDone.current = true; const first = sale.lines[0]; const picked = first ? products.find(item => String(item.id) === first.product_id) : undefined; if (picked && hasSubunit(picked)) setFocusUnitFor(0); else setFocusQuantityFor(0); return true; }} /></div>
         {onQuickAddCustomer && <button type="button" onClick={onQuickAddCustomer} className="min-h-11 self-start rounded border border-primary px-3 py-2 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">+ {t("pos.newCustomer")}</button>}
       </div>
     </fieldset>
@@ -637,27 +647,27 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
         <td className="p-2"><select data-pos-unit={index} aria-label={t("pos.ariaUnit").replace("{product}", productName)} value={line.unit_mode ?? "main"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-quantity="${index}"]`, event)} onChange={event => handleLineUnitChange(index, event)} className="min-h-11 rounded border border-input bg-background px-2"><option value="main">{product?.unit_type || t("pos.unitMain")}</option>{Number(product?.units_per_pack) > 0 && <option value="subunit">{product?.subunit_type || t("pos.unitPiece")}</option>}</select></td>
         {(["quantity", "selling_price", "discount"] as const).map(field => <td key={field} className="p-2">
           <div className="flex items-center gap-2">
-            <input data-pos-quantity={field === "quantity" ? index : undefined} data-pos-price={field === "selling_price" ? index : undefined} data-pos-discount-value={field === "discount" ? index : undefined} aria-label={field === "selling_price" ? t("pos.ariaPrice").replace("{product}", productName) : field === "quantity" ? t("pos.ariaQuantity").replace("{product}", productName) : t("pos.ariaDiscount").replace("{product}", productName)} type="text" inputMode="decimal" value={line[field]} disabled={busy} onChange={event => onLine(index, field, event.target.value)} onKeyDown={field === "discount" ? event => handleLineDiscountKeyDown(index, event) : field === "selling_price" ? event => handleLinePriceKeyDown(index, event) : event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); focusVisible(`[data-pos-price="${index}"]`); } }} className="min-h-11 w-24 rounded border border-input bg-background px-2 tabular-nums" />
             {field === "discount" && <select data-pos-discount-type={index} aria-label={t("pos.ariaDiscountType").replace("{product}", productName)} value={line.discount_type ?? "flat"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-discount-value="${index}"]`, event)} onChange={event => handleLineDiscountTypeChange(index, event)} className="min-h-11 rounded border border-input bg-background px-2 text-sm"><option value="flat">{t("pos.discountAmount")}</option><option value="percent">%</option></select>}
+            <input data-pos-quantity={field === "quantity" ? index : undefined} data-pos-price={field === "selling_price" ? index : undefined} data-pos-discount-value={field === "discount" ? index : undefined} aria-label={field === "selling_price" ? t("pos.ariaPrice").replace("{product}", productName) : field === "quantity" ? t("pos.ariaQuantity").replace("{product}", productName) : t("pos.ariaDiscount").replace("{product}", productName)} type="text" inputMode="decimal" value={line[field]} disabled={busy} onChange={event => onLine(index, field, event.target.value)} onKeyDown={field === "discount" ? event => handleLineDiscountKeyDown(index, event) : field === "selling_price" ? event => handleLinePriceKeyDown(index, event) : event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); focusVisible(`[data-pos-price="${index}"]`); } }} className="min-h-11 w-24 rounded border border-input bg-background px-2 tabular-nums" />
           </div>
           {field === "selling_price" && subunitCaption && <span className="mt-1 block text-xs text-muted-foreground tabular-nums">{subunitCaption}</span>}
           {fieldIssue(field, index) && <span className="block max-w-32 text-xs text-destructive" role="alert">{fieldIssue(field, index)}</span>}
         </td>)}
         <td className="p-3 font-medium tabular-nums">{lineTotal === null ? <span className="text-muted-foreground">{t("sell.unavailable")}</span> : formatBooksMoney(lineTotal)}</td>
-        <td className="p-2"><button type="button" disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onClick={() => onRemove(index)} className="min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("sell.remove")}</button></td>
+        <td className="p-2"><div className="flex gap-2"><button type="button" disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); focusVisible(`[data-pos-add-line="${index}"]`); } }} onClick={() => onRemove(index)} className="min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("sell.remove")}</button><button type="button" data-pos-add-line={index} disabled={busy} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); focusVisible("[data-pos-product-search] input"); } if (event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); if (!focusVisible("[data-pay-option][aria-pressed=\"true\"]")) focusVisible("[data-pay-option]"); } }} onClick={() => focusVisible("[data-pos-product-search] input")} className="min-h-11 whitespace-nowrap rounded border border-primary px-3 font-medium text-primary">{t("sell.addProductLine")}</button></div></td>
       </tr>)}{!sale.lines.length && <tr><td colSpan={7} className="p-3">{emptyBasket}</td></tr>}</tbody></table></div>
     <div data-pos-mobile-basket className="space-y-3 sm:hidden" aria-label={t("pos.basketLabel")}>
       {saleRows.map(({ line, index, product, lineTotal, productName, subunitCaption }) => <article data-pos-mobile-row key={index} className="rounded-xl border border-border bg-card p-3">
         <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-medium [overflow-wrap:anywhere]">{productName}</p>{Number(line.bonus) > 0 && <small className="block">{t("pos.bonusFree").replace("{count}", String(line.bonus))}</small>}{bonusIssue(index) && <small className="block text-destructive" role="alert">{bonusIssue(index)}</small>}</div><p className="shrink-0 font-semibold tabular-nums">{lineTotal === null ? <span className="text-muted-foreground">{t("sell.unavailable")}</span> : formatBooksMoney(lineTotal)}</p></div>
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="min-w-0 text-xs font-medium">{t("sell.quantity")}<input data-pos-quantity={index} aria-label={t("pos.ariaQuantity").replace("{product}", productName)} type="text" inputMode="decimal" value={line.quantity} disabled={busy} onChange={event => onLine(index, "quantity", event.target.value)} className="mt-1 min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" />{fieldIssue("quantity", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("quantity", index)}</span>}</label>
+          <label className="min-w-0 text-xs font-medium">{t("sell.quantity")}<input data-pos-quantity={index} aria-label={t("pos.ariaQuantity").replace("{product}", productName)} type="text" inputMode="decimal" value={line.quantity} disabled={busy} onChange={event => onLine(index, "quantity", event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); focusVisible(`[data-pos-price="${index}"]`); } }} className="mt-1 min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" />{fieldIssue("quantity", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("quantity", index)}</span>}</label>
           <label className="min-w-0 text-xs font-medium">{t("pos.unit")}<select data-pos-unit={index} aria-label={t("pos.ariaUnit").replace("{product}", productName)} value={line.unit_mode ?? "main"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-quantity="${index}"]`, event)} onChange={event => handleLineUnitChange(index, event)} className="mt-1 min-h-11 w-full rounded border border-input bg-background px-2 text-sm"><option value="main">{product?.unit_type || t("pos.unitMain")}</option>{Number(product?.units_per_pack) > 0 && <option value="subunit">{product?.subunit_type || t("pos.unitPiece")}</option>}</select></label>
           <details className="col-span-2">
             <summary className="flex min-h-11 cursor-pointer items-center rounded border border-border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t("pos.mobileSummary")}</summary>
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="text-xs font-medium">{t("pos.price")}<input data-pos-price={index} aria-label={t("pos.ariaPrice").replace("{product}", productName)} type="text" inputMode="decimal" value={line.selling_price} disabled={busy} onChange={event => onLine(index, "selling_price", event.target.value)} onKeyDown={event => handleLinePriceKeyDown(index, event)} className="mt-1 min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" />{subunitCaption && <span className="mt-1 block text-xs text-muted-foreground tabular-nums">{subunitCaption}</span>}{fieldIssue("selling_price", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("selling_price", index)}</span>}</label>
-              <div className="text-xs font-medium"><span>{t("common.discount")}</span><div className="mt-1 flex gap-2"><input data-pos-discount-value={index} aria-label={t("pos.ariaDiscount").replace("{product}", productName)} type="text" inputMode="decimal" value={line.discount} disabled={busy} onChange={event => onLine(index, "discount", event.target.value)} onKeyDown={event => handleLineDiscountKeyDown(index, event)} className="min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" /><select data-pos-discount-type={index} aria-label={t("pos.ariaDiscountType").replace("{product}", productName)} value={line.discount_type ?? "flat"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-discount-value="${index}"]`, event)} onChange={event => handleLineDiscountTypeChange(index, event)} className="min-h-11 rounded border border-input bg-background px-2 text-sm"><option value="flat">{t("pos.discountAmount")}</option><option value="percent">%</option></select></div>{fieldIssue("discount", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("discount", index)}</span>}</div>
-              <button type="button" disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onClick={() => onRemove(index)} className="col-span-2 min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("pos.removeProduct")}</button>
+              <div className="text-xs font-medium"><span>{t("common.discount")}</span><div className="mt-1 flex gap-2">{/* type first */}<select data-pos-discount-type={index} aria-label={t("pos.ariaDiscountType").replace("{product}", productName)} value={line.discount_type ?? "flat"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-discount-value="${index}"]`, event)} onChange={event => handleLineDiscountTypeChange(index, event)} className="min-h-11 rounded border border-input bg-background px-2 text-sm"><option value="flat">{t("pos.discountAmount")}</option><option value="percent">%</option></select><input data-pos-discount-value={index} aria-label={t("pos.ariaDiscount").replace("{product}", productName)} type="text" inputMode="decimal" value={line.discount} disabled={busy} onChange={event => onLine(index, "discount", event.target.value)} onKeyDown={event => handleLineDiscountKeyDown(index, event)} className="min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" /></div>{fieldIssue("discount", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("discount", index)}</span>}</div>
+              <button type="button" disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onClick={() => onRemove(index)} className="min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("pos.removeProduct")}</button><button type="button" data-pos-add-line={index} disabled={busy} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); focusVisible("[data-pos-product-search] input"); } if (event.key === "ArrowDown") { event.preventDefault(); focusVisible("[data-pay-option]"); } }} onClick={() => focusVisible("[data-pos-product-search] input")} className="min-h-11 rounded border border-primary px-3 font-medium text-primary">{t("sell.addProductLine")}</button>
             </div>
           </details>
         </div>

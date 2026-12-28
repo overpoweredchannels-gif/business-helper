@@ -8,7 +8,7 @@ import { isBarcodeShaped } from "@/lib/invoices/scan-submit";
 import { useSuggestionPlacement } from "@/components/search/useSuggestionPlacement";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
-export function ProductSearchSelect({ value, onChange, products, label, searchPlaceholder, rankedFields, frequency, maxSuggestions = 12, onBarcodeEnter, focusSignal = 0, inputRef }: {
+export function ProductSearchSelect({ value, onChange, products, label, searchPlaceholder, rankedFields, frequency, maxSuggestions = 12, onBarcodeEnter, focusSignal = 0, inputRef, onChoose }: {
   value: string;
   onChange: (value: string) => void;
   products: Array<{ id: string; label: string }>;
@@ -45,6 +45,8 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
    * effect would lose a race with the box's own refocus. Callers that don't
    * pass it are unaffected. */
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** Return true when caller owns focus after a choice (POS customer step). */
+  onChoose?: (id: string) => boolean;
 }) {
   const listId = useId();
   const { t } = useRegional();
@@ -118,6 +120,7 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
     setQuery(null);
     setOpen(false);
     setActive(null);
+    if (onChoose?.(id)) return;
     requestAnimationFrame(() => {
       if (input.current && document.activeElement === input.current) focusNextEntryField(input.current);
     });

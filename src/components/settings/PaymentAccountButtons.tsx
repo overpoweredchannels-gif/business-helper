@@ -93,6 +93,27 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
     if (event.nativeEvent.isComposing) return;
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault(); event.stopPropagation();
+      // Split lines: Up/Down move between lines (then Add line /
+      // Cancel), Left/Right move between this line's accounts.
+      const row = event.currentTarget.closest('[data-split-row]');
+      if (row && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-split-row]')).filter((el) => el.getClientRects().length > 0);
+        const rowIndex = rows.indexOf(row as HTMLElement);
+        const targetRow = rows[rowIndex + (event.key === 'ArrowDown' ? 1 : -1)];
+        if (targetRow) {
+          const targetButtons = Array.from(targetRow.querySelectorAll<HTMLButtonElement>('[data-pay-option]'));
+          (targetButtons[index] ?? targetButtons[0])?.focus();
+          return;
+        }
+        if (event.key === 'ArrowDown') {
+          (document.querySelector<HTMLButtonElement>('[data-split-add-line]') ?? document.querySelector<HTMLButtonElement>('[data-split-cancel]'))?.focus();
+          return;
+        }
+      }
+      if (!row && event.key === 'ArrowDown') {
+        const discount = document.querySelector<HTMLElement>('#pos-invoice-discount-type');
+        if (discount && discount.getClientRects().length > 0) { discount.focus(); return; }
+      }
       const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
       const buttons = Array.from(groupRef.current?.querySelectorAll<HTMLButtonElement>('[data-pay-option]') ?? []);
       buttons[(index + delta + buttons.length) % buttons.length]?.focus();
@@ -120,7 +141,7 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
         {options.map((option, index) => {
           const active = option.key === selectedKey;
           return (
-            <button key={option.key} type="button" data-pay-option={option.key} data-pos-payment-method={option.key} aria-pressed={active}
+            <button key={option.key} type="button" data-pay-option={option.key} aria-pressed={active}
               onClick={() => pick(option)} onKeyDown={(e) => handleKeyDown(index, e)} onKeyUp={handleKeyUp}
               className={`min-h-12 flex-1 basis-28 rounded-lg px-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-primary text-primary-foreground' : 'border border-input bg-background text-foreground hover:bg-muted/40'}`}>
               {option.text}
