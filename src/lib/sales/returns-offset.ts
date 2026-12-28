@@ -252,6 +252,13 @@ export function summarizeCustomerCredit(
   return { creditSales, paymentsApplied, returnsCredited, outstanding, overpayment };
 }
 
+export function deriveCustomerPayable(
+  allocations: readonly CreditAllocationResult[],
+  pendingCollections = 0,
+) {
+  return { ...summarizeCustomerCredit(allocations), pendingCollections: Math.max(0, pendingCollections) };
+}
+
 // Per-transaction remaining for Customer History, mirroring the receivables
 // engine's inputs exactly: the pool per customer is total payments minus
 // explicit allocations across ALL of that customer's transactions (the
