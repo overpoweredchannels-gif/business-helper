@@ -211,6 +211,7 @@ const creditRow = (
     paymentsApplied: 350,
     returnsCredited: 100,
     outstanding: 50,
+    overpayment: 0,
   });
   assert.equal(
     summary.creditSales - summary.paymentsApplied - summary.returnsCredited,
@@ -234,6 +235,7 @@ const creditRow = (
     paymentsApplied: 350,
     returnsCredited: 50,
     outstanding: 100,
+    overpayment: 0,
   });
 }
 
@@ -263,6 +265,7 @@ const creditRow = (
     paymentsApplied: 0,
     returnsCredited: 0,
     outstanding: 0,
+    overpayment: 0,
   });
 }
 
