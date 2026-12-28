@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   lint-page:
@@ -110,11 +111,36 @@ jobs:
           if (errorKeys.length === 0) console.log("  (none)");
           for (const k of errorKeys) console.log(`  - ${k}`);
           EOF
-          ESLINT_EXIT="${{ steps.lint.outputs.eslint_exit }}" node /tmp/lint-summary.mjs
+          ESLINT_EXIT="${{ steps.lint.outputs.eslint_exit }}" node /tmp/lint-summary.mjs | tee /tmp/summary.txt
+          { echo '## Lint summary'; echo '```'; cat /tmp/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compare lint against baseline
         if: always()
-        run: node .github/scripts/compare-lint-baseline.mjs lint-report.json .github/lint-baseline.json
+        run: |
+          set +e
+          node .github/scripts/compare-lint-baseline.mjs lint-report.json .github/lint-baseline.json | tee /tmp/compare.txt
+          compare_exit=${PIPESTATUS[0]}
+          {
+            echo '## Lint baseline compare'
+            echo '```'
+            cat /tmp/compare.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$compare_exit"
+
+      - name: Comment lint compare on PR
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '## Lint baseline compare'; echo '```'; head -c 6000 /tmp/compare.txt; echo; grep -E '^(Errors|Warnings|ESLint)' /tmp/summary.txt; echo '```'; } > /tmp/comment.txt
+          pr_number="${{ github.event.pull_request.number }}"
+          if [ -z "$pr_number" ]; then
+            pr_number="$(gh pr list --head "$GITHUB_REF_NAME" --json number --jq '.[0].number // empty')"
+          fi
+          if [ -n "$pr_number" ]; then
+            gh pr comment "$pr_number" --body-file /tmp/comment.txt
+          fi
 
       - name: Upload lint report
         if: always() && hashFiles('lint-report.json') != ''

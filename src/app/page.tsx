@@ -572,6 +572,24 @@ function computeOversellWarnings(
   return [...requested.values()].filter((r) => r.qty > r.available);
 }
 
+// Invoice customer picker options. Module-level so the React Compiler can
+// preserve the caller's useMemo (an inline body with a conditional prepend
+// produced preserve-manual-memoization lint errors, PR #71).
+function buildInvoiceCustomerOptions(
+  pickerCustomers: readonly Customer[],
+  customers: readonly Customer[],
+  selectedCustomerId: string | null,
+): { id: string; label: string }[] {
+  const options = pickerCustomers.map((customer) => ({ id: customer.id, label: [customer.customer_name, customer.shop_name, customer.phone].filter(Boolean).join(" — ") }));
+  // A just-created/selected customer must stay visible even if a
+  // refetch has not caught up — otherwise the field looks empty.
+  const selected = selectedCustomerId ? customers.find((c) => String(c.id) === String(selectedCustomerId)) : undefined;
+  if (selected && !options.some((o) => String(o.id) === String(selected.id))) {
+    return [{ id: selected.id, label: [selected.customer_name, selected.shop_name, selected.phone].filter(Boolean).join(" — ") }, ...options];
+  }
+  return options;
+}
+
 function useNextInvoicePreview(sales: readonly SalesTransaction[]) {
   return useMemo(() => {
     let max = 0;
@@ -13682,22 +13700,11 @@ export default function Home() {
     [visibleCustomers, customers],
   );
 
-  // Memoized: the picker option array must keep its identity across unrelated
-  // parent rerenders, or the picker's "Show more" expansion collapses when
-  // the parent re-renders.
-  const invoiceCustomerOptions = useMemo(
-    () => {
-      const options = pickerCustomers.map((customer) => ({ id: customer.id, label: [customer.customer_name, customer.shop_name, customer.phone].filter(Boolean).join(" — ") }));
-      // A just-created/selected customer must stay visible even if a
-      // refetch has not caught up — otherwise the field looks empty.
-      const selected = selectedCustomerIdForSale ? customers.find((c) => String(c.id) === String(selectedCustomerIdForSale)) : undefined;
-      if (selected && !options.some((o) => String(o.id) === String(selected.id))) {
-        return [{ id: selected.id, label: [selected.customer_name, selected.shop_name, selected.phone].filter(Boolean).join(" — ") }, ...options];
-      }
-      return options;
-    },
-    [pickerCustomers, customers, selectedCustomerIdForSale]
-  );
+  // No manual useMemo: the React Compiler could not preserve it
+  // (preserve-manual-memoization lint error) and auto-memoizes this
+  // plain computation instead, keeping the option array identity
+  // stable across unrelated rerenders for the picker's "Show more".
+  const invoiceCustomerOptions = buildInvoiceCustomerOptions(pickerCustomers, customers, selectedCustomerIdForSale);
   const pickerSuggestionData = useMemo(
     () => buildCustomerSuggestionData(pickerCustomers),
     [pickerCustomers],
