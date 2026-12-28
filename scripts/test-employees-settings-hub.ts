@@ -61,7 +61,7 @@ assert.match(management, /cloudFetch\(`\/api\/identity\/employees\/\$\{encodeURI
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");
-assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\} \/>/, "16. Employees section renders the hub with the owner flag and books currency");
+assert.match(page, /<EmployeeSettingsHub key=\{fsmReloadKey\} isOwner=\{currentProfile\?\.role === "owner"\} currency=\{booksCurrency\}\s+directoryActions=/, "16. Employees section renders the hub with the owner flag, books currency and directory-only import/export");
 assert.match(management, /t\('sections\.employees'\)/, "The directory heading is Employees");
 assert.doesNotMatch(page, /<EmployeeManagement key=/, "18. page.tsx no longer renders bare EmployeeManagement");
 

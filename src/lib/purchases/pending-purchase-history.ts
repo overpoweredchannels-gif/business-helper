@@ -108,6 +108,7 @@ export function pendingPurchaseToTransaction(
     supplier_id: input.supplier_id,
     invoice_number: pending.provisionalNumber ?? fallbackLabel,
     created_at: pending.createdAt,
+    split_tender: input.payment_parts,
     purchase_date:
       typeof input.purchase_date === "string" && input.purchase_date.length > 0
         ? input.purchase_date

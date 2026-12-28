@@ -12,6 +12,7 @@ import { useCallback, useState } from "react";
 import { MobileNavigation } from "@/components/dashboard/MobileNavigation";
 import { isOwnerOnlySection, navigationItems } from "@/lib/tradeos/constants";
 import { hasSalesTool } from "@/lib/sales/access";
+import { wizardSaleToolAllowed, wizardSectionAllowed, type WorkspaceAccess } from "@/lib/identity/workspace-access";
 import { useRegional, LanguageSwitcher } from "@/components/regional/RegionalProvider";
 import { navigationLabel } from "@/lib/regional/navigation";
 import { DesktopUpdates } from "@/components/branding/DesktopUpdates";
@@ -22,11 +23,12 @@ interface SalesmanLayoutProps {
   organizationName?: string | null;
   userName?: string | null;
   grantedSections?: string[];
+  workspaceAccess?: WorkspaceAccess;
   canUseCollections?: boolean;
   children: React.ReactNode;
 }
 
-export default function SalesmanLayout({ organizationName, userName, grantedSections = [], canUseCollections = false, children }: SalesmanLayoutProps) {
+export default function SalesmanLayout({ organizationName, userName, grantedSections = [], workspaceAccess, canUseCollections = false, children }: SalesmanLayoutProps) {
   const pathname = usePathname();
   const hash = useEmployeeAnchor();
   const router = useRouter();
@@ -51,20 +53,26 @@ export default function SalesmanLayout({ organizationName, userName, grantedSect
     }
   };
 
-  // Personal field-work tools are always available. Organization-wide ledgers
-  // remain visible only when explicitly granted by the owner.
-  const invoiceAllowed = hasSalesTool({ granted_sections: grantedSections }, "invoice");
+  // Personal tools keep their intrinsic access. Business links follow the
+  // same access mode as the main workspace.
+  const invoiceAllowed = workspaceAccess?.mode === "wizard"
+    ? wizardSaleToolAllowed(workspaceAccess.actions, "invoice")
+    : workspaceAccess?.mode === "legacy" && hasSalesTool({ granted_sections: grantedSections }, "invoice");
   const grantedNavItems = navigationItems
-    .filter((item) => grantedSections.includes(item.id) && !isOwnerOnlySection(item.id))
+    .filter((item) => workspaceAccess?.mode === "wizard"
+      ? item.id !== "dashboard" && wizardSectionAllowed(workspaceAccess.actions, item.id)
+      : workspaceAccess?.mode === "legacy" && grantedSections.includes(item.id) && !isOwnerOnlySection(item.id))
     .filter((item) => item.id !== "customers" && (item.id !== "sales" || !invoiceAllowed))
     .map((item) => ({ href: `/?workspace=main#${item.id}`, label: navigationLabel(item.id, item.label, language), icon: Settings2 }));
+  const actions = workspaceAccess?.mode === "wizard" ? workspaceAccess.actions : null;
 
   const navItems = [
     { href: "/salesman", label: ui('salesman.nav.dashboard'), icon: LayoutDashboard },
     ...(invoiceAllowed ? [{ href: "/?workspace=main#sales", label: ui('salesman.nav.newInvoice'), icon: PlusCircle }] : []),
-    { href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 },
-    { href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users },
-    { href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon },
+    ...(!actions || wizardSaleToolAllowed(actions, "history") ? [{ href: "/salesman/profile#my-sales", label: ui('salesman.nav.mySales'), icon: BarChart3 }] : []),
+    ...(!actions || actions.includes("customers.view") ? [{ href: "/salesman#customers", label: ui('salesman.nav.myCustomers'), icon: Users }] : []),
+    ...(!actions || actions.includes("routes.view_own") || actions.includes("routes.view_all")
+      ? [{ href: "/salesman/routes", label: ui('salesman.nav.myRoute'), icon: RouteIcon }] : []),
     ...(canUseCollections ? [{ href: "/salesman/collections", label: t('salesman.collections.title'), icon: ClipboardList }] : []),
     { href: "/salesman/leave", label: ui('salesman.nav.leave'), icon: CalendarClock },
     { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), icon: Clock },

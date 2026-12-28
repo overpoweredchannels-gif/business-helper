@@ -15,8 +15,63 @@ import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/Save
 import type { Customer, Employee, SalesRoute, SalesRouteStop, Territory } from "@/lib/tradeos/types";
 import { actionDefinition, delegableActions, type ActionId, type GrantSettings } from "@/lib/identity/permission-actions";
 import { newEmployeeGrant, type EmployeeGrant } from "@/lib/identity/employee-access-grants";
+import { assignmentRepairOptions } from "@/lib/sales/employee-territory";
+import { AssignedCustomerAreas } from "./AssignedCustomerAreas";
+import TerritoryMapPicker, { type TerritoryGeoSelection } from "@/components/fsm/TerritoryMapPicker";
+import RouteMapBuilder, { type RouteMapStop } from "@/components/fsm/RouteMapBuilder";
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
+
+const createRequestLabels: Record<string, string> = {
+  "purchases.create": "Purchase", "customers.create": "Customer", "suppliers.create": "Supplier",
+  "territories.create": "Territory", "routes.create": "Route", "products.create": "Product", "expenses.create": "Expense",
+};
+
+export function EmployeeCreateApprovals({ id }: { id: string }) {
+  const { language } = useRegional();
+  type CreateRequest = { id: string; action_id: string; input: Record<string, unknown>; created_at: string };
+  const load = useCallback(() => cardRequest<{ available: boolean; requests: CreateRequest[] }>(`${cardPath(id)}?view=create-approvals`), [id]);
+  const { data, error, reload } = useCardData(load);
+  const { save, busy, toast } = useCardSave();
+  const [decision, setDecision] = useState<{ id: string; approve: boolean } | null>(null);
+  const review = () => {
+    if (!decision) return;
+    setDecision(null);
+    return save(async () => {
+      await cardRequest(cardPath(id), "PATCH", { view: "create-approvals", requestId: decision.id, approve: decision.approve });
+      await reload();
+    }, decision.approve ? "Request approved" : "Request rejected");
+  };
+  if (error) return <CardError text="Could not load create requests." onRetry={reload} />;
+  if (!data?.available) return null;
+  return <section className="space-y-3 rounded-xl border border-border p-4">
+    <h3 className="font-semibold text-foreground">Create requests</h3>
+    {toast}
+    {!data.requests.length && <p className="text-sm text-body">No pending create requests.</p>}
+    {data.requests.map(request => <details key={request.id} className="rounded-xl border border-border p-3">
+      <summary className={control}>{createRequestLabels[request.action_id]} · {formatRecordedDate([request.created_at], localeFor(language))}</summary>
+      <dl className="mt-2 space-y-1 text-sm">
+        {Object.entries(request.input).filter(([key]) => !["id", "organization_id", "request_key", "lines"].includes(key))
+          .filter(([, value]) => value !== null).map(([key, value]) => <div key={key}>
+            <dt className="font-medium capitalize">{key.replaceAll("_", " ")}</dt><dd className="break-words text-body">{String(value)}</dd>
+          </div>)}
+      </dl>
+      {Array.isArray(request.input.lines) && <ul className="my-3 space-y-1 text-sm text-body">
+        {request.input.lines.map((line, index) => <li key={index}>{String(line.product_id)} · {String(line.quantity)} × {String(line.purchase_price)}</li>)}
+      </ul>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={primary} disabled={busy} onClick={() => setDecision({ id: request.id, approve: true })}>Approve</button>
+        <button type="button" className={control} disabled={busy} onClick={() => setDecision({ id: request.id, approve: false })}>Reject</button>
+      </div>
+    </details>)}
+    {decision && <CardDialog title={decision.approve ? "Approve this request?" : "Reject this request?"} onClose={() => setDecision(null)}>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={control} onClick={() => setDecision(null)}>Cancel</button>
+        <button type="button" className={primary} onClick={() => void review()}>{decision.approve ? "Approve" : "Reject"}</button>
+      </div>
+    </CardDialog>}
+  </section>;
+}
 
 function useCardData<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
@@ -231,7 +286,7 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const [customers, setCustomers] = useState(() => [...new Map(options.customers.map((customer) => [customer.id, customer])).values()]);
   const [stops, setStops] = useState(options.routeStops);
   const assignedRoute = options.routes.find(({ id }) => id === (options.assignment ? options.assignment.routeId : employee.assigned_route_id));
-  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (assignedRoute?.territory_id || employee.assigned_territory_id);
+  const savedTerritoryId = options.assignment ? options.assignment.territoryId : (employee.assigned_territory_id ?? assignedRoute?.territory_id);
   const [territoryId, setTerritory] = useState(savedTerritoryId ?? "");
   const [routeId, setRoute] = useState(assignedRoute?.id ?? "");
   const [savedArea, setSavedArea] = useState({ territoryId, routeId });
@@ -239,6 +294,10 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const [savedSelection, setSavedSelection] = useState(selected);
   const [creating, setCreating] = useState<"territory" | "route" | null>(null);
   const [name, setName] = useState("");
+  const [geo, setGeo] = useState<TerritoryGeoSelection | null>(null);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
+  const [routeFrom, setRouteFrom] = useState("");
+  const [routeTo, setRouteTo] = useState("");
   const [search, setSearch] = useState("");
   const [member, setMember] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -251,7 +310,21 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
   const customerSelectionChanged = selected.length !== savedSelection.length || selected.some(id => !savedSelection.includes(id));
   const assignmentChanged = territoryId !== savedArea.territoryId || routeId !== savedArea.routeId || customerSelectionChanged;
   const selectedRoute = routes.find((route) => route.id === routeId);
-  const assignmentMismatch = Boolean(selectedRoute && selectedRoute.territory_id !== territoryId);
+  const { mismatch: assignmentMismatch, matchingTerritory } = assignmentRepairOptions(territoryId, selectedRoute,
+    territories.find(territory => territory.id === selectedRoute?.territory_id));
+  const chooseTerritory = (id: string, keepRoute = false) => {
+    clear();
+    if (id && id !== territoryId && assignmentMismatch) {
+      // A mismatch can hide a saved direct link. Keep it when the corrected
+      // territory makes it eligible again. Other customers remain unselected.
+      const restored = customers.filter(customer => customer.is_active !== false &&
+        customer.assigned_salesman_id === employee.id && customer.assigned_territory_id === id);
+      setSelected(current => [...new Set([...current, ...restored.map(customer => customer.id)])]);
+    }
+    setTerritory(id);
+    if (!keepRoute) setRoute("");
+    setMember("");
+  };
   const candidates = customers.filter((customer) => customer.is_active !== false && (routeId
     ? customer.assigned_territory_id === territoryId && !routeStops.has(customer.id)
     : !customer.assigned_territory_id));
@@ -266,19 +339,29 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
     setSavedArea({ territoryId, routeId });
     onAssigned(territories.find((territory) => territory.id === territoryId), routeId || null);
   }, "Assignment saved");
+  const routeName = name.trim() || [routeFrom.trim(), routeTo.trim()].filter(Boolean).join(" → ");
   const create = () => save(async () => {
     if (creating === "territory") {
-      const result = await cardRequest<{ territory: Territory }>("/api/territories", "POST", { name: name.trim() });
+      const result = await cardRequest<{ territory: Territory }>("/api/territories", "POST", {
+        name: name.trim() || geo?.name || "",
+        description: geo?.description ?? "",
+        center_lat: geo?.centerLat ?? null,
+        center_lng: geo?.centerLng ?? null,
+        radius_km: geo?.radiusKm ?? null,
+      });
       setTerritories((rows) => [...rows, result.territory]);
       setTerritory(result.territory.id);
       setRoute("");
     } else {
-      const result = await cardRequest<{ route: SalesRoute }>("/api/routes", "POST", { territory_id: territoryId, name: name.trim() });
+      const result = await cardRequest<{ route: SalesRoute }>("/api/routes", "POST", { territory_id: territoryId, name: routeName });
       setRoutes((rows) => [...rows, result.route]);
       setRoute(result.route.id);
     }
     setCreating(null);
     setName("");
+    setGeo(null);
+    setRouteFrom("");
+    setRouteTo("");
   }, creating === "territory" ? "Territory created" : "Route created");
   const addMember = () => save(async () => {
     if (routeId) {
@@ -297,41 +380,138 @@ function AssignmentForm({ employee, options, customersOnly, onAssigned, onOpenAr
     setMember("");
   }, routeId ? "Route stop added" : "Customer added to territory");
 
+  const selectedTerritory = territories.find((territory) => territory.id === territoryId);
+  const territoryArea = selectedTerritory?.center_lat != null && selectedTerritory?.center_lng != null
+    ? { centerLat: selectedTerritory.center_lat, centerLng: selectedTerritory.center_lng, radiusKm: Number(selectedTerritory.radius_km ?? 3) }
+    : null;
+  const mapStops: RouteMapStop[] = stops
+    .filter((stop) => stop.route_id === routeId && stop.latitude != null && stop.longitude != null)
+    .map((stop) => {
+      const customer = customers.find(({ id }) => id === stop.customer_id);
+      return {
+        key: stop.id, customerId: stop.customer_id, customerName: customer?.customer_name,
+        label: stop.label ?? customer?.customer_name ?? "Stop", address: stop.address ?? "",
+        latitude: Number(stop.latitude), longitude: Number(stop.longitude),
+      };
+    });
+  const pinStop = async (stop: RouteMapStop) => {
+    if (!routeId) return;
+    const { stop: saved } = await cardRequest<{ stop: SalesRouteStop }>(`/api/routes/${routeId}`, "POST", {
+      action: "add_stop", customer_id: stop.customerId ?? null, label: stop.label,
+      address: stop.address, latitude: stop.latitude, longitude: stop.longitude,
+    });
+    setStops((current) => [...current, saved]);
+    if (stop.customerId) setSelected((current) => current.includes(stop.customerId!) ? current : [...current, stop.customerId!]);
+  };
+
   return (
     <div className="space-y-4">
       {toast}
+      {!customersOnly && (selectedTerritory || selectedRoute) && (
+        <section aria-label="Assigned area and route" className="space-y-2 rounded-xl border border-border p-3">
+          <p className="text-sm">
+            <span className="font-semibold">{selectedTerritory?.name ?? "No territory"}</span>
+            {territoryArea && <span className="text-body"> · {territoryArea.radiusKm} km radius</span>}
+            {selectedRoute && <span className="text-body"> · Route: <span className="font-medium text-foreground">{selectedRoute.name}</span></span>}
+          </p>
+          {territoryArea
+            ? <RouteMapBuilder key={`${territoryId}-${routeId}`} readOnly territoryArea={territoryArea} stops={mapStops}
+                fallback={<AssignedCustomerAreas customers={customers.filter(customer => savedSelection.includes(customer.id))} noArea="Area unspecified" />} />
+            : <p className="text-sm text-body">This territory has no saved map area yet. Create a territory on the map to set its radius, then pin route shops inside it.</p>}
+        </section>
+      )}
       {assignmentMismatch && <div className="space-y-2 rounded-xl bg-warning/10 p-3 text-sm text-warning-text">
-        <p>The assigned route belongs to a different territory. Choose a matching territory and route before saving.</p>
+        <p>The current territory and route do not match. Choose how to correct the assignment, then save.</p>
+        {!customersOnly && <div className="flex flex-wrap gap-2">
+          {matchingTerritory && <button type="button" className={control} disabled={busy} onClick={() => chooseTerritory(matchingTerritory.id, true)}>
+            Use {matchingTerritory.name} and keep route
+          </button>}
+          <button type="button" className={control} disabled={busy} onClick={() => chooseTerritory(territoryId)}>Remove route from employee</button>
+        </div>}
         {onOpenArea && <button type="button" className={control} onClick={onOpenArea}>Open Area &amp; routes</button>}
       </div>}
       {!customersOnly && <>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-medium">Territory
-            <select className={input} value={territoryId} onChange={(event) => { clear(); setTerritory(event.target.value); setRoute(""); setMember(""); }}>
+            <select className={input} value={territoryId} onChange={(event) => chooseTerritory(event.target.value)}>
               <option value="">Unassigned</option>
               {territories.filter((territory) => territory.is_active !== false || territory.id === territoryId).map((territory) => <option value={territory.id} key={territory.id}>{territory.name}</option>)}
             </select>
           </label>
           <label className="grid gap-1 text-sm font-medium">Route
-            <select aria-label="Route" className={input} disabled={!territoryId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
+            <select aria-label="Route" className={input} disabled={!territoryId && !routeId} value={routeId} onChange={(event) => { clear(); setRoute(event.target.value); setMember(""); }}>
               <option value="">Unassigned</option>
               {routes.filter((route) => route.id === routeId || (route.territory_id === territoryId && route.is_active !== false)).map((route) => <option value={route.id} key={route.id}>{route.name}</option>)}
             </select>
           </label>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={control} onClick={() => { clear(); setCreating("territory"); setName(""); }}>Create territory</button>
-          <button type="button" className={control} disabled={!territoryId} onClick={() => { clear(); setCreating("route"); setName(""); }}>Create route</button>
+          <button type="button" className={control} onClick={() => { clear(); setCreating("territory"); setName(""); setGeo(null); setMapUnavailable(false); }}>Create territory</button>
+          <button type="button" className={control} onClick={() => { clear(); setCreating("route"); setName(""); setRouteFrom(""); setRouteTo(""); }}>Create route</button>
         </div>
-        {creating && <form className="flex flex-wrap items-end gap-2 rounded-xl border border-border bg-muted/30 p-3" onSubmit={(event) => { event.preventDefault(); if (name.trim()) void create(); }}>
-          <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">{creating === "territory" ? "Territory name" : "Route name"}
-            <input className={input} value={name} required onChange={(event) => setName(event.target.value)} />
+        {creating === "territory" && <form className="space-y-3 rounded-xl border border-border bg-muted/30 p-3" onSubmit={(event) => { event.preventDefault(); if ((name.trim() || geo?.name) && (geo || mapUnavailable)) void create(); }}>
+          <label className="grid gap-1 text-sm font-medium">Territory name
+            <input className={input} value={name} placeholder={geo?.name || "e.g. Kotla Arab Ali Khan"} onChange={(event) => setName(event.target.value)} />
           </label>
-          <button type="submit" className={primary} disabled={busy || !name.trim()}>Create</button>
-          <button type="button" className={control} onClick={() => setCreating(null)}>Cancel</button>
+          <p className="text-sm text-body">Search or tap the area on the map, then set the radius (2 km, 3 km, or your choice). That circle becomes the territory.</p>
+          <TerritoryMapPicker onSelect={(selection) => { setGeo(selection); if (selection?.name) setName((current) => current.trim() ? current : selection.name); }}
+            onUnavailable={() => setMapUnavailable(true)} />
+          {!geo && !mapUnavailable && <p role="status" className="text-sm text-body">Pick the territory area on the map first.</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primary} disabled={busy || !(name.trim() || geo?.name) || (!geo && !mapUnavailable)}>Create territory</button>
+            <button type="button" className={control} onClick={() => setCreating(null)}>Cancel</button>
+          </div>
         </form>}
+        {creating === "route" && <form className="space-y-3 rounded-xl border border-border bg-muted/30 p-3" onSubmit={(event) => { event.preventDefault(); if (territoryId && routeName) void create(); }}>
+          <label className="grid gap-1 text-sm font-medium">Territory for this route
+            <select className={input} value={territoryId} required onChange={(event) => chooseTerritory(event.target.value)}>
+              <option value="">Select territory first</option>
+              {territories.filter((territory) => territory.is_active !== false).map((territory) => <option value={territory.id} key={territory.id}>{territory.name}</option>)}
+            </select>
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm font-medium">From
+              <input className={input} value={routeFrom} placeholder="Current location" onChange={(event) => setRouteFrom(event.target.value)} />
+            </label>
+            <label className="grid gap-1 text-sm font-medium">To
+              <input className={input} value={routeTo} placeholder="e.g. Lala Musa" onChange={(event) => setRouteTo(event.target.value)} />
+            </label>
+          </div>
+          <label className="grid gap-1 text-sm font-medium">Route name
+            <input className={input} value={name} placeholder={routeName || "From → To"} onChange={(event) => setName(event.target.value)} />
+          </label>
+          <p className="text-sm text-body">The route is created inside the selected territory. After creating it, pin each shop on the map inside the territory radius and pick or quick-create its customer.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primary} disabled={busy || !territoryId || !routeName}>Create route</button>
+            <button type="button" className={control} onClick={() => setCreating(null)}>Cancel</button>
+          </div>
+        </form>}
+        {routeId && territoryId && !assignmentMismatch && (
+          <section aria-label="Pin route shops" className="space-y-2 rounded-xl border border-border p-3">
+            <h3 className="text-sm font-semibold">Pin shops on this route</h3>
+            <p className="text-sm text-body">Tap a shop inside the territory circle. A popup lists your customers — select one or quick-create a new customer for that pin.</p>
+            <RouteMapBuilder key={`pin-${routeId}`} territoryArea={territoryArea} stops={mapStops}
+              customers={customers.filter((customer) => customer.is_active !== false && (!customer.assigned_territory_id || customer.assigned_territory_id === territoryId))}
+              onJoinTerritory={async (customerId) => {
+                await cardRequest(`/api/territories/${territoryId}/customers`, "PATCH", { add_customer_id: customerId });
+                setCustomers((current) => current.map((customer) => customer.id === customerId ? { ...customer, assigned_territory_id: territoryId } : customer));
+              }}
+              onCreateCustomer={async (pin) => {
+                const result = await cardRequest<{ customer: Customer }>("/api/customers", "POST", { ...pin, assigned_territory_id: territoryId });
+                if (!result.customer?.id) throw new Error("Unable to create customer.");
+                const customer = { ...result.customer, assigned_territory_id: territoryId };
+                setCustomers((current) => [...current.filter(({ id }) => id !== customer.id), customer]);
+                return customer;
+              }}
+              onAddStop={(stop) => { void save(async () => pinStop(stop), "Shop pinned on route"); }}
+              onRemoveStop={(key) => { void save(async () => {
+                await cardRequest(`/api/routes/${routeId}`, "DELETE", { stop_id: key });
+                setStops((current) => current.filter((stop) => stop.id !== key));
+              }, "Pin removed"); }} />
+          </section>
+        )}
       </>}
-      {!customersOnly && territoryId && !!candidates.length && (
+      {!customersOnly && !assignmentMismatch && territoryId && !!candidates.length && (
         <form className="flex flex-wrap items-end gap-2 rounded-xl border border-border p-3" onSubmit={(event) => { event.preventDefault(); if (member) void addMember(); }}>
           <label className="grid min-w-40 flex-1 gap-1 text-sm font-medium">{routeId ? "Customer stop" : "Unassigned customer"}
             <select className={input} value={member} onChange={(event) => { clear(); setMember(event.target.value); }}>
@@ -430,7 +610,7 @@ function ActionAccessForm({ employeeId, initial }: {
   const primaryAction = revision === 0 ? "Activate action access" : "Save action access";
   return <div className="space-y-4">
     {toast}
-    <p className="text-sm text-body">Collections requires an explicit action grant. Other features still use the existing feature permissions below. Personal tools stay available.</p>
+    <p className="text-sm text-body">Wizard grants control employee access when cutover is active. Collections and stock adjustment each require their own grant. Personal tools stay available.</p>
     <fieldset disabled={busy} className="space-y-3">
       <legend className="text-sm font-semibold">Choose employee access</legend>
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium">

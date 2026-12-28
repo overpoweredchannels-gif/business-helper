@@ -98,7 +98,7 @@ function main() {
     const pagePath = fileURLToPath(new URL("../src/app/page.tsx", import.meta.url));
     const pageSource = readFileSync(pagePath, "utf8");
     const purchaseSelect = pageSource.match(
-      /\.from\("purchase_transactions"\)\s*\.select\("([^"]*)"\)/,
+      /\.from\("purchase_transactions"\)\s*\.select\("([^"]*)"(?:\s*\+\s*splitColumn)?\)/,
     );
     assert.ok(purchaseSelect, "fetchPurchaseTransactions must select from purchase_transactions");
     const columns = (purchaseSelect[1] ?? "").split(",").map((c) => c.trim());

@@ -119,6 +119,7 @@ export function pendingSaleToTransaction(
         ? Math.max(0, cashReceived - total)
         : null,
     notes: input.notes ?? null,
+    split_tender: input.payment_parts,
   };
 }
 

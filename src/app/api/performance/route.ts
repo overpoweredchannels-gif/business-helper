@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/identity/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { collectionAccess } from "@/lib/identity/collection-access";
+import { employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
 
 export const runtime = "nodejs";
 
@@ -13,6 +14,9 @@ export async function GET(request: NextRequest) {
   const permission = await requirePermission(request, "location_view");
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
+  }
+  if (employeeActionCutoverEnabled() && !permission.actor.isOwner) {
+    return NextResponse.json({ ok: false, error: "Owner access required for team performance." }, { status: 403 });
   }
 
   const supabase = createSupabaseService();

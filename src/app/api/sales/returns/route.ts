@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { createSupabaseUserClient } from "@/lib/supabase/server";
 import { buildOrganizationContext } from "@/lib/identity/api-context";
 import { requireSalesTool } from "@/lib/sales/authorization";
-import { canViewAllSales } from "@/lib/sales/access";
-import { validateSalesReturnInput } from "@/lib/sales/validation";
+import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
+import { normalizeOptionalDate, normalizeOptionalNumber, normalizeOptionalText, validateSalesReturnInput } from "@/lib/sales/validation";
 import { generateInvoiceNumberWithClient } from "@/lib/invoices/invoice-number-service";
 
 export const runtime = "nodejs";
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
 
-    const permission = await requireSalesTool(request, "returns");
+    const permission = await requireWizardAction(request, "sales.return", () => requireSalesTool(request, "returns"), { customerRange: "assigned" });
     if (!permission.allowed || !permission.actor) {
       return NextResponse.json(
         { ok: false, error: permission.reason ?? "Forbidden" },
@@ -74,6 +74,20 @@ export async function POST(request: NextRequest) {
     const customerId = String(body?.customerId ?? "");
     const requestKey =
       typeof body?.requestKey === "string" && body.requestKey.length > 0 ? body.requestKey : null;
+    if (employeeActionCutoverEnabled()) {
+      const { data, error } = await supabase.rpc("post_employee_sales_return", {
+        p_request: requestKey, p_customer: customerId, p_invoice: salesTransactionId,
+        p_date: normalizeOptionalDate(body.returnDate), p_reason: normalizeOptionalText(body.reason),
+        p_lines: lines.map(line => ({ ...line, quantity: normalizeOptionalNumber(line.quantity),
+          unit_price: normalizeOptionalNumber(line.unit_price), discount: normalizeOptionalNumber(line.discount) ?? 0,
+          batch_number: normalizeOptionalText(line.batch_number), expiry_date: normalizeOptionalDate(line.expiry_date) })),
+      });
+      if (!error) return NextResponse.json(data);
+      if (error.code === "42501") return NextResponse.json({ ok: false, error: "Sales return access required." }, { status: 403 });
+      if (error.code === "22023") return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+      if (error.code?.startsWith("22")) return NextResponse.json({ ok: false, error: "Check the sales return details." }, { status: 400 });
+      return NextResponse.json({ ok: false, error: "Could not save the sales return." }, { status: 503 });
+    }
     // A PostgREST error for a column that does not exist yet
     // (Postgres 42703): the `request_key` column lands with the S7
     // SQL (`src/lib/migrations/returns_expenses_idempotency.sql`,

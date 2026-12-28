@@ -274,6 +274,7 @@ async function main(): Promise<void> {
       const tx = serverTx("tx-server-4", "key-will-be-set-below");
       const calls = installFetchStub(() => jsonResponse(200, { transaction: tx, items: [] }));
       const result = await createPurchase(purchaseInput());
+      assert.ok("transaction" in result);
       assert.equal(result.transaction.id, "tx-server-4", "the online save returns the transaction");
       assert.equal(calls.length, 1, "one POST for the online save");
       assert.equal(calls[0].url, CLOUD_URL, "the online save posts to the Vercel endpoint");
@@ -322,6 +323,7 @@ async function main(): Promise<void> {
       fiveHundred.status = 500;
       assert.equal(shouldParkPurchaseSaveError(fiveHundred), false, "a 500 never parks on the web build");
       assert.equal(shouldParkPurchaseSaveError(new TypeError("fetch failed")), false, "a network failure never parks on the web build");
+      assert.equal(shouldParkPurchaseSaveError(new TypeError("fetch failed"), true), true, "web split purchases retain their queued parts after disconnect");
     } finally {
       restoreGlobals();
     }
@@ -398,8 +400,8 @@ async function main(): Promise<void> {
   //    touches the service-role key or the create RPC directly.
   {
     const page = readFileSync(join(process.cwd(), "src/app/page.tsx"), "utf8");
-    assert.match(page, /shouldParkPurchaseSaveError\(caught\)/, "page.tsx parks the online save via shouldParkPurchaseSaveError");
-    assert.match(page, /savePurchaseLocally\(requestKey\)/, "page.tsx parks with the request key the failed attempt used");
+    assert.match(page, /shouldParkPurchaseSaveError\(caught, !!paymentParts\)/, "page.tsx parks eligible desktop and web split failures");
+    assert.match(page, /savePurchaseLocally\(requestKey \?\? splitKey\)/, "page.tsx parks with the key the failed attempt used");
     const route = readFileSync(join(process.cwd(), "src/app/api/purchases/route.ts"), "utf8");
     assert.match(route, /desktopPreflightResponse/, "the purchases route answers the desktop preflight");
     assert.match(route, /applyCors\(/, "the purchases route applies loopback-only CORS");
@@ -423,6 +425,35 @@ async function main(): Promise<void> {
     const row = newLocalPurchaseRow(purchaseInput(), "key-parked-1");
     assert.equal(row.id, "key-parked-1", "a supplied id becomes the row id (the request key)");
     assert.equal(row.syncStatus, "pending", "the parked row starts pending");
+  }
+
+  // A web split whose response is lost replays both saved accounts with the same key.
+  {
+    const { win } = stubWindow();
+    installWindow(win);
+    try {
+      const key = "web-split-replay";
+      const parts = [
+        { amount: "60", method: "bank", payment_account_id: "account-one" },
+        { amount: "40", method: "card", payment_account_id: "account-two" },
+      ];
+      const backend = getLocalPurchasesBackend();
+      await backend.upsert(SCOPE, newLocalPurchaseRow({ ...purchaseInput(), payment_parts: parts }, key));
+      const server = unknownStatusSupabase();
+      let postCount = 0;
+      const fetchImpl = async (_url: string, init?: RequestInit) => {
+        assert.deepEqual(JSON.parse(String(init?.body)), { ...purchaseInput(), payment_parts: parts, request_key: key });
+        if (++postCount === 1) throw new TypeError("fetch failed");
+        return jsonResponse(200, { transaction: { ...serverTx("web-split", key), split_tender: parts }, items: [] });
+      };
+      await drainPendingPurchases(server, SCOPE, { fetchImpl });
+      assert.deepEqual((await backend.list(SCOPE))[0].input.payment_parts, parts);
+      assert.equal((await drainPendingPurchases(server, SCOPE, { fetchImpl })).confirmedCount, 1);
+      assert.deepEqual(await backend.list(SCOPE), []);
+      assert.equal(postCount, 2);
+    } finally {
+      restoreGlobals();
+    }
   }
 
   console.log("Slice 4 purchases local-first passed: desktop cloud submit, web unchanged, 500 parks with the same key, pre-existing rows re-drive, engine trigger");

@@ -108,7 +108,8 @@ export class LocalStorageSaleQueueBackend implements SaleQueueBackend {
     try {
       if (queue.length === 0) window.localStorage.removeItem(queueStorageKey(scope));
       else window.localStorage.setItem(queueStorageKey(scope), JSON.stringify(queue));
-    } catch {
+    } catch (error) {
+      if (queue.some(attempt => attempt.input.payment_parts)) throw error;
       /* Storage full or blocked: the caller's in-memory copy still holds the attempt. */
     }
   }

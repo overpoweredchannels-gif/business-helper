@@ -59,6 +59,7 @@ export interface LedgerFilters {
 
 export interface SalesLedgerFilters extends LedgerFilters {
   customerId?: string | null;
+  customerIds?: string[] | null;
   /** Profile id of the salesman who created the sale (created_by_profile_id). */
   salesmanProfileId?: string | null;
   paymentType?: string | null;

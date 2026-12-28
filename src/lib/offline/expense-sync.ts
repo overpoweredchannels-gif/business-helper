@@ -43,6 +43,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { requestBrowserCreateApproval } from "@/lib/identity/browser-create-approval";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { isDesktopApp } from "@/lib/offline/identity-cache";
 import {
@@ -68,7 +69,7 @@ export interface ExpenseServer {
     expense?: Record<string, unknown>;
   }>;
   /** Insert one expense with its client request key; returns the server id. */
-  submit(input: Record<string, unknown>, requestKey: string): Promise<{ expenseId: string }>;
+  submit(input: Record<string, unknown>, requestKey: string): Promise<{ expenseId: string } | { approvalRequestId: string }>;
   /** Best-effort: mark a purchase's expense review as done. Never throws. */
   markPurchaseExpenseReviewed(purchaseId: string): Promise<void>;
 }
@@ -86,6 +87,8 @@ export function expenseMatchesInput(
 ): boolean {
   const same = (key: string): boolean =>
     String(expense[key] ?? "") === String(input[key] ?? "");
+  const decimal = (value: unknown) => String(value ?? "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  const sameDecimal = (key: string) => decimal(expense[key]) === decimal(input[key]);
   return (
     same("expense_type") &&
     Number(expense.amount ?? 0) === Number(input.amount ?? 0) &&
@@ -94,7 +97,9 @@ export function expenseMatchesInput(
     same("supplier_id") &&
     same("customer_id") &&
     same("purchase_transaction_id") &&
-    same("sales_transaction_id")
+    same("sales_transaction_id") &&
+    same("payment_account_id") && same("account_currency") &&
+    sameDecimal("account_amount") && sameDecimal("exchange_rate")
   );
 }
 
@@ -117,6 +122,9 @@ export function createExpenseServer(supabase: SupabaseClient): ExpenseServer {
       return { status: "confirmed", expense };
     },
     async submit(input: Record<string, unknown>, requestKey: string) {
+      const approval = await requestBrowserCreateApproval(supabase, "expenses.create", input, requestKey);
+      if (approval && "approvalRequestId" in approval) return approval;
+      if (approval && "id" in approval) return { expenseId: approval.id };
       const { data, error } = await supabase
         .from("expenses")
         .insert({ ...input, request_key: requestKey })
@@ -270,7 +278,7 @@ export async function parkExpenseAsSyncIssue(
   }
 }
 
-export type ExpenseSyncOutcome = "synced" | "parked" | "queued";
+export type ExpenseSyncOutcome = "synced" | "parked" | "queued" | "approval";
 
 export interface ExpenseSyncOptions {
   server?: ExpenseServer;
@@ -357,6 +365,11 @@ export async function syncOneExpense(
     }
     try {
       const submitted = await server.submit(row.input, row.id);
+      if ("approvalRequestId" in submitted) {
+        await backend.remove(scope, row.id);
+        notifyLocalExpensesChanged();
+        return "approval";
+      }
       const expense = { ...row.input, id: submitted.expenseId, request_key: row.id };
       return confirmRow(expense);
     } catch (error) {
@@ -425,6 +438,8 @@ export async function drainPendingExpenses(
     const outcome = await syncOneExpense(supabase, scope, row, drainOptions);
     if (outcome === "synced") {
       result.confirmedCount += 1;
+      changed = true;
+    } else if (outcome === "approval") {
       changed = true;
     } else if (outcome === "parked") {
       result.parkedCount += 1;

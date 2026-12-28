@@ -178,10 +178,8 @@ async function main(): Promise<void> {
     { allowed: true, employee: activeRow },
     "admin role is admitted as an employee, not as a see-all role",
   );
-  assert.ok(
-    routeSrc.includes('const canSeeAll = actor.isOwner === true || actor.role === "owner";'),
-    "GET canSeeAll is owner-only (revised patch)",
-  );
+  assert.match(routeSrc, /scope !== "mine" && await wizardActorAllows\(request, actor, "approvals.leave_review", actor.isOwner\)/,
+    "GET uses the leave review grant with an owner-only legacy path");
   assert.ok(!routeSrc.includes("requirePermission"), "route no longer uses a permission gate anywhere");
   assert.ok(!routeSrc.includes('permissions?.includes("field_sales")'), "old field_sales canSeeAll is gone");
   assert.ok(!routeSrc.includes("actor.permissions"), "route no longer reads actor.permissions anywhere");
@@ -249,8 +247,8 @@ async function main(): Promise<void> {
     "POST without an employee row answers 400, not a permission error",
   );
 
-  // --- PATCH stays owner-only (byte-identical to main) and approves. ---
-  assert.ok(routeSrc.includes("const permission = await requireOwner(request);"), "PATCH still uses requireOwner");
+  // --- PATCH reviews through the registered action. ---
+  assert.match(routeSrc, /requireWizardAction\(request, "approvals.leave_review", async \(\) => await requireOwner\(request\)\)/, "PATCH uses the review action with an owner-only legacy path");
   assert.ok(routeSrc.includes("reviewed_by: submittedBy?.id ?? null"), "PATCH sets reviewed_by");
   assert.ok(
     routeSrc.includes('if (status !== "approved" && status !== "rejected")'),

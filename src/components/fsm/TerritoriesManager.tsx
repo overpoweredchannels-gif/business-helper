@@ -46,6 +46,8 @@ export default function TerritoriesManager() {
   const [message, setMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [isOwner, setIsOwner] = useState(true);
   const [geoSelection, setGeoSelection] = useState<TerritoryGeoSelection | null>(null);
+  const [mapVersion, setMapVersion] = useState(0);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
   const [useGeoName, setUseGeoName] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [expandedTerritoryId, setExpandedTerritoryId] = useState<string | null>(null);
@@ -91,6 +93,10 @@ export default function TerritoriesManager() {
   }, [load]);
 
   const create = async () => {
+    if (!geoSelection && !mapUnavailable) {
+      setMessage({ type: "error", text: t('fsm.routes.areaRequired') });
+      return;
+    }
     if (!name.trim()) {
       setMessage({ type: "error", text: t('fsm.territories.nameRequired') });
       return;
@@ -101,7 +107,7 @@ export default function TerritoriesManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
-          description: description.trim(),
+          description: description.trim() || geoSelection?.description || "",
           center_lat: geoSelection?.centerLat ?? null,
           center_lng: geoSelection?.centerLng ?? null,
           radius_km: geoSelection?.radiusKm ?? null,
@@ -113,6 +119,8 @@ export default function TerritoriesManager() {
         setName("");
         setDescription("");
         setGeoSelection(null);
+        setMapUnavailable(false);
+        setMapVersion(version => version + 1);
         setUseGeoName(false);
         await load();
         setExpandedTerritoryId(data.territory.id);
@@ -158,8 +166,7 @@ export default function TerritoriesManager() {
     setGeoSelection(selection);
     if (selection) {
       setUseGeoName(true);
-      if (!name.trim()) setName(selection.name);
-      if (!description.trim()) setDescription(selection.description);
+      setName(current => current.trim() ? current : selection.name);
     }
   };
 
@@ -211,13 +218,13 @@ export default function TerritoriesManager() {
             <label style={{ fontSize: "0.75rem", color: "#374151" }}>{t('fsm.territories.descriptionLabel')}</label>
             <input style={inputStyle} value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
+          <div style={{ gridColumn: "1 / -1" }}>
+            {!mapUnavailable && <p className="text-sm">{t('fsm.routes.areaHint')}</p>}
+            <TerritoryMapPicker key={mapVersion} onSelect={handleGeoSelect} onUnavailable={() => setMapUnavailable(true)} />
+          </div>
           <button style={{ ...buttonStyle, ...overlayInputCss }} onClick={create}>
             {t('fsm.territories.addTerritory')}
           </button>
-
-          <div style={{ gridColumn: "1 / -1" }}>
-            <TerritoryMapPicker onSelect={handleGeoSelect} />
-          </div>
 
           {useGeoName && geoSelection && (
             <div style={{ gridColumn: "1 / -1", fontSize: "0.8rem", color: "#374151" }}>

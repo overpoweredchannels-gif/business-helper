@@ -1,3 +1,4 @@
+import { requireWizardAction, wizardReadScope } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner, requirePermission } from "@/lib/identity/authorization";
@@ -29,11 +30,14 @@ export function GET(request: NextRequest, context: { params: Promise<{ id: strin
 
 async function handleGet(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const permission = await requirePermission(request, "location_view");
-  if (!permission.allowed || !permission.actor) {
+  if (!permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
   const { id } = await params;
-  const canViewTeam = permission.actor.isOwner;
+  const range = await wizardReadScope(request, permission.actor, "territories.view_own", "territories.view_all",
+    permission.allowed ? permission.actor.isOwner ? "all" : "own" : null);
+  if (!range) return NextResponse.json({ ok: false, error: "Territory viewing access required." }, { status: 403 });
+  const canViewTeam = range === "all";
   const scope = canViewTeam ? null : await loadSalesmanAssignmentScope({ organizationId: permission.actor.organizationId, profileId: permission.actor.profileId });
   if (!canViewTeam && String(scope?.territory?.id ?? "") !== id) {
     return NextResponse.json({ ok: false, error: "This territory is not assigned to you." }, { status: 403 });
@@ -61,7 +65,7 @@ export function PATCH(request: NextRequest, context: { params: Promise<{ id: str
 }
 
 async function handlePatch(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "territories.assign_customers", async () => await requireOwner(request));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

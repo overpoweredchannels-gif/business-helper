@@ -9,6 +9,7 @@ import { FxRatesPanel } from "@/components/regional/FxRatesPanel";
 import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
 import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
+import BusinessLocationMapPicker from "@/components/settings/BusinessLocationMapPicker";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { PhoneWithCode } from "@/components/customers/PhoneWithCode";
 import { countNoSaleEvents, filterDrawerEvents, summarizeDrawerEvents, type DrawerEventRow } from "@/lib/print/drawer-events";
@@ -426,6 +427,7 @@ export function BusinessSettingsView({
                     {/* Location */}
                     <div className="bs-section-card space-y-4">
                       <h4 className="bs-card-title"><MapPin aria-hidden="true"/>{t('settings.profileLocation')}</h4>
+                      <BusinessLocationMapPicker latitude={businessSettingsLatitude} longitude={businessSettingsLongitude} disabled={!settingsReady || !owner || !profileExtrasAvailable} onSelect={(sel) => { if (sel.address) setBusinessSettingsAddress(sel.address); if (sel.city) setBusinessSettingsCity(sel.city); setBusinessSettingsLatitude(String(sel.latitude)); setBusinessSettingsLongitude(String(sel.longitude)); handleBusinessSettingsMapsUrlChange(sel.mapsUrl); }} />
                       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
                         <label className="flex min-w-0 flex-col gap-2 text-sm">
                           <span className="font-medium text-foreground">{t('customers.address')}</span>

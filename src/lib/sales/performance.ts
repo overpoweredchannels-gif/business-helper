@@ -7,6 +7,7 @@ export function isConfirmedEmployeeSale(status: string | null) {
 }
 
 export type PerformanceSale = {
+  split_tender?: unknown;
   id: string; invoice_number: string; sale_date: string | null; created_at: string;
   customer_id: string | null; total_amount: number | null; status: string | null;
   customers: { customer_name: string; shop_name: string | null } | null;

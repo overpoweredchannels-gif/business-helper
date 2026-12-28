@@ -10,6 +10,7 @@ import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
 import { formatRecordedDate } from "@/lib/regional/dates";
 import { localeFor } from "@/lib/regional/settings";
 import { useEmployeeBooksCurrency } from "./EmployeeBooksCurrency";
+import { InvoicePaymentBreakdown } from "@/components/settings/InvoiceMultiplePayment";
 
 export function MySalesPerformance() {
   const { t, language } = useRegional();
@@ -52,7 +53,8 @@ export function MySalesPerformance() {
       <ul className="grid gap-2">{rows.map(sale => <li key={sale.id} className="rounded border border-border p-3 text-sm">
         <div className="flex flex-wrap justify-between gap-2 font-medium"><span><bdi>{sale.invoice_number}</bdi></span><span><bdi>{money(performanceAmount(sale, filters.brand))}</bdi></span></div>
         <p><bdi>{sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.perf.customerFallback')}</bdi> · {formatRecordedDate([sale.sale_date, sale.created_at], localeFor(language))}</p>
-        <p className="text-muted-foreground"><bdi>{sale.sales_items.filter(item => !filters.brand || item.products?.brand_id === filters.brand).map(item => item.products?.name || t('salesman.perf.productFallback')).join(", ")}</bdi></p>
+        <p className="text-muted-foreground"><bdi>{sale.sales_items.filter(item => !filters.brand || item.products?.brand_id === filters.brand).map(item => `${item.products?.name || t('salesman.perf.productFallback')} × ${item.quantity}`).join(", ")}</bdi></p>
+        <InvoicePaymentBreakdown value={sale.split_tender} />
       </li>)}</ul>
     </>}
   </section><MyPendingSales /></>;

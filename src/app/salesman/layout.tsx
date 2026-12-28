@@ -11,6 +11,7 @@ import { Loader2 } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { employeeDisplayName, employeeSectionGrants, type EmployeeSectionPermissions } from "@/lib/identity/employee-card";
 import { EmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
+import type { WorkspaceAccess } from "@/lib/identity/workspace-access";
 
 interface MeResponse {
   ok: boolean;
@@ -19,6 +20,7 @@ interface MeResponse {
     employee: any;
     organization: { name?: string | null; working_hours?: any; regional_preferences?: unknown; books_currency?: unknown };
     permissions?: EmployeeSectionPermissions | null;
+    workspaceAccess?: WorkspaceAccess;
     canUseCollections?: boolean;
   };
   error?: string;
@@ -104,7 +106,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     <SalesmanLayout
       organizationName={me?.organization?.name}
       userName={name}
-      grantedSections={employeeSectionGrants(me?.permissions ?? {})}
+      grantedSections={me.workspaceAccess?.mode === "legacy" ? employeeSectionGrants(me.permissions ?? {}) : []}
+      workspaceAccess={me.workspaceAccess}
       canUseCollections={me.canUseCollections}
     >
       <EmployeeBooksCurrency.Provider value={currency}>{children}</EmployeeBooksCurrency.Provider>

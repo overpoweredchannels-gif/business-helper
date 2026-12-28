@@ -125,29 +125,28 @@ async function main() {
     assert.equal(roundMoney(Number.POSITIVE_INFINITY), 0);
   }
 
-  // (4) Both handlers round the payment amount and every allocation
-  // amount BEFORE validation, so validation compares exactly the values
-  // the RPC receives — and the RPC's two-decimal scale check can never
-  // trigger from the UI.
+  // (4) Single settlements retain their existing rounding. Split
+  // allocations keep the entered value so the split validator can reject
+  // unsupported precision rather than quietly rounding away a part.
   {
     assert.match(customerHandler, /const paymentAmount = roundMoney\(Number\(customerPaymentAmount\)\);/);
     assert.match(
       customerHandler,
-      /const allocationAmount = roundMoney\(Number\(customerPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\)\);/
+      /const entered = Number\(customerPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\);\s*const allocationAmount = customerSplitRows \? entered : roundMoney\(entered\);/
     );
     assert.match(supplierHandler, /const paymentAmount = roundMoney\(Number\(supplierPaymentAmount\)\);/);
     assert.match(
       supplierHandler,
-      /const allocationAmount = roundMoney\(Number\(supplierPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\)\);/
+      /const entered = Number\(supplierPaymentAllocationsByInvoice\[invoice\.transaction\.id\] \|\| 0\);\s*const allocationAmount = supplierSplitRows \? entered : roundMoney\(entered\);/
     );
     assert.ok(
       customerHandler.indexOf("roundMoney(Number(customerPaymentAmount))") <
-        customerHandler.indexOf("if (totalAllocationAmount > paymentAmount)"),
+        customerHandler.indexOf("if (!customerSplitRows && totalAllocationAmount > paymentAmount)"),
       "customer rounding precedes the total-vs-payment check"
     );
     assert.ok(
       supplierHandler.indexOf("roundMoney(Number(supplierPaymentAmount))") <
-        supplierHandler.indexOf("if (totalAllocationAmount > paymentAmount)"),
+        supplierHandler.indexOf("if (!supplierSplitRows && totalAllocationAmount > paymentAmount)"),
       "supplier rounding precedes the total-vs-payment check"
     );
   }

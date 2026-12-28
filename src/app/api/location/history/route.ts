@@ -2,6 +2,7 @@ import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
+import { wizardReadScope } from "@/lib/identity/action-cutover";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { dutyDayBounds, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 
@@ -34,7 +35,7 @@ async function handleGet(request: NextRequest) {
       { actor: permission.actor, allowed: permission.allowed && (own || permission.actor?.isOwner === true) },
     );
   }
-  if (!permission.allowed || !permission.actor) {
+  if (!permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
@@ -42,7 +43,10 @@ async function handleGet(request: NextRequest) {
   if (!profileId) {
     return NextResponse.json({ ok: false, error: "profile_id is required" }, { status: 400 });
   }
-  const canViewTeam = permission.actor.isOwner;
+  const range = await wizardReadScope(request, permission.actor, "tracking.view_own", "tracking.view_team",
+    permission.allowed ? permission.actor.isOwner ? "all" : "own" : null);
+  if (!range) return NextResponse.json({ ok: false, error: "Tracking access required." }, { status: 403 });
+  const canViewTeam = range === "all";
   if (!canViewTeam && profileId !== permission.actor.profileId) {
     return NextResponse.json({ ok: false, error: "You can only view your own location history" }, { status: 403 });
   }
