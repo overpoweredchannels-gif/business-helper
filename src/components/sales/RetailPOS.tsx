@@ -26,7 +26,7 @@ import { hasSubunit, subunitPriceFromMain } from "@/lib/tradeos/units";
 
 export type CounterSale = {
   lines: BarcodeLine[]; customerId: string | null; date: string;
-  paymentType: "cash" | "card" | "credit"; discount: string; discountType: "flat" | "percent"; tax: string;
+  paymentType: "cash" | "card" | "credit"; discount: string; discountType: "flat" | "percent"; tax: string; taxType?: "flat" | "percent"; wholesale?: boolean;
   /** Cash tender typed in the Cash Received box ("" when none typed). Held + restored exactly. */
   cashReceived?: string;
   /** Scan-unit preference in force for this sale. Held + restored exactly. */
@@ -44,7 +44,7 @@ const NO_SALE_REASON_KEYS: Record<NoSaleReasonCode, MessageKey> = {
   "other": "drawer.reasonOther",
 };
 
-export function RetailPOS({ scope, sale, products, customers, busy, owner, productNameFallback, staffDirectSale = false, walkInState = "idle", onRetryWalkIn, cashReceived, focusSignal, clearSignal = 0, onScan, onAdd, onUnit, onCustomer, onQuickAddCustomer, onLine, onRemove, onSave, onCashReceived, onDiscount, onDiscountType, onNotes, onAdvanced, onRestore, onClear, onPaymentType, drawerNoSaleAllowed = false, onDrawerNoSale, onDrawerTestOpen, onDrawerConnect, onCustomizeReceipt, paymentAccountSlot }: {
+export function RetailPOS({ scope, sale, products, customers, busy, owner, productNameFallback, staffDirectSale = false, walkInState = "idle", onRetryWalkIn, cashReceived, focusSignal, clearSignal = 0, onScan, onAdd, onUnit, onCustomer, onQuickAddCustomer, onLine, onRemove, onSave, onCashReceived, onDiscount, onDiscountType, onNotes, onAdvanced, onRestore, onClear, onPaymentType, drawerNoSaleAllowed = false, onDrawerNoSale, onDrawerTestOpen, onDrawerConnect, onCustomizeReceipt, paymentAccountSlot, wholesaleMode = false, onWholesaleMode, onTax, onTaxType, invoiceNumberPreview, onSaleDate }: {
   scope: string; sale: CounterSale; products: Product[]; customers: Customer[]; busy: boolean; owner: boolean;
   /** Names of products scanned/added while the products list was stale:
    * a line whose product is missing from `products` shows its scanned
@@ -94,6 +94,15 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
    */
   onCustomizeReceipt?: () => void;
   paymentAccountSlot?: ReactNode;
+  /** Wholesale mode (Umair 2026-12-28): same POS screen, toggle adds
+   * Credit payment, bonus lines, sale date + invoice number. No
+   * separate wholesale section/screen. */
+  wholesaleMode?: boolean;
+  onWholesaleMode?: (on: boolean) => void;
+  onTax?: (value: string) => void;
+  onTaxType?: (type: "flat" | "percent") => void;
+  invoiceNumberPreview?: string;
+  onSaleDate?: (date: string) => void;
 }) {
   const [held, setHeld] = useState<HeldSale[]>([]);
   const [heldOpen, setHeldOpen] = useState(false);
@@ -404,6 +413,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     invoiceDiscount: sale.discount,
     invoiceDiscountType: sale.discountType,
     taxRate: sale.tax,
+    taxType: sale.taxType ?? "percent",
     paymentType: sale.paymentType,
     currency: getActiveBooksCurrency(),
     cashReceived,
@@ -418,6 +428,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     invoiceDiscount: draft.discount,
     invoiceDiscountType: draft.discountType,
     taxRate: draft.tax,
+    taxType: draft.taxType ?? "percent",
     paymentType: draft.paymentType,
     allowInvoiceAdjustments: true,
   }).amounts?.total ?? null;
@@ -523,7 +534,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     // Discount done: land on this row's Add Product Line (beside
     // Remove). Enter/ArrowRight there opens Find product for another
     // line; ArrowDown continues to payment.
-    if (!focusVisible(`[data-pos-add-line="${index}"]`) && !focusVisible("[data-pay-option][aria-pressed=\"true\"]")) focusVisible("[data-pay-option]");
+    if (wholesaleMode && focusVisible(`[data-pos-bonus="${index}"]`)) return; if (!focusVisible(`[data-pos-add-line="${index}"]`) && !focusVisible("[data-pay-option][aria-pressed=\"true\"]")) focusVisible("[data-pay-option]");
   };
   // Keyboard-only sale flow, discount-type step (2026-10-26): Enter on a
   // line's Price goes to that line's discount TYPE select first (it
@@ -595,9 +606,18 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    // Payment was chosen before discount: cash asks Cash Received next;
-    // card/bank/split Enter here saves and opens the receipt.
+    // Total Bill Tax next (amount/%), then cash received / save.
+    if (focusVisible("#pos-invoice-tax-type")) return;
     if (sale.paymentType === "cash" && !document.querySelector("[data-split-amount]")) { focusVisible("#pos-cash-received"); return; }
+    clearPosPaymentEnter();
+    if (saveDisabled) { focusFirstIssueField(); return; }
+    onSave();
+  };
+  const handleTotalBillTaxKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    event.preventDefault(); event.stopPropagation();
+    if (sale.paymentType === "cash" && !document.querySelector("[data-split-amount]")) { focusVisible("#pos-cash-received"); return; }
+    if (sale.paymentType === "credit" && !document.querySelector("[data-split-amount]")) { focusVisible("#pos-amount-received-now"); return; }
     clearPosPaymentEnter();
     if (saveDisabled) { focusFirstIssueField(); return; }
     onSave();
@@ -683,7 +703,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
   return <div className="retail-pos-workspace space-y-4" data-context-help-skip>
     <div className="retail-pos-header flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">{t("pos.scanHint").replace("{action}", owner || staffDirectSale ? t("pos.hintPayAndSave") : t("pos.sendForApproval"))}</p>
-      <button type="button" disabled={busy} onClick={onAdvanced} className="min-h-11 rounded-lg border px-4 text-sm font-medium">{t("pos.wholesaleButton")}</button>
+      <button type="button" data-pos-wholesale-toggle aria-pressed={wholesaleMode} disabled={busy} onClick={() => onWholesaleMode ? onWholesaleMode(!wholesaleMode) : onAdvanced()} className={`min-h-11 rounded-lg border px-4 text-sm font-medium ${wholesaleMode ? "border-primary bg-primary text-primary-foreground" : ""}`}>{t("pos.wholesaleButton")}{wholesaleMode ? " ✓" : ""}</button>{wholesaleMode && <span className="text-sm text-muted-foreground">{invoiceNumberPreview ? `#${invoiceNumberPreview}` : ""}</span>}{wholesaleMode && onSaleDate && <input aria-label={t("sell.saleDate")} type="date" value={sale.date} max={new Date().toISOString().slice(0,10)} onChange={e => onSaleDate(e.target.value)} className="min-h-11 rounded border border-input bg-background px-2 text-sm" />}
       {onDrawerNoSale && <button type="button" disabled={busy} onClick={openNoSaleDialog} className="min-h-11 rounded-lg border px-4 text-sm font-medium disabled:opacity-40">{t("drawer.openDrawer")}</button>}
     </div>
     <fieldset disabled={busy} className="retail-pos-entry grid min-w-0 gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
@@ -702,7 +722,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
         {onQuickAddCustomer && <button type="button" onClick={onQuickAddCustomer} className="min-h-11 self-start rounded border border-primary px-3 py-2 text-sm font-medium text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">+ {t("pos.newCustomer")}</button>}
       </div>
     </fieldset>
-    <div data-pos-desktop-table className="hidden overflow-x-auto rounded-xl border bg-card sm:block"><table className="w-full min-w-[680px] text-sm"><thead className="bg-muted text-left"><tr>{[t("sell.product"), t("pos.unit"), t("sell.quantity"), t("pos.price"), t("common.discount"), t("common.total"), ""].map((text, index) => <th key={index} className="p-3">{text}</th>)}</tr></thead>
+    <div data-pos-desktop-table className="hidden overflow-x-auto rounded-xl border bg-card sm:block"><table className="w-full min-w-[680px] text-sm"><thead className="bg-muted text-left"><tr>{[t("sell.product"), t("pos.unit"), t("sell.quantity"), t("pos.price"), t("common.discount"), ...(wholesaleMode ? [t("sell.bonus")] : []), t("common.total"), ""].map((text, index) => <th key={index} className="p-3">{text}</th>)}</tr></thead>
       <tbody>{saleRows.map(({ line, index, product, lineTotal, productName, subunitCaption }) => <tr key={index} className="border-t">
         <td className="p-3 font-medium">{productName}{Number(line.bonus) > 0 && <small className="block">{t("pos.bonusFree").replace("{count}", String(line.bonus))}</small>}{bonusIssue(index) && <small className="block text-destructive" role="alert">{bonusIssue(index)}</small>}</td>
         <td className="p-2"><select data-pos-unit={index} aria-label={t("pos.ariaUnit").replace("{product}", productName)} value={line.unit_mode ?? "main"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-quantity="${index}"]`, event)} onChange={event => handleLineUnitChange(index, event)} className="min-h-11 rounded border border-input bg-background px-2"><option value="main">{product?.unit_type || t("pos.unitMain")}</option>{Number(product?.units_per_pack) > 0 && <option value="subunit">{product?.subunit_type || t("pos.unitPiece")}</option>}</select></td>
@@ -714,9 +734,9 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
           {field === "selling_price" && subunitCaption && <span className="mt-1 block text-xs text-muted-foreground tabular-nums">{subunitCaption}</span>}
           {fieldIssue(field, index) && <span className="block max-w-32 text-xs text-destructive" role="alert">{fieldIssue(field, index)}</span>}
         </td>)}
-        <td className="p-3 font-medium tabular-nums">{lineTotal === null ? <span className="text-muted-foreground">{t("sell.unavailable")}</span> : formatBooksMoney(lineTotal)}</td>
+        {wholesaleMode && <td className="p-2"><input data-pos-bonus={index} aria-label={t("sell.bonus")} type="text" inputMode="decimal" value={line.bonus ?? ""} disabled={busy} onChange={event => onLine(index, "bonus", event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); focusVisible(`[data-pos-add-line="${index}"]`); } }} className="min-h-11 w-20 rounded border border-input bg-background px-2 tabular-nums" /></td>}<td className="p-3 font-medium tabular-nums">{lineTotal === null ? <span className="text-muted-foreground">{t("sell.unavailable")}</span> : formatBooksMoney(lineTotal)}</td>
         <td className="p-2"><div className="flex gap-2"><button type="button" data-pos-remove={index} disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); focusVisible(`[data-pos-add-line="${index}"]`); } if (event.key === "ArrowLeft") { event.preventDefault(); focusVisible(`[data-pos-discount-value="${index}"]`); } }} onClick={() => onRemove(index)} className="min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("sell.remove")}</button><button type="button" data-pos-add-line={index} disabled={busy} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); focusVisible("[data-pos-barcode-box] input"); } if (event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); focusVisible(`[data-pos-remove="${index}"]`); } if (event.key === "ArrowDown") { event.preventDefault(); event.stopPropagation(); if (!focusVisible("[data-pay-option][aria-pressed=\"true\"]")) focusVisible("[data-pay-option]"); } }} onClick={() => focusVisible("[data-pos-barcode-box] input")} className="min-h-11 whitespace-nowrap rounded border border-primary px-3 font-medium text-primary">{t("sell.addProductLine")}</button></div></td>
-      </tr>)}{!sale.lines.length && <tr><td colSpan={7} className="p-3">{emptyBasket}</td></tr>}</tbody></table></div>
+      </tr>)}{!sale.lines.length && <tr><td colSpan={wholesaleMode ? 8 : 7} className="p-3">{emptyBasket}</td></tr>}</tbody></table></div>
     <div data-pos-mobile-basket className="space-y-3 sm:hidden" aria-label={t("pos.basketLabel")}>
       {saleRows.map(({ line, index, product, lineTotal, productName, subunitCaption }) => <article data-pos-mobile-row key={index} className="rounded-xl border border-border bg-card p-3">
         <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-medium [overflow-wrap:anywhere]">{productName}</p>{Number(line.bonus) > 0 && <small className="block">{t("pos.bonusFree").replace("{count}", String(line.bonus))}</small>}{bonusIssue(index) && <small className="block text-destructive" role="alert">{bonusIssue(index)}</small>}</div><p className="shrink-0 font-semibold tabular-nums">{lineTotal === null ? <span className="text-muted-foreground">{t("sell.unavailable")}</span> : formatBooksMoney(lineTotal)}</p></div>
@@ -728,7 +748,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="text-xs font-medium">{t("pos.price")}<input data-pos-price={index} aria-label={t("pos.ariaPrice").replace("{product}", productName)} type="text" inputMode="decimal" value={line.selling_price} disabled={busy} onChange={event => onLine(index, "selling_price", event.target.value)} onKeyDown={event => handleLinePriceKeyDown(index, event)} className="mt-1 min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" />{subunitCaption && <span className="mt-1 block text-xs text-muted-foreground tabular-nums">{subunitCaption}</span>}{fieldIssue("selling_price", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("selling_price", index)}</span>}</label>
               <div className="text-xs font-medium"><span>{t("common.discount")}</span><div className="mt-1 flex gap-2">{/* type first */}<select data-pos-discount-type={index} aria-label={t("pos.ariaDiscountType").replace("{product}", productName)} value={line.discount_type ?? "flat"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown(`[data-pos-discount-value="${index}"]`, event)} onChange={event => handleLineDiscountTypeChange(index, event)} className="min-h-11 rounded border border-input bg-background px-2 text-sm"><option value="flat">{t("pos.discountAmount")}</option><option value="percent">%</option></select><input data-pos-discount-value={index} aria-label={t("pos.ariaDiscount").replace("{product}", productName)} type="text" inputMode="decimal" value={line.discount} disabled={busy} onChange={event => onLine(index, "discount", event.target.value)} onKeyDown={event => handleLineDiscountKeyDown(index, event)} className="min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" /></div>{fieldIssue("discount", index) && <span className="mt-1 block text-xs text-destructive" role="alert">{fieldIssue("discount", index)}</span>}</div>
-              <button type="button" data-pos-remove={index} disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onClick={() => onRemove(index)} className="min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("pos.removeProduct")}</button><button type="button" data-pos-add-line={index} disabled={busy} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); focusVisible("[data-pos-barcode-box] input"); } if (event.key === "ArrowLeft") { event.preventDefault(); focusVisible(`[data-pos-remove="${index}"]`); } if (event.key === "ArrowDown") { event.preventDefault(); focusVisible("[data-pay-option]"); } }} onClick={() => focusVisible("[data-pos-barcode-box] input")} className="min-h-11 rounded border border-primary px-3 font-medium text-primary">{t("sell.addProductLine")}</button>
+              {wholesaleMode && <label className="text-xs font-medium">{t("sell.bonus")}<input data-pos-bonus={index} aria-label={t("sell.bonus")} type="text" inputMode="decimal" value={line.bonus ?? ""} disabled={busy} onChange={event => onLine(index, "bonus", event.target.value)} className="mt-1 min-h-11 w-full rounded border border-input bg-background px-2 text-sm tabular-nums" /></label>}<button type="button" data-pos-remove={index} disabled={busy} aria-label={t("pos.ariaRemove").replace("{product}", productName)} onClick={() => onRemove(index)} className="min-h-11 rounded border border-destructive/40 px-3 text-destructive">{t("pos.removeProduct")}</button><button type="button" data-pos-add-line={index} disabled={busy} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); focusVisible("[data-pos-barcode-box] input"); } if (event.key === "ArrowLeft") { event.preventDefault(); focusVisible(`[data-pos-remove="${index}"]`); } if (event.key === "ArrowDown") { event.preventDefault(); focusVisible("[data-pay-option]"); } }} onClick={() => focusVisible("[data-pos-barcode-box] input")} className="min-h-11 rounded border border-primary px-3 font-medium text-primary">{t("sell.addProductLine")}</button>
             </div>
           </details>
         </div>
@@ -737,8 +757,9 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     </div>
     {draftResult.issues.filter(issue => issue.field === "invoice_discount").map(issue => <p key={issue.message} className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{issue.message}</p>)}
     <div data-pos-payment-bar className="relative z-auto flex flex-col gap-4 rounded-xl border border-primary/30 bg-card p-4 shadow-lg">
-      {sale.paymentType === "credit" && <span className="text-sm font-medium text-muted-foreground">{t("sell.paymentCredit")}</span>}
-      {sale.paymentType !== "credit" && paymentAccountSlot}
+      {paymentAccountSlot}
+      {wholesaleMode && <button type="button" data-pay-option="credit" aria-pressed={sale.paymentType === "credit"} disabled={busy} onClick={() => onPaymentType("credit")} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); onPaymentType("credit"); requestAnimationFrame(() => focusVisible("#pos-invoice-discount-type")); } }} className={`min-h-11 self-start rounded border px-4 text-sm font-medium ${sale.paymentType === "credit" ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"}`}>{t("sell.paymentCredit")}</button>}
+      {wholesaleMode && sale.paymentType === "credit" && !document.querySelector("[data-split-amount]") && <div><label className="block text-sm">{t("sell.amountReceivedNow")}<input id="pos-amount-received-now" data-pos-amount-received-now type="text" inputMode="decimal" value={cashReceived} placeholder="0" disabled={busy} onChange={event => onCashReceived(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); clearPosPaymentEnter(); if (!saveDisabled) onSave(); } }} className="mt-1 block min-h-11 w-40 rounded border border-input bg-background px-3 tabular-nums" /></label>{total !== null && cashReceived.trim() !== "" && <p className="mt-1 text-sm tabular-nums">{t("sell.remainingBalance")}: {formatBooksMoney(Math.max(0, total - (Number(cashReceived) || 0)))}</p>}</div>}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0"><div className="retail-pos-total"><span className="text-sm">{t("pos.totalPayable").replace("{method}", sale.paymentType === "card" ? t("sell.paymentCard") : sale.paymentType === "credit" ? t("sell.paymentCredit") : t("sell.paymentCash"))}</span><div className="text-3xl font-bold tabular-nums">{total === null ? <span className="text-lg">{t("sell.unavailable")}</span> : formatBooksMoney(total)}</div></div>{total === null && <p className="mt-1 text-sm text-destructive">{t("pos.totalHint")}</p>}{draftResult.issues.filter(issue => issue.lineIndex === undefined && issue.field !== "cash_received" && issue.field !== "invoice_discount").map(issue => <p key={issue.field + issue.message} className="mt-1 text-sm text-destructive" role="alert">{issue.message}</p>)}{Number(sale.tax) > 0 && <small>{t("pos.taxNote")}</small>}
       {owner && <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -748,6 +769,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
         </select>
         <input id="pos-invoice-discount" data-pos-invoice-discount aria-label={sale.discountType === "percent" ? t("pos.discountPercentAria") : t("pos.discountAmountAria")} type="text" inputMode="decimal" value={sale.discount} disabled={busy} onChange={event => onDiscount(event.target.value)} onKeyDown={handleTotalBillDiscountKeyDown} placeholder={sale.discountType === "percent" ? "0–100" : "0.00"} className="min-h-11 w-32 rounded border border-input bg-background px-3 text-base tabular-nums" />
       </div>}
+      {owner && onTax && <div className="mt-3 flex flex-wrap items-center gap-3"><label htmlFor="pos-invoice-tax" className="text-sm font-medium">{t("sell.totalBillTax")}</label><select id="pos-invoice-tax-type" data-pos-invoice-tax-type aria-label={t("sell.totalBillTax")} value={sale.taxType ?? "percent"} disabled={busy} onFocus={openSelectPicker} onBlur={clearPosPickerOpen} onKeyDown={event => handleDiscountTypeSelectKeyDown("#pos-invoice-tax", event)} onChange={event => onTaxType?.(event.target.value as "flat" | "percent")} className="min-h-11 rounded border border-input bg-background px-3 text-base"><option value="flat">{t("pos.discountAmount")}</option><option value="percent">{t("pos.discountPercent")}</option></select><input id="pos-invoice-tax" data-pos-invoice-tax type="text" inputMode="decimal" value={sale.tax} disabled={busy} onChange={event => onTax(event.target.value)} onKeyDown={handleTotalBillTaxKeyDown} placeholder={(sale.taxType ?? "percent") === "percent" ? "0–100" : "0.00"} className="min-h-11 w-32 rounded border border-input bg-background px-3 text-base tabular-nums" /></div>}
       {owner && draftResult.amounts && Number(sale.discount) > 0 && <p className="mt-2 text-sm tabular-nums">{t("pos.discountBeforeTax").replace("{amount}", formatBooksMoney(draftResult.amounts.invoiceDiscount))}</p>}</div>
       {sale.paymentType === "cash" && <div className="sm:min-w-52"><label className="block text-sm">{t("pos.cashReceived")}<input id="pos-cash-received" data-pos-cash-received aria-label={t("pos.cashReceived")} type="text" inputMode="decimal" value={cashReceived} placeholder={total === null ? t("pos.saleTotalUnavailable") : String(total)} onChange={event => onCashReceived(event.target.value)} onKeyDownCapture={handleCashReceivedKeyDown} disabled={busy} className="mt-1 block min-h-11 w-full rounded border border-input bg-background px-3 tabular-nums sm:w-40" /></label><div className="mt-2 flex flex-wrap gap-2">{quickCashPresets.map((preset, presetIndex) => <button key={preset.label} type="button" data-pos-cash-preset={presetIndex} aria-keyshortcuts={presetIndex === 0 ? "e" : undefined} disabled={busy} className="min-h-11 rounded border px-2 text-xs disabled:opacity-40" onKeyDown={event => handleCashPresetKeyDown(presetIndex, preset.value, event)} onClick={() => onCashReceived(String(preset.value))}>{preset.label}{presetIndex === 0 ? " (E)" : ""}</button>)}</div>{draftResult.issues.filter(issue => issue.field === "cash_received").map(issue => <p key={issue.message} className="mt-2 text-sm text-destructive" role="alert">{draftResult.cashSummary?.status === "cash-short" ? <>{t("pos.cashShortBy")}{" "}<span className="tabular-nums">{formatBooksMoney(draftResult.cashSummary.shortfall)}</span>.</> : issue.message}</p>)}{!draftResult.issues.some(issue => issue.field === "cash_received") && (cashReceived.trim() === "" ? <p className="mt-2 text-sm text-muted-foreground">{t("pos.cashBlankHint")}</p> : draftResult.cashSummary ? <p className="mt-2 text-sm">{t("pos.changeDueLabel")}{" "}<span className="tabular-nums">{formatBooksMoney(draftResult.cashSummary.change)}</span></p> : <p className="mt-2 text-sm text-muted-foreground">{t("pos.cashSummaryUnavailable")}</p>)}</div>}
       {/* Sale notes (Phase A): written here, held with the sale, saved

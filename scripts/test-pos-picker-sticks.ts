@@ -134,3 +134,13 @@ assert.match(page, /autoPrint=\{posReceiptAutoPrint\}/, "preset sale receipt aut
 assert.doesNotMatch(retail, /pos\.addOne/, "no Add 1 piece/box control under Find product");
 assert.match(retail, /data-pos-unit=\{index\}/, "unit decided in product line");
 console.log("POS exact/remove/unit checks passed.");
+
+// Wholesale mode toggle (Umair 2026-12-28)
+assert.match(retail, /data-pos-wholesale-toggle/, "wholesale toggle on POS screen");
+assert.match(retail, /data-pay-option="credit"/, "credit payment button in wholesale mode");
+assert.match(retail, /data-pos-bonus/, "bonus input in wholesale mode");
+assert.match(retail, /pos-invoice-tax-type/, "Total Bill Tax amount/% in arrow flow");
+assert.match(split, /includeCredit/, "split rows can select Credit");
+assert.match(page, /splitCreditAmount/, "split cash+credit partial to customer record");
+assert.match(page, /reference: invoiceNumber/, "partial payment carries invoice reference");
+console.log("POS wholesale mode checks passed.");

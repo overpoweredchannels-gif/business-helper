@@ -5495,8 +5495,9 @@ export default function Home() {
       return;
     }
 
-    const parsedTaxRate = salesTaxRate.trim() === "" ? 0 : Number(salesTaxRate);
-    if (salesTaxRate.trim() !== "" && (!Number.isFinite(parsedTaxRate) || parsedTaxRate < 0 || !hasAllowedPrecision(salesTaxRate, SALE_MONEY_DECIMAL_PLACES))) {
+    const parsedTaxValue = salesTaxRate.trim() === "" ? 0 : Number(salesTaxRate);
+    const parsedTaxRate = salesTaxType === "flat" ? (currentSaleAmounts && currentSaleAmounts.taxableAmount > 0 ? Math.round((parsedTaxValue / currentSaleAmounts.taxableAmount) * 100 * 1000000) / 1000000 : 0) : parsedTaxValue;
+    if (salesTaxRate.trim() !== "" && (!Number.isFinite(parsedTaxValue) || parsedTaxRate < 0 || !hasAllowedPrecision(salesTaxRate, SALE_MONEY_DECIMAL_PLACES))) {
       setSalesError(t('page.taxRateValid'));
       setSalesMessage(null);
       return;
@@ -5639,8 +5640,10 @@ export default function Home() {
     // Recorded as an allocated customer payment after the invoice is
     // confirmed; the rest stays outstanding. Needs a direct online
     // save so the invoice id exists to allocate against.
-    const partialReceived = salesPaymentType === "credit" && effectivePosCashReceived.trim() !== "" ? roundMoney(Number(effectivePosCashReceived)) : 0;
-    if (salesPaymentType === "credit" && effectivePosCashReceived.trim() !== "") {
+    const splitCreditAmount = saleSplitRows?.filter(r => r.accountId === "credit").reduce((sum, r) => sum + (Number(r.amount) || 0), 0) ?? 0;
+    const splitPaidAmount = saleSplitRows ? roundMoney((currentSalesInvoiceTotal ?? 0) - splitCreditAmount) : 0;
+    const partialReceived = salesPaymentType === "credit" ? (saleSplitRows && splitCreditAmount > 0 ? splitPaidAmount : effectivePosCashReceived.trim() !== "" ? roundMoney(Number(effectivePosCashReceived)) : 0) : 0;
+    if (salesPaymentType === "credit" && (effectivePosCashReceived.trim() !== "" || (saleSplitRows && splitCreditAmount > 0 && splitPaidAmount > 0))) {
       if (!Number.isFinite(partialReceived) || partialReceived <= 0 || partialReceived >= (currentSalesInvoiceTotal ?? 0)) {
         setSalesError(t('page.validAmount'));
         setSalesMessage(null);
@@ -5894,15 +5897,16 @@ export default function Home() {
             partyId: String(input.customer_id),
             amount: partialReceived,
             paymentDate: salesInvoiceDate,
-            paymentMethod: "cash",
-            reference: null,
-            notes: null,
+            paymentMethod: saleSplitRows?.some(r => r.selection?.paymentAccountId) ? "card" : "cash",
+            reference: invoiceNumber || null,
+            notes: invoiceNumber ? `Invoice ${invoiceNumber}` : null,
             allocations: [{ invoice_id: String(transaction.id), amount: partialReceived }],
-            paymentAccountId: null,
-            accountCurrency: null,
-            accountAmount: null,
-            exchangeRate: null,
+            paymentAccountId: saleSplitRows?.find(r => r.selection?.paymentAccountId)?.selection?.paymentAccountId ?? null,
+            accountCurrency: saleSplitRows?.find(r => r.selection?.paymentAccountId)?.selection?.accountCurrency ?? null,
+            accountAmount: saleSplitRows?.find(r => r.selection?.paymentAccountId)?.selection?.accountAmount ?? null,
+            exchangeRate: saleSplitRows?.find(r => r.selection?.paymentAccountId)?.selection?.exchangeRate ?? null,
           }, createPaymentAttemptKey());
+          setSaleSplitRows(null);
           fetchCustomerPayments();
           fetchCustomerPaymentAllocations();
         } catch {
@@ -7968,6 +7972,8 @@ export default function Home() {
   const [salesDiscountAmount, setSalesDiscountAmount] = useState("");
   const [salesDiscountType, setSalesDiscountType] = useState<"flat" | "percent">("flat");
   const [salesTaxRate, setSalesTaxRate] = useState("");
+  const [salesTaxType, setSalesTaxType] = useState<"flat" | "percent">("percent");
+  const [wholesaleMode, setWholesaleMode] = useState(false);
   const [customerPaymentSearch, setCustomerPaymentSearch] = useState("");
   const [salesHistorySearch, setSalesHistorySearch] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
@@ -8003,7 +8009,7 @@ export default function Home() {
   // "Product unavailable" even though the product was just scanned.
   // This map is the fallback for both the POS and the detailed form.
   const [scannedProductNames, setScannedProductNames] = useState<Record<string, string>>({});
-  const [quickSaleMode, setQuickSaleMode] = useState(false);
+  const [quickSaleMode, setQuickSaleMode] = useState(true);
   const [lastPOSReceipt, setLastPOSReceipt] = useState<Receipt | null>(null);
   const [posReceiptAutoPrint, setPosReceiptAutoPrint] = useState(false);
   const [pendingSalesCount, setPendingSalesCount] = useState(0);
@@ -8934,7 +8940,7 @@ export default function Home() {
     if (!sellModeScope || !currentOrganizationId || !currentProfile?.id) return;
     if (sellModeRestoredScope.current === sellModeScope) return;
     sellModeRestoredScope.current = sellModeScope;
-    setQuickSaleMode(readSellMode(window.localStorage, currentOrganizationId, currentProfile.id) === "pos");
+    setQuickSaleMode(true); // one POS screen; wholesale is a toggle, no separate section
   }, [sellModeScope, currentOrganizationId, currentProfile?.id]);
   useEffect(() => {
     if (!sellModeScope || !currentOrganizationId || !currentProfile?.id) return;
@@ -13847,6 +13853,7 @@ export default function Home() {
     invoiceDiscount: salesDiscountAmount,
     invoiceDiscountType: salesDiscountType,
     taxRate: salesTaxRate,
+    taxType: salesTaxType,
     paymentType: salesPaymentType,
     currency: getActiveBooksCurrency(),
     cashReceived: posCashReceived,
@@ -24637,14 +24644,16 @@ export default function Home() {
                 request={cloudFetch} currency={booksCurrency} total={String(roundMoney(currentSalesInvoiceTotal ?? 0))}
                 onChange={updateSaleParts} onSave={() => void handleCreateSalesInvoice(false, undefined, false)} onPrint={() => void handleCreateSalesInvoice()}
                 busy={salesInvoiceLoading} />}
+            {quickSaleMode && creditOverrideConfirmation && salesPaymentType === "credit" && (<div className="rounded border border-warning/20 bg-warning/5 p-4 text-sm"><h3 className="mb-2 font-medium">{t('sell.overrideRequired')}</h3><div className="flex gap-2"><button type="button" onClick={() => handleCreateSalesInvoice(true)} disabled={salesInvoiceLoading} className="min-h-11 rounded bg-warning px-3 py-2 text-white">{t('sell.confirmSaveCredit')}</button><button type="button" onClick={clearCreditOverrideState} className="min-h-11 rounded border px-3 py-2">{t('common.cancel')}</button></div></div>)}
+            {quickSaleMode && creditWarning && <p className="rounded border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">{creditWarning}</p>}
             {quickSaleMode && <RetailPOS key={`${currentOrganizationId}:${currentProfile?.id}`} scope={`${currentOrganizationId}:${currentProfile?.id}`}
-              sale={{ lines: salesLines, customerId: selectedCustomerIdForSale, date: salesInvoiceDate, paymentType: salesPaymentType, discount: salesDiscountAmount, discountType: salesDiscountType, tax: salesTaxRate, cashReceived: posCashReceived, scanUnit: saleScanUnit, notes: salesNotes }}
+              sale={{ lines: salesLines, customerId: selectedCustomerIdForSale, date: salesInvoiceDate, paymentType: salesPaymentType, discount: salesDiscountAmount, discountType: salesDiscountType, tax: salesTaxRate, taxType: salesTaxType, wholesale: wholesaleMode, cashReceived: posCashReceived, scanUnit: saleScanUnit, notes: salesNotes }}
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addScannedLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={(cashOverride, autoPrint) => { setPosReceiptAutoPrint(Boolean(autoPrint)); if (cashOverride !== undefined) setPosCashReceived(cashOverride); void handleCreateSalesInvoice(false, cashOverride); }} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { setQuickSaleMode(false); setSaleScanFocus(value => value + 1); }} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleMultiplePayment ? null : saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows buttons request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} /><button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button></div>) : (<PaymentAccountButtons includeCard splitLabel={t('settings.paSplitTitle')} request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedKey={saleAccountId || salesPaymentType} onPick={(kind, id) => { if (kind === "split") { setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()]); const focusFirst = () => { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; }; requestAnimationFrame(() => { if (!focusFirst()) setTimeout(focusFirst, 60); }); return; } setSaleAccountId(id); handleSalesPaymentTypeChange(kind === "cash" ? "cash" : "card"); }} onConfirm={(kind) => { const go = () => { if (kind === "split") { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; } const discount = document.querySelector<HTMLElement>("#pos-invoice-discount-type"); if (discount && discount.getClientRects().length > 0) { discount.focus(); return true; } if (kind === "cash") { const cash = document.querySelector<HTMLInputElement>("#pos-cash-received"); if (cash) { cash.focus(); cash.select(); return true; } } const pay = document.querySelector<HTMLButtonElement>("[data-pos-pay-save]"); if (pay && !pay.disabled) { pay.focus(); return true; } return false; }; requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); }); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />)} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={(cashOverride, autoPrint) => { setPosReceiptAutoPrint(Boolean(autoPrint)); if (cashOverride !== undefined) setPosCashReceived(cashOverride); void handleCreateSalesInvoice(false, cashOverride); }} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => setWholesaleMode(true)} wholesaleMode={wholesaleMode} onWholesaleMode={(on) => { setWholesaleMode(on); if (!on && salesPaymentType === "credit") handleSalesPaymentTypeChange("cash"); }} onTax={value => { clearCreditOverrideState(); setSalesTaxRate(value); }} onTaxType={value => { clearCreditOverrideState(); setSalesTaxType(value); }} invoiceNumberPreview={nextInvoicePreview ?? undefined} onSaleDate={handleSalesInvoiceDateChange} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleMultiplePayment ? null : saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows buttons includeCredit={wholesaleMode} request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => { if (!prev) return prev; const next = update(prev); if (next.some(r => r.accountId === "credit")) setSalesPaymentType("credit"); return next; })} /><button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button></div>) : (<PaymentAccountButtons includeCard splitLabel={t('settings.paSplitTitle')} request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedKey={saleAccountId || salesPaymentType} onPick={(kind, id) => { if (kind === "split") { setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()]); const focusFirst = () => { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; }; requestAnimationFrame(() => { if (!focusFirst()) setTimeout(focusFirst, 60); }); return; } setSaleAccountId(id); handleSalesPaymentTypeChange(kind === "cash" ? "cash" : "card"); }} onConfirm={(kind) => { const go = () => { if (kind === "split") { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; } const discount = document.querySelector<HTMLElement>("#pos-invoice-discount-type"); if (discount && discount.getClientRects().length > 0) { discount.focus(); return true; } if (kind === "cash") { const cash = document.querySelector<HTMLInputElement>("#pos-cash-received"); if (cash) { cash.focus(); cash.select(); return true; } } const pay = document.querySelector<HTMLButtonElement>("[data-pos-pay-save]"); if (pay && !pay.disabled) { pay.focus(); return true; } return false; }; requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); }); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
-            <div className={quickSaleMode ? "hidden" : "document-composer space-y-4"}>
+            {!quickSaleMode && <div className="document-composer space-y-4">
             <div className="trading-entry">
               <button type="button" onClick={() => setQuickSaleMode(true)} className="trading-pos-entry min-h-11 rounded-lg px-4">{t('sell.openRetailPos')}</button>
             </div>
@@ -25158,7 +25167,7 @@ export default function Home() {
               {salesInvoiceLoading ? t('sell.saving') : staffSaleGateOutcome === "approval" ? t('sell.sendForApproval') : t('sell.saveInvoice')}
             </button>
 
-            </div>
+            </div>}
             {drawerNotice && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"><span>{drawerNotice}</span><button type="button" onClick={() => setDrawerNotice("")} className="min-h-11 rounded border border-input bg-background px-3 font-medium">{t('common.close')}</button></div>}
             {showPosReceiptCustomizer && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={samplePosReceipt} template={next} />} onSaved={() => setShowPosReceiptCustomizer(false)} onClose={() => setShowPosReceiptCustomizer(false)} />}
             {lastPOSReceipt?.scope === `${currentOrganizationId}:${currentProfile?.id}` && isOwner() && <POSReceipt receipt={lastPOSReceipt} autoOpen autoPrint={posReceiptAutoPrint} onDone={() => { setPosReceiptAutoPrint(false);

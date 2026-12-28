@@ -79,6 +79,8 @@ type Props = {
   accountLabel?: string;
   /** POS: account options as buttons with arrow/Enter flow, no dropdown. */
   buttons?: boolean;
+  /** Wholesale POS: a row may be Credit (customer record, invoice ref). */
+  includeCredit?: boolean;
 };
 
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -89,7 +91,7 @@ export function patchSplitRow(rows: SplitRow[], id: string, patch: Partial<Split
   return rows.map((row) => (row.id === id ? { ...row, ...patch } : row));
 }
 
-export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false }: Props) {
+export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false, includeCredit = false }: Props) {
   const { t } = useRegional();
   const update = (id: string, patch: Partial<SplitRow>) =>
     onChange((current) => patchSplitRow(current, id, patch));
@@ -152,7 +154,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             />
           </label>
           {buttons ? (
-            <PaymentAccountButtons
+            <div className="flex flex-col gap-2"><PaymentAccountButtons
               request={request}
               booksCurrency={booksCurrency}
               booksAmount={row.amount}
@@ -178,6 +180,8 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
               }}
               onChange={parsed(row)}
             />
+            {includeCredit && <button type="button" data-pay-option="credit" data-split-credit={row.id} aria-pressed={row.accountId === 'credit'} className={button + (row.accountId === 'credit' ? ' border-primary bg-primary text-primary-foreground' : '')} onClick={() => update(row.id, { accountId: 'credit', selection: null, error: null })} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); e.stopPropagation(); update(row.id, { accountId: 'credit', selection: null, error: null }); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); const idx = amounts.findIndex((el) => el.dataset.splitAmount === row.id); const next = amounts[idx + 1]; if (next) { next.focus(); next.select(); } else document.querySelector<HTMLElement>('#pos-invoice-discount-type')?.focus(); }}>{t('sell.paymentCredit')}</button>}
+            </div>
           ) : (
           <PaymentAccountSelect
             request={request}
