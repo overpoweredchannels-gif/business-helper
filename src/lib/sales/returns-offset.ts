@@ -223,6 +223,8 @@ export interface CustomerCreditSummary {
   paymentsApplied: number;
   returnsCredited: number;
   outstanding: number;
+  /** Confirmed payments/returns beyond invoice payable; never hidden by a zero floor. */
+  overpayment: number;
 }
 
 export function summarizeCustomerCredit(
@@ -232,6 +234,7 @@ export function summarizeCustomerCredit(
   let paymentsApplied = 0;
   let returnsCredited = 0;
   let outstanding = 0;
+  let overpayment = 0;
   for (const allocation of allocations) {
     const invoiceTotal = Math.max(0, allocation.invoiceTotal);
     const allocated = Math.max(0, allocation.allocatedAmount);
@@ -244,8 +247,16 @@ export function summarizeCustomerCredit(
     paymentsApplied += allocated;
     returnsCredited += effectiveReturned;
     outstanding += remaining;
+    overpayment += Math.max(0, allocated + effectiveReturned - invoiceTotal);
   }
-  return { creditSales, paymentsApplied, returnsCredited, outstanding };
+  return { creditSales, paymentsApplied, returnsCredited, outstanding, overpayment };
+}
+
+export function deriveCustomerPayable(
+  allocations: readonly CreditAllocationResult[],
+  pendingCollections = 0,
+) {
+  return { ...summarizeCustomerCredit(allocations), pendingCollections: Math.max(0, pendingCollections) };
 }
 
 // Per-transaction remaining for Customer History, mirroring the receivables
