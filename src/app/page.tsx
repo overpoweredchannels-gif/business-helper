@@ -13653,6 +13653,10 @@ export default function Home() {
       }
       return options;
     },
+    // The selected customer is intentionally read from mutable state here so
+    // a just-created customer remains visible while the async refetch settles.
+    // React Compiler cannot prove that this manual memo is stable.
+    // eslint-disable-next-line react-hooks/preserve-manual-memoization
     [pickerCustomers, customers, selectedCustomerIdForSale]
   );
   const pickerSuggestionData = useMemo(
