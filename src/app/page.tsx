@@ -798,7 +798,7 @@ export default function Home() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [customerEditingId, setCustomerEditingId] = useState<string | null>(null);
   const [viewCustomerHistoryId, setViewCustomerHistoryId] = useState<string | null>(null);
-  const [customerWorkspaceTab, setCustomerWorkspaceTab] = useState<"management" | "history">("management");
+  const [customerWorkspaceTab, setCustomerWorkspaceTab] = useState<"management" | "history" | "credit" | "payments">("management");
   const [customerNotes, setCustomerNotes] = useState("");
 
   const [supplierName, setSupplierName] = useState("");
@@ -1386,7 +1386,12 @@ export default function Home() {
           return;
         }
         if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
-          handleSectionChange(hash as SectionId);
+          if (hash === "customer-credit" || hash === "customer-payments") {
+            setCustomerWorkspaceTab(hash === "customer-credit" ? "credit" : "payments");
+            handleSectionChange("customers");
+          } else {
+            handleSectionChange(hash as SectionId);
+          }
         }
       } finally {
         applyingHashRef.current = false;
@@ -9447,7 +9452,9 @@ export default function Home() {
   };
   const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
-    () => navigationItems.filter((item) => canAccessSection(item.id)),
+    () => navigationItems.filter((item) =>
+      item.id !== "customer-credit" && item.id !== "customer-payments" && canAccessSection(item.id)
+    ),
     // canAccessSection reads currentProfile.role, currentStaffPermission, and
     // module-level constants only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -26413,10 +26420,10 @@ export default function Home() {
         </div>
         )}
 
-        {activeSectionAllowed && activeSection === "customer-payments" && (
+        {activeSectionAllowed && (activeSection === "customer-payments" || (activeSection === "customers" && customerWorkspaceTab === "payments")) && (
         <section className="workspace-section trading-screen sales-payment-workspace">
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <h2 className="text-2xl font-semibold text-foreground">{t('payments.title')}</h2>
+            <div><button type="button" onClick={() => setCustomerWorkspaceTab("management")} className="mb-1 text-sm text-primary hover:underline">← Customers</button><h2 className="text-2xl font-semibold text-foreground">{t('payments.title')}</h2></div>
             <div className="flex flex-wrap gap-2">
               {canImportExport && (
                 <ImportExportSection
@@ -27663,10 +27670,10 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "customer-credit" && (
+        {activeSectionAllowed && (activeSection === "customer-credit" || (activeSection === "customers" && customerWorkspaceTab === "credit")) && (
         <section className="workspace-section trading-screen sales-credit-workspace">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-2xl font-semibold text-foreground">{t('credit.title')}</h2>
+            <div><button type="button" onClick={() => setCustomerWorkspaceTab("management")} className="mb-1 text-sm text-primary hover:underline">← Customers</button><h2 className="text-2xl font-semibold text-foreground">{t('credit.title')}</h2></div>
             {isOwner() && (
               <ImportExportSection
                 entityKey="customer_credit"
@@ -28607,6 +28614,8 @@ export default function Home() {
               className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === "management" ? "bg-primary text-white" : "border border-border bg-card text-foreground/80")}>{t('customers.management')}</button>
             <button type="button" onClick={() => setCustomerWorkspaceTab("history")}
               className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === "history" ? "bg-primary text-white" : "border border-border bg-card text-foreground/80")}>{t('customers.tabHistory')}</button>
+            <button type="button" onClick={() => setCustomerWorkspaceTab("payments")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">Payments</button>
+            <button type="button" onClick={() => setCustomerWorkspaceTab("credit")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">Credit</button>
           </div>
           {customerWorkspaceTab === "management" ? (
           <>
