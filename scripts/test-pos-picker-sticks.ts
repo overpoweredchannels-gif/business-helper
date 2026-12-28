@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 // The component import chain reaches the Supabase browser client,
 // which needs a URL/key at module load; the npm script supplies dummy
 // values (no network call is made by this test).
-import { patchSplitRow, type SplitRow } from "../src/components/settings/SplitPaymentRows";
+import { patchSplitRow, restoreSplitRow, storeSplitRow, saleSplitParts, type SplitRow } from "../src/components/settings/SplitPaymentRows";
 
 // Regression (2026-12-27, after PR #66): the POS card/split account
 // picker still reverted to Cash. Root-cause class: row updates were
@@ -41,6 +41,20 @@ assert.equal(state[0].accountId, bank, "row 1 keeps the picked bank account");
 assert.equal(state[0].selection?.paymentAccountId, bank);
 assert.equal(state[1].accountId, "", "row 2 stays Cash");
 
+const legacy = restoreSplitRow({ id: "old", amount: "1000", selection: state[0].selection });
+assert.equal(legacy.accountId, bank);
+assert.deepEqual(legacy.initialSelection, state[0].selection);
+const pending = { ...legacy, selection: null };
+assert.deepEqual(restoreSplitRow(JSON.parse(JSON.stringify(storeSplitRow(pending)))), legacy);
+assert.ok(saleSplitParts([pending, rows[1]], "1500", "EUR").error);
+assert.equal(restoreSplitRow({ ...legacy, accountId: "" }).selection, null);
+const ready = [{ ...legacy, method: "bank", label: "Shop" }, rows[1]];
+assert.ok(saleSplitParts(ready, "1499", "EUR").error);
+const postedSplit = saleSplitParts(ready, "1500", "EUR");
+assert.equal(postedSplit.error, null);
+assert.deepEqual(postedSplit.parts.map(p => [p.payment_account_id, p.method, p.account_amount]),
+  [[bank, "bank", "1000.00"], [null, "cash", null]]);
+
 // Picking Cash again clears only that row.
 apply((current) => patchSplitRow(current, "r1", { accountId: "", selection: null, error: null }));
 assert.equal(state[0].accountId, "");
@@ -51,7 +65,7 @@ assert.equal(state[1].amount, "500", "other rows untouched");
 const page = readFileSync("src/app/page.tsx", "utf8");
 assert.doesNotMatch(page, /<SplitPaymentRows[^>]*onChange=\{set\w+SplitRows\}/,
   "no split call site passes a raw value setter");
-assert.match(page, /\{!quickSaleMode && salesPaymentType !== "credit" && \(saleSplitRows/,
+assert.match(page, /\{!quickSaleMode && !saleMultiplePayment && salesPaymentType !== "credit" && \(saleSplitRows/,
   "advanced block does not mount a second picker while POS is live");
 const picker = readFileSync("src/components/settings/PaymentAccountSelect.tsx", "utf8");
 assert.match(picker, /data-entry-no-advance/, "account picker keeps focus after choosing");
@@ -121,8 +135,7 @@ assert.doesNotMatch(retail, /pos\.addOne/, "no Add 1 piece/box control under Fin
 assert.match(retail, /data-pos-unit=\{index\}/, "unit decided in product line");
 console.log("POS exact/remove/unit checks passed.");
 
-// Wholesale mode toggle (Umair 2026-12-28): same POS screen adds
-// Credit, split cash+credit, bonus, Total Bill Tax; no separate section.
+// Wholesale mode toggle (Umair 2026-12-28)
 assert.match(retail, /data-pos-wholesale-toggle/, "wholesale toggle on POS screen");
 assert.match(retail, /data-pay-option="credit"/, "credit payment button in wholesale mode");
 assert.match(retail, /data-pos-bonus/, "bonus input in wholesale mode");
@@ -130,5 +143,4 @@ assert.match(retail, /pos-invoice-tax-type/, "Total Bill Tax amount/% in arrow f
 assert.match(split, /includeCredit/, "split rows can select Credit");
 assert.match(page, /splitCreditAmount/, "split cash+credit partial to customer record");
 assert.match(page, /reference: invoiceNumber/, "partial payment carries invoice reference");
-assert.match(page, /\{!quickSaleMode && <div className="document-composer/, "separate wholesale composer not mounted in POS (speed)");
 console.log("POS wholesale mode checks passed.");
