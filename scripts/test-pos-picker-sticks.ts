@@ -95,3 +95,13 @@ assert.match(retail, /data-pos-add-line/, "Add Product Line beside Remove");
 assert.ok(retail.indexOf('data-pos-discount-type={index}') < retail.indexOf('data-pos-discount-value={field'), "discount type before value");
 assert.match(retail, /handleTotalBillDiscountKeyDown[\s\S]*?pos-cash-received/, "cash discount Enter asks cash received");
 console.log("POS Enter focus checks passed.");
+
+// Walk-in first + arrow-cycle customer + repeat scan qty (Umair 2026-12-28).
+const select = readFileSync("src/components/invoices/ProductSearchSelect.tsx", "utf8");
+assert.match(select, /arrowCycle/, "customer arrow up/down switches selection");
+assert.match(retail, /walk\[- \]\?in/, "walk-in customer sorted first in POS");
+assert.match(retail, /arrowCycle label=\{t\("pos\.customer"\)\}/, "POS customer uses arrow cycle, Enter proceeds");
+assert.match(page, /onAdd=\{id => \{[\s\S]*?addScannedLine\(current, product/, "repeat add/scan merges quantity on same product");
+assert.match(retail, /data-pos-barcode-box\] input"\)\} className="min-h-11 whitespace-nowrap/, "add line returns to barcode box, no customer re-ask");
+assert.match(page, /data-entry-arrows \{\.\.\.entryNavigationHandlers\}/, "arrow forward/back entry flow");
+console.log("POS walk-in arrow-cycle + repeat-scan checks passed.");
