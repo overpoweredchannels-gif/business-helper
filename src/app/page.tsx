@@ -13700,13 +13700,11 @@ export default function Home() {
     [visibleCustomers, customers],
   );
 
-  // Memoized: the picker option array must keep its identity across unrelated
-  // parent rerenders, or the picker's "Show more" expansion collapses when
-  // the parent re-renders.
-  const invoiceCustomerOptions = useMemo(
-    () => buildInvoiceCustomerOptions(pickerCustomers, customers, selectedCustomerIdForSale),
-    [pickerCustomers, customers, selectedCustomerIdForSale]
-  );
+  // No manual useMemo: the React Compiler could not preserve it
+  // (preserve-manual-memoization lint error) and auto-memoizes this
+  // plain computation instead, keeping the option array identity
+  // stable across unrelated rerenders for the picker's "Show more".
+  const invoiceCustomerOptions = buildInvoiceCustomerOptions(pickerCustomers, customers, selectedCustomerIdForSale);
   const pickerSuggestionData = useMemo(
     () => buildCustomerSuggestionData(pickerCustomers),
     [pickerCustomers],
