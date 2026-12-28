@@ -8,7 +8,7 @@ import { isBarcodeShaped } from "@/lib/invoices/scan-submit";
 import { useSuggestionPlacement } from "@/components/search/useSuggestionPlacement";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
-export function ProductSearchSelect({ value, onChange, products, label, searchPlaceholder, rankedFields, frequency, maxSuggestions = 12, onBarcodeEnter, focusSignal = 0, inputRef, onChoose }: {
+export function ProductSearchSelect({ value, onChange, products, label, searchPlaceholder, rankedFields, frequency, maxSuggestions = 12, onBarcodeEnter, focusSignal = 0, inputRef, onChoose, arrowCycle = false }: {
   value: string;
   onChange: (value: string) => void;
   products: Array<{ id: string; label: string }>;
@@ -47,6 +47,10 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
   inputRef?: RefObject<HTMLInputElement | null>;
   /** Return true when caller owns focus after a choice (POS customer step). */
   onChoose?: (id: string) => boolean;
+  /** POS customer step: Walk-in is first; ArrowUp/Down immediately
+   * switch the selected customer (no typing), Enter proceeds. Typing
+   * a search keeps the normal suggestion highlight behaviour. */
+  arrowCycle?: boolean;
 }) {
   const listId = useId();
   const { t } = useRegional();
@@ -136,10 +140,24 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
         if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault(); event.stopPropagation();
+          const typing = query !== null && query.trim() !== "" && query !== selected?.label;
+          if (arrowCycle && !typing && products.length) {
+            const current = products.findIndex(product => product.id === value);
+            const delta = event.key === "ArrowDown" ? 1 : -1;
+            const next = products[(current + delta + products.length) % products.length] ?? products[0];
+            onChange(next.id); setQuery(null); setOpen(false); setActive(null);
+            return;
+          }
           const direction = event.key === "ArrowDown" ? 1 : -1;
           setActive(open ? activeSuggestionIndex(matches, value, activeIndex + direction) : null);
           setOpen(true);
         } else if (event.key === "Enter" && !event.shiftKey) {
+          const typing = query !== null && query.trim() !== "" && query !== selected?.label;
+          if (arrowCycle && !typing && value && selected) {
+            event.preventDefault(); event.stopPropagation();
+            if (!event.repeat) choose(value);
+            return;
+          }
           if (!event.repeat && onBarcodeEnter) {
             const text = (query ?? "").trim();
             if (text && onBarcodeEnter(text)) {
