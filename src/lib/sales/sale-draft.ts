@@ -48,6 +48,7 @@ type SaleDraftInput = {
   invoiceDiscount: string;
   invoiceDiscountType: "flat" | "percent";
   taxRate: string;
+  taxType?: "flat" | "percent";
   paymentType?: "cash" | "card" | "credit";
   /** The organization's books currency, threaded into the cash summary's
    * closing message. Defaults to PKR inside the summary builder. */
@@ -164,7 +165,7 @@ export function validateSaleDraft(input: SaleDraftInput): SaleDraftResult {
   if (taxRate && !isSupportedNonNegative(taxRate, SALE_MONEY_DECIMAL_PLACES)) {
     issues.push({ field: "tax", message: "Tax rate must be non-negative and use up to two decimal places." });
     totalsFieldsValid = false;
-  } else if (taxRate && Number(taxRate) > 999.99) {
+  } else if (input.taxType !== "flat" && taxRate && Number(taxRate) > 999.99) {
     issues.push({ field: "tax", message: "Tax rate cannot exceed 999.99." });
     totalsFieldsValid = false;
   }
@@ -188,6 +189,7 @@ export function validateSaleDraft(input: SaleDraftInput): SaleDraftResult {
         invoiceDiscount: invoiceDiscount || "0",
         invoiceDiscountType: input.invoiceDiscountType,
         taxRate: taxRate || "0",
+        taxType: input.taxType,
       });
     } catch (error) {
       issues.push(issueFromCalculationError(error instanceof Error ? error.message : "Invalid sale totals."));

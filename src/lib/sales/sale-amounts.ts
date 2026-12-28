@@ -13,6 +13,8 @@ export type SaleAmountOptions = {
   invoiceDiscount?: number | string;
   invoiceDiscountType?: "flat" | "percent";
   taxRate?: number | string;
+  /** Total Bill Tax kind: percent rate (default) or flat amount. */
+  taxType?: "flat" | "percent";
 };
 
 export type SaleAmounts = {
@@ -251,8 +253,8 @@ export function calculateSaleAmounts(
   const taxRate = options.taxRate ?? 0;
   assertDecimalPlaces(taxRate, SALE_MONEY_DECIMAL_PLACES, "Tax rate");
   const taxRateHundredths = moneyToCents(taxRate);
-  if (taxRateHundredths < BigInt(0) || taxRateHundredths > BigInt(99_999)) throw new RangeError("Tax rate must be between 0 and 999.99.");
-  const taxCents = checkedMoneyCents(roundDivideHalfAwayFromZero(taxableCents * taxRateHundredths, BigInt(10_000)));
+  if (taxRateHundredths < BigInt(0) || (options.taxType !== "flat" && taxRateHundredths > BigInt(99_999))) throw new RangeError("Tax rate must be between 0 and 999.99.");
+  const taxCents = options.taxType === "flat" ? checkedMoneyCents(taxRateHundredths) : checkedMoneyCents(roundDivideHalfAwayFromZero(taxableCents * taxRateHundredths, BigInt(10_000)));
   const totalCents = checkedMoneyCents(taxableCents + taxCents);
 
   return {

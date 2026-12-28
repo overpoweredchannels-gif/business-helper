@@ -1,9 +1,6 @@
 'use client';
 import { useRegional } from '@/components/regional/RegionalProvider';
-import { validateSplitLines, type PostingSelection } from '@/features/business-settings/payment-posting';
-import { invoicePaymentPart } from '@/lib/payments/invoice-payment-parts';
-import type { Currency } from '@/lib/regional/settings';
-import type { MiniTab } from '@/lib/sales/mini-tabs';
+import type { PostingSelection } from '@/features/business-settings/payment-posting';
 import { PaymentAccountSelect } from './PaymentAccountSelect';
 import { PaymentAccountButtons } from './PaymentAccountButtons';
 
@@ -12,7 +9,7 @@ import { PaymentAccountButtons } from './PaymentAccountButtons';
  * payment: an amount plus the account it moved through (Cash default,
  * employee masked pick-list, foreign native + rate — all inherited from
  * PaymentAccountSelect). The parent validates the exact sum against the
- * payment total and posts every row in one transaction. */
+ * payment total with validateSplitLines and submits one payment per row. */
 
 export interface SplitRow {
   id: string;
@@ -22,47 +19,12 @@ export interface SplitRow {
    * foreign native amount/rate is still blank, and deriving the picker
    * value from it snapped the picker back to Cash. */
   accountId?: string;
-  method?: string;
-  label?: string;
   selection: PostingSelection | null;
   error: string | null;
-  initialSelection?: PostingSelection | null;
 }
 
-export function splitAccountId(row: Pick<SplitRow, 'accountId' | 'selection'>) {
-  return row.accountId ?? row.selection?.paymentAccountId ?? '';
-}
-
-type StoredRow = NonNullable<MiniTab['splitRows']>[number];
-
-export function storeSplitRow(row: SplitRow): StoredRow {
-  const accountId = splitAccountId(row);
-  const selection = row.selection ?? (accountId === row.initialSelection?.paymentAccountId ? row.initialSelection : null);
-  return { id: row.id, amount: row.amount, accountId, selection };
-}
-
-export function restoreSplitRow(row: StoredRow): SplitRow {
-  const accountId = splitAccountId(row);
-  const selection = accountId === row.selection?.paymentAccountId ? row.selection : null;
-  return { id: row.id, amount: row.amount, accountId, selection, initialSelection: selection, error: null };
-}
-
-export function saleSplitParts(rows: SplitRow[], total: string, currency: Currency) {
-  const check = validateSplitLines(total, rows.map(row => ({ booksAmount: row.amount })), currency);
-  const error = rows.find(row => row.error)?.error
-    ?? (rows.length < 2 || rows.length > 50 ? 'Enter between two and fifty payment lines.' : null)
-    ?? (rows.some(row => !/^\d{1,12}(\.\d{1,2})?$/.test(row.amount)) ? 'Enter exact positive payment amounts.' : null)
-    ?? ('error' in check ? check.error : null)
-    ?? (rows.some(row => splitAccountId(row) !== (row.selection?.paymentAccountId ?? '')
-      || (splitAccountId(row) && (!row.method || !row.label))) ? 'Check the selected payment accounts.' : null);
-  const parts = error ? [] : rows.map(row => row.selection?.paymentAccountId
-    ? invoicePaymentPart(row.amount, row.selection, row.method!, row.label!)
-    : invoicePaymentPart(row.amount, null, 'cash', 'Cash'));
-  return { parts, error };
-}
-
-export function newSplitRow(amount = '', selection: PostingSelection | null = null): SplitRow {
-  return { id: crypto.randomUUID(), amount, selection, error: null, accountId: selection?.paymentAccountId ?? '', initialSelection: selection };
+export function newSplitRow(amount = ''): SplitRow {
+  return { id: crypto.randomUUID(), amount, accountId: '', selection: null, error: null };
 }
 
 type Props = {
@@ -79,6 +41,8 @@ type Props = {
   accountLabel?: string;
   /** POS: account options as buttons with arrow/Enter flow, no dropdown. */
   buttons?: boolean;
+  /** Wholesale POS: a row may be Credit (customer record, invoice ref). */
+  includeCredit?: boolean;
 };
 
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -89,7 +53,7 @@ export function patchSplitRow(rows: SplitRow[], id: string, patch: Partial<Split
   return rows.map((row) => (row.id === id ? { ...row, ...patch } : row));
 }
 
-export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false }: Props) {
+export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false, includeCredit = false }: Props) {
   const { t } = useRegional();
   const update = (id: string, patch: Partial<SplitRow>) =>
     onChange((current) => patchSplitRow(current, id, patch));
@@ -102,20 +66,6 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
       return false;
     };
     requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); });
-  };
-
-  const pick = (row: SplitRow, accountId: string) => {
-    if (accountId === splitAccountId(row)) return;
-    update(row.id, { accountId, selection: null, initialSelection: null, method: undefined, label: undefined,
-      error: accountId ? t('settings.paAccountChecking') : null });
-  };
-  const parsed = (row: SplitRow) => (selection: PostingSelection | null, error: string | null,
-    account?: { accountType: string; displayName: string }) => {
-    onChange(current => {
-      const live = current.find(r => r.id === row.id);
-      if (!live || splitAccountId(live) !== splitAccountId(row) || live.amount !== row.amount) return current;
-      return patchSplitRow(current, row.id, { selection, error, method: account?.accountType, label: account?.displayName });
-    });
   };
 
   return (
@@ -152,14 +102,13 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             />
           </label>
           {buttons ? (
-            <PaymentAccountButtons
+            <div className="flex flex-col gap-2"><PaymentAccountButtons
               request={request}
               booksCurrency={booksCurrency}
               booksAmount={row.amount}
               label={accountLabel}
-              selectedKey={splitAccountId(row) || 'cash'}
-              saved={row.initialSelection}
-              onPick={(_kind, id) => pick(row, id)}
+              selectedKey={(row.accountId ?? row.selection?.paymentAccountId) || 'cash'}
+              onPick={(_kind, id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
               onConfirm={() => {
                 // Enter on the account: next line's amount, or Pay & Save
                 // after the last line — keyboard flow never needs the mouse.
@@ -176,29 +125,37 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
                 if (pay && !pay.disabled) { pay.focus(); return; }
                 document.querySelector<HTMLButtonElement>(`[data-split-row="${row.id}"] [data-pay-option][aria-pressed="true"]`)?.focus();
               }}
-              onChange={parsed(row)}
+              onChange={(selection, error) => {
+                onChange((current) => {
+                  const live = current.find((r) => r.id === row.id);
+                  if (!live || (live.selection === selection && live.error === error)) return current;
+                  return patchSplitRow(current, row.id, { selection, error });
+                });
+              }}
             />
+            {includeCredit && <button type="button" data-pay-option="credit" data-split-credit={row.id} aria-pressed={row.accountId === 'credit'} className={button + (row.accountId === 'credit' ? ' border-primary bg-primary text-primary-foreground' : '')} onClick={() => update(row.id, { accountId: 'credit', selection: null, error: null })} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); e.stopPropagation(); update(row.id, { accountId: 'credit', selection: null, error: null }); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); const idx = amounts.findIndex((el) => el.dataset.splitAmount === row.id); const next = amounts[idx + 1]; if (next) { next.focus(); next.select(); } else document.querySelector<HTMLElement>('#pos-invoice-discount-type')?.focus(); }}>{t('sell.paymentCredit')}</button>}
+            </div>
           ) : (
           <PaymentAccountSelect
-            request={request}
-            booksCurrency={booksCurrency}
-            booksAmount={row.amount}
-            label={accountLabel}
-            selectedId={splitAccountId(row)}
-            saved={row.initialSelection?.paymentAccountId ? {
-              id: row.initialSelection.paymentAccountId,
-              currency: row.initialSelection.accountCurrency ?? '',
-              nativeAmount: row.initialSelection.accountAmount ?? '',
-              rate: row.initialSelection.exchangeRate ?? '',
-            } : undefined}
-            onUserSelect={(id) => pick(row, id)}
-            onChange={parsed(row)}
-          />
+              request={request}
+              booksCurrency={booksCurrency}
+              booksAmount={row.amount}
+              label={accountLabel}
+              selectedId={row.accountId ?? row.selection?.paymentAccountId ?? ''}
+              onUserSelect={(id) => update(row.id, id ? { accountId: id } : { accountId: '', selection: null, error: null })}
+              onChange={(selection, error) => {
+                onChange((current) => {
+                  const live = current.find((r) => r.id === row.id);
+                  if (!live || (live.selection === selection && live.error === error)) return current;
+                  return patchSplitRow(current, row.id, { selection, error });
+                });
+              }}
+            />
           )}
           <button
             type="button"
             className={button}
-            disabled={rows.length <= 2}
+            disabled={rows.length <= 1}
             data-split-remove={row.id}
             onKeyDown={buttons ? (e) => {
               if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -222,7 +179,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
         </div>
       ))}
       <div>
-        <button type="button" data-split-add-line disabled={rows.length >= 50} className={button} onKeyDown={buttons ? (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); document.querySelector<HTMLButtonElement>('[data-split-cancel]')?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); amounts[amounts.length - 1]?.focus(); } } : undefined} onClick={() => { const row = newSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
+        <button type="button" data-split-add-line className={button} onKeyDown={buttons ? (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); document.querySelector<HTMLButtonElement>('[data-split-cancel]')?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); amounts[amounts.length - 1]?.focus(); } } : undefined} onClick={() => { const row = newSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
           {t('settings.paSplitAddLine')}
         </button>
       </div>
