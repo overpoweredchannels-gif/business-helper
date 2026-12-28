@@ -14064,7 +14064,13 @@ export default function Home() {
           sum + Math.max(0, creditAllocationByTransaction[transactionId]?.remainingUnpaidAmount ?? 0),
         0
       );
-  const projectedCustomerBalance = selectedCustomerOutstandingBalance + (currentSalesInvoiceTotal ?? 0);
+  // Project only the unpaid remainder of the current invoice. A partial
+  // payment entered on a credit sale is already collected and must not be
+  // counted again as projected customer credit.
+  const currentInvoiceCreditRemainder = salesPaymentType === "credit" && currentSalesInvoiceTotal !== undefined
+    ? Math.max(0, currentSalesInvoiceTotal - safeNumber(posCashReceived))
+    : 0;
+  const projectedCustomerBalance = selectedCustomerOutstandingBalance + currentInvoiceCreditRemainder;
   const unpaidCreditInvoicesForSelectedPaymentCustomer = salesTransactions
     .filter(
       (transaction) =>
