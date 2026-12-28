@@ -86,7 +86,7 @@ assert.match(page, /<PaymentAccountButtons includeCard splitLabel=/, "POS slot u
 assert.match(page, /<SplitPaymentRows buttons /, "POS split lines use account buttons");
 const split = readFileSync("src/components/settings/SplitPaymentRows.tsx", "utf8");
 assert.match(split, /data-split-amount/, "split amount Enter reaches account buttons");
-assert.match(split, /data-pos-pay-save/, "last split line Enter reaches Pay & Save");
+assert.match(split, /pos-invoice-discount-type/, "last split line Enter reaches total discount");
 const tabBar = readFileSync("src/components/sales/MiniTabBar.tsx", "utf8");
 assert.match(tabBar, /"F2"/, "F2 previous tab");
 assert.match(tabBar, /"F3"/, "F3 next tab");
@@ -100,9 +100,22 @@ assert.match(buttons, /onKeyUp=\{handleKeyUp\}/, "payment Enter keyup cannot act
 assert.match(buttons, /onConfirm\?\.\(option\.kind/, "split Enter also confirms to focus amount 1");
 assert.match(split, /focusAmount\(row\.id\)/, "add line focuses new amount");
 assert.match(split, /focusAmount\(neighbour\.id\)/, "remove line focuses neighbour amount");
-assert.match(split, /never fall through to discount/, "last split Enter stays off discount when Pay disabled");
+assert.match(split, /data-split-cancel/, "split arrows reach Cancel");
 const retail = readFileSync("src/components/sales/RetailPOS.tsx", "utf8");
 assert.match(retail, /isSamePosPaymentEnter/, "Pay & Save ignores same-press payment Enter");
-assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?focusVisible\("\[data-pos-pay-save\]"\)/, "Cash Received Enter focuses Pay & Save, second Enter saves");
-assert.doesNotMatch(retail, /handleCashReceivedKeyDown[\s\S]*?attemptSave\(\);\s*\};/, "Cash Received Enter never saves directly");
+assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?onSave\(\);/, "Cash Received Enter saves");
+assert.match(retail, /data-pos-customer/, "first product asks customer");
+assert.match(retail, /data-pos-add-line/, "Add Product Line beside Remove");
+assert.ok(retail.indexOf('data-pos-discount-type={index}') < retail.indexOf('data-pos-discount-value={field'), "discount type before value");
+assert.match(retail, /handleTotalBillDiscountKeyDown[\s\S]*?pos-cash-received/, "cash discount Enter asks cash received");
 console.log("POS Enter focus checks passed.");
+
+// Walk-in first + arrow-cycle customer + repeat scan qty (Umair 2026-12-28).
+const select = readFileSync("src/components/invoices/ProductSearchSelect.tsx", "utf8");
+assert.match(select, /arrowCycle/, "customer arrow up/down switches selection");
+assert.match(retail, /walk\[- \]\?in/, "walk-in customer sorted first in POS");
+assert.match(retail, /arrowCycle label=\{t\("pos\.customer"\)\}/, "POS customer uses arrow cycle, Enter proceeds");
+assert.match(page, /onAdd=\{id => \{[\s\S]*?addScannedLine\(current, product/, "repeat add/scan merges quantity on same product");
+assert.match(retail, /data-pos-barcode-box\] input"\)\} className="min-h-11 whitespace-nowrap/, "add line returns to barcode box, no customer re-ask");
+assert.match(page, /data-entry-arrows \{\.\.\.entryNavigationHandlers\}/, "arrow forward/back entry flow");
+console.log("POS walk-in arrow-cycle + repeat-scan checks passed.");
