@@ -62,6 +62,7 @@ async function main() {
       create function has_inventory_permission(uuid) returns boolean language sql as $$select true$$;
       create function employee_sales_customer_allowed(uuid,text,uuid) returns boolean language sql as $$select false$$;
       create function may_read_assigned_customer(uuid,uuid) returns boolean language sql as $$select false$$;
+      create function employee_may_read_customer(uuid,uuid,uuid) returns boolean language sql as $$select false$$;
       create function fixture_stock() returns trigger language plpgsql set search_path='public' as $$
         begin
           update products set current_stock=current_stock-(case when new.unit_mode='subunit' then new.quantity/units_per_pack else new.quantity end)
@@ -114,6 +115,13 @@ async function main() {
       "20261213_employee_action_permissions", "20261226_employee_action_route_cutover", "20261228_employee_action_purchase_returns",
       "20261229_employee_create_approvals", "20261230_employee_browser_write_guards", "20261231_employee_inventory_adjustment",
     ]) await db.exec(migration(file));
+    // 20261230 must be safe to re-run (production partial-apply recovery):
+    // second run replaces employee_sales_customer_allowed and re-creates
+    // policies/triggers without error.
+    await db.exec(migration("20261230_employee_browser_write_guards"));
+    const salesCustomerFn = await db.query<{ def: string }>(
+      "select pg_get_functiondef('public.employee_sales_customer_allowed(uuid,text,uuid)'::regprocedure) def");
+    assert.match(salesCustomerFn.rows[0].def, /customer_scope/, "canonical employee_sales_customer_allowed installed by 20261230");
     const become = (profile: string, role = "authenticated") => db.exec(`reset role; set role ${role}; select set_config('test.actor','${profile}',false)`);
     const result = async <T>(sql: string, params: unknown[] = []) => (await db.query<{ data: T }>(sql, params)).rows[0].data;
     const lines: Array<{ product_id: string; quantity: number; unit_mode: string; expiry_date?: string }> = [
