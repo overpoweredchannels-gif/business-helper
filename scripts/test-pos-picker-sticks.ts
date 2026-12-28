@@ -119,3 +119,18 @@ assert.match(page, /onAdd=\{id => \{[\s\S]*?addScannedLine\(current, product/, "
 assert.match(retail, /data-pos-barcode-box\] input"\)\} className="min-h-11 whitespace-nowrap/, "add line returns to barcode box, no customer re-ask");
 assert.match(page, /data-entry-arrows \{\.\.\.entryNavigationHandlers\}/, "arrow forward/back entry flow");
 console.log("POS walk-in arrow-cycle + repeat-scan checks passed.");
+
+// Exact/Remove/unit flow (Umair 2026-12-28): back arrow from Add
+// Product Line reaches Remove; ArrowDown from Cash Received reaches
+// Exact/Round presets; preset Enter saves with override + auto-print;
+// no Add-1 unit control under Find product (unit decided in line).
+assert.match(retail, /data-pos-remove=\{index\}[\s\S]*?data-pos-add-line=\{index\}[\s\S]*?ArrowLeft[\s\S]*?data-pos-remove/, "back arrow add-line to Remove");
+assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?ArrowDown[\s\S]*?data-pos-cash-preset/, "ArrowDown cash received to presets");
+assert.match(retail, /completeCashPreset[\s\S]*?onSave\(String\(value\), true\)/, "preset Enter auto Pay & Save with amount override");
+assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?event\.key === "e"[\s\S]*?completeCashPreset\(total\)/, "E key in Cash Received completes Exact");
+assert.match(retail, /onKeyDownCapture=\{handleCashReceivedKeyDown\}/, "cash ArrowDown/E handled in capture phase after typing");
+assert.match(retail, /data-pos-cash-preset="0"/, "ArrowDown lands on first preset (Exact)");
+assert.match(page, /autoPrint=\{posReceiptAutoPrint\}/, "preset sale receipt auto-prints");
+assert.doesNotMatch(retail, /pos\.addOne/, "no Add 1 piece/box control under Find product");
+assert.match(retail, /data-pos-unit=\{index\}/, "unit decided in product line");
+console.log("POS exact/remove/unit checks passed.");
