@@ -15783,11 +15783,10 @@ export default function Home() {
         const customerCreditTransactions = salesTransactions.filter(
           (transaction) => transaction.customer_id === customer.id && transaction.payment_type === "credit"
         );
-        const currentBalance = customerCreditTransactions.reduce(
-          (sum, transaction) =>
-            sum + Math.max(0, creditAllocationByTransaction[transaction.id]?.remainingUnpaidAmount ?? 0),
-          0
-        );
+        // Analytics uses the same receivables projection as directory,
+        // credit, payments, and dashboard consumers; do not recompute a
+        // second balance definition here.
+        const currentBalance = receivablesStats.find((row) => String(row.customerId) === String(customer.id))?.outstanding ?? 0;
         const overdueInvoices = customerCreditTransactions.filter((transaction) => {
           const dueDate = getDateOnly(transaction.credit_due_date);
           const remaining = creditAllocationByTransaction[transaction.id]?.remainingUnpaidAmount ?? 0;
