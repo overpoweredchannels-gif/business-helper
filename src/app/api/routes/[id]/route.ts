@@ -1,3 +1,4 @@
+import { requireWizardAction, wizardReadScope, wizardActorAllows } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requireOwner } from "@/lib/identity/authorization";
@@ -46,6 +47,8 @@ async function handleGet(request: NextRequest, context: RouteContext) {
   }
 
   const routeId = await getRouteId(context);
+  const range = await wizardReadScope(request, actorContext.actor, "routes.view_own", "routes.view_all", actorContext.actor.isOwner ? "all" : "own");
+  if (!range) return NextResponse.json({ error: "Route viewing access required." }, { status: 403 });
   const repository = new SalesRouteRepository();
 
   try {
@@ -53,7 +56,7 @@ async function handleGet(request: NextRequest, context: RouteContext) {
     if (!route || route.organization_id !== actorContext.actor.organizationId) {
       return NextResponse.json({ error: "Route not found." }, { status: 404 });
     }
-    if (!actorContext.actor.isOwner) {
+    if (range === "own") {
       const scope = await loadSalesmanAssignmentScope({
         organizationId: actorContext.actor.organizationId,
         profileId: actorContext.actor.profileId,
@@ -80,13 +83,16 @@ export function PATCH(request: NextRequest, context: RouteContext) {
 }
 
 async function handlePatch(request: NextRequest, context: RouteContext) {
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "routes.update", async () => await requireOwner(request));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
   const routeId = await getRouteId(context);
   const body = await request.json().catch(() => ({}));
+  if (body.assigned_salesman_id !== undefined && !await wizardActorAllows(request, permission.actor, "customers.assign", permission.actor.isOwner)) {
+    return NextResponse.json({ error: "Assignment access required." }, { status: 403 });
+  }
   const repository = new SalesRouteRepository();
 
   try {
@@ -138,7 +144,7 @@ export function POST(request: NextRequest, context: RouteContext) {
 }
 
 async function handlePost(request: NextRequest, context: RouteContext) {
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "routes.manage_stops", async () => await requireOwner(request));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

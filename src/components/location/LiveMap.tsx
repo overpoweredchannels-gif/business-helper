@@ -17,7 +17,7 @@ declare global {
   }
 }
 
-export default function LiveMap({ employees, googleMapsKey, onEmployeeClick, selectedEmployeeId }: LiveMapProps) {
+export default function LiveMap({ employees, googleMapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY, onEmployeeClick, selectedEmployeeId }: LiveMapProps) {
   const { t } = useRegional();
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);

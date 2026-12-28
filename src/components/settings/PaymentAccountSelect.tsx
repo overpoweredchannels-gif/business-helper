@@ -18,7 +18,7 @@ type Props = {
   booksCurrency: string;
   /** Books-currency amount being recorded (string from the form). */
   booksAmount: string;
-  onChange: (selection: PostingSelection | null, error: string | null) => void;
+  onChange: (selection: PostingSelection | null, error: string | null, account?: Selectable) => void;
   /** Override for money-out forms ("Paid from account"); default is the
    * money-in label. Native label keeps its {currency} placeholder. */
   label?: string;
@@ -27,18 +27,21 @@ type Props = {
    * payment type and the account in agreement. */
   selectedId?: string;
   onUserSelect?: (id: string) => void;
+  /** The parent keys an edit picker by the saved payment ID. */
+  saved?: { id: string; currency: string; nativeAmount: string; rate: string };
 };
 
-let cachedAccounts: Selectable[] | null = null;
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, nativeLabel, selectedId: controlledId, onUserSelect }: Props) {
+export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, nativeLabel, selectedId: controlledId, onUserSelect, saved }: Props) {
   const { t } = useRegional();
-  const [accounts, setAccounts] = useState<Selectable[]>(cachedAccounts ?? []);
-  const [ownSelectedId, setOwnSelectedId] = useState('');
+  const [accounts, setAccounts] = useState<Selectable[]>([]);
+  const [lookupPending, setLookupPending] = useState(true);
+  const [ownSelectedId, setOwnSelectedId] = useState(saved?.id ?? '');
   const selectedId = controlledId ?? ownSelectedId;
-  const [nativeAmount, setNativeAmount] = useState('');
-  const [rate, setRate] = useState('');
+  const [nativeAmount, setNativeAmount] = useState(saved?.nativeAmount ?? '');
+  const [rate, setRate] = useState(saved?.rate ?? '');
+  const [originalBooksAmount] = useState(booksAmount);
   // Last emitted (selection, error): the parse effect re-runs whenever
   // the accounts list identity changes (each mounted picker fetches its
   // own copy), and re-emitting an identical selection made parents
@@ -53,9 +56,10 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
         const data = await res.json().catch(() => ({}));
         if (!live || !res.ok) return;
         const rows = (data.accounts ?? []) as Selectable[];
-        cachedAccounts = rows.filter((a) => a.isEnabled !== false && !a.archivedAt); setAccounts(cachedAccounts);
+        setAccounts(rows.filter((a) => a.isEnabled !== false && !a.archivedAt));
       })
-      .catch(() => { /* Cash-only remains available */ });
+      .catch(() => { /* Cash remains available for an explicit new choice. */ })
+      .finally(() => { if (live) setLookupPending(false); });
     return () => { live = false; };
   }, [request]);
 
@@ -64,12 +68,32 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
 
   useEffect(() => {
     const emit = (selection: PostingSelection | null, error: string | null) => {
-      const key = JSON.stringify([selection, error]);
+      const key = JSON.stringify([selectedId, selection, error, selected?.accountType, selected?.displayName]);
       if (lastEmitted.current === key) return;
       lastEmitted.current = key;
-      onChange(selection, error);
+      onChange(selection, error, selected ?? undefined);
     };
-    if (!selected) { if (!selectedId) emit(null, null); return; }
+    if (!selected) {
+      emit(null, selectedId ? t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable') : null);
+      return;
+    }
+    const preservingSaved = saved?.id === selected.id && saved.currency !== "" &&
+      originalBooksAmount === booksAmount && saved.nativeAmount === nativeAmount && saved.rate === rate;
+    if (preservingSaved && saved.currency !== selected.currency) {
+      emit(null, t('settings.paSavedAccountUnavailable'));
+      return;
+    }
+    if (preservingSaved) {
+      // The recorded rate may predate a change to the organization's books
+      // currency. Validate the native fields without assigning a new rate.
+      const historical = parsePostingSelection({
+        paymentAccountId: selected.id, accountCurrency: selected.currency,
+        accountAmount: nativeAmount, exchangeRate: rate,
+      }, selected.currency, rate === '1' ? selected.currency : '');
+      if ('error' in historical) emit(null, historical.error);
+      else emit(historical.value, null);
+      return;
+    }
     const parsed = parsePostingSelection(
       {
         paymentAccountId: selected.id,
@@ -83,7 +107,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
     if ('error' in parsed) emit(null, parsed.error);
     else emit(parsed.value, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, nativeAmount, rate, booksAmount, booksCurrency, accounts]);
+  }, [selectedId, selected?.id, selected?.currency, selected?.accountType, selected?.displayName, lookupPending, nativeAmount, rate, booksAmount, booksCurrency, t]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -96,11 +120,9 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
           className={control}
         >
           <option value="">{t('money.cash')}</option>
-          {/* A chosen account that is not in the loaded list yet (still
-              fetching, or since archived/disabled) must keep its own
-              option: without it the select has no matching value and
-              the browser shows Cash, as if the choice reverted. */}
-          {selectedId && !selected && <option value={selectedId}>{t('common.loading')}</option>}
+          {selectedId && !selected && (
+            <option disabled value={selectedId}>{t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable')}</option>
+          )}
           {accounts.map((a) => (
             <option key={a.id} value={a.id}>
               {a.displayName}{a.maskedIdentifier ? ` ${a.maskedIdentifier}` : ''} · {a.currency}

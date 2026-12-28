@@ -26,6 +26,7 @@ export const PERMISSION_ACTIONS = {
   "products.create": { access: "delegable", settings: ["auto_approve"] },
   "products.update": { access: "delegable" },
   "products.delete": { access: "delegable" },
+  "inventory.adjust": { access: "delegable" },
   "suppliers.view": { access: "delegable" },
   "suppliers.create": { access: "delegable", settings: ["auto_approve"] },
   "suppliers.update": { access: "delegable" },

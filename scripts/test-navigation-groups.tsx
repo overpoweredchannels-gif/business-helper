@@ -22,15 +22,18 @@ assert.deepEqual(groupNavigationItems(reversed).find(group => group.label === "S
 const render = (customizeMode = false) => renderToStaticMarkup(<Sidebar items={restricted} activeSection="sales" onSectionChange={() => undefined} hiddenIds={["customer-payments"]} canCustomize customizeMode={customizeMode} />);
 const html = render();
 assert.match(html, /aankh-nav-group/, "permitted groups are rendered");
+assert.match(html, /hybrid-standalone/, "standalone groups are rendered");
 assert.equal((html.match(/aria-current="page"/g)??[]).length,1,"only canonical active item receives aria-current");
 assert.doesNotMatch(html, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "hidden and ungranted pages stay out of navigation");
 const editing = render(true);
 assert.doesNotMatch(editing, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "customization never replaces grouped navigation");
 assert.match(editing, /aankh-nav-group/, "grouped navigation stays stable");
+assert.match(editing, /hybrid-standalone/, "standalone navigation stays stable");
 const moved = moveGroupedNavigationItem(navigationItems, null, "brands", "up");
 assert.ok(moved.indexOf("brands") < moved.indexOf("products"));
 assert.deepEqual(moved.filter(id=>id!=="brands"&&id!=="products"),navigationItems.map(item=>item.id).filter(id=>id!=="brands"&&id!=="products"));
 for(const id of ["sales","customers","customer-credit"]) assert.deepEqual(moveGroupedNavigationItem(navigationItems,null,id,"down"),navigationItems.map(item=>item.id),"Direct destinations do not cross groups");
+assert.deepEqual(moveGroupedNavigationItem(navigationItems, null, "sales", "up"), navigationItems.map(item=>item.id), "standalone Sales destination is not reordered into other groups");
 const saved = ["brands","products","inventory"];
 const restored = moveGroupedNavigationItem(navigationItems,saved,"products","up");
 assert.equal(restored[0],"products");

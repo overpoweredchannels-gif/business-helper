@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
@@ -14,7 +15,7 @@ export function GET(request: NextRequest) {
 }
 
 async function handleGet(request: NextRequest) {
-  const permission = await requirePermission(request, "field_sales");
+  const permission = await requireWizardAction(request, "visits.record_own", async () => await requirePermission(request, "field_sales"));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

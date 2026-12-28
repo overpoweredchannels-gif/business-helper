@@ -1,3 +1,4 @@
+import { requireWizardAction } from "@/lib/identity/action-cutover";
 import { NextRequest, NextResponse } from "next/server";
 import { requireOwner } from "@/lib/identity/authorization";
 import { getRouteOptimizer } from "@/lib/maps/route-optimizer";
@@ -12,7 +13,7 @@ async function getRouteId(context: RouteContext): Promise<string> {
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  const permission = await requireOwner(request);
+  const permission = await requireWizardAction(request, "routes.optimize", async () => await requireOwner(request));
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }

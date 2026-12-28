@@ -2,6 +2,7 @@ import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
 import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
+import { wizardReadScope } from "@/lib/identity/action-cutover";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { deriveTrackingStatus, trackingStatusLabel } from "@/lib/location/tracking-status";
 
@@ -18,9 +19,12 @@ export function GET(request: NextRequest) {
 async function handleGet(request: NextRequest) {
   const permission = await requirePermission(request, "location_view");
   observePermission({ route: "/api/location/live", method: "GET", action: permission.actor?.isOwner ? "tracking.view_team" : "tracking.view_own" }, permission);
-  if (!permission.allowed || !permission.actor) {
+  if (!permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
+  const range = await wizardReadScope(request, permission.actor, "tracking.view_own", "tracking.view_team",
+    permission.allowed ? permission.actor.isOwner ? "all" : "own" : null);
+  if (!range) return NextResponse.json({ ok: false, error: "Tracking access required." }, { status: 403 });
 
   const organizationId = permission.actor.organizationId;
   const supabase = createSupabaseService();
@@ -33,7 +37,7 @@ async function handleGet(request: NextRequest) {
 
   const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
   const serverNow = Date.now();
-  const canViewTeam = permission.actor.isOwner;
+  const canViewTeam = range === "all";
   let locationsQuery = supabase
     .from("staff_location_points")
     .select("profile_id, latitude, longitude, accuracy, speed, heading, altitude, captured_at, duty_session_id")

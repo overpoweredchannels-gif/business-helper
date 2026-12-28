@@ -15,7 +15,7 @@ import { buildWhatsAppInviteMessage, buildWhatsAppUrl } from "@/lib/identity/sta
 import { employeeDirectoryStatus } from "@/lib/identity/employee-card";
 import type { Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "./CardControls";
-import { cardPath, EmployeeAccess, EmployeeActivity, EmployeeArea, EmployeeCalendar, EmployeeDuty } from "./EmployeeCardViews";
+import { cardPath, EmployeeAccess, EmployeeActivity, EmployeeArea, EmployeeCalendar, EmployeeCreateApprovals, EmployeeDuty } from "./EmployeeCardViews";
 
 const features = [
   { id: "approvals", label: "Pending approvals", icon: ClipboardCheck },
@@ -181,6 +181,7 @@ function EmployeeApprovals({ employee, currency }: { employee: EmployeeCardRecor
       {kind === "Sales" && (employee.profile_id ? <DraftApprovalsView profileId={employee.profile_id} currency={currency} /> : <p className="text-sm text-body">No sales approvals for this employee.</p>)}
       {kind === "Leave" && <LeaveApprovalsView employeeId={employee.id} />}
       {kind === "Collections" && <EmployeeActivity id={employee.id} kind="collections" pendingOnly currency={currency} />}
+      <EmployeeCreateApprovals id={employee.id} />
     </div>
   );
 }

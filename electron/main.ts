@@ -966,6 +966,12 @@ async function runDailyBackupIfDue(): Promise<void> {
       ? scopeForIdentity(identity.organizationId, identity.profileId)
       : null;
     const result = await runDailyBackup(localStore, app.getPath("userData"), new Date(), scope);
+    const secondary = process.env.AANKH_OFFLINE_BACKUP_ROOT?.trim();
+    if (secondary && path.isAbsolute(secondary) && path.resolve(secondary) !== path.resolve(app.getPath("userData"))) {
+      // The installer/operator chooses a protected secondary drive or
+      // synchronized folder. Keep the primary copy if it is unavailable.
+      await runDailyBackup(localStore, secondary, new Date(), scope);
+    }
     if (result.skipped) console.log("Aankh daily backup skipped: no signed-in identity");
     if (result.created) console.log(`Aankh daily backup saved: ${result.path}`);
     if (result.pruned.length > 0) {

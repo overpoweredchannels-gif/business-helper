@@ -30,18 +30,19 @@ type Props = {
   /** Enter on an option: selection is applied, then advance (cash
    * received / next split line / Pay & Save). Split opens instead. */
   onConfirm?: (kind: PaymentOptionKind, accountId: string) => void;
-  onChange: (selection: PostingSelection | null, error: string | null) => void;
+  onChange: (selection: PostingSelection | null, error: string | null, account?: Selectable) => void;
+  saved?: PostingSelection | null;
   label?: string;
 };
 
-let cachedAccounts: Selectable[] | null = null;
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-export function PaymentAccountButtons({ request, booksCurrency, booksAmount, selectedKey, includeCard = false, splitLabel, onPick, onConfirm, onChange, label }: Props) {
+export function PaymentAccountButtons({ request, booksCurrency, booksAmount, selectedKey, includeCard = false, splitLabel, onPick, onConfirm, onChange, label, saved }: Props) {
   const { t } = useRegional();
-  const [accounts, setAccounts] = useState<Selectable[]>(cachedAccounts ?? []);
-  const [nativeAmount, setNativeAmount] = useState('');
-  const [rate, setRate] = useState('');
+  const [accounts, setAccounts] = useState<Selectable[]>([]);
+  const [pending, setPending] = useState(true);
+  const [nativeAmount, setNativeAmount] = useState(saved?.accountAmount ?? '');
+  const [rate, setRate] = useState(saved?.exchangeRate ?? '');
   const lastEmitted = useRef<string | null>(null);
   const groupRef = useRef<HTMLDivElement>(null);
 
@@ -52,9 +53,10 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
         const data = await res.json().catch(() => ({}));
         if (!live || !res.ok) return;
         const rows = (data.accounts ?? []) as Selectable[];
-        cachedAccounts = rows.filter((a) => a.isEnabled !== false && !a.archivedAt); setAccounts(cachedAccounts);
+        setAccounts(rows.filter((a) => a.isEnabled !== false && !a.archivedAt));
       })
-      .catch(() => { /* Cash/Card remain available */ });
+      .catch(() => { /* Cash/Card remain available */ })
+      .finally(() => { if (live) setPending(false); });
     return () => { live = false; };
   }, [request]);
 
@@ -63,12 +65,20 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
 
   useEffect(() => {
     const emit = (selection: PostingSelection | null, error: string | null) => {
-      const key = JSON.stringify([selection, error]);
+      const key = JSON.stringify([selectedKey, selection, error, selected?.accountType, selected?.displayName]);
       if (lastEmitted.current === key) return;
       lastEmitted.current = key;
-      onChange(selection, error);
+      onChange(selection, error, selected ?? undefined);
     };
-    if (!selected) { if (selectedKey === 'cash' || selectedKey === 'card') emit(null, null); return; }
+    if (!selected) {
+      emit(null, selectedKey === 'cash' || selectedKey === 'card' ? null
+        : t(pending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable'));
+      return;
+    }
+    if (saved?.paymentAccountId === selected.id && saved.accountCurrency !== selected.currency) {
+      emit(null, t('settings.paSavedAccountUnavailable'));
+      return;
+    }
     const parsed = parsePostingSelection(
       { paymentAccountId: selected.id, accountCurrency: selected.currency, accountAmount: foreign ? nativeAmount : booksAmount, exchangeRate: foreign ? rate : '1' },
       selected.currency, booksCurrency,
@@ -76,7 +86,7 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
     if ('error' in parsed) emit(null, parsed.error);
     else emit(parsed.value, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, nativeAmount, rate, booksAmount, booksCurrency, accounts]);
+  }, [selectedKey, nativeAmount, rate, booksAmount, booksCurrency, accounts, pending, saved, t]);
 
   const options: Array<{ key: string; kind: PaymentOptionKind; accountId: string; text: string }> = [
     { key: 'cash', kind: 'cash', accountId: '', text: t('sell.paymentCash') },
@@ -86,7 +96,7 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
   ];
 
   const pick = (option: (typeof options)[number]) => {
-    setNativeAmount(''); setRate('');
+    if (option.key !== selectedKey) { setNativeAmount(''); setRate(''); }
     onPick(option.kind, option.accountId);
   };
   const handleKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {

@@ -12,7 +12,7 @@ import type { Employee } from "@/lib/tradeos/types";
 
 type Attendance = Parameters<typeof dayDutyStatus>[0] & { employee_id: string; status: string };
 type Session = { profile_id: string; status: string; scheduled_end_at: string | null; ended_at: string | null; ended_reason: string | null };
-type Directory = { employees: Employee[]; territories: { id: string; name: string }[]; attendance: Attendance[]; sessions: Session[]; leaveEmployeeIds: string[]; organizationName?: string; workingToday?: boolean };
+type Directory = { employees: EmployeeCardRecord[]; attendance: Attendance[]; sessions: Session[]; leaveEmployeeIds: string[]; organizationName?: string; workingToday?: boolean };
 export type EmployeeCardRecord = Employee & { territoryName?: string; organizationName?: string };
 
 function dutyBadge(employee: Employee, attendance: Attendance | undefined, session: Session | undefined, onLeave: boolean, workingToday: boolean, now: number) {
@@ -57,7 +57,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
       const result = await readApiResponse(await cloudFetch(url), "Could not load employees.");
       if (request !== version.current) return;
       if (!Array.isArray(result.employees)) throw new Error("Employee list is missing.");
-      setData({ ...result, employees: result.employees, territories: result.territories ?? [], attendance: result.attendance ?? [], sessions: result.sessions ?? [], leaveEmployeeIds: result.leaveEmployeeIds ?? [] } as Directory);
+      setData({ ...result, employees: result.employees, attendance: result.attendance ?? [], sessions: result.sessions ?? [], leaveEmployeeIds: result.leaveEmployeeIds ?? [] } as Directory);
       setNow(Date.now());
       setError(false);
     } catch {
@@ -73,12 +73,11 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
 
   const employees = data?.employees ?? [];
   const pending = employees.filter((employee) => employeeDirectoryStatus(employee, now) === "Pending invite").length;
-  const territoryById = new Map(data?.territories.map(({ id, name }) => [id, name]));
   const query = search.trim().toLocaleLowerCase();
   const matches = employees.filter((employee) =>
     (filter === "All statuses" || employeeDirectoryStatus(employee, now) === filter) &&
     [employee.full_name, employee.designation?.replaceAll("_", " "), employee.login_id, employee.employee_id,
-      employee.phone, territoryById.get(employee.assigned_territory_id ?? "")]
+      employee.phone, employee.territoryName]
       .some((value) => value?.toLocaleLowerCase().includes(query)));
   async function openEmployee(employee: Employee) {
     if (openRequest.current) return;
@@ -88,7 +87,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
     try {
       const result = await readApiResponse(await cloudFetch(`/api/identity/employees/${encodeURIComponent(employee.id)}`), "Could not open the employee profile.");
       if (result.employee?.id !== employee.id) throw new Error();
-      onOpen({ ...result.employee, territoryName: result.territoryName ?? territoryById.get(result.employee.assigned_territory_id ?? ""), organizationName: data?.organizationName });
+      onOpen({ ...result.employee, territoryName: result.territoryName ?? undefined, organizationName: data?.organizationName });
     } catch {
       setOpenError(employee);
     } finally {
@@ -147,7 +146,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
       {!!employees.length && !matches.length && <p role="status" className="rounded-2xl border border-dashed border-border p-6 text-sm text-body">No employees match this search and status.</p>}
       <ul id="employee-directory-results" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {matches.map((employee) => {
-          const area = territoryById.get(employee.assigned_territory_id ?? "");
+          const area = employee.territoryName;
           const duty = dutyBadge(employee, attendanceByEmployee.get(employee.id), sessionByProfile.get(employee.profile_id ?? ""), onLeave.has(employee.id), data?.workingToday !== false, now);
           const status = employeeDirectoryStatus(employee, now);
           return (

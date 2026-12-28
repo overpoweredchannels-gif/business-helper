@@ -1,22 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService } from "@/lib/supabase/server";
-import { requireSalesTool } from "@/lib/sales/authorization";
-import { canViewAllSales } from "@/lib/sales/access";
-import { customerReadScope, readCustomerBatches } from "@/lib/sales/customer-read-scope";
+import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
+import { readCustomerBatches } from "@/lib/sales/customer-read-scope";
 
 export const runtime = "nodejs";
 
 const SALES_DESIGNATIONS = ["salesman", "field_officer", "collection_officer", "delivery_rider", "supervisor"];
 
 export async function GET(request: NextRequest) {
-  const permission = await requireSalesTool(request, "loadform");
+  const permission = await requireSaleRead(request, "loadform");
   if (!permission.allowed || !permission.actor) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
   }
 
   const organizationId = permission.actor.organizationId;
   const supabase = createSupabaseService();
-  const assigned = await customerReadScope(permission.actor).catch(() => undefined);
+  const assigned = await saleCustomerIds(permission.actor, permission.customerScope).catch(() => undefined);
   if (assigned === undefined) return NextResponse.json({ ok: false, error: "Could not load customer assignments." }, { status: 500 });
 
   const [customersRes, employeesRes, brandsRes] = await Promise.all([
@@ -33,7 +32,7 @@ export async function GET(request: NextRequest) {
       .select("profile_id, full_name")
       .eq("organization_id", organizationId)
       .in("designation", SALES_DESIGNATIONS)
-      .filter("profile_id", canViewAllSales(permission.actor.role) ? "not.is" : "eq", canViewAllSales(permission.actor.role) ? null : permission.actor.profileId)
+      .filter("profile_id", permission.allSales ? "not.is" : "eq", permission.allSales ? null : permission.actor.profileId)
       .eq("is_active", true)
       .order("full_name", { ascending: true }),
     supabase

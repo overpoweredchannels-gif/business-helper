@@ -1,18 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { hasSalesTool } from "@/lib/sales/access";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
+import { useEmployeeBooksCurrency } from "@/components/salesman/EmployeeBooksCurrency";
+import type { PostingSelection } from "@/features/business-settings/payment-posting";
 import {
   ClipboardList, Loader2, Search, Plus, Trash2, AlertCircle, CheckCircle2, X, ChevronDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import type { MessageKey } from "@/lib/regional/messages";
+
+const fetchAccountChoices = () => cloudFetch("/api/identity/staff/sales-options?view=account-picker");
 
 interface Draft {
   id: string;
@@ -56,6 +60,7 @@ interface DraftItem {
 
 export default function DraftsPage() {
   const { t } = useRegional();
+  const currency = useEmployeeBooksCurrency();
   const searchParams = useSearchParams();
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,9 +77,17 @@ export default function DraftsPage() {
   const [recentPrices, setRecentPrices] = useState<Record<string, number>>({});
   const [customerId, setCustomerId] = useState("");
   const [notes, setNotes] = useState("");
+  const [paymentType, setPaymentType] = useState<"credit" | "cash" | "card">("credit");
+  const [posting, setPosting] = useState<PostingSelection | null>(null);
+  const [postingError, setPostingError] = useState<string | null>(null);
+  const changePosting = useCallback((selection: PostingSelection | null, error: string | null) => {
+    setPosting(selection);
+    setPostingError(error);
+  }, []);
   const [productSearch, setProductSearch] = useState("");
   const [items, setItems] = useState<DraftItem[]>([]);
   const [saving, setSaving] = useState(false);
+  const attempt = useRef<{ fingerprint: string; id: string; date: string } | null>(null);
 
   const loadDrafts = useCallback(async () => {
     setLoading(true);
@@ -87,7 +100,8 @@ export default function DraftsPage() {
         try {
           const data = await readApiResponse(await cloudFetch("/api/sales/drafts/mine"), t('salesman.drafts.loadFailed'));
           setDrafts(data.drafts ?? []);
-          setCanCreate(hasSalesTool(data.salesAccess ?? {}, "invoice") || hasSalesTool(data.salesAccess ?? {}, "orders"));
+          setCanCreate(typeof data.canCreate === "boolean" ? data.canCreate :
+            hasSalesTool(data.salesAccess ?? {}, "invoice") || hasSalesTool(data.salesAccess ?? {}, "orders"));
           return;
         } catch {
           if (attempt === 1) setError(t('salesman.drafts.loadFailed'));
@@ -138,7 +152,7 @@ export default function DraftsPage() {
     setRecentPrices({});
     if (!nextCustomerId) return;
     try {
-      const response = await authorizedFetch(`/api/customers/${nextCustomerId}/pricing`);
+      const response = await cloudFetch(`/api/customers/${nextCustomerId}/pricing`);
       const data = await response.json();
       if (!response.ok || !data.ok) return;
       setRecentPrices(Object.fromEntries((data.prices ?? []).map((price: { product_id: string; last_selling_price: number }) => [String(price.product_id), Number(price.last_selling_price)])));
@@ -155,7 +169,7 @@ export default function DraftsPage() {
   }, [customerId, customers, searchParams, selectCustomer]);
 
   const submitDraft = async () => {
-    if (!canCreate || saving) return;
+    if (!canCreate || saving || postingError) return;
     if (!customerId || items.length === 0) {
       setMessage({ type: "error", text: t(!customerId ? 'salesman.drafts.selectCustomer' : 'salesman.drafts.addProduct') });
       return;
@@ -163,21 +177,29 @@ export default function DraftsPage() {
     setSaving(true);
     setMessage(null);
     try {
+      const payload = { customerId, routeId: assignment?.route?.id,
+        items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice })),
+        notes: notes || undefined, paymentType,
+        ...(paymentType !== "credit" && posting ? posting : {}) };
+      const fingerprint = JSON.stringify(payload);
+      if (attempt.current?.fingerprint !== fingerprint) {
+        attempt.current = { fingerprint, id: crypto.randomUUID(), date: new Date().toISOString().slice(0, 10) };
+      }
       const res = await cloudFetch("/api/sales/drafts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerId,
-          routeId: assignment?.route?.id,
-          items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice })),
-          notes: notes || undefined,
-        }),
+        body: JSON.stringify({ ...payload, requestId: attempt.current.id, saleDate: attempt.current.date }),
       });
       const data = await readApiResponse(res, t('salesman.drafts.createFailed'));
-      setMessage({ type: "ok", text: t('salesman.drafts.createdMessage').replace('{number}', data.draft?.so_number ?? "") });
+      setMessage({ type: "ok", text: data.invoice
+        ? `Invoice ${data.invoice.invoice_number} saved.`
+        : t('salesman.drafts.createdMessage').replace('{number}', data.draft?.so_number ?? "") });
+      attempt.current = null;
       setItems([]);
       setCustomerId("");
       setNotes("");
+      setPaymentType("credit");
+      changePosting(null, null);
       setShowNew(false);
       await loadDrafts();
     } catch {
@@ -335,9 +357,24 @@ export default function DraftsPage() {
             />
           </div>
 
+          <label className="grid gap-1 text-sm font-medium">
+            {t('sell.paymentType')}
+            <select className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring"
+              value={paymentType} onChange={event => {
+                setPaymentType(event.target.value === "cash" ? "cash" : event.target.value === "card" ? "card" : "credit");
+                changePosting(null, null);
+              }}>
+              <option value="credit">{t('buy.credit')}</option>
+              <option value="cash">{t('money.cash')}</option>
+              <option value="card">{t('money.card')}</option>
+            </select>
+          </label>
+          {paymentType !== "credit" && total > 0 && <PaymentAccountSelect
+            request={fetchAccountChoices} booksCurrency={currency} booksAmount={total.toFixed(2)} onChange={changePosting} />}
+          {postingError && <p role="alert" className="text-sm text-destructive">{postingError}</p>}
           <button
             onClick={submitDraft}
-            disabled={saving || customers.length === 0}
+            disabled={saving || customers.length === 0 || Boolean(postingError)}
             className="inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-primary px-6 text-primary-foreground font-medium disabled:opacity-50"
           >
             {saving ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}

@@ -1,10 +1,9 @@
 import { observePermission } from "@/lib/identity/permission-shadow";
 import { NextRequest, NextResponse } from "next/server";
-import { requireSalesTool } from "@/lib/sales/authorization";
-import { canViewAllSales } from "@/lib/sales/access";
+import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildSalesInvoices, SalesInvoiceFilters } from "@/lib/sales/sales-invoice-service";
-import { customerReadScope, intersectCustomerIds } from "@/lib/sales/customer-read-scope";
+import { intersectCustomerIds } from "@/lib/sales/customer-read-scope";
 
 export const runtime = "nodejs";
 
@@ -23,7 +22,7 @@ export const runtime = "nodejs";
  * Response: { ok, docs: [...] } where each doc is a ready-to-print invoice.
  */
 export async function GET(request: NextRequest) {
-  const permission = await requireSalesTool(request, "invoices");
+  const permission = await requireSaleRead(request, "invoices");
   observePermission({ route: "/api/sales/invoices/query", method: "GET", action: permission.actor?.isOwner ? "sales.view_all" : "sales.view_own" }, permission, { customerRange: "all" });
   if (!permission.allowed || !permission.actor?.organizationId) {
     return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
@@ -36,7 +35,7 @@ export async function GET(request: NextRequest) {
   const filters: SalesInvoiceFilters = {
     organizationId: permission.actor.organizationId,
     customerIds: split(searchParams.get("customer_ids")),
-    salesmanIds: canViewAllSales(permission.actor.role) ? split(searchParams.get("salesman_ids")) : [permission.actor.profileId],
+    salesmanIds: permission.allSales ? split(searchParams.get("salesman_ids")) : [permission.actor.profileId],
     routeIds: split(searchParams.get("route_ids")),
     areas: split(searchParams.get("areas")),
     cities: split(searchParams.get("cities")),
@@ -45,7 +44,7 @@ export async function GET(request: NextRequest) {
   };
 
   try {
-    const assigned = await customerReadScope(permission.actor);
+    const assigned = await saleCustomerIds(permission.actor, permission.customerScope);
     filters.customerIds = intersectCustomerIds(assigned, filters.customerIds ?? []);
     if (assigned && filters.customerIds.length === 0) return NextResponse.json({ ok: true, docs: [] });
     const supabase = createSupabaseService();
