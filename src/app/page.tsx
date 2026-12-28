@@ -11152,14 +11152,14 @@ export default function Home() {
     setCustomerEditingId(customerId);
     setCustomerName(customer.customer_name ?? "");
     setShopName(customer.shop_name ?? "");
-    setCustomerOrganizationName((customer as any).organization_name ?? "");
-    setCustomerContactPerson((customer as any).contact_person ?? "");
+    setCustomerOrganizationName(customer.organization_name ?? "");
+    setCustomerContactPerson(customer.contact_person ?? "");
     setPhone(customer.phone ?? "");
     setWhatsapp(customer.whatsapp ?? "");
     setCity(customer.city ?? "");
     setArea(customer.area ?? "");
-    setAddress((customer as any).address ?? "");
-    setShippingAddress((customer as any).shipping_address ?? "");
+    setAddress(customer.address ?? "");
+    setShippingAddress(customer.shipping_address ?? "");
     setCustomerType(customer.customer_type ?? "Retailer");
     setCreditPolicy(customer.credit_policy ?? "cash_only");
     setCreditLimit(customer.credit_limit != null ? String(customer.credit_limit) : "");
@@ -17919,7 +17919,7 @@ export default function Home() {
         .filter((item) => item.sales_transaction_id === transaction.id)
         .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price), 0);
       const customer = customers.find((item) => item.id === transaction.customer_id);
-      const createdBy = String((transaction as any).created_by_profile_id ?? (transaction as any).profile_id ?? "");
+      const createdBy = String(transaction.created_by_profile_id ?? (transaction as { profile_id?: string | null }).profile_id ?? "");
       return {
         id: transaction.id,
         invoice_number: transaction.invoice_number,
