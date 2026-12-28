@@ -123,7 +123,7 @@ export function POSReceiptPreview({ receipt, template }: { receipt: Receipt; tem
         const numeric = column.key === "quantity" || column.key === "price" || column.key === "discount" || column.key === "total";
         return <td key={column.key} className="border-b py-1 pr-1 align-top" style={{ borderColor: template.page.rule, fontSize: template.columns.rowSizePx, fontWeight: template.boldBody ? 700 : 400, overflowWrap: numeric ? "normal" : "anywhere", whiteSpace: numeric ? "nowrap" : undefined }}>
           {column.key === "product"
-            ? <>{line.name}{line.unit ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>{line.unit}</span> : null}</>
+            ? <>{line.name}{line.unit ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>{line.unit}</span> : null}{Number(line.bonus) > 0 && !chrome.columns.some(c => c.key === "bonus") ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>+ {line.bonus} {line.unit} bonus</span> : null}</>
             : values[column.key] ?? ""}
         </td>;
       })}

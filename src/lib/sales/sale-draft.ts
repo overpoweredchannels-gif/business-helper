@@ -107,8 +107,8 @@ export function validateSaleDraft(input: SaleDraftInput): SaleDraftResult {
     if (!price) {
       issues.push({ field: "selling_price", lineIndex, message: "Enter a selling price." });
       valid = false;
-    } else if (!isSupportedNonNegative(price, SALE_MONEY_DECIMAL_PLACES)) {
-      issues.push({ field: "selling_price", lineIndex, message: "Price must be non-negative and use up to two decimal places." });
+    } else if (!isSupportedNonNegative(price, SALE_MONEY_DECIMAL_PLACES) || Number(price) <= 0) {
+      issues.push({ field: "selling_price", lineIndex, message: "Price must be greater than zero and use up to two decimal places." });
       valid = false;
     }
 

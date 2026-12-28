@@ -21,6 +21,9 @@ export interface SalesInvoicePreviewLine {
   priceText: string;
   /** Pre-formatted line total text, including any discount note. */
   totalText: string;
+  /** Pre-formatted bonus quantity text; empty/absent = no bonus. When any
+   * line carries one, every row gains a fifth (Bonus) cell. */
+  bonusText?: string;
 }
 
 /**
@@ -35,6 +38,7 @@ export function buildSalesInvoicePreviewRowsHtml(
   if (lines.length === 0) {
     return `<tr>${emptyRowCells.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`;
   }
+  const showBonus = lines.some((line) => line.bonusText);
   return lines
     .map((line) => {
       const unitLine = line.unit ? `<span class="unit-line">${escapeHtml(line.unit)}</span>` : "";
@@ -42,6 +46,7 @@ export function buildSalesInvoicePreviewRowsHtml(
         `<tr><td>${escapeHtml(line.productName)}${unitLine}</td>` +
         `<td>${escapeHtml(formatSalesInvoiceQuantity(line.quantity))}</td>` +
         `<td>${escapeHtml(line.priceText)}</td>` +
+        (showBonus ? `<td>${escapeHtml(line.bonusText ?? "-")}</td>` : "") +
         `<td>${escapeHtml(line.totalText)}</td></tr>`
       );
     })
