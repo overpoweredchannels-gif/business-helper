@@ -174,6 +174,12 @@ revoke all on function public.queue_employee_sale_approval(uuid,uuid,jsonb,uuid,
 -- The deployed invoice RPC may include the held-sale and credit changes from
 -- separate SQL releases. Replace only the named guard and insert points. A
 -- missing or changed anchor aborts the whole migration for review.
+-- Production anchors verified 2026-12-28: both create_sales_invoice_atomic
+-- and get_sales_invoice_request_status guard on
+-- sales_tool_allowed(v_org, 'owner'), NOT 'invoice'. The status replacement
+-- below preserves that owner guard exactly; it must not be widened to the
+-- 'invoice' tool. The only added status paths are the cutover sales.create
+-- check and the split-approval creator reading their own request.
 do $migration$
 declare
   v_definition text;
