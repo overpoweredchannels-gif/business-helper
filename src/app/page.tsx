@@ -550,6 +550,28 @@ function formatAiInsightLabel(timestamp: string | null | undefined, keys: AiInsi
   return t(keys.daysAgo).replace('{days}', String(days));
 }
 
+// Overselling warning rows for the sale form (warn only, never a block).
+// Module-level with explicit parameters: a render-scope IIFE/closure here
+// made the React Compiler bail out of Home, which surfaced as new
+// preserve-manual-memoization lint errors plus extra warnings (PR #71).
+function computeOversellWarnings(
+  lines: readonly { product_id: string | null; quantity: string; bonus?: string; unit_mode?: UnitMode }[],
+  products: readonly { id: string | number; name: string; units_per_pack?: number | null; current_stock?: number | null }[],
+): { name: string; qty: number; available: number }[] {
+  const requested = new Map<string, { name: string; qty: number; available: number }>();
+  for (const line of lines) {
+    if (!line.product_id) continue;
+    const product = products.find((p) => String(p.id) === String(line.product_id));
+    if (!product) continue;
+    const qty = quantityToMainUnits((Number(line.quantity) || 0) + (Number(line.bonus) || 0), line.unit_mode ?? "main", product.units_per_pack);
+    const cur = requested.get(String(product.id));
+    requested.set(String(product.id), cur
+      ? { name: cur.name, qty: cur.qty + qty, available: cur.available }
+      : { name: product.name, qty, available: product.current_stock != null ? safeNumber(product.current_stock) : 0 });
+  }
+  return [...requested.values()].filter((r) => r.qty > r.available);
+}
+
 function useNextInvoicePreview(sales: readonly SalesTransaction[]) {
   return useMemo(() => {
     let max = 0;
@@ -13670,7 +13692,7 @@ export default function Home() {
       // refetch has not caught up — otherwise the field looks empty.
       const selected = selectedCustomerIdForSale ? customers.find((c) => String(c.id) === String(selectedCustomerIdForSale)) : undefined;
       if (selected && !options.some((o) => String(o.id) === String(selected.id))) {
-        options.unshift({ id: selected.id, label: [selected.customer_name, selected.shop_name, selected.phone].filter(Boolean).join(" — ") });
+        return [{ id: selected.id, label: [selected.customer_name, selected.shop_name, selected.phone].filter(Boolean).join(" — ") }, ...options];
       }
       return options;
     },
@@ -13826,19 +13848,7 @@ export default function Home() {
   // Overselling warning (not a block — policy direction pending): warn
   // as soon as quantity+bonus passes available stock, whichever the
   // product policy; a "block" policy still stops the save itself.
-  const oversellWarnings = (() => {
-    const requested = new Map<string, { name: string; qty: number; available: number }>();
-    for (const line of salesLines) {
-      if (!line.product_id) continue;
-      const product = products.find((p) => String(p.id) === String(line.product_id));
-      if (!product) continue;
-      const qty = quantityToMainUnits((Number(line.quantity) || 0) + (Number(line.bonus) || 0), line.unit_mode ?? "main", product.units_per_pack);
-      const cur = requested.get(String(product.id)) ?? { name: product.name, qty: 0, available: getAvailableStockForProduct(product.id) };
-      cur.qty += qty;
-      requested.set(String(product.id), cur);
-    }
-    return [...requested.values()].filter((r) => r.qty > r.available);
-  })();
+  const oversellWarnings = computeOversellWarnings(salesLines, products);
   const saveDisabledReason =
     salesInvoiceLoading ? null
     : !salesLines.length ? t('page.addProductLine')
