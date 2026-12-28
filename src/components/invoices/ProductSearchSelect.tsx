@@ -54,6 +54,15 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
   useEffect(() => { if (focusSignal > 0) input.current?.focus(); }, [focusSignal]);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState<string | null>(null);
+  // A value set from outside (quick-add customer/product selected for the
+  // user) must show its label: a leftover typed query (often "") would
+  // otherwise keep the field looking empty while a record is selected.
+  // Typing itself clears value to "", so only a non-empty change resets.
+  const [prevValue, setPrevValue] = useState(value);
+  if (value !== prevValue) {
+    setPrevValue(value);
+    if (value) setQuery(null);
+  }
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<number | null>(null);
   const selected = products.find(product => product.id === value);

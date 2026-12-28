@@ -101,4 +101,8 @@ assert.equal(result.cashSummary?.shortfall, 70.6, "The shortfall is the exact am
 result = calculate([draftLine({ selling_price: "80.60" })], { cashReceived: "10.00", validateCash: false });
 assert.equal(result.valid, true, "Cash validation stays opt-in for callers that do not ask for it");
 
+result = calculate([draftLine({ selling_price: "0" })]);
+assert.equal(result.valid, false, "Zero price is blocked like the PO zero-price fix");
+assert.equal(result.issues.some(issue => issue.field === "selling_price"), true);
+
 console.log("Sale draft interaction logic passed: quantity, precision correction, price, cash, discounts, line removal, and books-currency threading.");

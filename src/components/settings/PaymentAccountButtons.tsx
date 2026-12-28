@@ -130,7 +130,7 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
         {options.map((option, index) => {
           const active = option.key === selectedKey;
           return (
-            <button key={option.key} type="button" data-pay-option={option.key} aria-pressed={active}
+            <button key={option.key} type="button" data-pay-option={option.key} data-pos-payment-method={option.key} aria-pressed={active}
               onClick={() => pick(option)} onKeyDown={(e) => handleKeyDown(index, e)} onKeyUp={handleKeyUp}
               className={`min-h-12 flex-1 basis-28 rounded-lg px-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? 'bg-primary text-primary-foreground' : 'border border-input bg-background text-foreground hover:bg-muted/40'}`}>
               {option.text}

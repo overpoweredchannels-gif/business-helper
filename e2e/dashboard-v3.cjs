@@ -9,7 +9,6 @@ const tailwind = require("@tailwindcss/postcss");
 const { chromium, expect } = require("@playwright/test");const { attachDiagnostics, waitForFixture } = require("./fixture-wait.cjs");
 
 const groups = [
-  ["Sales & customers", ["sales", "customers", "customer-credit"]],
   ["Stock & products", ["products", "inventory", "brands", "categories"]],
   ["Purchasing", ["purchases", "suppliers"]],
   ["Money", ["customer-payments", "supplier-payments", "expenses", "supplier-ledger"]],
@@ -33,7 +32,7 @@ async function walkthrough(browser, url, output) {
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
-  for (const id of ["employees", "setup-import", "business-settings"]) await select(id);
+  for (const id of ["sales", "customers", "customer-credit", "employees", "setup-import", "business-settings"]) await select(id);
   await home();
   await shortcut("sales").click();
   await expect(page.getByTestId("destination")).toHaveText("sales");

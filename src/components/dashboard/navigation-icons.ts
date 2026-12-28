@@ -5,7 +5,7 @@ import {
   FileSpreadsheet, ChartPie, NotebookPen, NotebookTabs, Settings, ListChecks,
   History, ShieldCheck, LockKeyhole, Clock, Bot, MessageSquareText, Mic,
   Globe, Smartphone, MapPin, Bell, Package, Rocket, ClipboardList, IdCard,
-  Store, Landmark, LayoutGrid, Sparkles, Route,
+  Landmark, LayoutGrid, Sparkles, Route,
 } from "lucide-react";
 
 /** One semantic symbol per destination, shared by navigation, search and editing. */
@@ -49,7 +49,8 @@ export const navIconMap: Record<string, LucideIcon> = {
 };
 
 export const navGroupIcons: Record<string, LucideIcon> = {
-  "Sales & customers": Store,
+  Sales: ReceiptText,
+  Customers: ContactRound,
   "Stock & products": Boxes,
   Purchasing: ShoppingCart,
   Money: Landmark,
