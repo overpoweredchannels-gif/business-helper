@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   lint-page:
@@ -126,6 +127,14 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$compare_exit"
+
+      - name: Comment lint compare on PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '## Lint baseline compare'; echo '```'; head -c 6000 /tmp/compare.txt; echo; grep -E '^(Errors|Warnings|ESLint)' /tmp/summary.txt; echo '```'; } > /tmp/comment.txt
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file /tmp/comment.txt
 
       - name: Upload lint report
         if: always() && hashFiles('lint-report.json') != ''
