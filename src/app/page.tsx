@@ -28842,9 +28842,9 @@ export default function Home() {
                         <div>
                           <div className="font-medium text-foreground">{t('customers.walkInCollection')}</div>
                           <div className="text-sm text-muted-foreground">{t('customers.walkInSummary')}</div>
-                          <div className="mt-2 text-sm tabular-nums">Invoices: {salesTransactions.filter((tx) => String(tx.customer_id) === String(walkInCustomerId.current) && tx.status !== "cancelled").length}</div>
-                          <div className="text-sm tabular-nums">Business total: {formatBooksMoney(salesTransactions.filter((tx) => String(tx.customer_id) === String(walkInCustomerId.current) && tx.status !== "cancelled").reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0))}</div>
-                          {(() => { const balance = receivablesStats.find((r) => String(r.customerId) === String(walkInCustomerId.current))?.outstanding ?? 0; return balance > 0 ? <div className="mt-2 font-medium text-warning-text">Remaining credit: {formatBooksMoney(balance)}</div> : null; })()}
+                          <div className="mt-2 text-sm tabular-nums">Invoices: {salesTransactions.filter((tx) => String(tx.customer_id) === String(filteredCustomers.find((entry) => entry.customer_name === WALK_IN_CUSTOMER_NAME)?.id ?? "") && tx.status !== "cancelled").length}</div>
+                          <div className="text-sm tabular-nums">Business total: {formatBooksMoney(salesTransactions.filter((tx) => String(tx.customer_id) === String(filteredCustomers.find((entry) => entry.customer_name === WALK_IN_CUSTOMER_NAME)?.id ?? "") && tx.status !== "cancelled").reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0))}</div>
+                          {(() => { const balance = receivablesStats.find((r) => String(r.customerId) === String(filteredCustomers.find((entry) => entry.customer_name === WALK_IN_CUSTOMER_NAME)?.id ?? ""))?.outstanding ?? 0; return balance > 0 ? <div className="mt-2 font-medium text-warning-text">Remaining credit: {formatBooksMoney(balance)}</div> : null; })()}
                         </div>
                         <button type="button" onClick={() => setCustomerWorkspaceTab("history")} className="min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary">Open walk-in history</button>
                       </div>
