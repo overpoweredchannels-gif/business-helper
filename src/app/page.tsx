@@ -799,6 +799,7 @@ export default function Home() {
   const [customerEditingId, setCustomerEditingId] = useState<string | null>(null);
   const [viewCustomerHistoryId, setViewCustomerHistoryId] = useState<string | null>(null);
   const [customerWorkspaceTab, setCustomerWorkspaceTab] = useState<"management" | "history" | "credit" | "payments">("management");
+  const [customerPurchasePeriod, setCustomerPurchasePeriod] = useState<"today" | "7d" | "30d">("30d");
   const [customerNotes, setCustomerNotes] = useState("");
 
   const [supplierName, setSupplierName] = useState("");
@@ -28617,6 +28618,12 @@ export default function Home() {
             <button type="button" onClick={() => setCustomerWorkspaceTab("payments")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">Payments</button>
             <button type="button" onClick={() => setCustomerWorkspaceTab("credit")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">Credit</button>
           </div>
+          <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
+            <span className="text-sm font-medium text-foreground">Purchase period</span>
+            {([['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']] as const).map(([value, label]) => (
+              <button key={value} type="button" onClick={() => setCustomerPurchasePeriod(value)} className={cn("min-h-10 rounded px-3 py-2 text-sm", customerPurchasePeriod === value ? "bg-primary text-white" : "border border-border text-foreground/80")}>{label}</button>
+            ))}
+          </div>
           {customerWorkspaceTab === "management" ? (
           <>
           <div className="space-y-6" {...entryNavigationHandlers}>
@@ -28820,7 +28827,22 @@ export default function Home() {
               )}
               {filteredCustomers.length > 0 ? (
                 <ul className="space-y-3">
+                  {filteredCustomers.some((customer) => customer.customer_name === WALK_IN_CUSTOMER_NAME) && (
+                    <li className="rounded border border-warning/40 bg-warning/5 p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="font-medium text-foreground">Walk-in collection</div>
+                          <div className="text-sm text-muted-foreground">All walk-in invoices, products, totals, and payments</div>
+                          <div className="mt-2 text-sm tabular-nums">Invoices: {salesTransactions.filter((tx) => String(tx.customer_id) === String(walkInCustomerId.current) && tx.status !== "cancelled").length}</div>
+                          <div className="text-sm tabular-nums">Business total: {formatBooksMoney(salesTransactions.filter((tx) => String(tx.customer_id) === String(walkInCustomerId.current) && tx.status !== "cancelled").reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0))}</div>
+                          {(() => { const balance = receivablesStats.find((r) => String(r.customerId) === String(walkInCustomerId.current))?.outstanding ?? 0; return balance > 0 ? <div className="mt-2 font-medium text-warning-text">Remaining credit: {formatBooksMoney(balance)}</div> : null; })()}
+                        </div>
+                        <button type="button" onClick={() => setCustomerWorkspaceTab("history")} className="min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary">Open walk-in history</button>
+                      </div>
+                    </li>
+                  )}
                   {filteredCustomers.map((customer) => {
+                    if (customer.customer_name === WALK_IN_CUSTOMER_NAME) return null;
                     const policy = customer.credit_policy ?? "cash_only";
                     const policyLabel = ({ cash_only: t('customers.policyCashOnly'), limit_only: t('customers.policyLimitOnly'), days_only: t('customers.policyDaysOnly'), limit_and_days: t('customers.policyLimitAndDays'), unrestricted: t('customers.policyUnrestricted') } as Record<string, string>)[policy] ?? t('customers.policyCashOnly');
                     const creditLimitSummary = formatBooksMoney(Number(customer.credit_limit || 0));
@@ -28834,6 +28856,14 @@ export default function Home() {
                             ? t('customers.creditSummaryLimitTerms').replace('{amount}', creditLimitSummary).replace('{days}', String(creditDaysSummary))
                             : policyLabel;
                     const outstanding = receivablesStats.find((r) => String(r.customerId) === String(customer.id))?.outstanding ?? 0;
+                    const periodDays = customerPurchasePeriod === "today" ? 0 : customerPurchasePeriod === "7d" ? 6 : 29;
+                    const periodStart = new Date();
+                    periodStart.setHours(0, 0, 0, 0);
+                    periodStart.setDate(periodStart.getDate() - periodDays);
+                    const purchaseTotal = salesTransactions
+                      .filter((tx) => String(tx.customer_id) === String(customer.id) && tx.status !== "cancelled")
+                      .filter((tx) => new Date(tx.sale_date ?? tx.created_at ?? 0).getTime() >= periodStart.getTime())
+                      .reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0);
                     const remindText = fillWhatsAppTemplate(t('share.reminderText'), {
                       customer: customer.customer_name,
                       shop: currentOrganization?.name || "Aankh",
@@ -28860,6 +28890,7 @@ export default function Home() {
                           <div>{t('customers.typePrefix')} {customer.customer_type ?? t('common.none')}</div>
                           <div>{t('customers.phonePrefix')} {customer.phone ?? t('common.none')}</div>
                           <div>{t('customers.cityPrefix')} {customer.city ?? t('common.none')}</div>
+                          <div className="tabular-nums">Purchases ({customerPurchasePeriod === "today" ? "Today" : customerPurchasePeriod === "7d" ? "Last 7 days" : "Last 30 days"}): {formatBooksMoney(purchaseTotal)}</div>
                           <div className="tabular-nums">{t('customers.creditPolicyPrefix')} {creditSummary}</div>
                           {outstanding > 0 && (
                             <div>{t('share.outstanding').replace('{amount}', formatBooksMoney(outstanding))}</div>
@@ -28940,7 +28971,7 @@ export default function Home() {
                             onClick={() => setViewCustomerHistoryId(customer.id)}
                             className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary transition hover:bg-primary/5"
                           >
-                            {t('customers.history')}
+                            Open customer detail
                           </button>
                           {customer.is_active === false ? (
                             <button
