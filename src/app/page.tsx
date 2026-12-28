@@ -28624,12 +28624,12 @@ export default function Home() {
               className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === "management" ? "bg-primary text-white" : "border border-border bg-card text-foreground/80")}>{t('customers.management')}</button>
             <button type="button" onClick={() => setCustomerWorkspaceTab("history")}
               className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === "history" ? "bg-primary text-white" : "border border-border bg-card text-foreground/80")}>{t('customers.tabHistory')}</button>
-            <button type="button" onClick={() => setCustomerWorkspaceTab("payments")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">Payments</button>
-            <button type="button" onClick={() => setCustomerWorkspaceTab("credit")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">Credit</button>
+            <button type="button" onClick={() => setCustomerWorkspaceTab("payments")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">{t('customers.paymentsTab')}</button>
+            <button type="button" onClick={() => setCustomerWorkspaceTab("credit")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">{t('customers.creditTab')}</button>
           </div>
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
-            <span className="text-sm font-medium text-foreground">Purchase period</span>
-            {([['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']] as const).map(([value, label]) => (
+            <span className="text-sm font-medium text-foreground">{t('customers.purchasePeriod')}</span>
+            {([['today', t('customers.today')], ['7d', t('customers.last7Days')], ['30d', t('customers.last30Days')]] as const).map(([value, label]) => (
               <button key={value} type="button" onClick={() => setCustomerPurchasePeriod(value)} className={cn("min-h-10 rounded px-3 py-2 text-sm", customerPurchasePeriod === value ? "bg-primary text-white" : "border border-border text-foreground/80")}>{label}</button>
             ))}
           </div>
@@ -28840,8 +28840,8 @@ export default function Home() {
                     <li className="rounded border border-warning/40 bg-warning/5 p-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <div className="font-medium text-foreground">Walk-in collection</div>
-                          <div className="text-sm text-muted-foreground">All walk-in invoices, products, totals, and payments</div>
+                          <div className="font-medium text-foreground">{t('customers.walkInCollection')}</div>
+                          <div className="text-sm text-muted-foreground">{t('customers.walkInSummary')}</div>
                           <div className="mt-2 text-sm tabular-nums">Invoices: {salesTransactions.filter((tx) => String(tx.customer_id) === String(walkInCustomerId.current) && tx.status !== "cancelled").length}</div>
                           <div className="text-sm tabular-nums">Business total: {formatBooksMoney(salesTransactions.filter((tx) => String(tx.customer_id) === String(walkInCustomerId.current) && tx.status !== "cancelled").reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0))}</div>
                           {(() => { const balance = receivablesStats.find((r) => String(r.customerId) === String(walkInCustomerId.current))?.outstanding ?? 0; return balance > 0 ? <div className="mt-2 font-medium text-warning-text">Remaining credit: {formatBooksMoney(balance)}</div> : null; })()}
@@ -28898,8 +28898,8 @@ export default function Home() {
                           <div>{t('customers.shopPrefix')} {customer.shop_name ?? t('common.none')}</div>
                           <div>{t('customers.typePrefix')} {customer.customer_type ?? t('common.none')}</div>
                           <div>{t('customers.phonePrefix')} {customer.phone ?? t('common.none')}</div>
-                          <div>{t('customers.cityPrefix')} {customer.city ?? t('common.none')}</div>
-                          <div className="tabular-nums">Purchases ({customerPurchasePeriod === "today" ? "Today" : customerPurchasePeriod === "7d" ? "Last 7 days" : "Last 30 days"}): {formatBooksMoney(purchaseTotal)}</div>
+                          <div>{t('customers.cityPrefix')} {customer.city ?? t('common.none')}</div>\n                          <div>{t('customers.address')}: {customer.address ?? t('common.none')}</div>
+                          <div className="tabular-nums">{t('customers.purchasePeriod')} ({customerPurchasePeriod === "today" ? t('customers.today') : customerPurchasePeriod === "7d" ? t('customers.last7Days') : t('customers.last30Days')}): {formatBooksMoney(purchaseTotal)}</div>
                           <div className="tabular-nums">{t('customers.creditPolicyPrefix')} {creditSummary}</div>
                           {outstanding > 0 && (
                             <div>{t('share.outstanding').replace('{amount}', formatBooksMoney(outstanding))}</div>
@@ -28980,7 +28980,7 @@ export default function Home() {
                             onClick={() => setViewCustomerHistoryId(customer.id)}
                             className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary transition hover:bg-primary/5"
                           >
-                            Open customer detail
+                            {t('customers.openDetail')}
                           </button>
                           {customer.is_active === false ? (
                             <button
@@ -29040,6 +29040,16 @@ export default function Home() {
             <div className="relative w-full max-w-5xl max-h-[90vh] overflow-auto rounded-lg border border-border bg-background p-5 shadow-xl">
               <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
                 <h2 className="text-lg font-semibold text-foreground">{t('customers.tabHistory')}</h2>
+              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Customer detail sections">
+                {[
+                  ['overview', t('customers.overview')],
+                  ['sales', t('customers.sales')],
+                  ['payments', t('customers.payments')],
+                  ['credit', t('customers.credit')],
+                  ['analytics', t('customers.analytics')],
+                  ['assignmentLocation', t('customers.assignmentLocation')],
+                ].map(([key, label]) => <span key={key} className="rounded border border-border bg-muted/20 px-3 py-2 text-sm font-medium text-foreground">{label}</span>)}
+              </div>
                 <button
                   type="button"
                   onClick={() => setViewCustomerHistoryId(null)}
