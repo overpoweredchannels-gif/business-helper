@@ -107,6 +107,12 @@ async function handlePost(request: NextRequest) {
   if (!customerId || !items || !Array.isArray(items) || items.length === 0) {
     return NextResponse.json({ ok: false, error: "customerId and items are required" }, { status: 400 });
   }
+  if (items.some((item) => !(Number(item.unitPrice) > 0) || !(Number(item.quantity) > 0))) {
+    return NextResponse.json({ ok: false, error: "Quantity and unit price must be greater than zero." }, { status: 400 });
+  }
+  if (saleDate && saleDate > new Date().toISOString().slice(0, 10)) {
+    return NextResponse.json({ ok: false, error: "Sale date cannot be in the future." }, { status: 400 });
+  }
 
   const service = getDraftSaleService();
   let result: Awaited<ReturnType<typeof service.createDraft>>;
