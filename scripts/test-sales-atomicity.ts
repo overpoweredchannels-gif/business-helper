@@ -127,6 +127,16 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   // 20261227 is an idempotent completion variant: a second run after a
   // partial production application must keep existing objects and succeed.
   await db.exec(readFileSync("src/lib/migrations/20261227_employee_action_sales_cutover.sql", "utf8"));
+  // Production guards are sales_tool_allowed(v_org,'owner'), not 'invoice',
+  // for both RPCs. The status replacement must preserve the owner guard
+  // with no widening to the 'invoice' tool.
+  const definitions = (await db.query<{ status_def: string; write_def: string }>(
+    `select pg_get_functiondef('public.get_sales_invoice_request_status(uuid)'::regprocedure) as status_def,
+            pg_get_functiondef('public.employee_sale_write(uuid,jsonb,uuid)'::regprocedure) as write_def`,
+  )).rows[0];
+  assert.match(definitions.status_def, /sales_tool_allowed\(v_org,'owner'\)/);
+  assert.doesNotMatch(definitions.status_def, /sales_tool_allowed\(v_org,'invoice'\)/);
+  assert.match(definitions.write_def, /else public\.sales_tool_allowed\(v_org, 'owner'\) end/);
   const asEmployee = () => db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${employee}',false)`);
   const request = "78000000-0000-4000-8000-000000000091";
   const post = (payload = input, requestId = request) => db.query<{ result: Record<string, unknown> }>(
