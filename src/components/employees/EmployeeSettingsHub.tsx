@@ -34,7 +34,11 @@ const features = [
 type FeatureId = (typeof features)[number]["id"];
 const archiveFeatures = new Set<FeatureId>(["sales", "collections", "attendance", "lifecycle"]);
 
-export default function EmployeeSettingsHub({ isOwner = false, currency }: { isOwner?: boolean; currency?: Currency }) {
+export default function EmployeeSettingsHub({ isOwner = false, currency, directoryActions }: {
+  isOwner?: boolean; currency?: Currency;
+  /** Employee import/export belongs on the directory list only, never inside a profile. */
+  directoryActions?: React.ReactNode;
+}) {
   const { t } = useRegional();
   const [employee, setEmployee] = useState<EmployeeCardRecord | null>(null);
   const [view, setView] = useState<FeatureId | null>(null);
@@ -59,6 +63,18 @@ export default function EmployeeSettingsHub({ isOwner = false, currency }: { isO
   }, [workspace]);
   const employeeId = employee?.id;
   useEffect(() => {
+    if (!employeeId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Backspace" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      window.history.back();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [employeeId]);
+  useEffect(() => {
     if (employeeId) heading.current?.focus();
     else if (returnTo.current) {
       const target = directory.current?.querySelector<HTMLButtonElement>(`[data-employee-id="${CSS.escape(returnTo.current)}"]`)
@@ -77,6 +93,7 @@ export default function EmployeeSettingsHub({ isOwner = false, currency }: { isO
     setView(nextView);
   };
   const directoryView = <div ref={directory} hidden={Boolean(employee)}>
+    {directoryActions && <div className="mb-4 flex flex-wrap items-center gap-2">{directoryActions}</div>}
     <EmployeeManagement onOpen={(item) => navigate(item, null)} onSaved={showSaved} visible={!employee} />
   </div>;
   if (!employee) return <>{directoryView}{null}{saveNotice}</>;
@@ -90,10 +107,9 @@ export default function EmployeeSettingsHub({ isOwner = false, currency }: { isO
     {directoryView}
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={control} onClick={() => window.history.go(feature ? -2 : -1)}>
-          <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" /> {t('sections.employees')}
+        <button type="button" className={control} aria-keyshortcuts="Backspace" title="Back (Backspace)" onClick={() => window.history.back()}>
+          <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" /> Back
         </button>
-        {feature && <button type="button" className={control} onClick={() => window.history.back()}>Profile</button>}
       </div>
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 shadow-workspace-card sm:p-6">
         <div className="flex min-w-0 items-center gap-3">

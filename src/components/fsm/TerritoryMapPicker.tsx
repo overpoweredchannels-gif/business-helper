@@ -13,6 +13,7 @@ export interface TerritoryGeoSelection {
 }
 
 interface TerritoryMapPickerProps {
+  onUnavailable?: () => void;
   onSelect?: (selection: TerritoryGeoSelection | null) => void;
   initialCenter?: { lat: number; lng: number } | null;
   initialRadiusKm?: number;
@@ -33,6 +34,7 @@ const MIN_RADIUS_KM = 1;
  * get an infinite re-render loop. We guard programmatic writes with a ref flag.
  */
 export default function TerritoryMapPicker({
+  onUnavailable,
   onSelect,
   initialCenter,
   initialRadiusKm,
@@ -79,6 +81,7 @@ export default function TerritoryMapPicker({
       const google = await getGoogleMaps();
       if (cancelled) return;
       if (!google) {
+        onUnavailable?.();
         setStatus("error");
         setLoadError(
           t('fsm.territories.mapApiKeyMissing'),
@@ -135,6 +138,13 @@ export default function TerritoryMapPicker({
         emit({ lat, lng }, rKmVal, placeNameRef.current, placeAddressRef.current);
       };
 
+      map.addListener("click", (event: { latLng?: unknown }) => {
+        if (event.latLng) {
+          placeNameRef.current = "";
+          placeAddressRef.current = "";
+          circle.setCenter(event.latLng);
+        }
+      });
       marker.addListener("dragend", () => {
         if (applyingRef.current) return;
         const pos = marker.getPosition();
@@ -173,11 +183,10 @@ export default function TerritoryMapPicker({
           map.setZoom(13);
           marker.setPosition({ lat, lng });
           circle.setCenter({ lat, lng });
-          circle.setRadius(startRadius * 1000);
+          const currentRadius = circle.getRadius() / 1000;
           applyingRef.current = false;
           setCenter({ lat, lng });
-          setRadiusKm(startRadius);
-          emit({ lat, lng }, startRadius, name, addr);
+          emit({ lat, lng }, currentRadius, name, addr);
         });
       }
 
@@ -185,7 +194,6 @@ export default function TerritoryMapPicker({
       setCenter(start);
       setRadiusKm(startRadius);
       applyingRef.current = false;
-      emit(start, startRadius, "", "");
       setStatus("ready");
     };
 
@@ -255,7 +263,11 @@ export default function TerritoryMapPicker({
             max={MAX_RADIUS_KM}
             step={0.5}
             value={radiusKm}
-            onChange={(e) => setRadiusKm(Number(e.target.value))}
+            onChange={(e) => {
+              const radius = Number(e.target.value);
+              setRadiusKm(radius);
+              emit(center, radius, placeNameRef.current, placeAddressRef.current);
+            }}
             style={{ width: "140px" }}
             disabled={status !== "ready"}
           />
@@ -264,7 +276,6 @@ export default function TerritoryMapPicker({
 
         {center && (
           <span style={{ fontSize: "0.75rem", color: "#6b7280" }}>
-            {placeNameRef.current ? `${placeNameRef.current} · ` : ""}
             {center.lat.toFixed(6)}, {center.lng.toFixed(6)}
           </span>
         )}
