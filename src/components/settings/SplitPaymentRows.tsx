@@ -132,7 +132,17 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
               value={row.amount}
               onChange={(e) => update(row.id, { amount: e.target.value })}
               onKeyDown={buttons ? (e) => {
-                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault(); e.stopPropagation();
+                  const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')).filter((el) => el.getClientRects().length > 0);
+                  const idx = amounts.findIndex((el) => el.dataset.splitAmount === row.id);
+                  const next = amounts[idx + (e.key === 'ArrowDown' ? 1 : -1)];
+                  if (next) { next.focus(); next.select(); return; }
+                  if (e.key === 'ArrowDown') (document.querySelector<HTMLButtonElement>('[data-split-add-line]') ?? document.querySelector<HTMLButtonElement>('[data-split-cancel]'))?.focus();
+                  return;
+                }
+                if (e.key !== 'Enter') return;
                 e.preventDefault(); e.stopPropagation();
                 const wrap = e.currentTarget.closest('[data-split-row]');
                 const target = wrap?.querySelector<HTMLButtonElement>('[data-pay-option][aria-pressed="true"]') ?? wrap?.querySelector<HTMLButtonElement>('[data-pay-option]');
@@ -157,10 +167,13 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
                 const idx = amounts.findIndex((el) => el.dataset.splitAmount === row.id);
                 const next = amounts[idx + 1];
                 if (next) { next.focus(); next.select(); return; }
+                // Last split line: Total Bill Discount next (payment
+                // chosen first), its Enter saves. No discount field
+                // (employee) falls back to Pay & Save.
+                const discount = document.querySelector<HTMLElement>('#pos-invoice-discount-type');
+                if (discount && discount.getClientRects().length > 0) { discount.focus(); return; }
                 const pay = document.querySelector<HTMLButtonElement>('[data-pos-pay-save]');
                 if (pay && !pay.disabled) { pay.focus(); return; }
-                // Pay & Save disabled (split sum/draft invalid): stay on
-                // this account button, never fall through to discount.
                 document.querySelector<HTMLButtonElement>(`[data-split-row="${row.id}"] [data-pay-option][aria-pressed="true"]`)?.focus();
               }}
               onChange={parsed(row)}
@@ -186,6 +199,16 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
             type="button"
             className={button}
             disabled={rows.length <= 2}
+            data-split-remove={row.id}
+            onKeyDown={buttons ? (e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+              e.preventDefault(); e.stopPropagation();
+              const removes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-split-remove]')).filter((el) => !el.disabled && el.getClientRects().length > 0);
+              const idx = removes.indexOf(e.currentTarget);
+              const next = removes[idx + (e.key === 'ArrowDown' ? 1 : -1)];
+              if (next) { next.focus(); return; }
+              if (e.key === 'ArrowDown') (document.querySelector<HTMLButtonElement>('[data-split-add-line]') ?? document.querySelector<HTMLButtonElement>('[data-split-cancel]'))?.focus();
+            } : undefined}
             onClick={() => {
               const idx = rows.findIndex((r) => r.id === row.id);
               const neighbour = rows[idx - 1] ?? rows[idx + 1];
@@ -199,7 +222,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
         </div>
       ))}
       <div>
-        <button type="button" data-split-add-line disabled={rows.length >= 50} className={button} onClick={() => { const row = newSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
+        <button type="button" data-split-add-line disabled={rows.length >= 50} className={button} onKeyDown={buttons ? (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); document.querySelector<HTMLButtonElement>('[data-split-cancel]')?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); amounts[amounts.length - 1]?.focus(); } } : undefined} onClick={() => { const row = newSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
           {t('settings.paSplitAddLine')}
         </button>
       </div>
