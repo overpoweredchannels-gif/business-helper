@@ -160,7 +160,7 @@ export function receiptStackedDetail(line: ReceiptLineRow, columns: PrintColumn[
   if (keys.has("discount") && Number(line.discount || 0) !== 0) {
     detail += ` − ${nbsp(formatBooksMoney(Number(line.discount || 0)))}`;
   }
-  if (keys.has("bonus") && line.bonus) {
+  if (Number(line.bonus) > 0) {
     detail += ` + ${line.bonus} ${line.unit}`;
   }
   if (keys.has("total")) {
@@ -383,7 +383,7 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
       // second line under the product name, so a long unit word can never
       // wrap mid-word beneath the numeral in the narrow Qty column.
       const content = column.key === "product"
-        ? `${escapeHtml(line.name)}${line.unit ? `<span class="line-unit">${escapeHtml(line.unit)}</span>` : ""}`
+        ? `${escapeHtml(line.name)}${line.unit ? `<span class="line-unit">${escapeHtml(line.unit)}</span>` : ""}${Number(line.bonus) > 0 && !resolved.columns.some(c => c.key === "bonus") ? `<span class="line-unit">+ ${escapeHtml(String(line.bonus))} ${escapeHtml(line.unit)} bonus</span>` : ""}`
         : escapeHtml(values[column.key] ?? "");
       return `<td${NUMERIC_COLUMN_KEYS.has(column.key) ? ` class="num"` : ""} style="font-size:${rowSizePx}px">${content}</td>`;
     }).join("")}</tr>`;

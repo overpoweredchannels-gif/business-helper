@@ -89,7 +89,7 @@ export function MiniTabBar({
 
   return (
     <div>
-      <div role="tablist" aria-label={t("pos.miniTabs")} className="flex flex-wrap items-stretch gap-2">
+      <div role="tablist" aria-label={t("pos.miniTabs")} className="sales-mini-tabs flex flex-wrap items-stretch gap-2">
         {tabs.map((tab, tabIndex) => {
           const active = tab.id === activeId;
           return (
@@ -159,7 +159,7 @@ export function MiniTabBar({
       )}
       {closeTarget &&
         createPortal(
-          <div data-context-help-skip role="dialog" aria-modal="true" aria-label={t("pos.closeTabTitle")} className="fixed inset-0 z-[100] overflow-auto bg-black/30 p-4">
+          <div data-context-help-skip role="dialog" aria-modal="true" aria-label={t("pos.closeTabTitle")} className="sales-dialog fixed inset-0 z-[100] overflow-auto bg-black/30 p-4">
             <div className="mx-auto max-w-md space-y-4 rounded-xl bg-card p-4 shadow-xl">
               <h3 className="font-semibold">{t("pos.closeTabTitle")}</h3>
               <p className="text-sm text-muted-foreground">

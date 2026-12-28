@@ -66,6 +66,8 @@ export function Sidebar({
   const [searchFocused, setSearchFocused] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<"navigation" | "favourites" | "display" | "support" | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(() => groupNavigationItems(items).find(group => !group.standalone && group.items.some(item => item.id === activeSection))?.label ?? null);
+  const [isPhone, setIsPhone] = useState(false);
+  useEffect(() => { const mq = window.matchMedia("(max-width: 640px)"); const update = () => setIsPhone(mq.matches); update(); mq.addEventListener("change", update); return () => mq.removeEventListener("change", update); }, []);
   const shortcuts = useSidebarShortcuts(shortcutScope);
   // Opening an external deep link, favourite or search result reveals its
   // canonical group; a user can still browse one other group at a time.
@@ -218,10 +220,10 @@ export function Sidebar({
       <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" data-nav-searching={Boolean(query) || (searchFocused && recent.length > 0)} style={{ "--hybrid-group-count": groups.reduce((count, group) => count + (group.standalone ? group.items.length : 1), 0), "--hybrid-pin-count": favourites.length, "--hybrid-personal-count": showPersonalEmployeeLinks ? 2 : 0 } as CSSProperties} className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
         {!collapsed && !dragToDashboard && !query && <>
           <div className="hybrid-section-label flex items-center justify-between px-2 text-xs font-semibold text-nav-muted">
-            {navigationText('Favourites',language)}
-            <button type="button" onClick={() => setWorkspaceTab("favourites")} aria-haspopup="dialog" aria-label={navigationText('Edit favourites',language)} className="hybrid-edit-favourites inline-flex items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-primary-on-dark"><SquarePen aria-hidden="true" className="size-3.5" /><span>{navigationText("Edit",language)}</span></button>
+            <span className="hybrid-section-text">{navigationText('Favourites',language)}</span>
+            
           </div>
-          <div className="hybrid-pins">{favourites.map(item => renderItem(item, "pin"))}</div>
+          <div className="hybrid-pins">{favourites.map(item => renderItem(item, "pin"))}<button type="button" onClick={() => setWorkspaceTab("favourites")} aria-haspopup="dialog" aria-label={navigationText('Edit favourites',language)} className="hybrid-edit-favourites inline-flex items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-primary-on-dark"><SquarePen aria-hidden="true" className="size-3.5" /><span>{navigationText("Edit",language)}</span></button></div>
           {searchFocused && recent.length > 0 && <div data-recent-shortcuts className="rounded-lg border border-nav-border bg-nav-surface">
             <p className="hybrid-section-label px-2 text-xs text-nav-muted">{navigationText('Recent',language)}</p>
             {recent.map(item => renderItem(item,"recent"))}
@@ -247,7 +249,7 @@ export function Sidebar({
           </a>
         ))}
         {(collapsed || dragToDashboard ? groupNavigationItems(displayItems).flatMap(group => group.items.map(item => renderItem(item))) : groups.map(group => {
-          if (group.standalone) return <div key={group.label} data-standalone-group={group.label} className="hybrid-standalone">{group.items.map(item => renderItem(item))}</div>;
+          if (group.standalone) return <div key={group.label} data-standalone-group={group.label} className={(!isPhone || ["Sales","Customers","Customer Credit","Employees"].includes(group.label)) ? "hybrid-standalone" : "hybrid-direct"}>{group.items.map(item => renderItem(item))}</div>;
           const isOpen = Boolean(query) || openGroup === group.label;
           const GroupIcon = navGroupIcons[group.label] ?? LayoutGrid;
           const badge = badges?.[group.label as keyof NonNullable<SidebarProps["badges"]>];

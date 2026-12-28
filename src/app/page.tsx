@@ -23,6 +23,7 @@ import { fillWhatsAppTemplate, firstWhatsAppLink, parseWhatsAppNumber } from "@/
 import { formatAvailableStock } from "@/lib/products/stock-display";
 import { RetailPOS, type CounterSale } from "@/components/sales/RetailPOS";
 import { MiniTabBar } from "@/components/sales/MiniTabBar";
+import { SalesWorkspaceNav } from "@/components/sales/SalesWorkspaceNav";
 import {
   MINI_TABS_LIMIT,
   emptyMiniTabSale,
@@ -3121,9 +3122,20 @@ export default function Home() {
     const requestVersion = ++salesPricingRequest.current;
     const unchangedLines = new Set(salesLines);
     setSelectedCustomerIdForSale(customerId === "" ? null : customerId);
-    setSalesPaymentType("cash");
     clearCreditOverrideState();
-    if (!customerId) return;
+    if (!customerId) { setSalesPaymentType("cash"); setSaleAccountId(""); return; }
+    // Payment type follows the customer: a credit customer (preferred
+    // credit, or any non-cash-only policy on the wholesale form) starts
+    // on Credit, a cash-only/walk-in customer on Cash. Previously every
+    // pick forced Cash and clearing flipped oddly, so a credit invoice
+    // had to be re-chosen by hand.
+    const pickedForPayment = customers.find((customer) => String(customer.id) === String(customerId));
+    if (pickedForPayment) {
+      const wantsCredit = pickedForPayment.credit_policy !== "cash_only"
+        && (pickedForPayment.preferred_payment_method === "credit" || !quickSaleMode);
+      setSalesPaymentType(wantsCredit ? "credit" : "cash");
+      if (wantsCredit) setSaleAccountId("");
+    }
     // Payment-type step (2026-11-16): a cash-only customer is cash by
     // definition, so nothing is asked. A customer who may take credit
     // is asked Cash or Credit right here — the payment-type select is
@@ -3131,7 +3143,7 @@ export default function Home() {
     // has its own payment picker, so this only runs on the full form.
     if (!quickSaleMode) {
       const pickedCustomer = customers.find((customer) => String(customer.id) === String(customerId));
-      if (pickedCustomer && pickedCustomer.credit_policy !== "cash_only") {
+      if (pickedCustomer && pickedCustomer.credit_policy !== "cash_only" && pickedCustomer.preferred_payment_method !== "credit") {
         requestAnimationFrame(() => {
           const paymentTypeSelect = document.querySelector("[data-sale-payment-type]");
           if (!(paymentTypeSelect instanceof HTMLSelectElement)) return;
@@ -5386,7 +5398,7 @@ export default function Home() {
       if (!product || product.is_active === false) { setSalesError(t('page.productUnavailable')); return; }
       const price = Number(line.selling_price);
       const bonus = Number(line.bonus || 0);
-      if (line.selling_price.trim() === "" || !Number.isFinite(price) || price < 0 || !hasAllowedPrecision(line.selling_price, SALE_MONEY_DECIMAL_PLACES) || !Number.isFinite(bonus) || bonus < 0 || !hasAllowedPrecision(line.bonus || "0", SALE_QUANTITY_DECIMAL_PLACES)) { setSalesError(t('page.priceBonusDecimals').replace('{product}', product.name)); return; }
+      if (line.selling_price.trim() === "" || !Number.isFinite(price) || price <= 0 || !hasAllowedPrecision(line.selling_price, SALE_MONEY_DECIMAL_PLACES) || !Number.isFinite(bonus) || bonus < 0 || !hasAllowedPrecision(line.bonus || "0", SALE_QUANTITY_DECIMAL_PLACES)) { setSalesError(t('page.priceBonusDecimals').replace('{product}', product.name)); return; }
       const quantity = Number(line.quantity);
       if (!hasAllowedPrecision(line.quantity, SALE_QUANTITY_DECIMAL_PLACES)) {
         setSalesError(t('page.qtyThreeDecimals').replace('{product}', product.name));
@@ -5409,8 +5421,8 @@ export default function Home() {
       }
     }
 
-    if (!salesInvoiceDate || Number.isNaN(new Date(`${salesInvoiceDate}T00:00:00`).getTime())) {
-      setSalesError(t('page.selectValidSaleDate'));
+    if (!salesInvoiceDate || Number.isNaN(new Date(`${salesInvoiceDate}T00:00:00`).getTime()) || salesInvoiceDate > toDateInputValue(new Date())) {
+      setSalesError(salesInvoiceDate > toDateInputValue(new Date()) ? t('sell.saleDateFuture') : t('page.selectValidSaleDate'));
       setSalesMessage(null);
       return;
     }
@@ -5573,6 +5585,24 @@ export default function Home() {
 
     setSalesError(null);
     setSalesMessage(null);
+
+    // Partial payment at creation: Credit + amount received now (cash).
+    // Recorded as an allocated customer payment after the invoice is
+    // confirmed; the rest stays outstanding. Needs a direct online
+    // save so the invoice id exists to allocate against.
+    const partialReceived = salesPaymentType === "credit" && posCashReceived.trim() !== "" ? roundMoney(Number(posCashReceived)) : 0;
+    if (salesPaymentType === "credit" && posCashReceived.trim() !== "") {
+      if (!Number.isFinite(partialReceived) || partialReceived <= 0 || partialReceived >= (currentSalesInvoiceTotal ?? 0)) {
+        setSalesError(t('page.validAmount'));
+        setSalesMessage(null);
+        return;
+      }
+      if (staffSaleGateOutcome === "approval" || (typeof navigator !== "undefined" && !navigator.onLine)) {
+        setSalesError(t('sell.partialNeedsOnline'));
+        setSalesMessage(null);
+        return;
+      }
+    }
 
     // Staff creating a sale invoice go through the draft approval
     // pipeline (pending_approval + owner notification) so the owner can
@@ -5808,6 +5838,28 @@ export default function Home() {
         return;
       }
 
+      if (partialReceived > 0 && transaction.id) {
+        try {
+          await submitPaymentAtomic(supabase, {
+            kind: "customer",
+            partyId: String(input.customer_id),
+            amount: partialReceived,
+            paymentDate: salesInvoiceDate,
+            paymentMethod: "cash",
+            reference: null,
+            notes: null,
+            allocations: [{ invoice_id: String(transaction.id), amount: partialReceived }],
+            paymentAccountId: null,
+            accountCurrency: null,
+            accountAmount: null,
+            exchangeRate: null,
+          }, createPaymentAttemptKey());
+          fetchCustomerPayments();
+          fetchCustomerPaymentAllocations();
+        } catch {
+          setSalesError(t('sell.partialPaymentFailed'));
+        }
+      }
       // Cash drawer: a completed cash sale is the primary auto-open
       // event (spec rule A.1). A replayed save is the same sale already
       // confirmed — never a second kick; card/credit never kick.
@@ -10233,7 +10285,7 @@ export default function Home() {
 
     let query = supabase
       .from("sales_items")
-      .select("id, sales_transaction_id, product_id, quantity, selling_price, purchase_price_snapshot, discount, unit_mode, sales_transactions!inner(created_by_profile_id)")
+      .select("id, sales_transaction_id, product_id, quantity, selling_price, purchase_price_snapshot, discount, bonus, unit_mode, sales_transactions!inner(created_by_profile_id)")
       .eq("organization_id", orgId)
       .order("id", { ascending: true });
     if (actor?.role !== "owner") query = query.eq("sales_transactions.created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
@@ -13612,8 +13664,17 @@ export default function Home() {
   // parent rerenders, or the picker's "Show more" expansion collapses when
   // the parent re-renders.
   const invoiceCustomerOptions = useMemo(
-    () => pickerCustomers.map((customer) => ({ id: customer.id, label: [customer.customer_name, customer.shop_name, customer.phone].filter(Boolean).join(" — ") })),
-    [pickerCustomers]
+    () => {
+      const options = pickerCustomers.map((customer) => ({ id: customer.id, label: [customer.customer_name, customer.shop_name, customer.phone].filter(Boolean).join(" — ") }));
+      // A just-created/selected customer must stay visible even if a
+      // refetch has not caught up — otherwise the field looks empty.
+      const selected = selectedCustomerIdForSale ? customers.find((c) => String(c.id) === String(selectedCustomerIdForSale)) : undefined;
+      if (selected && !options.some((o) => String(o.id) === String(selected.id))) {
+        options.unshift({ id: selected.id, label: [selected.customer_name, selected.shop_name, selected.phone].filter(Boolean).join(" — ") });
+      }
+      return options;
+    },
+    [pickerCustomers, customers, selectedCustomerIdForSale]
   );
   const pickerSuggestionData = useMemo(
     () => buildCustomerSuggestionData(pickerCustomers),
@@ -13761,14 +13822,31 @@ export default function Home() {
   // With the Walk-in auto-select this is normally null — the customer is
   // already picked — but the walk-in fetch can fail, and the draft can still
   // be invalid (bad quantity/price, cash short). First blocker wins.
+  const todayDateValue = toDateInputValue(new Date());
+  // Overselling warning (not a block — policy direction pending): warn
+  // as soon as quantity+bonus passes available stock, whichever the
+  // product policy; a "block" policy still stops the save itself.
+  const oversellWarnings = (() => {
+    const requested = new Map<string, { name: string; qty: number; available: number }>();
+    for (const line of salesLines) {
+      if (!line.product_id) continue;
+      const product = products.find((p) => String(p.id) === String(line.product_id));
+      if (!product) continue;
+      const qty = quantityToMainUnits((Number(line.quantity) || 0) + (Number(line.bonus) || 0), line.unit_mode ?? "main", product.units_per_pack);
+      const cur = requested.get(String(product.id)) ?? { name: product.name, qty: 0, available: getAvailableStockForProduct(product.id) };
+      cur.qty += qty;
+      requested.set(String(product.id), cur);
+    }
+    return [...requested.values()].filter((r) => r.qty > r.available);
+  })();
   const saveDisabledReason =
     salesInvoiceLoading ? null
     : !salesLines.length ? t('page.addProductLine')
     : !selectedCustomerIdForSale ? t('page.selectCustomer')
     : salesPaymentType === "credit" && selectedCustomerCreditPolicy === "cash_only" ? t('page.customerCashOnly')
+    : salesInvoiceDate > todayDateValue ? t('sell.saleDateFuture')
     : !currentSaleDraft.valid ? (currentSaleDraft.issues[0]?.message ?? null)
     : null;
-  const todayDateValue = toDateInputValue(new Date());
   // Confirmed sales returns linked to an invoice offset what the customer
   // still owes on it (the goods came back, so that part of the invoice is no
   // longer a receivable). Return lines carry the invoice line's price and
@@ -17261,6 +17339,7 @@ export default function Home() {
           quantity,
           unit,
           priceText: formatBooksMoney(sellingPrice),
+          bonusText: safeNumber(item.bonus) > 0 ? `${safeNumber(item.bonus)} ${unit}` : "",
           totalText: lineDiscount > 0 ? `${formatBooksMoney(lineTotal)} (${t('print.disc')}: ${formatBooksMoney(lineDiscount)})` : formatBooksMoney(lineTotal),
         };
       }),
@@ -17290,11 +17369,10 @@ export default function Home() {
         }
       </div>
       <table>
-        <thead>${renderHeaderRows([t('sell.product'), t('sell.quantity'), t('products.sellingPrice'), t('buy.lineTotal')])}</thead>
+        <thead>${renderHeaderRows(lineItems.some((item) => safeNumber(item.bonus) > 0) ? [t('sell.product'), t('sell.quantity'), t('products.sellingPrice'), t('sell.bonusFree'), t('buy.lineTotal')] : [t('sell.product'), t('sell.quantity'), t('products.sellingPrice'), t('buy.lineTotal')])}</thead>
         <tbody>${lineRowsHtml}</tbody>
       </table>
       <div class="summary">
-        <p><strong>${t('print.grandTotal')}:</strong> ${escapeHtml(formatBooksMoney(invoiceTotal))}</p>
         ${
           Number(transaction.discount_amount) > 0
             ? `<p><strong>${t('common.discount')}:</strong> ${escapeHtml(formatBooksMoney(Number(transaction.discount_amount)))}</p>`
@@ -17305,6 +17383,7 @@ export default function Home() {
             ? `<p><strong>${t('common.tax')} (${escapeHtml(String(transaction.tax_rate ?? 0))}%):</strong> ${escapeHtml(formatBooksMoney(Number(transaction.tax_amount)))}</p>`
             : ""
         }
+        <p><strong>${t('print.grandTotal')}:</strong> ${escapeHtml(formatBooksMoney(invoiceTotal))}</p>
         ${
           (transaction.payment_type === "cash" || transaction.payment_type === "card") && Number(transaction.cash_received) > 0
             ? `<p><strong>${t('pos.cashReceived')}:</strong> ${escapeHtml(formatBooksMoney(Number(transaction.cash_received)))}</p>`
@@ -24493,10 +24572,8 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "sales" && (
-        <div className="workspace-flow trading-screen">
-        <div className="workspace-tabs">
-          {salesTools.filter(tool => canUseSalesTool(tool.id)).map(tool => <button key={tool.id} type="button" aria-pressed={salesTab === tool.id} onClick={() => setSalesTab(tool.id)} className={`rounded px-4 py-2 text-sm font-medium ${salesTab === tool.id ? "bg-primary" : "border border-border bg-card"}`}>{({ invoice: t('sell.tabCreateInvoice'), history: t('sell.tabLedger'), orders: t('sell.tabOrders'), returns: t('sell.tabReturns'), report: t('sell.tabReport'), loadform: t('sell.tabLoadForm'), invoices: t('sell.tabInvoiceGenerator') } as Record<string, string>)[tool.id] ?? tool.label}</button>)}
-        </div>
+        <div className="workspace-flow trading-screen sales-workspace" data-sales-tool={salesTab}>
+        <SalesWorkspaceNav active={salesTab} allowed={canUseSalesTool} onSelect={setSalesTab} />
         {!canUseSalesTool(salesTab) && <p className="text-sm text-muted-foreground">{t('sell.selectPermittedOption')}</p>}
         {salesTab === "history" && canUseSalesTool("history") && !isOwner() && <MySalesPerformance />}
         {((salesTab === "invoice" && canUseSalesTool("invoice")) || (salesTab === "history" && isOwner())) && (
@@ -24622,6 +24699,7 @@ export default function Home() {
                   type="date"
                   data-entry-skip
                   value={salesInvoiceDate}
+                  max={todayDateValue}
                   onChange={(e) => handleSalesInvoiceDateChange(e.target.value)}
                   required
                   className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
@@ -24985,6 +25063,28 @@ export default function Home() {
                   <span>{t('sell.invoiceTotal')}</span>
                   <span>{currentSalesInvoiceTotal === undefined ? t('sell.unavailable') : formatBooksMoney(currentSalesInvoiceTotal)}</span>
                 </div>
+                {salesPaymentType === "credit" && (
+                  <div className="mt-3">
+                    <label className="flex flex-col gap-1 text-sm text-foreground/80">
+                      <span>{t('sell.amountReceivedNow')}</span>
+                      <input
+                        data-sale-received-now
+                        type="text" inputMode="decimal"
+                        value={posCashReceived}
+                        onChange={(e) => setPosCashReceived(e.target.value)}
+                        placeholder="0"
+                        className="w-full rounded border border-border px-3 py-2 tabular-nums focus:border-ring focus:outline-none"
+                      />
+                    </label>
+                    <p className="mt-1 text-xs text-muted-foreground/80">{t('sell.receivedNowHint')}</p>
+                    {posCashReceived.trim() !== "" && currentSalesInvoiceTotal !== undefined && Number.isFinite(safeNumber(posCashReceived)) && (
+                      <div className="mt-1 flex justify-between text-sm">
+                        <span>{t('sell.remainingBalance')}</span>
+                        <span className="tabular-nums">{formatBooksMoney(Math.max(0, currentSalesInvoiceTotal - safeNumber(posCashReceived)))}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {salesPaymentType === "cash" && (
                   <div className="mt-3">
                     <label className="flex flex-col gap-1 text-sm text-foreground/80">
@@ -25010,6 +25110,11 @@ export default function Home() {
               </div>
             )}
 
+            {oversellWarnings.map((warning) => (
+              <p key={warning.name} role="alert" className="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-text">
+                {t('sell.oversellWarning').replace('{product}', warning.name).replace('{qty}', String(warning.qty)).replace('{available}', String(warning.available))}
+              </p>
+            ))}
             {saveDisabledReason && (
               <p role="status" className="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning-text">
                 {saveDisabledReason}
@@ -25140,6 +25245,7 @@ export default function Home() {
               value={salesHistorySearch}
               onChange={(e) => setSalesHistorySearch(e.target.value)}
               placeholder={t('sell.searchHistory')}
+              aria-label={t('sell.searchHistory')}
               className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
             />
             <input
@@ -25147,6 +25253,7 @@ export default function Home() {
               value={salesHistoryProductSearch}
               onChange={(e) => setSalesHistoryProductSearch(e.target.value)}
               placeholder={t('sell.searchByProduct')}
+              aria-label={t('sell.searchByProduct')}
               className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
             />
             <input
@@ -25278,6 +25385,7 @@ export default function Home() {
                               <th className="py-1 pr-2 font-medium">{t('sell.product')}</th>
                               <th className="py-1 pr-2 font-medium">{t('sell.quantity')}</th>
                               <th className="py-1 pr-2 font-medium">{t('products.sellingPrice')}</th>
+                              {txItems.some((item) => safeNumber(item.bonus) > 0) && <th className="py-1 pr-2 font-medium">{t('sell.bonusFree')}</th>}
                               <th className="py-1 font-medium">{t('buy.lineTotal')}</th>
                             </tr>
                           </thead>
@@ -25290,6 +25398,7 @@ export default function Home() {
                                   <td className="py-1 pr-2">{product?.name ?? t('sell.unknownProduct')}</td>
                                   <td className="py-1 pr-2 tabular-nums">{safeNumber(item.quantity)}</td>
                                   <td className="py-1 pr-2 tabular-nums">{formatBooksMoney(safeNumber(item.selling_price))}</td>
+                                  {txItems.some((row) => safeNumber(row.bonus) > 0) && <td className="py-1 pr-2 tabular-nums">{safeNumber(item.bonus) > 0 ? safeNumber(item.bonus) : "-"}</td>}
                                   <td className="py-1 tabular-nums">{formatBooksMoney(lineTotal)}{safeNumber(item.discount) > 0 ? ` (${t('print.disc')}: ${formatBooksMoney(safeNumber(item.discount))})` : ""}</td>
                                 </tr>
                               );
@@ -26376,7 +26485,7 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "customer-payments" && (
-        <section className="workspace-section trading-screen">
+        <section className="workspace-section trading-screen sales-payment-workspace">
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">{t('payments.title')}</h2>
             <div className="flex flex-wrap gap-2">
@@ -27630,7 +27739,7 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "customer-credit" && (
-        <section className="workspace-section trading-screen">
+        <section className="workspace-section trading-screen sales-credit-workspace">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">{t('credit.title')}</h2>
             {isOwner() && (

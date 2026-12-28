@@ -204,9 +204,9 @@ export default function SalesInvoiceGenerator() {
   const count = docs.length;
 
   return (
-    <div className="space-y-4">
+    <div className="sales-generator space-y-4">
       {/* Template Selector Bar */}
-      <div className="flex flex-wrap items-center gap-3 rounded border border-border bg-muted/30 p-3">
+      <div className="sales-generator-toolbar flex flex-wrap items-center gap-3 rounded border border-border bg-muted/30 p-3">
         <label className="flex items-center gap-2 text-sm text-foreground/80">
           <span className="font-medium">{t('sell.invoiceGen.templateLabel')}</span>
           <select

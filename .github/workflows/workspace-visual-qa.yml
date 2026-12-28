@@ -6,6 +6,10 @@ on:
     paths:
       - 'src/components/dashboard/**'
       - 'src/components/settings/**'
+      - 'src/components/sales/**'
+      - 'e2e/sales-presentation-visual.cjs'
+      - 'e2e/fixtures/sales-presentation.tsx'
+      - 'e2e/fixtures/retail-pos.tsx'
       - 'src/components/regional/**'
       - 'e2e/business-settings-visual.cjs'
       - 'e2e/fixtures/business-settings.tsx'
@@ -78,4 +82,35 @@ jobs:
         with:
           name: business-settings-visual-qa
           path: e2e/test-results/business-settings/
+          if-no-files-found: error
+
+  responsive-sales:
+    name: Sales responsive and visual regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix e2e
+      - run: npx --prefix e2e playwright install --with-deps chromium
+      - name: Run Sales presentation matrix
+        run: node e2e/sales-presentation-visual.cjs
+      - name: Run existing retail checkout browser regression
+        if: always()
+        run: node e2e/retail-pos-visual.cjs after
+      - name: Upload Sales evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sales-presentation-visual-qa
+          path: |
+            e2e/test-results/sales-presentation/
+            e2e/test-results/retail-pos-draft-validation/
           if-no-files-found: error

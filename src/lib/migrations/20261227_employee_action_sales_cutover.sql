@@ -3,14 +3,23 @@
 -- Run after Business Settings migrations 2–4. This file uses 06B settlement
 -- columns and 06E draft and invoice columns without calling 06C/06D RPCs.
 -- Empty employee_action_cutover_orgs preserves live behavior. Do not activate here.
+-- Idempotent completion variant: safe to re-run after a partial application.
+-- Existing split_tender columns, employee_sale_approval_requests and
+-- write_sale_payment_parts are kept as-is; missing objects (for example
+-- employee_sales_customer_allowed, required by 20261230) are created, and
+-- already-transformed RPC definitions are detected and left untouched.
 begin;
 
-alter table public.sales_transactions add column split_tender jsonb;
-alter table public.sales_orders add column split_tender jsonb;
+alter table public.sales_transactions add column if not exists split_tender jsonb;
+alter table public.sales_orders add column if not exists split_tender jsonb;
 
 -- Replace only the newly created settlement identified by the invoice
 -- writer. Unrelated same-amount payments are never selected or deleted.
-create function public.write_sale_payment_parts(p_org uuid,p_sale uuid,p_customer uuid,p_actor uuid,p_date date,
+do $completion$
+begin
+  if to_regprocedure('public.write_sale_payment_parts(uuid,uuid,uuid,uuid,date,uuid,jsonb)') is null then
+    execute $fn$
+create or replace function public.write_sale_payment_parts(p_org uuid,p_sale uuid,p_customer uuid,p_actor uuid,p_date date,
   p_settlement uuid,p_parts jsonb)
 returns void language plpgsql set search_path='' as $$
 declare
@@ -45,15 +54,28 @@ begin
 end;
 $$;
 revoke all on function public.write_sale_payment_parts(uuid,uuid,uuid,uuid,date,uuid,jsonb) from public,anon,authenticated,service_role;
+$fn$;
+  end if;
+end;
+$completion$;
 
 -- Match the posted-sale quantity precision before routing POS lines through
 -- draft orders. Keep the integer capacity of the original numeric(14,2).
-alter table public.sales_order_items
-  alter column quantity_ordered type numeric(15,3),
-  alter column quantity_delivered type numeric(15,3),
-  alter column bonus type numeric(15,3);
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+    where table_schema='public' and table_name='sales_order_items'
+      and column_name in ('quantity_ordered','quantity_delivered','bonus')
+      and (numeric_precision is distinct from 15 or numeric_scale is distinct from 3)) then
+    alter table public.sales_order_items
+      alter column quantity_ordered type numeric(15,3),
+      alter column quantity_delivered type numeric(15,3),
+      alter column bonus type numeric(15,3);
+  end if;
+end;
+$$;
 
-create table public.employee_sale_approval_requests (
+create table if not exists public.employee_sale_approval_requests (
   organization_id uuid not null references public.organizations(id) on delete cascade,
   request_id uuid not null,
   created_by_profile_id uuid not null,
@@ -63,10 +85,12 @@ create table public.employee_sale_approval_requests (
   order_number text not null,
   primary key (organization_id, request_id)
 );
+alter table public.employee_sale_approval_requests
+  add column if not exists posting_snapshot jsonb not null default '{}'::jsonb;
 alter table public.employee_sale_approval_requests enable row level security;
 revoke all on public.employee_sale_approval_requests from public, anon, authenticated, service_role;
 
-create function public.employee_sales_customer_allowed(p_org uuid, p_action text, p_customer uuid)
+create or replace function public.employee_sales_customer_allowed(p_org uuid, p_action text, p_customer uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
   with actor_grant as (
     select public.current_employee_action_grant(p_org,p_action)#>'{grant,settings}' as settings
@@ -84,7 +108,7 @@ grant execute on function public.employee_sales_customer_allowed(uuid,text,uuid)
 
 -- Called behind the same sale request lock as the posted-invoice RPC. It
 -- replays only to the original caller and survives a later approval decision.
-create function public.read_employee_sale_approval_request(p_org uuid, p_request uuid, p_input jsonb default null)
+create or replace function public.read_employee_sale_approval_request(p_org uuid, p_request uuid, p_input jsonb default null)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
   v_request public.employee_sale_approval_requests%rowtype;
@@ -102,7 +126,7 @@ end;
 $$;
 revoke all on function public.read_employee_sale_approval_request(uuid,uuid,jsonb) from public, anon, authenticated;
 
-create function public.queue_employee_sale_approval(p_org uuid, p_request uuid, p_input jsonb, p_customer uuid, p_sale_date date,
+create or replace function public.queue_employee_sale_approval(p_org uuid, p_request uuid, p_input jsonb, p_customer uuid, p_sale_date date,
   p_payment text, p_discount numeric, p_discount_type text, p_tax numeric, p_cash numeric, p_credit_days integer,p_total numeric)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
@@ -155,6 +179,7 @@ declare
   v_definition text;
   v_before text;
 begin
+  if to_regprocedure('public.employee_sale_write(uuid,jsonb,uuid)') is null then
   v_definition := pg_get_functiondef('public.create_sales_invoice_atomic(uuid,jsonb)'::regprocedure);
   v_before := v_definition;
   v_definition := replace(v_definition, $old$if v_org is null or not public.sales_tool_allowed(v_org, 'owner') then$old$,
@@ -226,8 +251,10 @@ begin
   v_definition := replace(v_definition,'v_actor uuid := auth.uid();','v_actor uuid := coalesce(p_approved_creator,auth.uid());');
   if v_definition = v_before then raise exception 'Unrecognized invoice actor'; end if;
   execute v_definition;
+  end if;
 
   v_definition := pg_get_functiondef('public.get_sales_invoice_request_status(uuid)'::regprocedure);
+  if position('employee_sale_approval_requests' in v_definition) = 0 then
   v_before := v_definition;
   v_definition := replace(v_definition,$old$if v_org is null or not public.sales_tool_allowed(v_org, 'owner') then$old$,
     $new$if v_org is null or (not public.employee_direct_action_cutover(v_org) and not public.sales_tool_allowed(v_org,'owner')
@@ -252,6 +279,7 @@ begin
   return jsonb_build_object('status','confirmed','result',public.sales_atomic_result(v_sale.id,true));$new$);
   if v_definition = v_before then raise exception 'Unrecognized invoice status response'; end if;
   execute v_definition;
+  end if;
 end;
 $migration$;
 
@@ -265,7 +293,7 @@ grant execute on function public.create_sales_invoice_atomic(uuid,jsonb) to auth
 
 -- A versioned entry point makes a pre-migration server fail before the
 -- old RPC can accept an invoice while ignoring the split fields.
-create function public.create_sales_invoice_with_parts(p_request_id uuid,p_input jsonb)
+create or replace function public.create_sales_invoice_with_parts(p_request_id uuid,p_input jsonb)
 returns jsonb language sql security definer set search_path='' as $$
   select public.employee_sale_write(p_request_id,p_input,null)
 $$;
@@ -275,7 +303,7 @@ grant execute on function public.create_sales_invoice_with_parts(uuid,jsonb) to 
 -- The stored draft, never the review payload, decides the employee, account,
 -- items and request ID. Approval locks the draft and posts all records in
 -- the same transaction. Retrying a committed review returns its invoice.
-create function public.approve_employee_sale_request(p_draft uuid,p_cash_received numeric default null)
+create or replace function public.approve_employee_sale_request(p_draft uuid,p_cash_received numeric default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   v_org uuid;
@@ -329,7 +357,7 @@ $$;
 revoke all on function public.approve_employee_sale_request(uuid,numeric) from public,anon;
 grant execute on function public.approve_employee_sale_request(uuid,numeric) to authenticated;
 
-create function public.employee_sales_row_visible(p_org uuid, p_customer uuid, p_creator uuid)
+create or replace function public.employee_sales_row_visible(p_org uuid, p_customer uuid, p_creator uuid)
 returns boolean language sql stable set search_path = '' as $$
   select public.employee_sales_customer_allowed(p_org,'sales.view_all',p_customer)
     or (p_creator = auth.uid() and public.employee_sales_customer_allowed(p_org,'sales.view_own',p_customer))
@@ -369,6 +397,9 @@ begin
     ('sales_order_items','(select p.organization_id from public.sales_orders p where p.id=sales_order_id)')
   ) as scopes(table_name,org_expression) loop
     v_predicate := format('(not public.employee_direct_action_cutover(%1$s) or public.employee_direct_action_allowed(%1$s,''ownership.manage''))',v_org);
+    execute format('drop policy if exists wizard_sales_insert on public.%I',v_table);
+    execute format('drop policy if exists wizard_sales_update on public.%I',v_table);
+    execute format('drop policy if exists wizard_sales_delete on public.%I',v_table);
     execute format('create policy wizard_sales_insert on public.%I as restrictive for insert to authenticated with check (%s)',v_table,v_predicate);
     execute format('create policy wizard_sales_update on public.%I as restrictive for update to authenticated using (%s) with check (%s)',v_table,v_predicate,v_predicate);
     execute format('create policy wizard_sales_delete on public.%I as restrictive for delete to authenticated using (%s)',v_table,v_predicate);
@@ -393,6 +424,9 @@ begin
   foreach v_table in array array['sales_returns','sales_return_items'] loop
     v_scope := case when v_table = 'sales_returns' then 'organization_id' else
       '(select r.organization_id from public.sales_returns r where r.id=sales_return_id)' end;
+    execute format('drop policy if exists wizard_return_insert on public.%I',v_table);
+    execute format('drop policy if exists wizard_return_update on public.%I',v_table);
+    execute format('drop policy if exists wizard_return_delete on public.%I',v_table);
     execute format('create policy wizard_return_insert on public.%I as restrictive for insert to authenticated with check (not public.employee_direct_action_cutover(%s))',v_table,v_scope);
     execute format('create policy wizard_return_update on public.%I as restrictive for update to authenticated using (not public.employee_direct_action_cutover(%s)) with check (not public.employee_direct_action_cutover(%s))',v_table,v_scope,v_scope);
     execute format('create policy wizard_return_delete on public.%I as restrictive for delete to authenticated using (not public.employee_direct_action_cutover(%s))',v_table,v_scope);
@@ -400,7 +434,7 @@ begin
 end;
 $$;
 
-create function public.post_employee_sales_return(p_request uuid, p_customer uuid, p_invoice uuid,
+create or replace function public.post_employee_sales_return(p_request uuid, p_customer uuid, p_invoice uuid,
   p_date date, p_reason text, p_lines jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -501,6 +535,7 @@ do $migration$
 declare v_definition text; v_before text;
 begin
   v_definition := pg_get_functiondef('public.cancel_sales_return_atomic(uuid)'::regprocedure);
+  if position('employee_sales_customer_allowed' in v_definition) = 0 then
   v_before := v_definition;
   v_definition := replace(v_definition,$old$if v_org is null or not public.sales_tool_allowed(v_org, 'returns') then$old$,
     $new$if v_org is null or not (case when public.employee_direct_action_cutover(v_org)
@@ -510,8 +545,10 @@ begin
     else public.sales_tool_allowed(v_org,'returns') end) then$new$);
   if v_definition = v_before then raise exception 'Unrecognized return cancellation guard'; end if;
   execute v_definition;
+  end if;
 
   v_definition := pg_get_functiondef('public.get_sales_return_request_status(text)'::regprocedure);
+  if position('employee_sales_customer_allowed' in v_definition) = 0 then
   v_before := v_definition;
   v_definition := replace(v_definition,$old$  select coalesce(jsonb_agg(to_jsonb(i)), '[]'::jsonb) into v_items$old$,$new$  if public.employee_direct_action_cutover(v_org)
     and not public.employee_sales_customer_allowed(v_org,'sales.return',v_ret.customer_id) then
@@ -520,6 +557,7 @@ begin
   select coalesce(jsonb_agg(to_jsonb(i)), '[]'::jsonb) into v_items$new$);
   if v_definition = v_before then raise exception 'Unrecognized return status JSON'; end if;
   execute v_definition;
+  end if;
 end;
 $migration$;
 

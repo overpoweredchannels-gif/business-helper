@@ -124,6 +124,9 @@ async function testWizardSales(db: PGlite, input: Record<string, unknown>) {
   for (const file of ["20261213_employee_action_permissions", "20261226_employee_action_route_cutover", "20261227_employee_action_sales_cutover"]) {
     await db.exec(readFileSync(`src/lib/migrations/${file}.sql`, "utf8"));
   }
+  // 20261227 is an idempotent completion variant: a second run after a
+  // partial production application must keep existing objects and succeed.
+  await db.exec(readFileSync("src/lib/migrations/20261227_employee_action_sales_cutover.sql", "utf8"));
   const asEmployee = () => db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${employee}',false)`);
   const request = "78000000-0000-4000-8000-000000000091";
   const post = (payload = input, requestId = request) => db.query<{ result: Record<string, unknown> }>(
