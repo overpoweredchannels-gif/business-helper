@@ -572,9 +572,17 @@ function computeOversellWarnings(
   return [...requested.values()].filter((r) => r.qty > r.available);
 }
 
-// Invoice customer picker options. Module-level so the React Compiler can
-// preserve the caller's useMemo (an inline body with a conditional prepend
-// produced preserve-manual-memoization lint errors, PR #71).
+function useInvoiceCustomerOptions(
+  pickerCustomers: readonly Customer[],
+  customers: readonly Customer[],
+  selectedCustomerId: string | null,
+) {
+  return useMemo(
+    () => buildInvoiceCustomerOptions(pickerCustomers, customers, selectedCustomerId),
+    [pickerCustomers, customers, selectedCustomerId],
+  );
+}
+
 function buildInvoiceCustomerOptions(
   pickerCustomers: readonly Customer[],
   customers: readonly Customer[],
@@ -13700,11 +13708,10 @@ export default function Home() {
     [visibleCustomers, customers],
   );
 
-  // No manual useMemo: the React Compiler could not preserve it
-  // (preserve-manual-memoization lint error) and auto-memoizes this
-  // plain computation instead, keeping the option array identity
-  // stable across unrelated rerenders for the picker's "Show more".
-  const invoiceCustomerOptions = buildInvoiceCustomerOptions(pickerCustomers, customers, selectedCustomerIdForSale);
+  // Memoized: the picker option array must keep its identity across unrelated
+  // parent rerenders, or the picker's "Show more" expansion collapses when
+  // the parent re-renders.
+  const invoiceCustomerOptions = useInvoiceCustomerOptions(pickerCustomers, customers, selectedCustomerIdForSale);
   const pickerSuggestionData = useMemo(
     () => buildCustomerSuggestionData(pickerCustomers),
     [pickerCustomers],
