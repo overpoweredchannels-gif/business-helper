@@ -87,7 +87,9 @@ export function CurrencySwitcher({
       const result = await response.json();
       if (!response.ok || !result.ok) {
         setError(
-          result.code === "books.stalePreview"
+          result.code === "books.migrationMissing"
+            ? ui("header.currencySwitchMigration")
+            : result.code === "books.stalePreview"
             ? "Books or date changed. Reload and review again."
             : `${ui("header.currencySwitchFailed")} (${result.code ?? response.status})`,
         );
@@ -159,9 +161,9 @@ export function CurrencySwitcher({
                 1 {from} = {rate} {target} · Effective immediately on {date} UTC
               </p>
               <p>
-                All users will work in {target}. Existing product prices,
-                invoices, payments, balances, credit limits and expenses will
-                change once. Bank account movements retain their native units.
+                All amounts recorded in this app, including bank, cash and wallet
+                balances, convert once at this rate. Everyone will use {target}.
+                Your actual bank account outside the app is unchanged.
               </p>
               <div className="overflow-auto">
                 <table className="w-full text-right text-sm tabular-nums">

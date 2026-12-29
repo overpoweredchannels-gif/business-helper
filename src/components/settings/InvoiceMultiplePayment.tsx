@@ -6,8 +6,8 @@ import { invoicePaymentPart, invoicePaymentParts, type InvoicePaymentPart } from
 import type { Currency } from "@/lib/regional/settings";
 
 type Account = { id: string; accountType: string; displayName: string; currency: string; maskedIdentifier?: string | null; isEnabled?: boolean; archivedAt?: string | null };
-type Amounts = { books: string; native: string; rate: string };
-const empty: Amounts = { books: "", native: "", rate: "" };
+type Amounts = { books: string };
+const empty: Amounts = { books: "" };
 const cash: Account = { id: "", accountType: "cash", displayName: "Cash", currency: "" };
 const focus = "min-h-11 rounded border border-input bg-background px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -88,24 +88,23 @@ export function InvoiceMultiplePayment({ request, scope, currency, total, onChan
     return () => { live = false; };
   }, [request, scope]);
 
-  const choices = [cash, ...accounts];
+  const choices = [cash, ...accounts.filter(account => account.currency === currency)];
   const parts: InvoicePaymentPart[] = [];
   let sum = BigInt(0);
   const canUseAccounts = loadState === "ready" || loadState === "offline";
   let error: string | null = loadState === "error" ? "Could not load saved payment accounts. Check your connection, then reopen multiple payment." : null;
   for (const account of choices) {
     const entry = amounts[account.id] ?? empty;
-    if (!entry.books.trim() && !entry.native.trim() && !entry.rate.trim()) continue;
+    if (!entry.books.trim()) continue;
     const books = toMinorUnits(entry.books.trim(), currency);
     if (books === null || books <= BigInt(0) || !/^\d{1,12}(\.\d{1,2})?$/.test(entry.books.trim())) {
       error ??= `Enter an exact positive amount for ${account.displayName}.`;
       continue;
     }
     sum += books;
-    const foreign = !!account.id && account.currency !== currency;
     const parsed = parsePostingSelection(account.id ? {
       paymentAccountId: account.id, accountCurrency: account.currency,
-      accountAmount: foreign ? entry.native : entry.books.trim(), exchangeRate: foreign ? entry.rate : "1",
+      accountAmount: entry.books.trim(), exchangeRate: "1",
     } : {}, account.currency, currency);
     if ("error" in parsed) { error ??= `${account.displayName}: ${parsed.error}`; continue; }
     parts.push(invoicePaymentPart(entry.books.trim(), parsed.value, account.accountType, account.displayName));
@@ -149,7 +148,6 @@ export function InvoiceMultiplePayment({ request, scope, currency, total, onChan
     <div className="grid gap-3 sm:grid-cols-2">
       {choices.map((account, index) => {
         const entry = amounts[account.id] ?? empty;
-        const foreign = account.id && account.currency !== currency;
         return <div key={account.id} className="space-y-2">
           <button type="button" data-payment-nav className={`${focus} ${methodStyle(account.accountType)}`}
             onClick={event => event.currentTarget.parentElement?.querySelector("input")?.focus()}>
@@ -160,14 +158,6 @@ export function InvoiceMultiplePayment({ request, scope, currency, total, onChan
             <input data-payment-nav data-payment-index={index} className={`${focus} tabular-nums`} inputMode="decimal"
               value={entry.books} onChange={event => update(account.id, "books", event.target.value)} />
           </label>
-          {foreign && <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1 text-sm">Native amount ({account.currency})
-              <input data-payment-nav className={focus} inputMode="decimal" value={entry.native} onChange={event => update(account.id, "native", event.target.value)} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Exchange rate
-              <input data-payment-nav className={focus} inputMode="decimal" value={entry.rate} onChange={event => update(account.id, "rate", event.target.value)} />
-            </label>
-          </div>}
         </div>;
       })}
     </div>

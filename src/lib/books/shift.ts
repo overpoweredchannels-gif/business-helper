@@ -28,5 +28,5 @@ export async function shiftRevision(db: ReturnType<typeof createSupabaseService>
   const { count, error } = await db.from("currency_conversion_events")
     .select("id", { count: "exact", head: true }).eq("organization_id", org);
   if (error || count === null) return null;
-  return JSON.stringify([org, count, body.fromCurrency, body.toCurrency, body.rate, body.effectiveDate]);
+  return { count, token: JSON.stringify([org, count, body.fromCurrency, body.toCurrency, body.rate, body.effectiveDate]) };
 }

@@ -5,36 +5,34 @@
  * legacy unspecified. payment_method stays a separate concept — an
  * Easypaisa account can be recorded with method 'easypaisa' or 'bank'
  * transfer; the account is where money actually moved.
- * Dual amounts: `amount` is books-currency accounting amount;
- * accountAmount/accountCurrency/exchangeRate are the actual native
- * movement, recorded at that day's rate, never silently converted. */
+ * Account and books amounts share one denomination. */
 import { currencies, isCurrency, type Currency } from "@/lib/regional/settings";
 
 export const PAYMENT_POSTING_MONETARY_CLASSIFICATION = {
-  "customer_payments.account_amount": "preserve-native",
-  "customer_payments.account_currency": "preserve-native",
-  "customer_payments.exchange_rate": "preserve-native",
-  "supplier_payments.account_amount": "preserve-native",
-  "supplier_payments.account_currency": "preserve-native",
-  "supplier_payments.exchange_rate": "preserve-native",
-  "expenses.account_amount": "preserve-native",
-  "expenses.account_currency": "preserve-native",
-  "expenses.exchange_rate": "preserve-native",
-  "sales_transactions.account_amount": "preserve-native",
-  "sales_transactions.account_currency": "preserve-native",
-  "sales_transactions.exchange_rate": "preserve-native",
-  "purchase_transactions.account_amount": "preserve-native",
-  "purchase_transactions.account_currency": "preserve-native",
-  "purchase_transactions.exchange_rate": "preserve-native",
-  "collections.account_amount": "preserve-native",
-  "collections.account_currency": "preserve-native",
-  "collections.exchange_rate": "preserve-native",
-  "sales_orders.account_amount": "preserve-native",
-  "sales_orders.account_currency": "preserve-native",
-  "sales_orders.exchange_rate": "preserve-native",
-  "payment_account_transfers.amount": "preserve-native",
-  "payment_account_transfers.currency": "preserve-native",
-  "payment_account_transfers.exchange_rate": "preserve-native",
+  "customer_payments.account_amount": "shift-with-books",
+  "customer_payments.account_currency": "shift-with-books",
+  "customer_payments.exchange_rate": "shift-with-books",
+  "supplier_payments.account_amount": "shift-with-books",
+  "supplier_payments.account_currency": "shift-with-books",
+  "supplier_payments.exchange_rate": "shift-with-books",
+  "expenses.account_amount": "shift-with-books",
+  "expenses.account_currency": "shift-with-books",
+  "expenses.exchange_rate": "shift-with-books",
+  "sales_transactions.account_amount": "shift-with-books",
+  "sales_transactions.account_currency": "shift-with-books",
+  "sales_transactions.exchange_rate": "shift-with-books",
+  "purchase_transactions.account_amount": "shift-with-books",
+  "purchase_transactions.account_currency": "shift-with-books",
+  "purchase_transactions.exchange_rate": "shift-with-books",
+  "collections.account_amount": "shift-with-books",
+  "collections.account_currency": "shift-with-books",
+  "collections.exchange_rate": "shift-with-books",
+  "sales_orders.account_amount": "shift-with-books",
+  "sales_orders.account_currency": "shift-with-books",
+  "sales_orders.exchange_rate": "shift-with-books",
+  "payment_account_transfers.amount": "shift-with-books",
+  "payment_account_transfers.currency": "shift-with-books",
+  "payment_account_transfers.exchange_rate": "shift-with-books",
 } as const;
 
 export interface PostingSelection {
@@ -105,8 +103,7 @@ export function parsePostingSelection(
     if (rateText && rateText !== "1") return { error: "Same-currency payments use exchange rate 1." };
     return { value: { paymentAccountId: id, accountCurrency: currencyRaw, accountAmount: fromMinorUnits(minor, currencyRaw), exchangeRate: "1" } };
   }
-  if (!validRate(rateText)) return { error: "Enter that day's exchange rate — foreign currency is never converted silently." };
-  return { value: { paymentAccountId: id, accountCurrency: currencyRaw, accountAmount: fromMinorUnits(minor, currencyRaw), exchangeRate: rateText } };
+  return { error: "Reload and choose an account in the current workspace currency." };
 }
 
 /** Split payments (approved default #1): lines in books currency must
@@ -157,7 +154,7 @@ export function parseTransferInput(body: unknown): {
   if (minor === null || minor <= BigInt(0)) return { error: `Enter the exact ${currencyRaw} transfer amount.` };
   const rateText = typeof b.exchangeRate === "number" ? String(b.exchangeRate)
     : typeof b.exchangeRate === "string" && b.exchangeRate.trim() ? b.exchangeRate.trim() : "1";
-  if (!validRate(rateText)) return { error: "Enter a valid exchange rate." };
+  if (!validRate(rateText) || rateText !== "1") return { error: "Enter a valid exchange rate." };
   const transferDate = typeof b.transferDate === "string" ? b.transferDate.trim() : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(transferDate)) return { error: "Enter the transfer date." };
   return {

@@ -7,8 +7,8 @@
  * ("1 <current> = rate <new>") and flips organizations.books_currency.
  *
  * The conversion itself is ONE atomic Postgres function
- * (convert_organization_books_currency — see the SQL package
- * Books_Currency_Migration_2026-10-23.sql): all updates, the
+ * (shift_workspace_books — see the SQL package
+ * 20270102_books_accounts.sql): all updates, the
  * control-total reconciliation, the currency flip and the audit event
  * commit or roll back together. This route owns authentication,
  * validation and error mapping only.
@@ -205,16 +205,19 @@ async function runPost(request: NextRequest) {
       releaseConversionPause(supabase as unknown as ConversionPauseClient, organizationId, claim),
     async execute(input) {
       const current = await deps.loadState(input.organizationId);
+      const revision = await shiftRevision(supabase, orgId, body);
       if (current.kind !== 'ready' || current.currency !== body.fromCurrency ||
           input.fromCurrency !== body.fromCurrency || !validShift(body) ||
-          await shiftRevision(supabase, orgId, body) !== body.revision) {
+          !revision || revision.token !== body.revision) {
         throw new BooksConversionError('books.stalePreview');
       }
-      const { data, error } = await supabase.rpc('convert_organization_books_currency', {
+      const { data, error } = await supabase.rpc('shift_workspace_books', {
         p_organization_id: input.organizationId,
         p_actor_profile_id: input.actorProfileId,
         p_new_currency: input.toCurrency,
         p_rate: input.rateText,
+        p_from: input.fromCurrency,
+        p_revision: revision.count,
       });
       if (error) throw mapDatabaseError(error);
       const raw = (data ?? {}) as Record<string, unknown>;

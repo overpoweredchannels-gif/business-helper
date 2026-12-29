@@ -20,12 +20,12 @@ let r = parsePaymentAccountInput(
 assert.ok("value" in r && r.value.displayName === "Meezan — Wholesale" && r.value.accountTitle === "OP TRADERS"
   && r.value.openingBalance === "0" && r.value.openingBalanceAsOf === TODAY && r.value.currency === "EUR");
 
-// Wallet defaults PKR even when books are EUR; native kept actual (R07)
+// Wallet defaults to books
 r = parsePaymentAccountInput(
   { accountType: "easypaisa", displayName: "EP", walletNumber: "03001234567", openingBalance: "50000" },
   "EUR", TODAY,
 );
-assert.ok("value" in r && r.value.currency === "PKR" && r.value.openingBalance === "50000.00");
+assert.ok("value" in r && r.value.currency === "EUR" && r.value.openingBalance === "50000.00");
 
 // Leading zeros preserved in identifiers (R06)
 r = parsePaymentAccountInput(
@@ -37,7 +37,7 @@ assert.ok("value" in r && r.value.accountNumber === "001234" && r.value.openingB
 // Exact decimal precision per currency: JPY 0dp, KWD 3dp, excess rejected (R07)
 assert.ok("error" in parsePaymentAccountInput({ accountType: "other", displayName: "Y", currency: "JPY", openingBalance: "100.5" }, "PKR", TODAY));
 r = parsePaymentAccountInput({ accountType: "other", displayName: "K", currency: "KWD", openingBalance: "1.234" }, "PKR", TODAY);
-assert.ok("value" in r && r.value.openingBalance === "1.234");
+assert.ok("error" in r);
 assert.ok("error" in parsePaymentAccountInput({ accountType: "bank", displayName: "B", currency: "PKR", openingBalance: "1.234" }, "PKR", TODAY));
 
 // Cash reserved, not creatable (R05); unknown currency rejected (R07)
@@ -81,12 +81,10 @@ const own = toOwnerAccount({
 });
 assert.ok(!("organization_id" in own) && !("created_by" in own) && own.openingBalance === "10.00");
 
-// R10: classification + conversion function never touches payment_accounts
-// (a PKR 50,000 opening balance survives a books-currency switch unchanged).
-assert.equal(PAYMENT_ACCOUNT_MONETARY_CLASSIFICATION["payment_accounts.opening_balance"], "preserve-native");
+assert.equal(PAYMENT_ACCOUNT_MONETARY_CLASSIFICATION["payment_accounts.opening_balance"], "shift-with-books");
 assert.equal(PAYMENT_ACCOUNT_MONETARY_CLASSIFICATION["payment_accounts.iban"], "exclude-identifier");
-const conversion = readFileSync("src/lib/migrations/production_phase22_books_conversion_clamp.sql", "utf8");
-assert.ok(!/payment_accounts/i.test(conversion), "conversion must not touch payment_accounts");
+const conversion = readFileSync("src/lib/migrations/20270102_books_accounts.sql", "utf8");
+assert.match(conversion, /update public.payment_accounts/i);
 
 // R01/R08/R12 migration shape
 const migration = readFileSync("src/lib/migrations/20261223_payment_accounts.sql", "utf8");

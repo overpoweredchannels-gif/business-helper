@@ -40,6 +40,7 @@ async function booksCurrency(supabase: ReturnType<typeof createSupabaseService>,
     .select("books_currency, regional_preferences")
     .eq("id", organizationId)
     .maybeSingle();
+  if (!data) return null;
   const row = data as { books_currency?: unknown; regional_preferences?: unknown } | null;
   return resolveBooksCurrency(row?.books_currency, row?.regional_preferences);
 }
@@ -121,6 +122,7 @@ async function handlePost(request: NextRequest) {
   if (!actor.isOwner) return NextResponse.json({ error: "Only the owner can manage payment accounts." }, { status: 403 });
   const supabase = createSupabaseService();
   const fallback = await booksCurrency(supabase, actor.organizationId);
+  if (!fallback) return NextResponse.json({ error: "Reload workspace currency." }, { status: 503 });
   const parsed = parsePaymentAccountInput(await request.json().catch(() => null), fallback, today());
   if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
   const { data, error } = await supabase
@@ -134,6 +136,7 @@ async function handlePost(request: NextRequest) {
     .select(OWNER_COLUMNS)
     .single();
   if (error) return missing(error) ? setupNeeded() : NextResponse.json({ error: "Could not save account." }, { status: 500 });
+  if (!data) return NextResponse.json({ error: "Account was not saved." }, { status: 500 });
   const row = data as unknown as Record<string, unknown>;
   await audit(supabase, actor, "created", row, null);
   return NextResponse.json({ account: toOwnerAccount(row) }, { status: 201 });
@@ -175,16 +178,15 @@ async function handlePatch(request: NextRequest) {
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
   } else {
     const fallback = await booksCurrency(supabase, actor.organizationId);
+    if (!fallback) return NextResponse.json({ error: "Reload workspace currency." }, { status: 503 });
     const parsed = parsePaymentAccountInput(body, fallback, today());
     if ("error" in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 });
-    // R07 guard: type + native currency are the account's denomination
-    // identity — immutable after creation (06B posting makes this
-    // critical; a differently denominated account is a new account).
+    // Only a workspace shift can change an existing denomination.
     if (parsed.value.accountType !== current.account_type) {
       return NextResponse.json({ error: "Account type cannot be changed. Add a new account instead." }, { status: 400 });
     }
     if (parsed.value.currency !== current.currency) {
-      return NextResponse.json({ error: "Account currency cannot be changed. Add a new account instead." }, { status: 400 });
+      return NextResponse.json({ error: "Reload the account after the workspace currency shift." }, { status: 400 });
     }
     update = toRow(parsed.value);
   }
