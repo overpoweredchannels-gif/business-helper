@@ -218,3 +218,16 @@ export function validCollection(value: string, remaining: number) {
     Number(value) <= remaining
   );
 }
+
+// Keep all financial rows. Only the default views exclude archived profiles.
+export function customerScope<T extends { id: string; is_active?: boolean | null }>(customers: readonly T[]) {
+  const active = customers.filter(c => c.is_active !== false);
+  const activeIds = new Set(active.map(c => c.id));
+  return { active, activeIds, archivedCount: customers.length - active.length };
+}
+
+export function ledgerPayments(data: Data, customerId?: string) {
+  const { activeIds } = customerScope(data.customers);
+  return data.payments.filter(p => !isVoidedPayment(p) &&
+    (customerId ? p.customer_id === customerId : activeIds.has(p.customer_id ?? "")));
+}

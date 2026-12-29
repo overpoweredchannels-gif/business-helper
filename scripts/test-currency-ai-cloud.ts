@@ -288,7 +288,6 @@ async function main(): Promise<void> {
   for (const file of [
     "src/components/regional/CurrencySwitcher.tsx",
     "src/components/regional/FxRatesPanel.tsx",
-    "src/components/regional/RegionalProvider.tsx",
     "src/lib/ai/customer-executor.ts",
     "src/lib/ai/purchase-executor.ts",
     "src/lib/ai/sales-executor.ts",
@@ -305,6 +304,7 @@ async function main(): Promise<void> {
   assert.ok(page.includes('cloudFetch("/api/location/device-session"'), "7. page.tsx device-session must use cloudFetch");
   console.log("7. AI sites use cloudFetchAi (60s); currency/executor/location sites use cloudFetch (20s)");
 
+  assert.ok(!read("src/components/regional/RegionalProvider.tsx").includes("/api/fx/"), "No display conversion");
   // Rule 8 — no service key in the cloud helper. (The header comment
   // names the key in prose — that is not a use; the check is for code
   // that reads it or constructs the service client.)

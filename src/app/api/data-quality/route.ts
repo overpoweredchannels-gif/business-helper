@@ -15,7 +15,11 @@ async function runGET(request: NextRequest) {
   if (!Object.hasOwn(setupFields, entity ?? "")) return NextResponse.json({ ok: false, error: "Invalid entity" }, { status: 400 });
   const db = createSupabaseService(); const org = permission.actor.organizationId;
   const label = entity === "products" ? "name" : "customer_name";
-  const result = await allPages<Record<string, any>>((from, to) => db.from(entity).select(`id,${label},${Object.keys(setupFields[entity]).join(",")}`).eq("organization_id", org).order("id").range(from, to));
+  const result = await allPages<Record<string, any>>((from, to) => {
+    const query = db.from(entity).select(`id,${label},${Object.keys(setupFields[entity]).join(",")}`).eq("organization_id", org);
+    if (entity === "customers") query.or("is_active.is.null,is_active.eq.true");
+    return query.order("id").range(from, to);
+  });
   if (result.error) return NextResponse.json({ ok: false, error: result.error.message }, { status: 500 });
   const options: Record<string, unknown[]> = {};
   for (const [field, table, name] of entity === "products" ? [["brand_id", "brands", "name"], ["category_id", "categories", "name"]] : [["assigned_salesman_id", "employees", "full_name"], ["assigned_territory_id", "territories", "name"]]) {
@@ -45,7 +49,10 @@ async function runPATCH(request: NextRequest) {
     let updated = 0;
     const audit = (success: boolean) => logAuditEvent({ organizationId: org, actorProfileId: permission.actor!.profileId, actorEmail: permission.actor!.email, action: "bulk_setup_updated", entityType: entity, description: `${body.field} set to ${String(value)} for ${updated} of ${ids.length} selected records.`, success });
     for (let offset = 0; offset < ids.length; offset += 100) {
-      const { error, count } = await db.from(entity).update({ [body.field]: value }, { count: "exact" }).eq("organization_id", org).in("id", ids.slice(offset, offset + 100));
+      const query = db.from(entity).update({ [body.field]: value }, { count: "exact" }).eq("organization_id", org).in("id", ids.slice(offset, offset + 100));
+      // Recheck at write time in case an open review predates an archive.
+      if (entity === "customers") query.or("is_active.is.null,is_active.eq.true");
+      const { error, count } = await query;
       if (error) {
         await audit(false);
         return NextResponse.json({ ok: false, updated, requested: ids.length, error: `Updated ${updated} of ${ids.length} records before an error. Refresh and retry the remaining records. ${error.message}` }, { status: 400 });

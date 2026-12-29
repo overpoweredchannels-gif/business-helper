@@ -101,7 +101,7 @@
     "test:dashboard-browser": "node e2e/dashboard-data-states.cjs",
     "test:card-payments": "tsx scripts/test-card-payments.ts",
     "test:cash-drawer": "tsx scripts/test-cash-drawer.ts",
-    "test:books-currency": "tsx scripts/test-books-currency.ts",
+    "test:books-currency": "tsx scripts/test-books-currency.ts && tsx scripts/test-books-shift.ts && tsx scripts/test-customer-accounts.ts",
     "test:organization-settings-select": "tsx scripts/test-organization-settings-select.ts",
     "test:pos-sale-line-discount": "tsx scripts/test-pos-sale-line-discount.ts",
     "test:held-sales": "tsx scripts/test-held-sales.ts",
