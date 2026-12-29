@@ -130,9 +130,9 @@ export function CustomerDirectory({
                 "Credit customers",
                 active.filter((c) => c.credit_policy && c.credit_policy !== "cash_only").length,
               ],
-            ].map(([label, value]) => (
-              <div key={label} className="min-w-0">
-                <dt className="text-xs text-body">{label}</dt>
+            ].map(([label, value], index) => (
+              <div key={label} className={`min-w-0 rounded-xl p-3 text-foreground ${["bg-primary-light", "bg-muted", "bg-warning-light", "bg-sidebar-active", "bg-destructive-bg", "bg-success-light"][index]}`}>
+                <dt className="text-xs font-medium">{label}</dt>
                 <dd className="font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
               </div>
             ))}
@@ -174,7 +174,8 @@ export function CustomerDirectory({
           const label = b ? "Alerts · " + customerAlert(b, rule) : placeholder;
           return (
             <li key={c.id} className="min-w-0">
-              <button type="button" data-customer-id={c.id} onClick={() => open(c.id)} className={profileCard}>
+              <button type="button" data-customer-id={c.id} onClick={() => open(c.id)}
+                className={`${profileCard} border-l-4 ${flag || b?.overdue ? "border-l-destructive" : b?.outstanding ? "border-l-warning" : "border-l-success"}`}>
                 <ProfileCardBody
                   name={c.customer_name}
                   subtitle={

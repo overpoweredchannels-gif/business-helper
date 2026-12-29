@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { collectionMethod, customerScope, ledgerPayments, accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
+import { collectionMethod, creditCollections, creditStatement, customerScope, ledgerPayments, accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
 import { formatBooksAmount } from "../src/lib/books/format";
 
 const day = "2026-12-29";
@@ -68,3 +68,30 @@ assert.equal(totals(accountRows(ledger), day).outstanding, 1.33);
 customers[0].is_active = true;
 assert.equal(ledgerPayments(ledger).length, 1);
 assert.equal(customerScope([{ id: "legacy", is_active: null }]).active.length, 1);
+
+const later = day + "T15:00:00Z";
+const mixed = {
+  ...data, customers,
+  transactions: [tx, { ...tx, id: "cash", payment_type: "cash", total_amount: 25 }],
+  payments: [
+    { ...base, id: "checkout", amount: 25 },
+    { ...base, id: "first", amount: 100, created_at: later },
+    { ...base, id: "second", amount: 50, created_at: "2026-12-30" },
+    { ...data.payments[1], created_at: later },
+  ],
+  allocations: [
+    ...data.allocations,
+    { customer_payment_id: "checkout", sales_transaction_id: "cash", amount: 25 },
+    { customer_payment_id: "first", sales_transaction_id: tx.id, amount: 100 },
+    { customer_payment_id: "second", sales_transaction_id: tx.id, amount: 50 },
+  ],
+  salesReturns: [{ ...data.salesReturns[0], return_date: "2026-12-31" }],
+};
+const invoices = accountRows(mixed);
+assert.deepEqual(creditCollections(mixed, invoices, "fixture").map(p => p.id), ["first", "second"]);
+const statement = creditStatement(mixed, invoices, "fixture");
+assert.deepEqual(statement.entries.map(e => [e.before, e.paid, e.remaining]), [
+  [0, 0, 158890], [158890, 10000, 148890], [148890, 5000, 143890], [143890, 0, 141947],
+]);
+assert.equal(statement.summary.outstanding, 1419.47);
+assert.equal(creditStatement(data, balance.rows, "fixture").entries.at(-1)?.remaining, 133);

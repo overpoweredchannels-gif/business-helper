@@ -33,7 +33,7 @@ async function handleGet(request: NextRequest) {
     .select(pilot && !actor.isOwner ? "id, display_name" : "id, display_name, email")
     .eq("organization_id", organizationId);
   if (pilot && !canViewTeamSales) profilesQuery = profilesQuery.eq("id", actor.profileId);
-  const [customersResult, transactionsResult, paymentsResult, ordersResult, productsResult, profilesResult, salesReturnsResult] =
+  const [customersResult, transactionsResult, paymentsResult, productsResult, profilesResult, salesReturnsResult] =
     await Promise.all([
       readCustomerBatches(assigned, (ids, from, to) => {
         const query = supabase
@@ -60,15 +60,6 @@ async function handleGet(request: NextRequest) {
         .order("created_at", { ascending: false }).order("id").range(from, to);
         return ids ? query.in("customer_id", ids) : query;
       }),
-      readCustomerBatches(assigned, (ids, from, to) => {
-        let query = supabase
-        .from("sales_orders")
-        .select("id, customer_id, so_number, status, order_date, expected_date, created_at, created_by_profile_id")
-        .eq("organization_id", organizationId)
-        .order("created_at", { ascending: false }).order("id").range(from, to);
-        if (!canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
-        return ids ? query.in("customer_id", ids) : query;
-      }),
       supabase
         .from("products")
         .select("id, name, unit_type, subunit_type")
@@ -77,7 +68,7 @@ async function handleGet(request: NextRequest) {
       readCustomerBatches(assigned, (ids, from, to) => {
         let query = supabase
         .from("sales_returns")
-        .select("id, customer_id, sales_transaction_id, status")
+        .select("id, customer_id, sales_transaction_id, status, return_date, created_at")
         .eq("organization_id", organizationId)
         .order("id").range(from, to);
         if (pilot && !canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
@@ -89,7 +80,6 @@ async function handleGet(request: NextRequest) {
     customersResult.error,
     transactionsResult.error,
     paymentsResult.error,
-    ordersResult.error,
     productsResult.error,
     profilesResult.error,
     salesReturnsResult.error,
@@ -99,7 +89,6 @@ async function handleGet(request: NextRequest) {
   }
 
   const transactionIds = (transactionsResult.data ?? []).map((row) => row.id);
-  const orderIds = (ordersResult.data ?? []).map((row) => row.id);
   const returnIds = (salesReturnsResult.data ?? []).map((row) => row.id);
   const allocationsResult = await readCustomerBatches(assigned === null ? null : (paymentsResult.data ?? []).map(row => row.id), (ids, from, to) => {
     const query = supabase.from("customer_payment_allocations")
@@ -108,24 +97,20 @@ async function handleGet(request: NextRequest) {
     return ids ? query.in("customer_payment_id", ids) : query;
   });
   if (allocationsResult.error) return NextResponse.json({ ok: false, error: "Could not load customer allocations." }, { status: 500 });
-  const [itemsResult, orderItemsResult, returnItemsResult] = await Promise.all([
+  const [itemsResult, returnItemsResult] = await Promise.all([
     readCustomerBatches(transactionIds, (ids, from, to) => supabase
           .from("sales_items")
           .select("id, sales_transaction_id, product_id, quantity, selling_price, discount, unit_mode, created_at")
           .in("sales_transaction_id", ids ?? []).order("id").range(from, to)),
-    readCustomerBatches(orderIds, (ids, from, to) => supabase
-          .from("sales_order_items")
-          .select("id, sales_order_id, product_id, quantity_ordered, quantity_delivered, unit_price, discount, unit_mode, created_at")
-          .in("sales_order_id", ids ?? []).order("id").range(from, to)),
     readCustomerBatches(returnIds, (ids, from, to) => supabase
           .from("sales_return_items")
           .select("id, sales_return_id, quantity, unit_price, discount")
           .in("sales_return_id", ids ?? []).order("id").range(from, to)),
   ]);
 
-  if (itemsResult.error || orderItemsResult.error || returnItemsResult.error) {
+  if (itemsResult.error || returnItemsResult.error) {
     return NextResponse.json(
-      { ok: false, error: itemsResult.error?.message ?? orderItemsResult.error?.message ?? returnItemsResult.error?.message },
+      { ok: false, error: itemsResult.error?.message ?? returnItemsResult.error?.message },
       { status: 500 },
     );
   }
@@ -137,8 +122,8 @@ async function handleGet(request: NextRequest) {
     salesItems: itemsResult.data ?? [],
     payments: paymentsResult.data ?? [],
     allocations: allocationsResult.data ?? [],
-    orders: ordersResult.data ?? [],
-    orderItems: orderItemsResult.data ?? [],
+    orders: [],
+    orderItems: [],
     products: productsResult.data ?? [],
     profiles: profilesResult.data ?? [],
     salesReturns: salesReturnsResult.data ?? [],
