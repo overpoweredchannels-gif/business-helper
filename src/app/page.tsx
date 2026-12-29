@@ -3369,7 +3369,7 @@ export default function Home() {
 
   const handleSalesPaymentTypeChange = (paymentType: "cash" | "card" | "credit") => {
     setSalesPaymentType(paymentType);
-    if (paymentType === "credit") { setSaleSplitRows(null); setSaleMultiplePayment(false); }
+    if (paymentType === "credit") { setSaleSplitRows(null); }
     // Payment type and account must agree: Cash type means the built-in
     // Cash account, never a named account left selected underneath.
     if (paymentType === "cash") setSaleAccountId("");
@@ -5796,7 +5796,7 @@ export default function Home() {
       restoredPendingSaleRef.current = false;
       const saved = await createAtomicSale(supabase, scope, input, { isRetry: isRestoredRetry });
       if ("queued" in saved || "parked" in saved || "approval" in saved) {
-        if (paymentParts) { setSaleMultiplePayment(false); setSaleSplitRows(null); }
+        if (paymentParts) { setSaleSplitRows(null); }
         // Offline (or still unconfirmed): the basket is safe in the queue.
         // Show a provisional receipt, clear the form like a confirmed save,
         // and let the queue sync it when the connection returns. No drawer
@@ -5857,7 +5857,7 @@ export default function Home() {
       }
       const { result, previousPendingConfirmed } = saved;
       const transaction = result.transaction;
-      if (paymentParts) { setSaleMultiplePayment(false); setSaleSplitRows(null); }
+      if (paymentParts) { setSaleSplitRows(null); }
       // AI Insight cache sync: the confirmed sale changed this customer's
       // overdue figures — invalidate the stale alerts (regenerate if owner).
       // The queued/parked branch above returns before this line, so an
@@ -8648,7 +8648,6 @@ export default function Home() {
   }, [detailFocusFor, salesLines.length]);
   const restoreCounterSale = (sale: CounterSale) => {
     setSaleSplitRows(null);
-    setSaleMultiplePayment(false);
     salesPricingRequest.current += 1;
     // Held sales and baskets saved before per-line discount types exist
     // carry no discount_type; they default to flat (the old semantics).
