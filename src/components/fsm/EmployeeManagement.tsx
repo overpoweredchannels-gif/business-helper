@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Archive, ArrowUpRight, Plus, Radio } from "lucide-react";
+import { Archive, Plus } from "lucide-react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
-import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "@/components/employees/CardControls";
+import { CardDialog, CardError, ProfileCardBody, profileCard, control, input, primary } from "@/components/employees/CardControls";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { dayDutyStatus, employeeDirectoryStatus, maskEmployeeCnic } from "@/lib/identity/employee-card";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
@@ -152,23 +152,13 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
           return (
             <li key={employee.id}>
               <button type="button" data-employee-id={employee.id} disabled={Boolean(opening)} aria-busy={opening === employee.id} onClick={() => void openEmployee(employee)}
-                className="group flex h-full min-h-11 w-full flex-col gap-4 rounded-2xl border border-border bg-card p-4 text-start text-foreground shadow-workspace-card transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-workspace-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none sm:p-5">
-                <div className="flex w-full items-start gap-3">
-                  <EmployeeAvatar name={employee.full_name} image={employee.photo_url} />
-                  <div className="min-w-0 flex-1">
-                    <h2 className="break-words text-base font-semibold tracking-tight sm:text-lg"><bdi>{employee.full_name}</bdi></h2>
-                    <p className="text-sm capitalize text-body">{employee.designation?.replaceAll("_", " ")}</p>
-                    <span className="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs font-medium capitalize">{status}</span>
-                  </div>
-                  <ArrowUpRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-                </div>
-                <dl className="grid w-full grid-cols-2 gap-x-2 gap-y-2 border-t border-border pt-3 text-sm">
-                  {[
+                className={profileCard}>
+                <ProfileCardBody name={employee.full_name} image={employee.photo_url}
+                  subtitle={employee.designation?.replaceAll("_", " ")} status={status}
+                  fields={[
                     ["Territory", area], ["Joined", employee.joining_date],
                     ["CNIC", maskEmployeeCnic(employee.cnic)], ["Phone", employee.phone], ["Profile ID", employee.login_id],
-                  ].map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
-                </dl>
-                {duty && <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${duty.tone}`}><Radio aria-hidden className="size-3.5" />{duty.label}</span>}
+                  ]} footer={duty} />
               </button>
             </li>
           );
