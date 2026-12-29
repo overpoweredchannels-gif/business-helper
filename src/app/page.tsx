@@ -134,6 +134,7 @@ import { SplitPaymentRows, newSplitRow, storeSplitRow, restoreSplitRow, saleSpli
 import { type PostingSelection } from "@/features/business-settings/payment-posting";
 import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
 import { PaymentAccountButtons } from "@/components/settings/PaymentAccountButtons";
+import BusinessLocationMapPicker from "@/components/settings/BusinessLocationMapPicker";
 import { buildDrawerPayload, buildProfilePayload, parseSettingsHash, settingsHash, settingsSnapshotDirty, type SettingsPage } from "@/features/business-settings/settings-route";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
 import { cloudFetch, cloudFetchAi, fetchStaffMe, provisionViaCloud, CloudTimeoutError, CLOUD_APPROVE_TIMEOUT_MS, CLOUD_WRITE_TIMEOUT_MS } from "@/lib/desktop/cloud-endpoint";
@@ -837,6 +838,14 @@ export default function Home() {
   const [area, setArea] = useState("");
   const [address, setAddress] = useState("");
   const [shippingAddress, setShippingAddress] = useState("");
+  // Exact shop location (optional): captured from the device at the shop or
+  // picked on the map, saved as latitude/longitude so route pins appear
+  // automatically. Strings so the fields can also be typed/pasted.
+  const [customerLatitude, setCustomerLatitude] = useState("");
+  const [customerLongitude, setCustomerLongitude] = useState("");
+  const [customerLocationNote, setCustomerLocationNote] = useState<string | null>(null);
+  const [customerLocationBusy, setCustomerLocationBusy] = useState(false);
+  const [customerMapOpen, setCustomerMapOpen] = useState(false);
   const [customerType, setCustomerType] = useState("Retailer");
   const [creditPolicy, setCreditPolicy] = useState("cash_only");
   const [creditLimit, setCreditLimit] = useState("");
@@ -10982,6 +10991,18 @@ export default function Home() {
       return;
     }
 
+    const parsedLatitude = customerLatitude.trim() ? Number(customerLatitude) : null;
+    const parsedLongitude = customerLongitude.trim() ? Number(customerLongitude) : null;
+    if (
+      (parsedLatitude === null) !== (parsedLongitude === null)
+      || (parsedLatitude !== null && (!Number.isFinite(parsedLatitude) || parsedLatitude < -90 || parsedLatitude > 90))
+      || (parsedLongitude !== null && (!Number.isFinite(parsedLongitude) || parsedLongitude < -180 || parsedLongitude > 180))
+    ) {
+      setCustomerError("Exact location needs a valid latitude (-90 to 90) and longitude (-180 to 180) together, or both left blank.");
+      setCustomerMessage(null);
+      return;
+    }
+
     setCustomerError(null);
     setCustomerMessage(null);
     setCustomersLoading(true);
@@ -10997,6 +11018,8 @@ export default function Home() {
       area: area || null,
       address: address || null,
       shipping_address: shippingAddress || null,
+      latitude: parsedLatitude,
+      longitude: parsedLongitude,
       customer_type: customerType,
       credit_policy: creditPolicy,
       credit_limit: requiresCreditLimit ? parsedCreditLimit : 0,
@@ -11167,6 +11190,10 @@ export default function Home() {
     setArea("");
     setAddress("");
     setShippingAddress("");
+    setCustomerLatitude("");
+    setCustomerLongitude("");
+    setCustomerLocationNote(null);
+    setCustomerMapOpen(false);
     setCustomerType("Retailer");
     setCreditPolicy("cash_only");
     setCreditLimit("");
@@ -11175,6 +11202,25 @@ export default function Home() {
     setAllowOverdueSales(false);
     setCustomerNotes("");
     fetchCustomers();
+  };
+
+  const captureCustomerCurrentLocation = async () => {
+    if (customerLocationBusy) return;
+    setCustomerLocationBusy(true);
+    setCustomerLocationNote(null);
+    try {
+      const position = await acquireBrowserLocation();
+      setCustomerLatitude(position.coords.latitude.toFixed(6));
+      setCustomerLongitude(position.coords.longitude.toFixed(6));
+      const accuracy = Number.isFinite(position.coords.accuracy)
+        ? ` (accurate to about ${Math.round(position.coords.accuracy)} m)`
+        : "";
+      setCustomerLocationNote(`Exact location captured from this device${accuracy}. It will be saved with the customer.`);
+    } catch (error) {
+      setCustomerLocationNote(getBrowserLocationErrorMessage(error));
+    } finally {
+      setCustomerLocationBusy(false);
+    }
   };
 
   const handleStartCustomerEdit = (customerId: string) => {
@@ -11193,6 +11239,10 @@ export default function Home() {
     setArea(customer.area ?? "");
     setAddress(customer.address ?? "");
     setShippingAddress(customer.shipping_address ?? "");
+    setCustomerLatitude(customer.latitude != null ? String(customer.latitude) : "");
+    setCustomerLongitude(customer.longitude != null ? String(customer.longitude) : "");
+    setCustomerLocationNote(customer.latitude != null && customer.longitude != null ? "Saved exact location loaded — change it below if the shop moved." : null);
+    setCustomerMapOpen(false);
     setCustomerType(customer.customer_type ?? "Retailer");
     setCreditPolicy(customer.credit_policy ?? "cash_only");
     setCreditLimit(customer.credit_limit != null ? String(customer.credit_limit) : "");
@@ -11221,6 +11271,10 @@ export default function Home() {
     setArea("");
     setAddress("");
     setShippingAddress("");
+    setCustomerLatitude("");
+    setCustomerLongitude("");
+    setCustomerLocationNote(null);
+    setCustomerMapOpen(false);
     setCustomerType("Retailer");
     setCreditPolicy("cash_only");
     setCreditLimit("");
@@ -28780,6 +28834,46 @@ export default function Home() {
                   focusNextEntryField(e.currentTarget);
                 }
               }} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
+            </div>
+            <div className="space-y-3 rounded border border-border p-3">
+              <div>
+                <p className="text-sm font-medium text-foreground">Exact shop location (optional)</p>
+                <p className="text-xs text-muted-foreground">Stand at the shop and capture this device&apos;s location, or pick the shop on the map. Saved customers then appear automatically as pins when you build a route.</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={captureCustomerCurrentLocation} disabled={customerLocationBusy}
+                  className="min-h-11 rounded border border-input bg-card px-3 text-sm font-medium text-foreground disabled:opacity-50">
+                  {customerLocationBusy ? "Finding location..." : "Use my current location"}
+                </button>
+                <button type="button" onClick={() => setCustomerMapOpen((open) => !open)}
+                  className="min-h-11 rounded border border-input bg-card px-3 text-sm font-medium text-foreground">
+                  {customerMapOpen ? "Hide map" : "Pick on map"}
+                </button>
+                {(customerLatitude || customerLongitude) && (
+                  <button type="button" onClick={() => { setCustomerLatitude(""); setCustomerLongitude(""); setCustomerLocationNote(null); }}
+                    className="min-h-11 rounded px-3 text-sm text-destructive">
+                    Clear location
+                  </button>
+                )}
+              </div>
+              {customerMapOpen && (
+                <BusinessLocationMapPicker
+                  latitude={customerLatitude}
+                  longitude={customerLongitude}
+                  onSelect={(selection) => {
+                    setCustomerLatitude(selection.latitude.toFixed(6));
+                    setCustomerLongitude(selection.longitude.toFixed(6));
+                    if (selection.address && !address.trim()) setAddress(selection.address);
+                    if (selection.city && !city.trim()) setCity(selection.city);
+                    setCustomerLocationNote("Exact location picked on the map. It will be saved with the customer.");
+                  }}
+                />
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>Latitude</span><input type="text" inputMode="decimal" value={customerLatitude} onChange={(e) => setCustomerLatitude(e.target.value)} placeholder="e.g. 31.520400" className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
+                <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>Longitude</span><input type="text" inputMode="decimal" value={customerLongitude} onChange={(e) => setCustomerLongitude(e.target.value)} placeholder="e.g. 74.358700" className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
+              </div>
+              {customerLocationNote && <p role="status" className="text-xs text-muted-foreground">{customerLocationNote}</p>}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="flex flex-col gap-2 text-sm text-foreground/80">

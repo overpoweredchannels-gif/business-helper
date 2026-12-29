@@ -108,3 +108,45 @@ export function dutyDayBounds(date: string, timezone: string): { start: string; 
   const nextDay = new Date((midnightMinute + 1440) * 60_000).toISOString().slice(0, 10);
   return { start: firstMinuteOf(date, midnightMinute), end: firstMinuteOf(nextDay, midnightMinute + 1440) };
 }
+
+/** True for a real calendar date in YYYY-MM-DD form (rejects 2026-02-30). */
+export function isValidDutyDate(date: unknown): date is string {
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function localDateTimeKey(timezone: string, instant: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(instant);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
+/**
+ * UTC instant for a wall-clock date + HH:MM in the duty timezone — the
+ * inverse of the (moment at time zone tz) conversion the duty RPC uses.
+ * Returns null for an invalid date/time, an unusable timezone, or a local
+ * time that does not exist (spring-forward gap). An ambiguous fall-back
+ * time resolves to its first occurrence.
+ */
+export function dutyLocalToUtc(date: string, time: string, timezone: string): string | null {
+  if (!isValidDutyDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  const target = `${date} ${time}`;
+  const approximate = Date.parse(`${date}T${time}:00Z`) / 60_000;
+  let lower = approximate - 1440;
+  let upper = approximate + 1440;
+  try {
+    while (lower < upper) {
+      const middle = Math.floor((lower + upper) / 2);
+      if (localDateTimeKey(timezone, new Date(middle * 60_000)) < target) lower = middle + 1;
+      else upper = middle;
+    }
+    const instant = new Date(lower * 60_000);
+    return localDateTimeKey(timezone, instant) === target ? instant.toISOString() : null;
+  } catch {
+    return null;
+  }
+}

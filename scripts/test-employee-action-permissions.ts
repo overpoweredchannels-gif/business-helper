@@ -5,7 +5,8 @@ import { GET as getEmployeePerformance } from "../src/app/api/identity/staff/per
 import { GET as getEmployeeOverview } from "../src/app/api/identity/staff/overview/route";
 import { GET as getStaffMe } from "../src/app/api/identity/staff/me/route";
 import { POST as adjustInventory } from "../src/app/api/inventory/adjust/route";
-import { wizardLanding, wizardSaleToolAllowed, wizardSectionAllowed } from "../src/lib/identity/workspace-access";
+import { accessWizardExtraGroups, accessWizardMenus, actionLabels, wizardLanding, wizardSaleToolAllowed, wizardSectionAllowed } from "../src/lib/identity/workspace-access";
+import { navigationItems } from "../src/lib/tradeos/constants";
 import { personalSalesCustomerScope } from "../src/lib/sales/authorization";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
@@ -41,6 +42,44 @@ assert.deepEqual(delegableActions(), all.filter((action) => actionDefinition(act
 assert.deepEqual(delegableActions("collections"), ["collections.view", "collections.create"]);
 assert.deepEqual(delegableActions("notifications"), []);
 assert.equal(isActionId("constructor"), false);
+
+// Access wizard menu detail: every sidebar menu is listed, every delegable
+// registry action is tickable exactly once (under its menu or an extra
+// group), every action has a plain label, and each menu tick opens that
+// menu — purchases view/create/return/review and expenses view/create
+// included.
+assert.deepEqual(accessWizardMenus.map((menu) => menu.section), navigationItems.map((item) => item.id),
+  "Wizard lists every sidebar menu in sidebar order");
+const wizardActions = [
+  ...accessWizardMenus.flatMap((menu) => menu.actions),
+  ...accessWizardExtraGroups.flatMap((group) => group.actions),
+];
+assert.deepEqual([...wizardActions].sort(), [...delegableActions()].sort(),
+  "Every delegable action appears in the wizard exactly once");
+for (const action of delegableActions()) {
+  assert.ok(actionLabels[action], `Wizard label for ${action}`);
+}
+const menuBySection = new Map(accessWizardMenus.map((menu) => [menu.section, menu]));
+assert.deepEqual(menuBySection.get("purchases")?.actions,
+  ["purchases.view", "purchases.create", "purchases.return", "purchases.review_expenses"]);
+assert.deepEqual(menuBySection.get("expenses")?.actions, ["expenses.view", "expenses.create"]);
+for (const menu of accessWizardMenus) {
+  if (menu.alwaysVisible) {
+    assert.equal(wizardSectionAllowed([], menu.section), true, `${menu.label} always visible`);
+  } else if (menu.ownerOnly) {
+    assert.deepEqual(menu.actions, [], `${menu.label} is owner-only with no ticks`);
+    assert.equal(wizardSectionAllowed(delegableActions(), menu.section), false, `${menu.label} never opens for an employee`);
+  } else if (menu.actions.length > 0) {
+    assert.equal(wizardSectionAllowed([], menu.section), false, `${menu.label} closed with no ticks`);
+    for (const action of menu.actions) {
+      assert.equal(wizardSectionAllowed([action], menu.section), true, `${action} opens ${menu.label}`);
+    }
+  }
+}
+assert.equal(wizardSectionAllowed(["customers.view"], "customer-credit"), true, "Customer Credit opens with Customers view");
+assert.equal(wizardSectionAllowed(["products.view"], "inventory"), true, "Existing Products view grant still opens Inventory");
+assert.equal(wizardSectionAllowed(["expenses.view"], "expenses"), true, "Expenses view tick opens Expenses without create");
+assert.equal(wizardLanding(["brands.view"]), "/", "A menu-only grant lands in the main workspace");
 assert.equal(evaluateAction(actor, "sales.create", employee, { settings: { auto_approve: true } }).reason, "invalid_settings");
 assert.equal(evaluateAction(actor, "sales.create", employee, { settings: { customer_scope: "assigned", auto_approve: false } }).reason, "scope_missing");
 assert.equal(evaluateAction(actor, "sales.view_all", employee, { settings: { customer_scope: "assigned" } }, { customerRange: "all" }).reason, "scope_denied");

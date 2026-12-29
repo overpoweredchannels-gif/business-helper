@@ -33,8 +33,10 @@ function dutyBadge(employee: Employee, attendance: Attendance | undefined, sessi
   return { label, tone: result === "short" ? "text-warning-text bg-warning/10" : "text-body bg-muted" };
 }
 
-export default function EmployeeManagement({ onOpen, onSaved, visible }: {
+export default function EmployeeManagement({ onOpen, onRefresh, onSaved, visible }: {
   onOpen: (employee: EmployeeCardRecord) => void;
+  /** Full record (unmasked CNIC, resolved territory) after the instant open. */
+  onRefresh?: (employee: EmployeeCardRecord) => void;
   onSaved: () => void;
   visible: boolean;
 }) {
@@ -45,9 +47,6 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All statuses");
-  const [opening, setOpening] = useState<string | null>(null);
-  const [openError, setOpenError] = useState<Employee | null>(null);
-  const openRequest = useRef(false);
   const [now, setNow] = useState(() => Date.now());
   const version = useRef(0);
   const load = useCallback(async () => {
@@ -79,21 +78,22 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
     [employee.full_name, employee.designation?.replaceAll("_", " "), employee.login_id, employee.employee_id,
       employee.phone, employee.territoryName]
       .some((value) => value?.toLocaleLowerCase().includes(query)));
-  async function openEmployee(employee: Employee) {
-    if (openRequest.current) return;
-    openRequest.current = true;
-    setOpening(employee.id);
-    setOpenError(null);
-    try {
-      const result = await readApiResponse(await cloudFetch(`/api/identity/employees/${encodeURIComponent(employee.id)}`), "Could not open the employee profile.");
-      if (result.employee?.id !== employee.id) throw new Error();
-      onOpen({ ...result.employee, territoryName: result.territoryName ?? undefined, organizationName: data?.organizationName });
-    } catch {
-      setOpenError(employee);
-    } finally {
-      openRequest.current = false;
-      setOpening(null);
-    }
+  function openEmployee(employee: EmployeeCardRecord) {
+    // Single click opens immediately from the directory record; the full
+    // record (unmasked CNIC, resolved territory) refreshes in behind it.
+    // Waiting on the fetch first made one click feel like it did nothing.
+    onOpen({ ...employee, organizationName: data?.organizationName });
+    if (!onRefresh) return;
+    void (async () => {
+      try {
+        const result = await readApiResponse(await cloudFetch(`/api/identity/employees/${encodeURIComponent(employee.id)}`), "Could not open the employee profile.");
+        if (result.employee?.id === employee.id) {
+          onRefresh({ ...result.employee, territoryName: result.territoryName ?? employee.territoryName, organizationName: data?.organizationName });
+        }
+      } catch {
+        // The directory record stays on screen; nothing is lost.
+      }
+    })();
   }
   const attendanceByEmployee = new Map(data?.attendance.map((record) => [record.employee_id, record]));
   const onLeave = new Set(data?.leaveEmployeeIds);
@@ -108,7 +108,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
           {data && <p className="mt-1 text-sm text-body">{matches.length === employees.length ? employees.length : `${matches.length} of ${employees.length}`} {employees.length === 1 ? "profile" : "profiles"}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={control} disabled={Boolean(opening)} onClick={() => { ++version.current; setData(null); setError(false); setOpenError(null); setSearch(""); setFilter("All statuses"); setArchived(!archived); }}>
+          <button type="button" className={control} onClick={() => { ++version.current; setData(null); setError(false); setSearch(""); setFilter("All statuses"); setArchived(!archived); }}>
             <Archive aria-hidden className="size-4" /> {archived ? "Employees" : "Archive"}
           </button>
           {!archived && (
@@ -135,7 +135,6 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
         </label>}
       </div>
       {error && <CardError text={t('fsm.employees.loadEmployeesFailed')} onRetry={load} />}
-      {openError && <CardError text="Could not open the employee profile." onRetry={() => void openEmployee(openError)} />}
       {!data && !error && <div role="status" className="space-y-3">
         <p className="text-sm text-body">{t('fsm.employees.loadingEmployees')}</p>
         <div aria-hidden className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -151,7 +150,7 @@ export default function EmployeeManagement({ onOpen, onSaved, visible }: {
           const status = employeeDirectoryStatus(employee, now);
           return (
             <li key={employee.id}>
-              <button type="button" data-employee-id={employee.id} disabled={Boolean(opening)} aria-busy={opening === employee.id} onClick={() => void openEmployee(employee)}
+              <button type="button" data-employee-id={employee.id} onClick={() => openEmployee(employee)}
                 className="group flex h-full min-h-11 w-full flex-col gap-4 rounded-2xl border border-border bg-card p-4 text-start text-foreground shadow-workspace-card transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-workspace-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transform-none sm:p-5">
                 <div className="flex w-full items-start gap-3">
                   <EmployeeAvatar name={employee.full_name} image={employee.photo_url} />
@@ -212,10 +211,14 @@ export function EmployeeDetailsForm({ employee, onCancel, onSaved }: {
     let savedEmployee: Employee;
     try {
       if (!employee) operation.current ??= crypto.randomUUID();
+      // The directory record carries a masked CNIC until the full record
+      // refreshes in; never write the mask back over the real number.
+      const payload: Record<string, string> = { ...fields };
+      if (payload.cnic?.startsWith("•")) delete payload.cnic;
       const response = await cloudFetch(employee ? `/api/identity/employees/${employee.id}` : "/api/identity/employees", {
         method: employee ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...fields, designation, ...(!employee ? { save_id: operation.current } : {}) }),
+        body: JSON.stringify({ ...payload, designation, ...(!employee ? { save_id: operation.current } : {}) }),
       });
       const result = await readApiResponse(response, t('fsm.employees.saveFailed'));
       if (!result.employee) throw new Error();

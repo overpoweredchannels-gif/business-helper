@@ -94,7 +94,10 @@ export default function EmployeeSettingsHub({ isOwner = false, currency, directo
   };
   const directoryView = <div ref={directory} hidden={Boolean(employee)}>
     {directoryActions && <div className="mb-4 flex flex-wrap items-center gap-2">{directoryActions}</div>}
-    <EmployeeManagement onOpen={(item) => navigate(item, null)} onSaved={showSaved} visible={!employee} />
+    <EmployeeManagement onOpen={(item) => navigate(item, null)} onSaved={showSaved} visible={!employee}
+      onRefresh={(item) => setEmployee((current) => current?.id === item.id
+        ? { ...item, territoryName: item.territoryName ?? current.territoryName, organizationName: item.organizationName ?? current.organizationName }
+        : current)} />
   </div>;
   if (!employee) return <>{directoryView}{null}{saveNotice}</>;
 
@@ -185,18 +188,23 @@ export default function EmployeeSettingsHub({ isOwner = false, currency, directo
 }
 
 function EmployeeApprovals({ employee, currency }: { employee: EmployeeCardRecord; currency?: Currency }) {
-  const [kind, setKind] = useState<"Sales" | "Leave" | "Collections">("Sales");
+  const [kind, setKind] = useState<"Sales" | "Leave">("Sales");
   return (
     <div className="space-y-4">
       <p className="text-sm text-body">Approvals for <bdi className="font-semibold text-foreground">{employee.full_name}</bdi></p>
       <div className="flex flex-wrap gap-2" aria-label="Approval type">
-        {(["Sales", "Leave", "Collections"] as const).map((item) => (
+        {(["Sales", "Leave"] as const).map((item) => (
           <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)} className={kind === item ? primary : control}>{item}</button>
         ))}
       </div>
       {kind === "Sales" && (employee.profile_id ? <DraftApprovalsView profileId={employee.profile_id} currency={currency} /> : <p className="text-sm text-body">No sales approvals for this employee.</p>)}
       {kind === "Leave" && <LeaveApprovalsView employeeId={employee.id} />}
-      {kind === "Collections" && <EmployeeActivity id={employee.id} kind="collections" pendingOnly currency={currency} />}
+      {/* Pending collections are always shown in approvals, never hidden
+          behind a tab the owner has to remember to open. */}
+      <section aria-label="Pending collections" className="space-y-3">
+        <h3 className="font-semibold text-foreground">Pending collections</h3>
+        <EmployeeActivity id={employee.id} kind="collections" pendingOnly currency={currency} />
+      </section>
       <EmployeeCreateApprovals id={employee.id} />
     </div>
   );

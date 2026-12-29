@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { dayDutyStatus, employeeAccessPayload, employeeDirectoryStatus, employeeSectionGrants, maskEmployeeCnic, monthAfter } from "../src/lib/identity/employee-card";
+import { dayDutyStatus, employeeAccessPayload, employeeDirectoryStatus, employeeSalesTotals, employeeSectionGrants, localCalendarDay, maskEmployeeCnic, monthAfter } from "../src/lib/identity/employee-card";
 import { isScheduledDutyDay } from "../src/lib/attendance/duty-state";
 
 const org = "00000000-0000-4000-8000-000000000001";
@@ -101,6 +101,27 @@ async function main() {
   assert.equal(employeeDirectoryStatus(invited, Date.parse(expiry)), "Invite expired");
   assert.equal(employeeDirectoryStatus({ ...invited, status: "active" }, Date.parse(expiry)), "Active");
   assert.equal(monthAfter("2026-12"), "2027-01-01");
+  assert.equal(localCalendarDay(new Date(2026, 11, 30, 23, 59)), "2026-12-30");
+  // Sales totals: today / this month / last 3 calendar months / all time.
+  // Draft, pending-approval, cancelled and void sales never count; a
+  // future-dated or dateless sale counts toward all time only.
+  assert.deepEqual(employeeSalesTotals([
+    { sale_date: "2026-12-30", total_amount: 100, status: "paid" },
+    { sale_date: "2026-12-01", total_amount: 200, status: "confirmed" },
+    { sale_date: "2026-10-01", total_amount: 400, status: "partially_paid" },
+    { sale_date: "2026-09-30", total_amount: 800, status: "paid" },
+    { sale_date: "2027-01-05", total_amount: 1600, status: "confirmed" },
+    { sale_date: null, created_at: null, total_amount: 3200, status: "paid" },
+    { sale_date: "2026-12-30", total_amount: 9999, status: "void" },
+    { sale_date: "2026-12-30", total_amount: 9999, status: "cancelled" },
+    { sale_date: "2026-12-30", total_amount: 9999, status: "pending_approval" },
+    { sale_date: "2026-12-30", total_amount: 9999, status: "draft" },
+  ], "2026-12-30"), { today: 100, month: 300, lastThreeMonths: 700, allTime: 6300, invoices: 6 });
+  // January: the 3-month window reaches back into the previous year.
+  assert.deepEqual(employeeSalesTotals([
+    { sale_date: "2026-11-01", total_amount: 50, status: "paid" },
+    { sale_date: "2026-10-31", total_amount: 70, status: "paid" },
+  ], "2027-01-15"), { today: 0, month: 0, lastThreeMonths: 50, allTime: 120, invoices: 2 });
   const workday = { duty_start: "2026-12-14T09:00:00Z", duty_end: "2026-12-14T13:00:00Z",
     scheduled_start: "2026-12-14T09:00:00Z", scheduled_end: "2026-12-14T13:00:00Z" };
   assert.equal(dayDutyStatus({ ...workday, total_hours: 4 }), "complete");

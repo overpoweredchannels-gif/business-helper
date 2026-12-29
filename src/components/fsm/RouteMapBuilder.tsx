@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getGoogleMaps } from "@/lib/maps/client-loader";
+import { loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/maps/client-loader";
+import { acquireBrowserLocation, getBrowserLocationErrorMessage } from "@/lib/location/browser-geolocation";
 import { withinTerritoryRadius } from "@/lib/sales/route-pins";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
@@ -17,7 +18,7 @@ export interface RouteMapStop {
 
 type RouteMapBuilderProps = {
   territoryArea?: { centerLat: number; centerLng: number; radiusKm: number } | null;
-  customers?: Array<{ id: string; customer_name: string; shop_name?: string | null; assigned_territory_id?: string | null }>;
+  customers?: Array<{ id: string; customer_name: string; shop_name?: string | null; assigned_territory_id?: string | null; latitude?: number | null; longitude?: number | null; address?: string | null }>;
   stops: RouteMapStop[];
   onReorder?: (fromIndex: number, toIndex: number) => void;
 } & ({
@@ -57,6 +58,7 @@ export default function RouteMapBuilder({
   const mapRef = useRef<any>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<any[]>([]);
+  const customerMarkersRef = useRef<any[]>([]);
   const pickedMarkerRef = useRef<any>(null);
   const polylineRef = useRef<any>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -71,6 +73,7 @@ export default function RouteMapBuilder({
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [searchValue, setSearchValue] = useState("");
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [locating, setLocating] = useState(false);
   const [pickedPlace, setPickedPlace] = useState<{
     name: string;
     address: string;
@@ -78,15 +81,15 @@ export default function RouteMapBuilder({
     lng: number;
   } | null>(null);
 
-  const selectMapPlace = useCallback((place: { name: string; address: string; lat: number; lng: number }) => {
+  const selectMapPlace = useCallback((place: { name: string; address: string; lat: number; lng: number }, options?: { customerId?: string; allowOutsideTerritory?: boolean }) => {
     if (dialog.current?.open) return;
-    if (territoryArea && !withinTerritoryRadius(territoryArea, place.lat, place.lng)) {
+    if (!options?.allowOutsideTerritory && territoryArea && !withinTerritoryRadius(territoryArea, place.lat, place.lng)) {
       setSelectionError(`That pin is outside the territory (${territoryArea.radiusKm} km radius). Pick a shop inside the highlighted area.`);
       return;
     }
     requestId.current = "";
     setNewName("");
-    setSelectedCustomerId("");
+    setSelectedCustomerId(options?.customerId ?? "");
     setPickedPlace(place);
     dialog.current?.showModal();
     setSearchValue(`${place.name}${place.address && place.address !== place.name ? ` — ${place.address}` : ""}`);
@@ -174,6 +177,90 @@ export default function RouteMapBuilder({
   useEffect(() => {
     if (status === "ready") redraw();
   }, [status, redraw]);
+
+  // Customers who already have an exact saved location appear on the map
+  // automatically — tap a green pin to add that customer as the next stop
+  // without searching for the shop again.
+  const pinnedCustomers = customers.filter((customer) =>
+    !readOnly
+    && customer.latitude != null && customer.longitude != null
+    && Number.isFinite(customer.latitude) && Number.isFinite(customer.longitude)
+    && !stops.some((stop) => stop.customerId === customer.id)
+    && (!territoryArea || withinTerritoryRadius(territoryArea, customer.latitude, customer.longitude)));
+  const pinnedCustomerIds = pinnedCustomers.map((customer) => customer.id).join(",");
+  useEffect(() => {
+    if (status !== "ready" || !googleRef.current || !mapRef.current) return;
+    const google = googleRef.current;
+    customerMarkersRef.current.forEach((marker) => marker.setMap(null));
+    customerMarkersRef.current = pinnedCustomers.map((customer) => {
+      const marker = new google.maps.Marker({
+        position: { lat: customer.latitude!, lng: customer.longitude! },
+        map: mapRef.current,
+        title: `${customer.customer_name}${customer.shop_name ? ` (${customer.shop_name})` : ""} — tap to add as stop`,
+        label: {
+          text: customer.customer_name,
+          className: "rounded bg-card px-2 py-1 shadow",
+          fontWeight: "600",
+        },
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          labelOrigin: new google.maps.Point(0, -2.6),
+          scale: 8,
+          fillColor: "#16a34a",
+          fillOpacity: 1,
+          strokeColor: "#ffffff",
+          strokeWeight: 2,
+        },
+      });
+      marker.addListener("click", () => {
+        selectMapPlace({
+          name: customer.shop_name || customer.customer_name,
+          address: customer.address ?? "",
+          lat: customer.latitude!,
+          lng: customer.longitude!,
+        }, { customerId: customer.id });
+      });
+      return marker;
+    });
+    return () => {
+      customerMarkersRef.current.forEach((marker) => marker.setMap(null));
+      customerMarkersRef.current = [];
+    };
+    // pinnedCustomers is rebuilt each render; its id list is the stable key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, pinnedCustomerIds, selectMapPlace]);
+
+  // Start the route from where the user is standing: select the device's
+  // current location on the map (allowed outside the territory — it is the
+  // route's starting point, not a shop pin), then confirm it as a stop.
+  const selectCurrentLocation = async () => {
+    if (locating) return;
+    setLocating(true);
+    setSelectionError(null);
+    try {
+      const position = await acquireBrowserLocation();
+      const lat = position.coords.latitude;
+      const lng = position.coords.longitude;
+      let address = "";
+      if (googleRef.current) {
+        address = await new Promise<string>((resolve) => {
+          new googleRef.current.maps.Geocoder().geocode(
+            { location: { lat, lng } },
+            (results: any[], geocodeStatus: string) =>
+              resolve(geocodeStatus === "OK" ? results?.[0]?.formatted_address ?? "" : ""),
+          );
+        });
+      }
+      selectMapPlace(
+        { name: "Current location", address, lat, lng },
+        { customerId: "custom", allowOutsideTerritory: true },
+      );
+    } catch (error) {
+      setSelectionError(getBrowserLocationErrorMessage(error));
+    } finally {
+      setLocating(false);
+    }
+  };
 
   const initMap = useCallback(() => {
     if (googleRef.current && mapRef.current) return;
@@ -277,20 +364,25 @@ export default function RouteMapBuilder({
 
   useEffect(() => {
     let cancelled = false;
-    const init = async () => {
-      const google = await getGoogleMaps();
+    const showLoadError = (error: unknown) => {
       if (cancelled) return;
-      if (!google) {
-        setStatus("error");
-        setLoadError(t('fsm.routes.map.apiKeyMissing'));
-        return;
-      }
-      googleRef.current = google;
-      initMap();
+      setStatus("error");
+      // The loader names the real cause (missing NEXT_PUBLIC_GOOGLE_MAPS_API_KEY,
+      // gm_authFailure key rejection, or a blocked script) instead of always
+      // blaming a missing key.
+      setLoadError(error instanceof Error ? error.message : t('fsm.routes.map.apiKeyMissing'));
     };
-    init();
+    const unsubscribe = onGoogleMapsAuthFailure(showLoadError);
+    loadGoogleMaps()
+      .then((google) => {
+        if (cancelled) return;
+        googleRef.current = google;
+        initMap();
+      })
+      .catch(showLoadError);
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [initMap, t]);
 
@@ -365,7 +457,20 @@ export default function RouteMapBuilder({
             color: "#111827",
           }}
         />
+        <button
+          type="button"
+          onClick={selectCurrentLocation}
+          disabled={status !== "ready" || locating}
+          className="min-h-11 rounded border border-input bg-card px-3 text-sm font-medium text-foreground disabled:opacity-50"
+        >
+          {locating ? "Finding your location..." : "Start from my current location"}
+        </button>
       </div>
+      {pinnedCustomers.length > 0 && (
+        <p className="mb-2 text-xs text-body">
+          {pinnedCustomers.length} customer(s) with a saved exact location are pinned in green — tap a pin to add that customer as the next stop.
+        </p>
+      )}
       <dialog ref={dialog} aria-label={t('fsm.routes.pinTitle')} className="m-auto w-96 max-w-[94vw] rounded-lg bg-card p-5 text-foreground shadow-lg backdrop:bg-foreground/40"
         onCancel={event => {
           if (saving) event.preventDefault();

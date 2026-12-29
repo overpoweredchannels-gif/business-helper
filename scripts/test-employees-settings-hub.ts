@@ -56,8 +56,22 @@ assert.doesNotMatch(lucideImport, /Target|MessageSquareText|Radar/, "10b. Profil
 assert.match(profile, /ResetPasswordCard/, "11. Profile view keeps the Reset Password card");
 
 assert.match(management, /onOpen: \(employee: EmployeeCardRecord\) => void/);
-assert.match(management, /<button type="button"[^\n]*onClick=\{\(\) => void openEmployee\(employee\)/);
+// Single click opens the card immediately from the directory record; the
+// full record refreshes in behind it instead of blocking the open.
+assert.match(management, /<button type="button"[^\n]*onClick=\{\(\) => openEmployee\(employee\)/);
+assert.match(management, /function openEmployee\(employee: EmployeeCardRecord\) \{\s*\/\/ Single click opens immediately[\s\S]*?onOpen\(\{ \.\.\.employee, organizationName: data\?\.organizationName \}\);/);
 assert.match(management, /cloudFetch\(`\/api\/identity\/employees\/\$\{encodeURIComponent\(employee.id\)\}`\)/);
+assert.match(management, /onRefresh\(\{ \.\.\.result\.employee/, "full record refreshes in after the instant open");
+assert.match(management, /if \(payload\.cnic\?\.startsWith\("•"\)\) delete payload\.cnic;/, "masked directory CNIC is never written back");
+// Pending collections are always shown inside approvals, not behind a tab.
+assert.match(hub, /aria-label="Pending collections"[\s\S]*?<EmployeeActivity id=\{employee.id\} kind="collections" pendingOnly/);
+assert.doesNotMatch(hub, /kind === "Collections"/, "collections no longer hide behind an approvals tab");
+// Employee Sales shows today / this month / last 3 months / all time.
+const cardViews = readFileSync("src/components/employees/EmployeeCardViews.tsx", "utf8");
+assert.match(cardViews, /employeeSalesTotals\(data\.rows, localCalendarDay\(\)\)/);
+for (const label of ["Today", "This month", "Last 3 months", "All time"]) {
+  assert.match(cardViews, new RegExp(`\\["${label}", salesTotals\\.`), `sales totals show ${label}`);
+}
 
 // 4. Main app: employees section renders the hub under the new heading.
 assert.match(page, /import EmployeeSettingsHub from "@\/components\/employees\/EmployeeSettingsHub"/, "15. page.tsx imports the hub");

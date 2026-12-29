@@ -3,7 +3,7 @@ import { Client } from "./http-client";
 const apiKey = process.env.GOOGLE_MAPS_API_KEY || process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
 
 if (!apiKey) {
-  console.warn("[Maps] GOOGLE_MAPS_API_KEY not set — Google Maps features will fail");
+  console.warn("[Maps] Neither GOOGLE_MAPS_API_KEY (server) nor NEXT_PUBLIC_GOOGLE_MAPS_API_KEY (browser) is set — server Google Maps features will fail");
 }
 
 export const mapsClient = apiKey ? new Client() : null;

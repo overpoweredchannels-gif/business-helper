@@ -16,7 +16,14 @@ const knownTicks: Readonly<Partial<Record<string, readonly ActionId[]>>> = {
   customers: ["customers.view", "customers.create", "customers.update", "customers.delete", "customers.assign"],
   products: ["products.view", "products.create", "products.update", "products.delete"],
   suppliers: ["suppliers.view", "suppliers.create", "suppliers.update", "suppliers.delete"],
-  expenses: ["expenses.create"],
+  expenses: ["expenses.view", "expenses.create"],
+  brands: ["brands.view", "brands.create", "brands.update", "brands.delete"],
+  categories: ["categories.view", "categories.create", "categories.update", "categories.delete"],
+  inventory: ["inventory.view", "inventory.adjust"],
+  "customer-payments": ["collections.view", "collections.create"],
+  "supplier-payments": ["supplier_payments.view", "supplier_payments.create"],
+  "supplier-ledger": ["supplier_ledger.view"],
+  "profit-loss": ["profit_loss.view"],
 };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { getGoogleMaps } from "@/lib/maps/client-loader";
+import { loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/maps/client-loader";
 
 export interface TerritoryGeoSelection {
   name: string;
@@ -77,17 +77,24 @@ export default function TerritoryMapPicker({
   useEffect(() => {
     let cancelled = false;
 
-    const init = async () => {
-      const google = await getGoogleMaps();
+    const showLoadError = (error: unknown) => {
       if (cancelled) return;
-      if (!google) {
-        onUnavailable?.();
-        setStatus("error");
-        setLoadError(
-          t('fsm.territories.mapApiKeyMissing'),
-        );
+      onUnavailable?.();
+      setStatus("error");
+      // Name the real cause (missing NEXT_PUBLIC_GOOGLE_MAPS_API_KEY,
+      // gm_authFailure key rejection, or a blocked script).
+      setLoadError(error instanceof Error ? error.message : t('fsm.territories.mapApiKeyMissing'));
+    };
+    const unsubscribe = onGoogleMapsAuthFailure(showLoadError);
+    const init = async () => {
+      let google;
+      try {
+        google = await loadGoogleMaps();
+      } catch (error) {
+        showLoadError(error);
         return;
       }
+      if (cancelled) return;
       googleRef.current = google;
 
       const mapEl = document.getElementById("territory-map-canvas");
@@ -200,6 +207,7 @@ export default function TerritoryMapPicker({
     init();
     return () => {
       cancelled = true;
+      unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCenter]);

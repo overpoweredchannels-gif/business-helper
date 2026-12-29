@@ -1,5 +1,6 @@
 import { navigationItems, sectionPermissionGroups, sectionPermissionMap } from "@/lib/tradeos/constants";
 import { configureSalesTools, salesTools } from "@/lib/sales/access";
+import { calendarDayOfRecord } from "@/lib/regional/dates";
 import type { SectionId } from "@/lib/tradeos/types";
 
 export function maskEmployeeCnic(value: string | null | undefined): string | null {
@@ -80,6 +81,46 @@ export function employeeAccessPayload(values: unknown[], paymentTicks: Record<st
     granted_sections: granted,
     updated_at: new Date().toISOString(),
   };
+}
+
+/** Local calendar day (`YYYY-MM-DD`) for period totals on the employee card. */
+export function localCalendarDay(now: Date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export type EmployeeSaleRow = {
+  sale_date?: string | null; created_at?: string | null;
+  total_amount?: number | string | null; status?: string | null;
+};
+
+/**
+ * Sales totals for one employee: today, this calendar month, the last
+ * three calendar months (current month plus the two before it) and all
+ * time. Only completed sales count — drafts, sales still awaiting
+ * approval, cancelled and void invoices never inflate the totals.
+ * Period totals stop at today, so a future-dated invoice lands in the
+ * all-time total only until its day arrives. A sale with no usable date
+ * counts toward all time only.
+ */
+export function employeeSalesTotals(rows: readonly EmployeeSaleRow[], today: string) {
+  const totals = { today: 0, month: 0, lastThreeMonths: 0, allTime: 0, invoices: 0 };
+  const [year, month] = today.split("-").map(Number);
+  const threeMonthsStart = new Date(Date.UTC(year, month - 3, 1)).toISOString().slice(0, 10);
+  for (const row of rows) {
+    if (row.status === "draft" || row.status === "pending_approval" ||
+      row.status === "cancelled" || row.status === "void") continue;
+    const amount = Number(row.total_amount ?? 0);
+    if (!Number.isFinite(amount)) continue;
+    totals.allTime += amount;
+    totals.invoices += 1;
+    const day = calendarDayOfRecord([row.sale_date, row.created_at]);
+    if (!day || day > today) continue;
+    if (day === today) totals.today += amount;
+    if (day.slice(0, 7) === today.slice(0, 7)) totals.month += amount;
+    if (day >= threeMonthsStart) totals.lastThreeMonths += amount;
+  }
+  return totals;
 }
 
 export function monthAfter(month: string) {

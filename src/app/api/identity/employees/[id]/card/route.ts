@@ -6,6 +6,8 @@ import { createSupabaseService, createSupabaseUserClient } from "@/lib/supabase/
 import { employeeActionCutoverEnabled } from "@/lib/identity/action-cutover";
 import { allPages } from "@/lib/supabase/all-pages";
 import { employeeAttendanceColumns, readEmployeeCalendar } from "@/lib/attendance/employee-calendar";
+import { dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
+import { ownerOverrideRows, parseOwnerOverride } from "@/lib/attendance/owner-override";
 import { logAuditEvent } from "@/lib/identity/audit";
 import { loadSalesmanAssignmentScope } from "@/lib/sales/salesman-workspace-service";
 import { parseEmployeeGrants } from "@/lib/identity/employee-access-grants";
@@ -135,6 +137,43 @@ export function PATCH(request: NextRequest, context: Context) {
       });
       if (error) return json({ error: "Could not review this request. Reload and try again." }, error.code === "42501" ? 403 : 409);
       return json({ review: data });
+    }
+    if (body?.view === "attendance-override") {
+      const parsed = parseOwnerOverride(body);
+      if (!parsed.ok) return json({ error: parsed.error }, 400);
+      const organization = await db.from("organizations").select("working_hours").eq("id", org).single();
+      if (organization.error) throw organization.error;
+      const timezone = timezoneFromWorkingHours(organization.data?.working_hours);
+      const today = dutyToday(timezone);
+      if (parsed.plan.dates.some((date) => date > today)) {
+        return json({ error: "Attendance cannot be set for a future date." }, 400);
+      }
+      // Never rewrite today while the employee is still on duty: clock-out
+      // would overwrite the correction and live tracking keys off the open
+      // record. A stale open row from an earlier day is exactly what this
+      // override exists to fix, so only today is guarded.
+      const open = parsed.plan.dates.includes(today)
+        ? await db.from("attendance_records").select("date")
+          .eq("organization_id", org).eq("employee_id", employee.id)
+          .eq("date", today).not("duty_start", "is", null).is("duty_end", null)
+        : { data: [], error: null };
+      if (open.error) throw open.error;
+      if (open.data?.length) {
+        return json({ error: `This employee is still on duty on ${open.data[0].date}. Clock them out before correcting that day.` }, 409);
+      }
+      const rows = ownerOverrideRows(parsed.plan, timezone);
+      if (!rows) return json({ error: "Those duty times do not exist in the business timezone." }, 400);
+      const result = await db.from("attendance_records").upsert(
+        rows.map((row) => ({ organization_id: org, employee_id: employee.id, ...row, updated_at: new Date().toISOString() })),
+        { onConflict: "organization_id,employee_id,date" },
+      ).select("date,status,duty_start,duty_end,total_hours");
+      if (result.error) throw result.error;
+      await logAuditEvent({
+        organizationId: org, actorProfileId: actor.profileId, action: "employee_attendance_override",
+        entityType: "employee", entityId: employee.id,
+        description: `Marked ${parsed.plan.status} for ${parsed.plan.dates[0]}${parsed.plan.dates.length > 1 ? ` to ${parsed.plan.dates[parsed.plan.dates.length - 1]}` : ""}${parsed.plan.startTime ? ` (${parsed.plan.startTime}-${parsed.plan.endTime})` : ""}.`,
+      });
+      return json({ ok: true, records: result.data ?? [] });
     }
     if (body?.view === "duty") {
       const hours = body.hours;

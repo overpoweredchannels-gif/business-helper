@@ -2,22 +2,16 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
+import { loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/maps/client-loader";
 import type { CurrentLocationView } from "../../lib/location/types";
 
 interface LiveMapProps {
   employees: CurrentLocationView[];
-  googleMapsKey?: string;
   onEmployeeClick?: (employee: CurrentLocationView) => void;
   selectedEmployeeId?: string | null;
 }
 
-declare global {
-  interface Window {
-    initTradeOSMap?: () => void;
-  }
-}
-
-export default function LiveMap({ employees, googleMapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY, onEmployeeClick, selectedEmployeeId }: LiveMapProps) {
+export default function LiveMap({ employees, onEmployeeClick, selectedEmployeeId }: LiveMapProps) {
   const { t } = useRegional();
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
@@ -41,30 +35,22 @@ export default function LiveMap({ employees, googleMapsKey = process.env.NEXT_PU
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.google && window.google.maps) {
-      initMap();
-      return;
-    }
-    if (!googleMapsKey) {
-      setMapError(t('fsm.tracking.mapApiKeyMissing'));
-      return;
-    }
-    window.initTradeOSMap = initMap;
-    const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${googleMapsKey}&callback=initTradeOSMap`;
-    script.async = true;
-    script.defer = true;
-    script.onerror = () => {
-      setMapError(t('fsm.tracking.mapLoadFailed'));
+    // Shared loader: one script tag and one key name
+    // (NEXT_PUBLIC_GOOGLE_MAPS_API_KEY) for every map in the app, with
+    // gm_authFailure surfaced instead of Google's silent error overlay.
+    let cancelled = false;
+    const showLoadError = (error: unknown) => {
+      if (!cancelled) setMapError(error instanceof Error ? error.message : t('fsm.tracking.mapLoadFailed'));
     };
-    document.head.appendChild(script);
+    const unsubscribe = onGoogleMapsAuthFailure(showLoadError);
+    loadGoogleMaps()
+      .then(() => { if (!cancelled) initMap(); })
+      .catch(showLoadError);
     return () => {
-      delete window.initTradeOSMap;
-      const scripts = document.head.querySelectorAll("script[src*='maps.googleapis.com']");
-      scripts.forEach((s) => s.remove());
+      cancelled = true;
+      unsubscribe();
     };
-  }, [googleMapsKey, initMap, t]);
+  }, [initMap, t]);
 
   useEffect(() => {
     if (!mapLoaded || !mapInstanceRef.current || !window.google) return;
@@ -133,14 +119,6 @@ export default function LiveMap({ employees, googleMapsKey = process.env.NEXT_PU
     return (
       <div style={{ padding: "1rem", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "0.5rem", color: "#991b1b" }}>
         {mapError}
-      </div>
-    );
-  }
-
-  if (!googleMapsKey) {
-    return (
-      <div style={{ padding: "1rem", background: "#fefce8", border: "1px solid #fde68a", borderRadius: "0.5rem", color: "#92400e" }}>
-        {t('fsm.tracking.mapNotConfigured')}
       </div>
     );
   }

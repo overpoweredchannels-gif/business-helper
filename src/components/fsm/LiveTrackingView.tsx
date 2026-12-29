@@ -37,7 +37,8 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
   const [booting, setBooting] = useState<string | null>(null);
   const [historyDate, setHistoryDate] = useState("");
   const [historyTruncated, setHistoryTruncated] = useState<Record<string, boolean>>({});
-  const loadingHistory = useRef(new Set<string>());
+  const historyRequest = useRef(new Map<string, number>());
+  const [historyToday, setHistoryToday] = useState("");
   const [liveLabel, setLiveLabel] = useState<Record<string, string>>({});
   const [traceModal, setTraceModal] = useState<string | null>(null);
   const [navModal, setNavModal] = useState<string | null>(null);
@@ -103,8 +104,12 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
   };
 
   const loadHistory = async (emp: CurrentLocationView, date = historyDate) => {
-    if (loadingHistory.current.has(emp.profileId)) return;
-    loadingHistory.current.add(emp.profileId);
+    // Changing the date supersedes any in-flight load for this employee:
+    // only the newest request may write state, so a slow earlier response
+    // can never repaint the trail with the previous date's points.
+    const request = (historyRequest.current.get(emp.profileId) ?? 0) + 1;
+    historyRequest.current.set(emp.profileId, request);
+    const isCurrent = () => historyRequest.current.get(emp.profileId) === request;
     setBooting(emp.profileId);
     setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: undefined }));
     try {
@@ -113,13 +118,19 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
       );
       const data = await readApiResponse(res, t('fsm.tracking.loadFailed'));
       if (date && data.date !== date) throw new Error("The server did not return the requested history date.");
+      if (!isCurrent()) return;
+      if (typeof data.today === "string") setHistoryToday(data.today);
       setHistory((prev) => ({ ...prev, [emp.profileId]: data.points ?? [] }));
       setHistoryTruncated((prev) => ({ ...prev, [emp.profileId]: data.truncated === true }));
-    } catch {
-      setHistoryErrors((prev) => ({ ...prev, [emp.profileId]: t('fsm.tracking.loadFailed') }));
+    } catch (err) {
+      if (isCurrent()) {
+        setHistoryErrors((prev) => ({
+          ...prev,
+          [emp.profileId]: err instanceof Error && err.message ? err.message : t('fsm.tracking.loadFailed'),
+        }));
+      }
     } finally {
-      loadingHistory.current.delete(emp.profileId);
-      setBooting((pending) => (pending === emp.profileId ? null : pending));
+      if (isCurrent()) setBooting((pending) => (pending === emp.profileId ? null : pending));
     }
   };
   const toggleDetails = (emp: CurrentLocationView) => {
@@ -145,7 +156,7 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
   const historyDateInput = (inDialog: boolean) => (
     <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
       History date
-      <input type="date" value={historyDate} disabled={Boolean(booting)} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring"
+      <input type="date" value={historyDate} max={historyToday || undefined} className="min-h-11 rounded-lg border border-input bg-card px-3 focus-visible:ring-2 focus-visible:ring-ring"
         onChange={(event) => {
           const date = event.target.value;
           setHistoryDate(date);
@@ -362,13 +373,15 @@ export default function LiveTrackingView({ compact = false, profileId }: { compa
                       <p role="alert" className="text-xs text-destructive">{historyErrors[emp.profileId]}</p>
                     ) : points.length === 0 ? (
                       <div className="text-xs text-light-text">
-                        {t('fsm.tracking.noHistory')}
+                        {historyDate
+                          ? `No location history found for this employee on ${historyDate}.`
+                          : "No location history found for this employee in the last 24 hours."}
                       </div>
                     ) : (
                       <>
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-light-text">{t('fsm.tracking.recordedPoints').replace('{count}', String(points.length))}</span>
-                          <span className="text-body">{t('fsm.tracking.lastSeen').replace('{time}', formatTime(last.captured_at))}</span>
+                          <span className="text-body">{t('fsm.tracking.lastSeen').replace('{time}', formatDateTime(last.captured_at))}</span>
                         </div>
                         <div className="flex items-center gap-2 text-xs text-primary">
                           <Maximize2 className="size-3.5" />

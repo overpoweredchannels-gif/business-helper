@@ -4,7 +4,7 @@ import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { requirePermission } from "@/lib/identity/authorization";
 import { wizardReadScope } from "@/lib/identity/action-cutover";
 import { createSupabaseService } from "@/lib/supabase/server";
-import { dutyDayBounds, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
+import { dutyDayBounds, dutyToday, timezoneFromWorkingHours } from "@/lib/attendance/duty-state";
 
 export const runtime = "nodejs";
 
@@ -57,11 +57,18 @@ async function handleGet(request: NextRequest) {
   const supabase = createSupabaseService();
   const day = searchParams.get("date");
   let bounds: ReturnType<typeof dutyDayBounds> = null;
+  let timezone: string | null = null;
+  let today: string | null = null;
   if (day) {
     const organization = await supabase.from("organizations").select("working_hours").eq("id", permission.actor.organizationId).single();
     if (organization.error) return NextResponse.json({ ok: false, error: "Could not load the history timezone." }, { status: 500 });
-    bounds = dutyDayBounds(day, timezoneFromWorkingHours(organization.data?.working_hours));
+    timezone = timezoneFromWorkingHours(organization.data?.working_hours);
+    bounds = dutyDayBounds(day, timezone);
     if (!bounds) return NextResponse.json({ ok: false, error: "Choose a valid date." }, { status: 400 });
+    // A future duty date can only ever be empty; say so instead of showing
+    // a blank trail that reads as "the employee never moved".
+    today = dutyToday(timezone);
+    if (day > today) return NextResponse.json({ ok: false, error: "Movement history cannot be viewed for a future date." }, { status: 400 });
   }
   let query = supabase
     .from("staff_location_points")
@@ -83,6 +90,8 @@ async function handleGet(request: NextRequest) {
     ok: true,
     profile_id: profileId,
     date: day ?? null,
+    timezone,
+    today,
     minutes,
     points: points.slice(0, limit),
     truncated: points.length > limit,

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { getGoogleMaps } from "@/lib/maps/client-loader";
+import { loadGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/maps/client-loader";
 
 export interface BusinessLocationSelection { address: string; city: string; latitude: number; longitude: number; mapsUrl: string; }
 interface Props { latitude: string; longitude: string; disabled?: boolean; onSelect: (s: BusinessLocationSelection) => void; }
@@ -16,6 +16,7 @@ export default function BusinessLocationMapPicker({ latitude, longitude, disable
   const onSelectRef = useRef(onSelect);
   useEffect(() => { onSelectRef.current = onSelect; }, [onSelect]);
   const [status, setStatus] = useState<"loading"|"ready"|"error">("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<any[]>([]);
 
@@ -26,8 +27,20 @@ export default function BusinessLocationMapPicker({ latitude, longitude, disable
 
   useEffect(() => {
     let cancelled = false;
+    const showLoadError = (error: unknown) => {
+      if (cancelled) return;
+      setLoadError(error instanceof Error ? error.message : null);
+      setStatus("error");
+    };
+    const unsubscribe = onGoogleMapsAuthFailure(showLoadError);
     (async () => {
-      const google = await getGoogleMaps();
+      let google;
+      try {
+        google = await loadGoogleMaps();
+      } catch (error) {
+        showLoadError(error);
+        return;
+      }
       if (cancelled) return;
       if (!google || !mapDivRef.current) { setStatus("error"); return; }
       googleRef.current = google;
@@ -42,7 +55,7 @@ export default function BusinessLocationMapPicker({ latitude, longitude, disable
       if (google.maps.places?.AutocompleteService) placesRef.current = new google.maps.places.AutocompleteService();
       setStatus("ready");
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; unsubscribe(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -71,7 +84,12 @@ export default function BusinessLocationMapPicker({ latitude, longitude, disable
     });
   };
 
-  if (status === "error") return <p className="text-xs text-muted-foreground">{t('settings.mapsUnavailable')}</p>;
+  if (status === "error") return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">{t('settings.mapsUnavailable')}</p>
+      {loadError && <p role="status" className="text-xs text-muted-foreground">{loadError}</p>}
+    </div>
+  );
   return (
     <div className="space-y-2">
       <label className="flex min-w-0 flex-col gap-2 text-sm">

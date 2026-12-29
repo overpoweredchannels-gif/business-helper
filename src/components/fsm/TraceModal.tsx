@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { formatTime } from "@/lib/tradeos/formatters";
-import { getGoogleMaps } from "@/lib/maps/client-loader";
+import { formatDateTime, formatTime } from "@/lib/tradeos/formatters";
+import { getGoogleMaps, onGoogleMapsAuthFailure } from "@/lib/maps/client-loader";
 import { getMapProvider } from "@/lib/maps/map-provider";
 import { getPlaceName } from "@/lib/maps/client-maps";
 import { Loader2, MapPin, X, ExternalLink, Navigation, Clock, Crosshair } from "lucide-react";
@@ -77,8 +77,17 @@ function useInteractiveMap(): { google: any; loading: boolean; available: boolea
       setAvailable(Boolean(g));
       setLoading(false);
     });
+    // A key rejected after load (gm_authFailure) must fall back to the
+    // keyless embed instead of leaving Google's error overlay on screen.
+    const unsubscribe = onGoogleMapsAuthFailure(() => {
+      if (!alive) return;
+      setGoogle(null);
+      setAvailable(false);
+      setLoading(false);
+    });
     return () => {
       alive = false;
+      unsubscribe();
     };
   }, []);
 
@@ -367,7 +376,7 @@ export default function TraceModal({ employee, points, onClose, truncated, contr
                             : moveInfo(movedMeters, gapMinutes)}
                       </div>
                       <div className="mt-0.5 text-[10px] text-body">
-                        {new Date(p.captured_at).toLocaleString()}
+                        {formatDateTime(p.captured_at)}
                         {isNewest && p.captured_at
                           ? ` · ${Math.max(0, Math.round((Date.now() - new Date(p.captured_at).getTime()) / 60000))}m ago`
                           : ""}

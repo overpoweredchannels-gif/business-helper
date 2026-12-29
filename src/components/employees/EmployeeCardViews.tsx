@@ -5,16 +5,18 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
-import { dayDutyStatus, employeeAccessGroups, employeePaymentActions } from "@/lib/identity/employee-card";
+import { dayDutyStatus, employeeAccessGroups, employeePaymentActions, employeeSalesTotals, localCalendarDay } from "@/lib/identity/employee-card";
 import { configureSalesTools, salesTools } from "@/lib/sales/access";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { formatRecordedDate } from "@/lib/regional/dates";
 import { localeFor, type Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, control, input, primary } from "./CardControls";
+import { AttendanceOverride } from "./AttendanceOverride";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import type { Customer, Employee, SalesRoute, SalesRouteStop, Territory } from "@/lib/tradeos/types";
 import { actionDefinition, delegableActions, type ActionId, type GrantSettings } from "@/lib/identity/permission-actions";
 import { newEmployeeGrant, type EmployeeGrant } from "@/lib/identity/employee-access-grants";
+import { accessWizardExtraGroups, accessWizardMenus, actionLabels } from "@/lib/identity/workspace-access";
 import { assignmentRepairOptions } from "@/lib/sales/employee-territory";
 import { AssignedCustomerAreas } from "./AssignedCustomerAreas";
 import TerritoryMapPicker, { type TerritoryGeoSelection } from "@/components/fsm/TerritoryMapPicker";
@@ -145,6 +147,7 @@ export function EmployeeActivity({ id, kind, pendingOnly = false, currency }: { 
   const amount = (row: ActivityRow) => Number(row.total_amount ?? row.amount ?? 0);
   const money = (value: number) => formatBooksMoney(value, currency);
   const total = rows.reduce((sum, row) => sum + amount(row), 0);
+  const salesTotals = kind === "sales" ? employeeSalesTotals(data.rows, localCalendarDay()) : null;
   return (
     <div className="space-y-3">
       {toast}
@@ -163,10 +166,25 @@ export function EmployeeActivity({ id, kind, pendingOnly = false, currency }: { 
         </div>
       </CardDialog>}
       {!rows.length && <p className="rounded-xl border border-dashed border-border p-4 text-sm text-body">No {pendingOnly ? "pending " : ""}{kind} for this employee.</p>}
-      <dl className="flex flex-wrap gap-4 rounded-xl bg-muted px-4 py-3 text-sm text-foreground">
-        <div><dt className="text-body">{kind === "sales" ? "Sales total" : "Collections total"}</dt><dd className="font-semibold tabular-nums">{money(total)}</dd></div>
-        <div><dt className="text-body">{kind === "sales" ? "Invoices" : "Collections"}</dt><dd className="font-semibold tabular-nums">{rows.length}</dd></div>
-      </dl>
+      {salesTotals ? <>
+          <dl className="grid grid-cols-2 gap-2 text-sm text-foreground sm:grid-cols-4">
+            {([
+              ["Today", salesTotals.today], ["This month", salesTotals.month],
+              ["Last 3 months", salesTotals.lastThreeMonths], ["All time", salesTotals.allTime],
+            ] as const).map(([label, value]) => (
+              <div key={label} className="rounded-xl bg-muted px-4 py-3">
+                <dt className="text-body">{label}</dt>
+                <dd className="font-semibold tabular-nums">{money(value)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-sm text-body">{salesTotals.invoices} {salesTotals.invoices === 1 ? "invoice" : "invoices"} all time</p>
+        </> : (
+        <dl className="flex flex-wrap gap-4 rounded-xl bg-muted px-4 py-3 text-sm text-foreground">
+          <div><dt className="text-body">Collections total</dt><dd className="font-semibold tabular-nums">{money(total)}</dd></div>
+          <div><dt className="text-body">Collections</dt><dd className="font-semibold tabular-nums">{rows.length}</dd></div>
+        </dl>
+      )}
       <ul className="space-y-2">
         {rows.map((row) => {
           const date = formatRecordedDate([row.sale_date, row.created_at], localeFor(language));
@@ -224,7 +242,7 @@ export function EmployeeCalendar({ id, revision = 0 }: { id?: string; revision?:
     const date = `${data.month}-${String(day).padStart(2, "0")}`;
     const record = records.get(date);
     const leave = record?.status === "leave" || data.leave.some((item) => item.start_date <= date && date <= item.end_date);
-    return { day, date, leave, hours: record?.total_hours, status: record ? dayDutyStatus(record) : undefined, present: record?.status === "present" || record?.status === "late" };
+    return { day, date, leave, absent: record?.status === "absent", hours: record?.total_hours, status: record ? dayDutyStatus(record) : undefined, present: record?.status === "present" || record?.status === "late" };
   });
   const move = (delta: number) => setMonth((selected) => {
     const [selectedYear, selectedMonth] = (selected || data.month).split("-").map(Number);
@@ -241,25 +259,27 @@ export function EmployeeCalendar({ id, revision = 0 }: { id?: string; revision?:
         <button type="button" className={control} aria-label="Next month" onClick={() => move(1)}><ChevronRight className="size-4" /></button>
       </div>
       {error ? <CardError text="Could not load this month." onRetry={reload} /> : loadingMonth ? <p role="status" className="text-sm text-body">Loading attendance…</p> : <>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {[
           ["Present", statuses.filter((item) => item.present).length], ["Complete", statuses.filter((item) => item.status === "complete").length],
           ["Short", statuses.filter((item) => item.status === "short").length], ["Leave", statuses.filter((item) => item.leave).length],
+          ["Absent", statuses.filter((item) => item.absent).length],
           ["Hours", data.attendance.reduce((sum, row) => sum + Number(row.total_hours ?? 0), 0).toFixed(1)],
         ].map(([label, value]) => <div key={label} className="rounded-xl bg-muted p-2.5"><dt className="text-xs text-body">{label}</dt><dd className="text-lg font-semibold tabular-nums">{value}</dd></div>)}
       </dl>
       <div className="grid grid-cols-7 gap-1.5">
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => <span key={day} className="text-center text-xs font-medium text-body">{day}</span>)}
         {Array.from({ length: first.getUTCDay() }, (_, i) => <span key={`blank-${i}`} />)}
-        {statuses.map(({ day, date, leave, hours, status, present }) => {
-          const label = leave ? "Leave" : status === "complete" ? "Complete" : status === "short" ? "Short" : present ? "Present" : "";
-          const tone = leave ? "bg-primary-light text-primary" : status === "complete" ? "bg-success/10 text-success" : status === "short" ? "bg-warning/15 text-warning-text" : "bg-muted text-foreground";
+        {statuses.map(({ day, date, leave, absent, hours, status, present }) => {
+          const label = leave ? "Leave" : absent ? "Absent" : status === "complete" ? "Complete" : status === "short" ? "Short" : present ? "Present" : "";
+          const tone = leave ? "bg-primary-light text-primary" : absent ? "bg-destructive/10 text-destructive" : status === "complete" ? "bg-success/10 text-success" : status === "short" ? "bg-warning/15 text-warning-text" : "bg-muted text-foreground";
           return <div key={date} aria-label={[date, label, hours != null ? `${hours} hours` : ""].filter(Boolean).join(", ")} className={`grid min-h-11 place-content-center rounded-lg py-1 text-center text-sm tabular-nums ${tone} ${date === data.today ? "ring-2 ring-primary/50" : ""}`}>
             <span>{day}</span>{label && <span className="text-[11px] leading-none">{label}</span>}{hours != null && <span className="text-[11px] leading-none">{hours}h</span>}
           </div>;
         })}
       </div>
       </>}
+      {id && <AttendanceOverride employeeId={id} today={data.today} onSaved={reload} />}
     </div>
   );
 }
@@ -582,8 +602,6 @@ export function EmployeeAccess({ employee }: { employee: Employee }) {
 }
 
 const actions = delegableActions();
-const features = [...new Set(actions.map(action => action.split(".")[0]))];
-const actionLabel = (key: string) => key.replaceAll("_", " ").replace(/^./, ch => ch.toUpperCase());
 
 function ActionAccessForm({ employeeId, initial }: {
   employeeId: string; initial: { revision: number; grants: EmployeeGrant[] };
@@ -591,7 +609,6 @@ function ActionAccessForm({ employeeId, initial }: {
   const [grants, setGrants] = useState(() => new Map(initial.grants.map(grant => [grant.action_id, grant.settings])));
   const [baseline, setBaseline] = useState(grants);
   const [revision, setRevision] = useState(initial.revision);
-  const [feature, setFeature] = useState(features[0]);
   const { save, busy, toast, clear } = useCardSave();
   const complete = grants.size === actions.length && [...grants.values()].every(settings =>
     (settings.customer_scope === undefined || settings.customer_scope === "all") &&
@@ -608,9 +625,67 @@ function ActionAccessForm({ employeeId, initial }: {
     });
   };
   const primaryAction = revision === 0 ? "Activate action access" : "Save action access";
+  const toggleGroup = (groupActions: readonly ActionId[], checked: boolean) => {
+    clear();
+    setGrants(current => {
+      const next = new Map(current);
+      for (const action of groupActions) {
+        if (checked) {
+          if (!next.has(action)) next.set(action, newEmployeeGrant(action).settings);
+        } else next.delete(action);
+      }
+      return next;
+    });
+  };
+  const renderAction = (action: ActionId) => {
+    const settings = grants.get(action);
+    const definition = actionDefinition(action);
+    const keys = definition.access === "delegable" ? definition.settings ?? [] : [];
+    return <li className="rounded-xl border border-border p-3" key={action}>
+      <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+        <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={Boolean(settings)}
+          onChange={event => update(action, event.target.checked ? newEmployeeGrant(action).settings : null)} />
+        {actionLabels[action] ?? action}
+      </label>
+      {settings && keys.includes("customer_scope") && <label className="grid gap-1 text-sm">Customer scope
+        <select className={input} value={settings.customer_scope} onChange={event => update(action, { ...settings, customer_scope: event.target.value as GrantSettings["customer_scope"] })}>
+          <option value="assigned">Assigned customers</option><option value="all">All customers</option>
+        </select>
+      </label>}
+      {settings && keys.includes("collection_scope") && <label className="grid gap-1 text-sm">Collection scope
+        <select aria-label={action === "collections.view" ? "Viewing scope" : "Recording scope"} className={input} value={settings.collection_scope} onChange={event => update(action, { ...settings, collection_scope: event.target.value as GrantSettings["collection_scope"] })}>
+          <option value="own">Own</option><option value="all">All</option>
+        </select>
+      </label>}
+      {settings && keys.includes("auto_approve") && <label className="flex min-h-11 items-center gap-3 text-sm">
+        <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={settings.auto_approve === true}
+          onChange={event => update(action, { ...settings, auto_approve: event.target.checked })} />
+        Auto-approve
+      </label>}
+    </li>;
+  };
+  const renderGroup = (label: string, groupActions: readonly ActionId[], note?: string) => {
+    const grantedCount = groupActions.filter(action => grants.has(action)).length;
+    return <details key={label} open={grantedCount > 0} className="rounded-xl border border-border p-3">
+      <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+        <span>{label}</span>
+        <span className="text-xs font-medium text-body">{grantedCount} of {groupActions.length} ticked</span>
+      </summary>
+      {note && <p className="mt-1 text-xs text-body">{note}</p>}
+      <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+        <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring"
+          aria-label={`Tick all ${label} actions`}
+          checked={grantedCount === groupActions.length}
+          ref={element => { if (element) element.indeterminate = grantedCount > 0 && grantedCount < groupActions.length; }}
+          onChange={event => toggleGroup(groupActions, event.target.checked)} />
+        All {label} actions
+      </label>
+      <ul className="space-y-2">{groupActions.map(renderAction)}</ul>
+    </details>;
+  };
   return <div className="space-y-4">
     {toast}
-    <p className="text-sm text-body">Wizard grants control employee access when cutover is active. Collections and stock adjustment each require their own grant. Personal tools stay available.</p>
+    <p className="text-sm text-body">Every menu is listed below with its own actions — tick exactly what this employee may do in each menu. Wizard grants control employee access when cutover is active. Personal tools stay available.</p>
     <fieldset disabled={busy} className="space-y-3">
       <legend className="text-sm font-semibold">Choose employee access</legend>
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
@@ -623,41 +698,14 @@ function ActionAccessForm({ employeeId, initial }: {
           }} />
         Complete Owner Access
       </label>
-      <p className="text-xs text-body">Includes all delegable actions. Account ownership and owner-only controls stay with the owner.</p>
-      <label className="grid gap-1 text-sm font-medium">Feature
-        <select aria-label="Feature" className={input} value={feature} onChange={event => setFeature(event.target.value)}>
-          {features.map(item => <option key={item} value={item}>{actionLabel(item)}</option>)}
-        </select>
-      </label>
-      <ul className="space-y-2">
-        {delegableActions(feature).map(action => {
-          const settings = grants.get(action);
-          const definition = actionDefinition(action);
-          const keys = definition.access === "delegable" ? definition.settings ?? [] : [];
-          return <li className="rounded-xl border border-border p-3" key={action}>
-            <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-              <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={Boolean(settings)}
-                onChange={event => update(action, event.target.checked ? newEmployeeGrant(action).settings : null)} />
-              {actionLabel(action.split(".")[1])}
-            </label>
-            {settings && keys.includes("customer_scope") && <label className="grid gap-1 text-sm">Customer scope
-              <select className={input} value={settings.customer_scope} onChange={event => update(action, { ...settings, customer_scope: event.target.value as GrantSettings["customer_scope"] })}>
-                <option value="assigned">Assigned customers</option><option value="all">All customers</option>
-              </select>
-            </label>}
-            {settings && keys.includes("collection_scope") && <label className="grid gap-1 text-sm">Collection scope
-              <select aria-label={action === "collections.view" ? "Viewing scope" : "Recording scope"} className={input} value={settings.collection_scope} onChange={event => update(action, { ...settings, collection_scope: event.target.value as GrantSettings["collection_scope"] })}>
-                <option value="own">Own</option><option value="all">All</option>
-              </select>
-            </label>}
-            {settings && keys.includes("auto_approve") && <label className="flex min-h-11 items-center gap-3 text-sm">
-              <input type="checkbox" className="size-5 shrink-0 accent-primary focus-visible:outline-ring" checked={settings.auto_approve === true}
-                onChange={event => update(action, { ...settings, auto_approve: event.target.checked })} />
-              Auto-approve
-            </label>}
-          </li>;
-        })}
-      </ul>
+      <p className="text-xs text-body">Includes all delegable actions in every menu below. Account ownership and owner-only controls stay with the owner.</p>
+      {accessWizardMenus.map(menu => menu.actions.length > 0
+        ? renderGroup(menu.label, menu.actions, menu.note)
+        : <div key={menu.section} className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-border p-3">
+            <span className="text-sm font-semibold">{menu.label}</span>
+            <span className="text-xs font-medium text-body">{menu.alwaysVisible ? "Always visible" : menu.note ?? "Owner only"}</span>
+          </div>)}
+      {accessWizardExtraGroups.map(group => renderGroup(group.label, group.actions, group.note))}
     </fieldset>
     <button className={primary} type="button" disabled={busy || (!dirty && revision > 0)} onClick={() => void save(async () => {
       const result = await cardRequest<{ revision: number }>(cardPath(employeeId), "PATCH", { view: "action-access", revision,
