@@ -5370,7 +5370,7 @@ export default function Home() {
       setSalesInvoiceLoading(true);
       try {
         const recovered = await reconcilePendingAtomicSale(supabase, pendingScope);
-        if (recovered) {
+        if (recovered.result) {
           const transaction = recovered.result.transaction;
           const invoiceNumber = String(transaction.invoice_number ?? "");
           if (quickSaleMode) {
@@ -5397,7 +5397,10 @@ export default function Home() {
           return;
         }
         if ((await readPendingSalesQueue(pendingScope)).length > 0) {
-          setSalesError(t('offline.stillWaiting'));
+          // Only a real, still-unconfirmed queue reaches here; name
+          // the actual failure instead of a bare waiting message.
+          const reason = recovered.failureReason ?? recovered.rejectedMessages.join(' ');
+          setSalesError(reason ? `${t('offline.stillWaiting')} ${reason}` : t('offline.stillWaiting'));
         } else {
           setSalesError(t('page.saleChangedElsewhere'));
         }
@@ -5827,6 +5830,7 @@ export default function Home() {
           fetchSalesItems();
           fetchProducts();
         }
+        setSalesError(null);
         setSalesMessage(
           "approval" in saved ? `${saved.approval.orderNumber} was submitted for approval.`
             : "parked" in saved
@@ -5838,6 +5842,7 @@ export default function Home() {
                 ? "Connection unavailable. The invoice and all payment lines are saved in this browser, pending sync."
                 : isDesktopApp() ? t('offline.savedDesktop') : t('offline.savedOffline'))
               + (saved.confirmedCount > 0 ? " " + t('offline.syncedCount').replace('{count}', String(saved.confirmedCount)) : "")
+              + ("queued" in saved && saved.failureReason ? " " + saved.failureReason : "")
               + (saved.rejectedMessages.length > 0 ? " " + saved.rejectedMessages.join(" ") : ""),
         );
         if (!quickSaleMode || !keepSaleCustomer) setSelectedCustomerIdForSale(walkInCustomerId.current);
@@ -5941,6 +5946,7 @@ export default function Home() {
           return summary.change > 0 ? t('page.changeDue').replace('{amount}', formatBooksMoney(summary.change)) : "";
         })()
         : "";
+      setSalesError(null);
       setSalesMessage(t('page.salesInvoiceSaved').replace('{number}', invoiceNumber).replace('{retry}', result.replayed ? t('page.confirmedRetry') : "").replace('{change}', cashChangeMessage) + (result.accountWarning ? " " + t('settings.paAttachWarning') : ""));
       if (!quickSaleMode || !keepSaleCustomer) setSelectedCustomerIdForSale(walkInCustomerId.current);
       setSaleScanFocus(value => value + 1);
@@ -8082,18 +8088,28 @@ export default function Home() {
   const [pendingSyncError, setPendingSyncError] = useState<string | null>(null);
   const syncProfileId = currentProfile?.id;
 
+  const pendingSalesRefreshSeq = useRef(0);
   const refreshPendingSales = useCallback(async () => {
     if (!currentOrganizationId || !syncProfileId) return;
     const scope = `${currentOrganizationId}:${syncProfileId}`;
+    // Sequence guard (Umair 2026-12-29): every sale is queued first,
+    // then removed on confirm, and both steps fire a refresh. Without
+    // ordering, the pre-confirm refresh (count 1) could resolve after
+    // the post-confirm one (count 0) and leave a stale "1 sale(s)
+    // waiting to sync" box on a fully synced online sale. Only the
+    // latest refresh may write the count.
+    const seq = ++pendingSalesRefreshSeq.current;
     // Slice S2: the queue read is async (SQLite over IPC on desktop).
     // A failed read counts as empty — the drain effect re-checks.
     // Slice S4: the full queue rows feed the history merge (pending
     // sales show with their provisional number), not just the count.
     try {
       const queue = await readPendingSalesQueue(scope);
+      if (seq !== pendingSalesRefreshSeq.current) return;
       setPendingSalesCount(queue.length);
       setPendingHistorySales(queue);
     } catch {
+      if (seq !== pendingSalesRefreshSeq.current) return;
       setPendingSalesCount(0);
       setPendingHistorySales([]);
     }
@@ -9169,6 +9185,9 @@ export default function Home() {
   const [srReturnDate, setSrReturnDate] = useState(toDateInputValue(new Date()));
   const [srReturnReason, setSrReturnReason] = useState("");
   const [srSalesTransactionId, setSrSalesTransactionId] = useState("");
+  const [srInvoiceSearch, setSrInvoiceSearch] = useState("");
+  const [srInvoiceOpen, setSrInvoiceOpen] = useState(false);
+  const [srInvoiceHighlight, setSrInvoiceHighlight] = useState(0);
   const [srLines, setSrLines] = useState<SalesLine[]>([]);
   const [srMessage, setSrMessage] = useState<string | null>(null);
   const [srError, setSrError] = useState<string | null>(null);
@@ -13278,6 +13297,9 @@ export default function Home() {
 
   const handleSalesInvoiceSelectionChange = (value: string) => {
     setSrSalesTransactionId(value);
+    setSrInvoiceOpen(false);
+    const picked = salesTransactions.find((item) => item.id === value);
+    setSrInvoiceSearch(picked ? `${picked.invoice_number} — ${customers.find((c) => c.id === picked.customer_id)?.customer_name ?? t('sell.unknown')}` : "");
     const transaction = salesTransactions.find((item) => item.id === value);
     if (!transaction) {
       setSrCustomerId("");
@@ -13426,6 +13448,7 @@ export default function Home() {
     const resetSalesReturnForm = async () => {
       setSrCustomerId("");
       setSrSalesTransactionId("");
+      setSrInvoiceSearch("");
       setSrReturnDate(toDateInputValue(new Date()));
       setSrReturnReason("");
       setSrLines([]);
@@ -13518,6 +13541,7 @@ export default function Home() {
       setSrMessage(t('page.salesReturnSaved').replace('{number}', result.returnNumber));
       setSrCustomerId("");
       setSrSalesTransactionId("");
+      setSrInvoiceSearch("");
       setSrReturnDate(toDateInputValue(new Date()));
       setSrReturnReason("");
       setSrLines([]);
@@ -25195,7 +25219,7 @@ export default function Home() {
                 {!isOnline && <p className="font-medium">{isDesktopApp() ? t('offline.modeDesktop') : t('offline.mode')}</p>}
                 {/* Slice S3: the desktop build has no queue-count language
                     — a saved sale is saved; the cloud copy is invisible. */}
-                {!isDesktopApp() && pendingSalesCount > 0 && (
+                {!isDesktopApp() && pendingSalesCount > 0 && !salesInvoiceLoading && (
                   <p className={!isOnline ? "mt-1" : undefined}>{t('offline.waiting').replace('{count}', String(pendingSalesCount))}</p>
                 )}
                 {(productsFromCache || customersFromCache) && (
@@ -25208,9 +25232,9 @@ export default function Home() {
             {/* Slice S3: the desktop build has no manual "Sync now" button
                 and no queue-count / "waiting to sync" box — sync is silent.
                 The web build keeps this box exactly as-is. */}
-            {!isDesktopApp() && (pendingSalesCount > 0 || pendingSalesNotices.length > 0) && (
+            {!isDesktopApp() && ((pendingSalesCount > 0 && !salesInvoiceLoading) || pendingSalesNotices.length > 0) && (
               <div role="status" className="mt-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
-                {pendingSalesCount > 0 && (
+                {pendingSalesCount > 0 && !salesInvoiceLoading && (
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <span>{t('offline.waiting').replace('{count}', String(pendingSalesCount))}</span>
                     <button
@@ -25230,7 +25254,7 @@ export default function Home() {
                             fetchCustomerPayments();
                             fetchCustomerPaymentAllocations();
                           }
-                          if (drained.remaining > 0) setPendingSyncError(drained.rejectedMessages.length ? drained.rejectedMessages.join(' ') : t('offline.syncFailed'));
+                          if (drained.remaining > 0) setPendingSyncError(drained.rejectedMessages.length ? drained.rejectedMessages.join(' ') : drained.failureReason ? `${t('offline.syncFailed')} ${drained.failureReason}` : t('offline.syncFailed'));
                           else if (drained.confirmedCount > 0) setPendingSyncNote(t('offline.syncedAll'));
                           void refreshPendingSales();
                         }).catch(() => {
@@ -25931,34 +25955,98 @@ export default function Home() {
           <h2 className="mb-4 text-xl font-medium text-foreground">{t('sell.salesReturn')}</h2>
           <div className="space-y-4" data-entry-arrows {...entryNavigationHandlers}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="flex flex-col gap-2 text-sm text-foreground/80">
+              <div className="relative flex flex-col gap-2 text-sm text-foreground/80">
                 <span>{t('sell.sourceInvoice')}</span>
-                <select
-                  value={srSalesTransactionId}
-                  onChange={(e) => handleSalesInvoiceSelectionChange(e.target.value)}
-                  className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-                >
-                  <option value="">{t('sell.selectInvoice')}</option>
-                  {salesTransactions.map((tx) => {
+                {(() => {
+                  const query = srInvoiceSearch.trim().toLowerCase();
+                  const selectedTx = salesTransactions.find((tx) => tx.id === srSalesTransactionId);
+                  const selectedLabel = selectedTx ? `${selectedTx.invoice_number} — ${customers.find((c) => c.id === selectedTx.customer_id)?.customer_name ?? t('sell.unknown')}`.toLowerCase() : "";
+                  const matches = salesTransactions.filter((tx) => {
+                    if (!query || query === selectedLabel) return true;
                     const customer = customers.find((c) => c.id === tx.customer_id);
-                    return (
-                      <option key={tx.id} value={tx.id}>
-                        {tx.invoice_number} — {customer?.customer_name ?? t('sell.unknown')}
-                      </option>
-                    );
-                  })}
-                </select>
+                    return tx.invoice_number.toLowerCase().includes(query) || (customer?.customer_name ?? "").toLowerCase().includes(query);
+                  }).slice(0, 50);
+                  const selectedCustomer = selectedTx ? customers.find((c) => c.id === selectedTx.customer_id) : undefined;
+                  const isWalkIn = Boolean(selectedTx && (selectedTx.customer_id === walkInCustomerId.current || selectedCustomer?.customer_name === WALK_IN_CUSTOMER_NAME));
+                  const customerReturnCount = srCustomerId ? salesReturns.filter((r) => r.customer_id === srCustomerId && r.status === "confirmed").length : 0;
+                  return (<>
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-expanded={srInvoiceOpen}
+                  data-sr-invoice-search
+                  value={srInvoiceSearch}
+                  placeholder={t('sell.selectInvoice')}
+                  onFocus={() => { setSrInvoiceOpen(true); setSrInvoiceHighlight(0); }}
+                  onBlur={() => window.setTimeout(() => setSrInvoiceOpen(false), 150)}
+                  onChange={(e) => { setSrInvoiceSearch(e.target.value); setSrInvoiceOpen(true); setSrInvoiceHighlight(0); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                      e.preventDefault(); e.stopPropagation();
+                      setSrInvoiceOpen(true);
+                      setSrInvoiceHighlight((h) => Math.min(Math.max(h + (e.key === "ArrowDown" ? 1 : -1), 0), Math.max(matches.length - 1, 0)));
+                    } else if (e.key === "Enter" && srInvoiceOpen && matches[srInvoiceHighlight]) {
+                      e.preventDefault(); e.stopPropagation();
+                      handleSalesInvoiceSelectionChange(matches[srInvoiceHighlight].id);
+                    } else if (e.key === "ArrowRight" && e.currentTarget.selectionStart === e.currentTarget.value.length) {
+                      // ArrowRight = next field (return date); ArrowLeft there comes back.
+                      e.preventDefault(); e.stopPropagation(); setSrInvoiceOpen(false);
+                      document.querySelector<HTMLInputElement>("[data-sr-return-date]")?.focus();
+                    } else if (e.key === "Escape") {
+                      setSrInvoiceOpen(false);
+                    }
+                  }}
+                  className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+                />
+                {srInvoiceOpen && matches.length > 0 && (
+                  <ul role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded border border-border bg-card shadow-lg">
+                    {matches.map((tx, i) => {
+                      const customer = customers.find((c) => c.id === tx.customer_id);
+                      return (
+                        <li key={tx.id}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={tx.id === srSalesTransactionId}
+                            onMouseDown={(e) => { e.preventDefault(); handleSalesInvoiceSelectionChange(tx.id); }}
+                            className={`block w-full px-3 py-2 text-left text-sm ${i === srInvoiceHighlight ? "bg-primary/10 text-foreground" : "text-foreground/80"}`}
+                          >
+                            {tx.invoice_number} — {customer?.customer_name ?? t('sell.unknown')}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {selectedTx && (
+                  <span className="text-sm text-foreground">
+                    {t('sell.customer')}: <strong>{isWalkIn ? t('receipt.walkInCustomer') : (selectedCustomer?.customer_name ?? t('sell.unknown'))}</strong>
+                    {customerReturnCount > 0 ? ` · ${customerReturnCount} ${t('sell.salesReturn')}` : ""}
+                  </span>
+                )}
+                  </>);
+                })()}
                 <span className="text-xs text-muted-foreground/80">
                   {t('sell.sourceInvoiceHint')}
                 </span>
-              </label>
+              </div>
 
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
                 <span>{t('sell.returnDate')}</span>
                 <input
                   type="date"
+                  data-sr-return-date
                   value={srReturnDate}
                   onChange={(e) => setSrReturnDate(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft") {
+                      e.preventDefault(); e.stopPropagation();
+                      document.querySelector<HTMLInputElement>("[data-sr-invoice-search]")?.focus();
+                    } else if (e.key === "ArrowRight") {
+                      e.preventDefault(); e.stopPropagation();
+                      document.querySelector<HTMLInputElement>("[data-sr-reason]")?.focus();
+                    }
+                  }}
                   className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
                 />
               </label>
@@ -25968,6 +26056,7 @@ export default function Home() {
               <span>{t('sell.reasonOptional')}</span>
               <input
                 type="text"
+                data-sr-reason
                 value={srReturnReason}
                 onChange={(e) => setSrReturnReason(e.target.value)}
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
@@ -26094,51 +26183,6 @@ export default function Home() {
                           />
                         </label>
                       </div>
-                      <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                        <label className="flex flex-col gap-1 text-xs text-foreground/80">
-                          <span>{t('sell.lineDiscount')}</span>
-                          <input
-                            type="number"
-                            value={line.discount}
-                            onChange={(e) => {
-                              const newLines = [...srLines];
-                              newLines[index].discount = e.target.value;
-                              setSrLines(newLines);
-                            }}
-                            min="0"
-                            step="0.01"
-                            className="rounded border border-border px-2 py-1 focus:border-ring focus:outline-none"
-                          />
-                        </label>
-
-                        <label className="flex flex-col gap-1 text-xs text-foreground/80">
-                          <span>{t('sell.batchNumberOptional')}</span>
-                          <input
-                            type="text"
-                            value={line.batch_number ?? ""}
-                            onChange={(e) => {
-                              const newLines = [...srLines];
-                              newLines[index].batch_number = e.target.value;
-                              setSrLines(newLines);
-                            }}
-                            className="rounded border border-border px-2 py-1 focus:border-ring focus:outline-none"
-                          />
-                        </label>
-
-                        <label className="flex flex-col gap-1 text-xs text-foreground/80">
-                          <span>{t('sell.expiryDateOptional')}</span>
-                          <input
-                            type="date"
-                            value={line.expiry_date ?? ""}
-                            onChange={(e) => {
-                              const newLines = [...srLines];
-                              newLines[index].expiry_date = e.target.value;
-                              setSrLines(newLines);
-                            }}
-                            className="rounded border border-border px-2 py-1 focus:border-ring focus:outline-none"
-                          />
-                        </label>
-                      </div>
                     </div>
                     );
                   })}
@@ -26150,14 +26194,22 @@ export default function Home() {
                 data-entry-add
                 data-sr-add-line
                 onClick={handleAddSrLine}
+                onKeyDown={(e) => {
+                  // Enter adds a line (native button click); ArrowDown goes to Save.
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    document.querySelector<HTMLButtonElement>("[data-sr-save]")?.focus();
+                  }
+                }}
                 className="mb-4 rounded border border-primary px-4 py-2 text-sm text-primary transition hover:bg-primary/5"
               >
-                {t('sell.addReturnLine')}
+                {t('sell.addProductLine')}
               </button>
             </div>
 
             <button
               type="button"
+              data-sr-save
               onClick={handleCreateSalesReturn}
               disabled={srLoading}
               className="w-full rounded bg-success px-4 py-2 text-white transition hover:bg-success/90 disabled:cursor-not-allowed disabled:bg-success/30"

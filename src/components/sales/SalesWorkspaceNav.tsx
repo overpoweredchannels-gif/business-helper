@@ -23,7 +23,9 @@ export function SalesWorkspaceNav({ active, allowed, onSelect }: {
 }) {
   const { t } = useRegional();
   return <nav className="sales-tool-nav" aria-label={t("sell.salesInvoices")}>
-    {salesTools.filter(tool => allowed(tool.id)).map(tool => {
+    {/* Sales Orders hidden 29 Dec 2026 (Umair: no purpose, sale invoice
+        instead). Nav entry only — tool, data and code stay dormant. */}
+    {salesTools.filter(tool => tool.id !== "orders" && allowed(tool.id)).map(tool => {
       const { icon: Icon, label } = presentation[tool.id];
       return <button key={tool.id} type="button" aria-pressed={active === tool.id} onClick={() => onSelect(tool.id)}>
         <Icon aria-hidden="true" strokeWidth={1.8} className="sales-tool-icon" />

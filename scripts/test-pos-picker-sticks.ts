@@ -112,9 +112,9 @@ console.log("POS Enter focus checks passed.");
 
 // Walk-in first + arrow-cycle customer + repeat scan qty (Umair 2026-12-28).
 const select = readFileSync("src/components/invoices/ProductSearchSelect.tsx", "utf8");
-assert.match(select, /arrowCycle/, "customer arrow up/down switches selection");
+assert.match(select, /arrowCycle/, "customer list highlight moves with arrows, Enter selects");
 assert.match(retail, /walk\[- \]\?in/, "walk-in customer sorted first in POS");
-assert.match(retail, /arrowCycle label=\{t\("pos\.customer"\)\}/, "POS customer uses arrow cycle, Enter proceeds");
+assert.match(retail, /arrowCycle onArrowBack=[\s\S]*?label=\{t\("pos\.customer"\)\}/, "POS customer uses arrow cycle, Enter proceeds");
 assert.match(page, /onAdd=\{id => \{[\s\S]*?addScannedLine\(current, product/, "repeat add/scan merges quantity on same product");
 assert.match(retail, /data-pos-barcode-box\] input"\)\} className="min-h-11 whitespace-nowrap/, "add line returns to barcode box, no customer re-ask");
 assert.match(page, /data-entry-arrows \{\.\.\.entryNavigationHandlers\}/, "arrow forward/back entry flow");
@@ -124,7 +124,7 @@ console.log("POS walk-in arrow-cycle + repeat-scan checks passed.");
 // Product Line reaches Remove; ArrowDown from Cash Received reaches
 // Exact/Round presets; preset Enter saves with override + auto-print;
 // no Add-1 unit control under Find product (unit decided in line).
-assert.match(retail, /data-pos-remove=\{index\}[\s\S]*?data-pos-add-line=\{index\}[\s\S]*?ArrowLeft[\s\S]*?data-pos-remove/, "back arrow add-line to Remove");
+assert.ok(retail.indexOf("data-pos-add-line={index}") < retail.indexOf("data-pos-remove={index}"), "Add Product Line before Remove in DOM/tab order");
 assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?ArrowDown[\s\S]*?data-pos-cash-preset/, "ArrowDown cash received to presets");
 assert.match(retail, /completeCashPreset[\s\S]*?onSave\(String\(value\), true\)/, "preset Enter auto Pay & Save with amount override");
 assert.match(retail, /handleCashReceivedKeyDown[\s\S]*?event\.key === "e"[\s\S]*?completeCashPreset\(total\)/, "E key in Cash Received completes Exact");
@@ -151,7 +151,33 @@ assert.match(tabBar, /data-pos-tab-close/, "tab cross present and not disabled b
 assert.match(retail, /role="switch" aria-checked=\{wholesaleMode\}/, "wholesale slide switch");
 assert.match(retail, /onWholesaleMode\(!wholesaleMode\); else onAdvanced\(\); requestAnimationFrame\(\(\) => focusVisible\("\[data-pos-barcode-box\] input"\)\)/, "wholesale toggle focuses barcode");
 assert.doesNotMatch(retail, /pos-amount-received-now/, "credit does not ask amount received now");
-assert.match(retail, /handleTotalBillDiscountKeyDown[\s\S]*?ArrowLeft[\s\S]*?data-pay-option/, "back arrow discount to payment");
+assert.match(retail, /handleTotalBillDiscountKeyDown[\s\S]*?ArrowLeft[\s\S]*?pos-invoice-discount-type/, "back arrow discount value to discount type");
 assert.match(retail, /invoiceNumberPreview \? `#\$\{invoiceNumberPreview\}`/, "invoice number preview in POS always");
 assert.match(page, /drained\.rejectedMessages\.length/, "sync shows real rejection reason");
 console.log("POS review 2026-12-29 checks passed.");
+
+// POS keyboard/customer/sync/compact (Umair review 2026-12-29):
+// ArrowRight/Enter next + ArrowLeft back through the whole line chain
+// incl. unit/discount-type dropdowns (Up/Down change the value in
+// place, no auto-open popup swallowing Left/Right); Add before Remove,
+// Add ArrowRight -> Remove, Remove ArrowRight -> payment options.
+assert.match(retail, /lineChain[\s\S]*?data-pos-unit[\s\S]*?data-pos-quantity[\s\S]*?data-pos-price[\s\S]*?data-pos-discount-type[\s\S]*?data-pos-discount-value[\s\S]*?data-pos-add-line[\s\S]*?data-pos-remove/, "line chain unit..Add..Remove");
+assert.match(retail, /handleLineFieldKeyDown[\s\S]*?"ArrowRight"[\s\S]*?moveInLine\(index, selector, 1\)[\s\S]*?"ArrowLeft"[\s\S]*?moveInLine\(index, selector, -1\)/, "ArrowRight next, ArrowLeft back in line fields");
+assert.match(retail, /moveInLine[\s\S]*?delta > 0[\s\S]*?focusPaymentOption/, "Remove ArrowRight reaches payment options, not barcode");
+assert.match(retail, /handlePosSelectKeyDown[\s\S]*?"ArrowUp" \|\| event\.key === "ArrowDown"[\s\S]*?apply\(value\)/, "dropdown Up/Down change value in place");
+assert.doesNotMatch(retail, /openSelectPicker|showPicker/, "no auto-open select popup swallowing ArrowRight/Left");
+assert.match(retail, /customerStepPending\.current = true/, "first product asks customer");
+// Customer dropdown: typing filters by that keyword, ArrowDown only
+// highlights (never auto-selects/closes), Enter selects highlighted.
+assert.doesNotMatch(select, /arrowCycle && !typing && products\.length/, "ArrowDown does not auto-select/close customer list");
+assert.match(select, /text\.startsWith\(selected\.label\)/, "typing over selected label searches by typed keyword only");
+assert.match(select, /Highlight only: the list stays open/, "customer arrows highlight only");
+const atomic = readFileSync("src/lib/sales/atomic-sale-client.ts", "utf8");
+assert.match(atomic, /failureReason/, "drain reports real failure reason");
+assert.doesNotMatch(atomic, /if \(status\.error\) break;/, "status-check failure does not stop the drain");
+assert.match(page, /pendingSalesRefreshSeq/, "stale waiting-count refresh cannot overwrite synced count");
+assert.match(page, /pendingSalesCount > 0 && !salesInvoiceLoading/, "no waiting box while own save is in flight");
+const css = readFileSync("src/app/workspace.css", "utf8");
+assert.match(css, /One-screen POS on desktop/, "compact desktop POS fit");
+assert.match(retail, /lg:grid-cols-3/, "entry barcode/find/customer in one desktop row");
+console.log("POS keyboard chain + customer dropdown + sync reason + compact checks passed.");

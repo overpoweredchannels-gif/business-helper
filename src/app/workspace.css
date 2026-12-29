@@ -110,6 +110,19 @@
 .retail-pos-workspace :where(button, summary, select, textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])) { min-height: 44px; }
 .retail-pos-workspace :where(button, summary) { min-width: 44px; }
 .retail-pos-workspace summary { align-content: center; }
+/* One-screen POS on desktop (Umair 2026-12-29, ~1366x768): compact
+   control heights/padding so header + entry + lines + payment fit
+   without scrolling. Phones keep the 44px touch targets above. */
+@media (min-width: 1024px) {
+  .retail-pos-workspace :is(button, summary, select, textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])) { min-height: 2.25rem; }
+  .retail-pos-workspace :is(input, select) { padding-block: .375rem; }
+  .retail-pos-workspace [data-pos-payment-bar] button[data-entry-add] { min-height: 2.5rem; }
+  .retail-pos-workspace .retail-pos-header { padding: .375rem .75rem; }
+  .retail-pos-workspace .retail-pos-entry { padding: .625rem .75rem; }
+  .retail-pos-workspace [data-pos-desktop-table] :is(th, td) { padding-block: .375rem; }
+  .retail-pos-workspace .retail-pos-total { padding: .5rem .75rem; }
+  .retail-pos-workspace .retail-pos-empty { gap: .5rem; padding: 1rem; }
+}
 .retail-pos-workspace :where(button, a, summary, input, select, textarea):focus-visible {
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
