@@ -75,7 +75,7 @@ Classes: **CLOUD** = must run on Vercel (needs the service key, admin power, or 
 | /api/suppliers/[id]/recycle-bin | POST | Move supplier to recycle bin | createSupabaseUserClient | Works | yes | LOCAL | User-client only. |
 | /api/suppliers/[id]/restore | POST | Restore supplier from recycle bin | createSupabaseUserClient | Works | yes | LOCAL | User-client only. |
 | /api/customers | GET, POST | Customer list / create (Quick-Add) | GET: createSupabaseService; POST: createSupabaseUserClient | GET 500s; POST works | yes (11 files) | USER-JWT | Deferred: GET is a plain org list read — RLS read policy on customers unverified. POST already works on desktop (user client); the Quick-Add path is safe today. |
-| /api/customers/[id] | DELETE, PUT | Update / delete one customer | createSupabaseUserClient | Works | yes (3 files) | LOCAL | User-client only. |
+| /api/customers/[id] | DELETE, PATCH, PUT | Update, archive or restore one customer | createSupabaseUserClient | Works | yes (3 files) | LOCAL | User-client only. |
 | /api/customers/[id]/assignment | PATCH | Assign a customer (salesman / territory) | createSupabaseService (direct) | 500s | yes | USER-JWT | Deferred: org-scoped write. |
 | /api/customers/[id]/pricing | GET | Customer pricing (price list for this customer) | createSupabaseService (direct) + resolveActor | 500s | yes (3 files) | USER-JWT | Deferred: org-scoped read. |
 | /api/customers/assignment-options | GET | Options for customer assignment | createSupabaseService (direct) | 500s | yes | USER-JWT | Deferred: org-scoped read. |

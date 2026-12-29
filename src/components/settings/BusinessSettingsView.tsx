@@ -322,7 +322,6 @@ export function BusinessSettingsView({
                       <CurrencySwitcher canSwitch align="left" />
                     </div>
                   )}
-                  <RegionalSettingsPanel key={searchScopeKey} variant="currency" request={authorizedFetch} canEdit={activeOwner} />
                   {activeOwner && <FxRatesPanel />}
                 </>
               )}

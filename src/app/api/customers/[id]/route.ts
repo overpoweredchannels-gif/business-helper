@@ -190,7 +190,13 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
   }
 }
 
-export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+// Older desktop clients send DELETE with the same explicit status action.
+// Neither endpoint removes a customer or touches financial rows.
+export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  return PATCH(request, context);
+}
+
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const permission = await requireWizardAction(request, "customers.delete", async () => await requireOwner(request));
     if (!permission.allowed || !permission.actor) {
@@ -203,7 +209,10 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const organizationId = permission.actor.organizationId;
     const { id } = await params;
     const body = await request.json().catch(() => null);
-    const restore = body?.action === "restore";
+    if (body?.action !== "archive" && body?.action !== "restore") {
+      return NextResponse.json({ ok: false, error: "Expected archive or restore." }, { status: 400 });
+    }
+    const restore = body.action === "restore";
 
     const supabase = createSupabaseUserClient(getAccessToken(request));
     if (!permission.actor.isOwner) {

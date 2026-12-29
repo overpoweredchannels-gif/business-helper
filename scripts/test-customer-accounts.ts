@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
+import { customerScope, ledgerPayments, accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
 import { formatBooksAmount } from "../src/lib/books/format";
 
 const day = "2026-12-29";
@@ -42,3 +42,19 @@ for (const value of ["", "0", "-1", "1.331", "1.34", "NaN", "Infinity"]) assert.
 for (const value of ["0.01", "1", "1.33"]) assert.equal(validCollection(value, 1.33), true);
 for (const value of ["None", " none ", null, ""]) assert.equal(present(value), "—");
 console.log("PASS customer account fixtures, reconciliation, four currencies and collection bounds");
+
+const customers = Array.from({ length: 31 }, (_, i) => ({
+  id: i === 0 ? "fixture" : String(i), customer_name: String(i), is_active: i < 13,
+}));
+const ledger = { ...data, customers, payments: [...data.payments, { ...base, id: "old", customer_id: "30", amount: 7 }] };
+assert.equal(customerScope(customers).active.length, 13);
+assert.equal(customerScope(customers).archivedCount, 18);
+assert.deepEqual(ledgerPayments(ledger).map(p => p.id), ["paid"]);
+customers[0].is_active = false;
+assert.equal(customerScope(customers).active.length, 12);
+assert.equal(ledgerPayments(ledger).length, 0);
+assert.equal(ledgerPayments(ledger, "fixture")[0].amount, 1568.14);
+assert.equal(totals(accountRows(ledger), day).outstanding, 1.33);
+customers[0].is_active = true;
+assert.equal(ledgerPayments(ledger).length, 1);
+assert.equal(customerScope([{ id: "legacy", is_active: null }]).active.length, 1);

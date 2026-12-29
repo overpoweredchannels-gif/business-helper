@@ -211,7 +211,7 @@ import TerritoriesManager from "@/components/fsm/TerritoriesManager";
 import RoutesManager from "@/components/fsm/RoutesManager";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
-import { present, totals, validCollection } from "@/lib/sales/customer-accounts";
+import { customerScope, present, totals, validCollection } from "@/lib/sales/customer-accounts";
 import CustomerHistory, { useAccounts, CreditList, PaymentLedger } from "@/components/sales/CustomerHistory";
 import {
   aiAssistantExampleCommands,
@@ -11243,89 +11243,58 @@ export default function Home() {
     setCustomerMessage(null);
   };
 
-  const handleArchiveCustomer = async (customerId: string) => {
-    if (!canManageCustomers) return;
-    setCustomerError(null);
+  const statusLock = useRef(false);
+  const [changingCustomer, setChangingCustomer] = useState<string | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState<{ org: string; text: string; failed: boolean } | null>(null);
+  const changeCustomerStatus = async (customerId: string, restore: boolean) => {
+    const customer = customers.find(c => c.id === customerId);
+    if (!canManageCustomers || !currentOrganizationId || !customer || statusLock.current ||
+        (customer.is_active === false) !== restore) return;
+    const account = book.accounts.get(customerId);
+    if (!restore && (!account || bookBusy)) return;
+    if (!restore && account && account.outstanding > 0 &&
+        !window.confirm(`Archive ${customer.customer_name}? Outstanding: ${formatBooksMoney(account.outstanding)}. This balance will be excluded from active totals. Invoices and payments stay in Archived and you can restore the customer.`)) return;
+
+    const org = currentOrganizationId;
+    const actor = dashboardAccountIdRef.current;
+    statusLock.current = true;
+    setChangingCustomer(customerId);
+    setArchiveNotice(null);
     setCustomerMessage(null);
-    if (!requireOrganization("archive customer")) {
-      setCustomerError(orgNotLoadedMessage);
-      return;
-    }
-    setCustomersLoading(true);
-
-    const customerToArchive = customers.find((c) => c.id === customerId);
-    const response = await authorizedFetch(`/api/customers/${customerId}`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "archive" }),
-    });
-    const result = await response.json();
-
-    setCustomersLoading(false);
-
-    if (!response.ok || !result.ok) {
-      setCustomerError(result.error ?? t('page.failedArchiveCustomer'));
-      return;
-    }
-
-    await createAuditLog({
-      action: "deleted",
-      entity_type: "customer",
-      entity_id: customerId,
-      entity_label: customerToArchive?.customer_name ?? customerId,
-      description: t('page.archivedCustomer').replace('{name}', customerToArchive?.customer_name ?? customerId),
-      old_values: customerToArchive
-        ? {
-            customer_name: customerToArchive.customer_name,
-            shop_name: customerToArchive.shop_name,
-            phone: customerToArchive.phone,
-            city: customerToArchive.city,
-          }
-        : null,
-    });
-    setCustomerMessage(t('page.customerArchived'));
-    fetchCustomers();
-  };
-
-  const handleRestoreCustomer = async (customerId: string) => {
-    if (!canManageCustomers) return;
     setCustomerError(null);
-    setCustomerMessage(null);
-    if (!requireOrganization("restore customer")) {
-      setCustomerError(orgNotLoadedMessage);
-      return;
+    try {
+      const response = await authorizedFetch(`/api/customers/${customerId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: restore ? "restore" : "archive" }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok || result.customer?.id !== customerId || result.customer.is_active !== restore) {
+        throw new Error(result.error || t(restore ? "page.failedRestoreCustomer" : "page.failedArchiveCustomer"));
+      }
+      if (actor !== dashboardAccountIdRef.current || settingsOrgIdRef.current !== org) return;
+      // Commit the confirmed status before audit or background reads. The dashboard
+      // tracker supersedes older catalog requests when this refresh starts.
+      setCustomers(list => list.map(c => c.id === customerId ? { ...c, is_active: restore } : c));
+      if (customerEditingId === customerId) handleCancelCustomerEdit();
+      if (selectedCustomerPaymentId === customerId) resetCustomerPaymentForm();
+      if (viewCustomerHistoryId === customerId) setViewCustomerHistoryId(null);
+      setArchiveNotice({ org, failed: false, text: customer.customer_name + " · " + t(restore ? "page.customerRestored" : "page.customerArchived") });
+      void fetchCustomers(org);
+      void createAuditLog({
+        action: restore ? "restored" : "archived",
+        entity_type: "customer", entity_id: customerId, entity_label: customer.customer_name,
+        description: t(restore ? "page.restoredCustomer" : "page.archivedCustomer").replace("{name}", customer.customer_name),
+        old_values: { is_active: !restore }, new_values: { is_active: restore },
+      });
+    } catch (error) {
+      setArchiveNotice({ org, failed: true, text: error instanceof Error ? error.message : t(restore ? "page.failedRestoreCustomer" : "page.failedArchiveCustomer") });
+    } finally {
+      statusLock.current = false;
+      setChangingCustomer(null);
     }
-    setCustomersLoading(true);
-
-    const customerToRestore = customers.find((c) => c.id === customerId);
-    const response = await authorizedFetch(`/api/customers/${customerId}`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "restore" }),
-    });
-    const result = await response.json();
-
-    setCustomersLoading(false);
-
-    if (!response.ok || !result.ok) {
-      setCustomerError(result.error ?? t('page.failedRestoreCustomer'));
-      return;
-    }
-
-    await createAuditLog({
-      action: "restored",
-      entity_type: "customer",
-      entity_id: customerId,
-      entity_label: customerToRestore?.customer_name ?? customerId,
-      description: t('page.restoredCustomer').replace('{name}', customerToRestore?.customer_name ?? customerId),
-    });
-    setCustomerMessage(t('page.customerRestored'));
-    fetchCustomers();
   };
-
-  const handleDeleteCustomer = async (customerId: string) => {
-    await handleArchiveCustomer(customerId);
-  };
+  const handleRestoreCustomer = (id: string) => changeCustomerStatus(id, true);
 
   const resetSupplierFormFields = () => {
     setSupplierEditingId(null);
@@ -13742,6 +13711,7 @@ export default function Home() {
   const [showArchived, setShowArchived] = useState(false);
   const [historyStart, setHistoryStart] = useState("");
   const [collectionId, setCollectionId] = useState("");
+  const { active: activeCatalog, activeIds: catalogIds } = useMemo(() => customerScope(visibleCustomers), [visibleCustomers]);
   const catalog = useMemo(() => visibleCustomers.filter(c => (c.is_active === false) === showArchived), [visibleCustomers, showArchived]);
   const customerSectionSuggestionData = useMemo(
     () => buildCustomerSuggestionData(catalog),
@@ -13891,7 +13861,7 @@ export default function Home() {
   const activeIds = new Set(activeAccounts.map(c => c.id));
   const overall = totals(book.rows.filter(tx => tx.customer_id && activeIds.has(tx.customer_id)), todayDateValue);
   const canCollect = canAccessSection("customer-payments");
-  const collectionRows = book.accounts.get(selectedCustomerPaymentId ?? "")?.due ?? [];
+  const collectionRows = selectedCustomerPaymentId && activeIds.has(selectedCustomerPaymentId) ? book.accounts.get(selectedCustomerPaymentId)?.due ?? [] : [];
   const collection = collectionRows.find(row => row.id === collectionId);
   function chooseInvoice(id: string, customerId = selectedCustomerPaymentId) {
     const invoice = book.accounts.get(customerId ?? "")?.due.find(row => row.id === id);
@@ -13910,7 +13880,7 @@ export default function Home() {
     setCustomerWorkspaceTab("payments");
     scrollPaymentFormIntoView();
   }
-  const historyProps = { book, organizationId: currentOrganizationId, pay: canCollect ? openCollection : undefined, restore: handleRestoreCustomer };
+  const historyProps = { book, organizationId: currentOrganizationId, pay: canCollect ? openCollection : undefined, restore: handleRestoreCustomer, pending: changingCustomer !== null };
   const accountTabs = { management: t("customers.management"), history: t("customers.tabHistory"), payments: "Customer Payments", credit: "Customer Credit" };
   // Overselling warning (not a block — policy direction pending): warn
   // as soon as quantity+bonus passes available stock, whichever the
@@ -14249,7 +14219,8 @@ export default function Home() {
       .map((invoice) => getDateOnly(invoice.transaction?.credit_due_date))
       .filter((date): date is string => Boolean(date))
       .sort()[0] ?? null;
-  const customerPaymentHistory = customerPayments
+  const activePayments = customerPayments.filter(p => catalogIds.has(p.customer_id));
+  const customerPaymentHistory = activePayments
     .map((payment) => {
       const paymentId = String(payment.id ?? "");
       const paymentAmount = safeNumber(payment.amount);
@@ -14305,7 +14276,7 @@ export default function Home() {
     const term = customerPaymentSearch.trim().toLowerCase();
     if (!term) return [];
     const matchedCustomerIds = new Set(
-      customers
+      activeCatalog
         .filter((customer) => (customer.customer_name ?? "").toLowerCase().includes(term))
         .map((customer) => customer.id)
     );
@@ -15222,7 +15193,7 @@ export default function Home() {
   // atomic sale RPC writes for cash sales), and an outstanding that also
   // netted returns invisibly — so rows could not foot (500 − 350 ≠ 50)
   // and a cash-only customer showed "Total Sales 0" beside real payments.
-  const receivablesStats = customers.map((customer) => {
+  const receivablesStats = activeCatalog.map((customer) => {
     const allocations = salesTransactions
       .filter((tx) => tx.customer_id === customer.id && tx.payment_type === "credit")
       .map((tx) => {
@@ -15443,7 +15414,7 @@ export default function Home() {
     }, []);
 
   const totalProducts = products.length;
-  const totalCustomers = customers.length;
+  const totalCustomers = activeCatalog.length;
   const totalSuppliers = suppliers.length;
   const totalReceivables = receivablesStats.reduce((sum, customer) => sum + customer.outstanding, 0);
   const totalPayables = payablesStats.reduce((sum, supplier) => sum + supplier.remainingPayable, 0);
@@ -22368,11 +22339,11 @@ export default function Home() {
           description: t('summary.customerPaymentsDesc'),
           onOpen: () => handleSectionChange("customer-payments"),
           metrics: [
-            { label: t('summary.payments'), value: String(customerPayments.length), readStatus: dashboardReadStatusFor("customer-payments"), lastSuccessfulAt: dashboardLastSuccessFor("customer-payments") },
-            { label: t('summary.totalReceived'), value: money(excludeVoidedPayments(customerPayments).reduce((total, payment) => total + safeNumber(payment?.amount), 0)), readStatus: dashboardReadStatusFor("customer-payments"), lastSuccessfulAt: dashboardLastSuccessFor("customer-payments") },
+            { label: t('summary.payments'), value: String(activePayments.length), readStatus: dashboardReadStatusFor("customer-payments"), lastSuccessfulAt: dashboardLastSuccessFor("customer-payments") },
+            { label: t('summary.totalReceived'), value: money(excludeVoidedPayments(activePayments).reduce((total, payment) => total + safeNumber(payment?.amount), 0)), readStatus: dashboardReadStatusFor("customer-payments"), lastSuccessfulAt: dashboardLastSuccessFor("customer-payments") },
           ],
           rowsLabel: t('summary.recentPayments'),
-          rows: [...customerPayments].reverse().slice(0, 4).map((payment) => ({ label: formatDateTime(payment?.payment_date ?? payment?.created_at), value: money(payment?.amount) })),
+          rows: [...activePayments].reverse().slice(0, 4).map((payment) => ({ label: formatDateTime(payment?.payment_date ?? payment?.created_at), value: money(payment?.amount) })),
           rowsReadStatus: dashboardReadStatusFor("customer-payments"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("customer-payments"),
           emptyText: t('payments.noneYet'),
@@ -22414,7 +22385,7 @@ export default function Home() {
           onOpen: () => handleSectionChange("customers"),
           metrics: [{ label: t('summary.customersLabel'), value: String(totalCustomers), readStatus: dashboardReadStatusFor("customers"), lastSuccessfulAt: dashboardLastSuccessFor("customers") }],
           rowsLabel: t('summary.newestCustomers'),
-          rows: [...customers].reverse().slice(0, 4).map((customer) => ({ label: customer.customer_name, value: customer.city ?? customer.phone ?? "" })),
+          rows: [...activeCatalog].reverse().slice(0, 4).map((customer) => ({ label: customer.customer_name, value: customer.city ?? customer.phone ?? "" })),
           emptyText: t('summary.noCustomers'),
           rowsReadStatus: dashboardReadStatusFor("customers"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("customers"),
@@ -26599,7 +26570,7 @@ export default function Home() {
                  className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                >
                  <option value="">{t('payments.selectCustomer')}</option>
-                 {customers.map((c) => (
+                 {activeCatalog.map((c) => (
                    <option key={c.id} value={c.id}>{c.customer_name}</option>
                  ))}
                </select>
@@ -28733,7 +28704,16 @@ export default function Home() {
 
         {activeSectionAllowed && activeSection === "customers" && (
         <section className="workspace-section">
-          {currentProfile?.role === "owner" && <SetupReview entity="customers" onSaved={() => { void fetchCustomers(); }} />}
+          {currentProfile?.role === "owner" && !bookBusy && !book.error && (
+            <SetupReview key={JSON.stringify([currentOrganizationId, ...catalogIds])} entity="customers"
+              activeCustomers={activeCatalog} onSaved={() => { void fetchCustomers(); }} />
+          )}
+          {archiveNotice && archiveNotice.org === currentOrganizationId && (
+            <div role={archiveNotice.failed ? "alert" : "status"} className="fixed inset-x-4 bottom-6 z-50 mx-auto flex max-w-lg items-center justify-between gap-3 rounded border border-border bg-card p-4 shadow-xl">
+              <span className={archiveNotice.failed ? "text-destructive" : "text-success"}>{archiveNotice.text}</span>
+              <button type="button" className="min-h-11 min-w-11" aria-label={t("common.close")} onClick={() => setArchiveNotice(null)}>×</button>
+            </div>
+          )}
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">
               {accountTabs[customerWorkspaceTab]}
@@ -29146,6 +29126,7 @@ export default function Home() {
                           {customer.is_active === false ? (
                             <button
                               type="button"
+                              disabled={changingCustomer !== null}
                               onClick={() => handleRestoreCustomer(customer.id)}
                               className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary transition hover:bg-primary/5"
                             >
@@ -29154,10 +29135,11 @@ export default function Home() {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => handleArchiveCustomer(customer.id)}
+                              disabled={changingCustomer !== null || !account}
+                              onClick={() => changeCustomerStatus(customer.id, false)}
                               className="min-h-11 rounded border border-destructive px-3 py-1 text-sm text-destructive transition hover:bg-destructive/5"
                             >
-                              {t('products.archive')}
+                              {changingCustomer === customer.id ? t('common.loading') : t('products.archive')}
                             </button>
                           )}
                           {remindLink && (

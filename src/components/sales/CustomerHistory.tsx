@@ -1,5 +1,5 @@
 "use client";
-import { isVoidedPayment } from "@/lib/payments/voided-payments";
+import type { Customer } from "@/lib/tradeos/types";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
@@ -22,6 +22,7 @@ type AssignmentOptions = {
   routeStops: Array<{ route_id: string; customer_id: string }>;
 };
 import {
+  ledgerPayments,
   accountRows,
   totals,
   empty,
@@ -34,7 +35,7 @@ const money = formatBooksMoney;
 const showDate = (value?: string | null) => value?.slice(0, 10) || "—";
 export function useAccounts(
   organizationId: string | null,
-  customers: unknown,
+  customers: Customer[],
   today: string,
   currency: string,
 ) {
@@ -62,7 +63,13 @@ export function useAccounts(
       active = false;
     };
   }, [key, organizationId, customers]);
-  const data = snapshot?.key === key ? snapshot.data : empty;
+  const raw = snapshot?.key === key ? snapshot.data : empty;
+  // An account refresh can finish after an archive. The catalog owns active status.
+  const data = useMemo(() => {
+    const statuses = new Map(customers.map(c => [c.id, c.is_active !== false]));
+    return { ...raw, customers: raw.customers.map(c =>
+      ({ ...c, is_active: statuses.get(c.id) ?? c.is_active })) };
+  }, [raw, customers]);
   const rows = useMemo(() => accountRows(data), [data]);
   const accounts = useMemo(() => {
     const grouped = new Map<string, Invoice[]>();
@@ -160,13 +167,9 @@ export function PaymentLedger({
       list.push(invoices.get(a.sales_transaction_id) ?? "—");
       links.set(a.customer_payment_id, list);
     }
-  const rows = book.data.payments
-    .filter(
-      (p) =>
-        !isVoidedPayment(p) &&
-        (!id || p.customer_id === id) &&
-        (!method || method === p.payment_method),
-    )
+  const payments = ledgerPayments(book.data, id);
+  const rows = payments
+    .filter(p => !method || method === p.payment_method)
     .map((p) => [
       (p.payment_date || p.created_at).slice(0, 10),
       names.get(p.customer_id ?? "") ?? "—",
@@ -200,7 +203,7 @@ export function PaymentLedger({
           onChange={(e) => filter(e.target.value)}
         >
           <option value="">All methods</option>
-          {Array.from(new Set(book.data.payments.map((p) => p.payment_method)))
+          {Array.from(new Set(payments.map((p) => p.payment_method)))
             .filter(Boolean)
             .map((m) => (
               <option key={m}>{m}</option>
@@ -347,6 +350,7 @@ export default function CustomerHistory({
   initialId,
   pay,
   restore,
+  pending,
 }: {
   book: Book;
   organizationId: string | null;
@@ -354,6 +358,7 @@ export default function CustomerHistory({
   initialId?: string;
   pay?: Pay;
   restore: Pay;
+  pending: boolean;
 }) {
   const { t } = useRegional();
   const { data, loading, error } = book;
@@ -363,7 +368,8 @@ export default function CustomerHistory({
     () => data.customers.filter((c) => (c.is_active === false) === archived),
     [data, archived],
   );
-  const [selectedId, select] = useState(customerId ?? initialId ?? "");
+  const [requestedId, select] = useState(customerId ?? initialId ?? "");
+  const selectedId = customerId ?? (options.some(c => c.id === requestedId) ? requestedId : "");
   function setSelectedId(id: string) {
     setAssignmentTerritoryId(undefined);
     setAssignmentRouteId(undefined);
@@ -749,7 +755,7 @@ export default function CustomerHistory({
               </h3>
             )}
             {customer.is_active === false ? (
-              <button className={button} onClick={() => restore(customer.id)}>
+              <button disabled={pending} className={button} onClick={() => restore(customer.id)}>
                 Archived · Restore
               </button>
             ) : (
