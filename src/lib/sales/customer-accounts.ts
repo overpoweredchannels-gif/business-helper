@@ -231,3 +231,22 @@ export function ledgerPayments(data: Data, customerId?: string) {
   return data.payments.filter(p => !isVoidedPayment(p) &&
     (customerId ? p.customer_id === customerId : activeIds.has(p.customer_id ?? "")));
 }
+
+export function collectionMethod(data: Data, id: string, preferred?: string | null) {
+  const valid = (m?: string | null) => m === "cash" || m === "bank" || m === "card" || m === "other" ? m : null;
+  const stored = valid(preferred);
+  if (stored) return stored;
+  // "credit" is a sale term, not a collection method.
+  const day = (p: PaymentRow) => (p.payment_date || p.created_at).slice(0, 10);
+  const last = ledgerPayments(data, id).sort((a, b) =>
+    day(b).localeCompare(day(a)) || b.created_at.localeCompare(a.created_at)
+  )[0];
+  return valid(last?.payment_method) ?? "cash";
+}
+
+export function customerAlert(balance: ReturnType<typeof totals>, policy?: string | null) {
+  if (balance.outstanding && (!policy || policy === "cash_only"))
+    return balance.overdue ? "Cash Only · Overdue" : "Cash Only · Balance due";
+  if (balance.overdue) return "Overdue";
+  return balance.due.length ? balance.due.length + " unpaid" : "No alerts";
+}

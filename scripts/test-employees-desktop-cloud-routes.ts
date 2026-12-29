@@ -105,8 +105,7 @@ async function main() {
   assert.doesNotMatch(employee, /\bauthorizedFetch\(/);
   assert.doesNotMatch(employee, /\.json\(\)/);
   const history = read("src/components/sales/CustomerHistory.tsx");
-  assert.match(history, /cloudFetch\("\/api\/customers\/assignment-options"\)[\s\S]*?readJsonBody\(response\)/);
-  assert.match(history, /cloudFetch\(`\/api\/identity\/employees\/[\s\S]*?readJsonBody\(response\)/);
+  assert.doesNotMatch(history, /assignment-options|assignCompleteRoute|saveIndividualAssignment/);
   const customers = read("src/app/api/customers/route.ts");
   assert.match(customers, /async function runPOST[\s\S]*?createSupabaseUserClient\(getAccessToken/);
   const manifest = JSON.parse(read("DESKTOP_ROUTE_CLASSIFICATION.json"));

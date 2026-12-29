@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { customerScope, ledgerPayments, accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
+import { collectionMethod, customerScope, ledgerPayments, accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
 import { formatBooksAmount } from "../src/lib/books/format";
 
 const day = "2026-12-29";
@@ -16,6 +16,16 @@ const data = {
   ],
   allocations: [{ customer_payment_id: "void", sales_transaction_id: tx.id, amount: 1.33 }],
 };
+const receipts = { ...empty, payments: [
+  { ...base, id: "last", amount: 1, payment_date: day, payment_method: "bank" },
+  { ...base, id: "old", amount: 1, payment_date: "2026-12-01", payment_method: "card" },
+  { ...base, id: "void", amount: 1, payment_date: "2026-12-30", payment_method: "other", voided_at: day },
+] };
+assert.equal(collectionMethod(receipts, "fixture", "card"), "card");
+assert.equal(collectionMethod(receipts, "fixture", "credit"), "bank");
+assert.equal(collectionMethod(receipts, "fixture"), "bank");
+assert.equal(collectionMethod(receipts, "different"), "cash");
+
 const balance = totals(accountRows(data), day);
 assert.deepEqual([balance.rows.length, balance.total, balance.paid, balance.returned, balance.outstanding, balance.overdue, balance.late], [1, 1588.9, 1568.14, 19.43, 1.33, 1.33, 1]);
 for (const currency of ["EUR", "PKR", "USD", "GBP"] as const) {

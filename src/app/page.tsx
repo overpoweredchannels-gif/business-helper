@@ -211,9 +211,9 @@ import TerritoriesManager from "@/components/fsm/TerritoriesManager";
 import RoutesManager from "@/components/fsm/RoutesManager";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
-import { customerScope, validCollection } from "@/lib/sales/customer-accounts";
+import { collectionMethod, customerScope, validCollection } from "@/lib/sales/customer-accounts";
 import { CustomerDirectory } from "@/components/customers/CustomerDirectory";
-import { CardDialog, control as profileControl } from "@/components/employees/CardControls";
+import { control as profileControl } from "@/components/employees/CardControls";
 import CustomerHistory, { useAccounts } from "@/components/sales/CustomerHistory";
 import {
   aiAssistantExampleCommands,
@@ -856,6 +856,8 @@ export default function Home() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [customerEditingId, setCustomerEditingId] = useState<string | null>(null);
   const [viewCustomerHistoryId, setViewCustomerHistoryId] = useState<string | null>(null);
+  const customerListScroll = useRef(0);
+  const [customerDefault, setCustomerDefault] = useState("");
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [customerPurchasePeriod, setCustomerPurchasePeriod] = useState<"today" | "7d" | "30d">("30d");
   const [customerNotes, setCustomerNotes] = useState("");
@@ -1018,6 +1020,7 @@ export default function Home() {
     setProductSearch("");
     setCustomerSearch("");
     setCustomerEditingId(null);
+    setCustomerDefault("");
     setViewCustomerHistoryId(null);
     setAddingCustomer(false);
     setSelectedProductId(null);
@@ -6201,7 +6204,13 @@ export default function Home() {
       setCustomerPaymentNotes("");
       setCustomerPaymentReference("");
       setCustomerPaymentDate(toDateInputValue(new Date()));
-      setCustomerPaymentMethod("cash");
+      // Keep an explicit collection preference for the next receipt. Otherwise
+      // the just-confirmed method is now the most recent payment.
+      const preferred = profileCustomer?.preferred_payment_method;
+      setCustomerPaymentMethod(collecting
+        ? preferred === "cash" || preferred === "bank" || preferred === "card" || preferred === "other"
+          ? preferred : customerPaymentMethod
+        : "cash");
       setCustomerPaymentAllocationsByInvoice({});
       await fetchCustomerPayments(currentOrganizationId);
       await fetchCustomerPaymentAllocations(currentOrganizationId);
@@ -11038,6 +11047,7 @@ export default function Home() {
       credit_days: requiresCreditDays ? parsedCreditDays : 0,
       allow_over_limit: requiresCreditLimit ? allowOverLimit : false,
       allow_overdue_sales: requiresCreditDays ? allowOverdueSales : false,
+      preferred_payment_method: customerDefault || null,
       notes: customerNotes.trim() || null,
     };
 
@@ -11210,6 +11220,7 @@ export default function Home() {
     setCreditDays("");
     setAllowOverLimit(false);
     setAllowOverdueSales(false);
+    setCustomerDefault("");
     setCustomerNotes("");
     fetchCustomers();
   };
@@ -11236,6 +11247,7 @@ export default function Home() {
     setCreditDays(customer.credit_days != null ? String(customer.credit_days) : "");
     setAllowOverLimit(!!customer.allow_over_limit);
     setAllowOverdueSales(!!customer.allow_overdue_sales);
+    setCustomerDefault(customer.preferred_payment_method ?? "");
     setCustomerNotes(customer.notes ?? "");
     setCustomerError(null);
     setCustomerMessage(null);
@@ -11243,7 +11255,9 @@ export default function Home() {
 
   const handleViewCustomerHistory = (customerId: string) => {
     setArchiveNotice(null);
+    customerListScroll.current = window.scrollY;
     setViewCustomerHistoryId(customerId);
+    window.scrollTo(0, 0);
   };
 
   const handleCancelCustomerEdit = () => {
@@ -11265,6 +11279,7 @@ export default function Home() {
     setCreditDays("");
     setAllowOverLimit(false);
     setAllowOverdueSales(false);
+    setCustomerDefault("");
     setCustomerNotes("");
     setCustomerError(null);
     setCustomerMessage(null);
@@ -13901,6 +13916,7 @@ export default function Home() {
     if (customerPaymentSavingRef.current) return;
     handleCancelCustomerPaymentEdit();
     setSelectedCustomerPaymentId(id || null);
+    setCustomerPaymentMethod(collectionMethod(book.data, id, profileCustomer?.preferred_payment_method));
     const due = book.accounts.get(id)?.due;
     chooseInvoice(due?.length === 1 ? due[0].id : "", id);
     setCustomerPaymentAccount(null);
@@ -13911,6 +13927,7 @@ export default function Home() {
     if (customerPaymentSavingRef.current || statusLock.current) return;
     if (selectedCustomerPaymentId === viewCustomerHistoryId) handleCancelCustomerPaymentEdit();
     setViewCustomerHistoryId(null);
+    requestAnimationFrame(() => window.scrollTo(0, customerListScroll.current));
   }
   // Overselling warning (not a block — policy direction pending): warn
   // as soon as quantity+bonus passes available stock, whichever the
@@ -28762,6 +28779,7 @@ export default function Home() {
 
         {activeSectionAllowed && activeSection === "customers" && (
           <section className="workspace-section operations-screen">
+            <div hidden={!!profileCustomer || addingCustomer || !!customerEditingId}>
             <CustomerDirectory
               key={searchScopeKey}
               title={t("customers.title")}
@@ -28864,15 +28882,13 @@ export default function Home() {
                 )
               }
             />
+            </div>
             {(addingCustomer || customerEditingId) && (
-              <CardDialog
-                wide
-                title={customerEditingId ? t("customers.editCustomer") : "Add customer"}
-                back={customerEditingId ? "Profile" : "Customers"}
-                onClose={() => {
-                  if (!customersLoading) handleCancelCustomerEdit();
-                }}
-              >
+              <section className="space-y-4">
+                <button className={profileControl} disabled={customersLoading} onClick={handleCancelCustomerEdit}>
+                  ← Back to {customerEditingId ? "customer" : "Customers"}
+                </button>
+                <h1 className="text-3xl font-semibold">{customerEditingId ? t("customers.editCustomer") : "Add customer"}</h1>
                 {customerError && (
                   <p role="alert" className="mb-3 text-sm text-destructive">
                     {customerError}
@@ -29073,6 +29089,17 @@ export default function Home() {
                     </div>
                   )}
 
+                  <label className="flex min-w-0 flex-col gap-2 text-sm">
+                    Default payment method
+                    <select className="min-h-11 rounded border border-input px-3" value={customerDefault} onChange={e => setCustomerDefault(e.target.value)}>
+                      <option value="">Automatic (last payment, then Cash)</option>
+                      <option value="cash">{t("money.cash")}</option>
+                      <option value="bank">{t("money.bank")}</option>
+                      <option value="card">{t("money.card")}</option>
+                      <option value="other">{t("money.cheque")}</option>
+                      {customerDefault === "credit" && <option value="credit">Credit sales · Automatic collection</option>}
+                    </select>
+                  </label>
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
                     <span>{t("sell.notesOptional")}</span>
                     <input
@@ -29097,7 +29124,7 @@ export default function Home() {
                     Cancel
                   </button>
                 </div>
-              </CardDialog>
+              </section>
             )}
             {profileCustomer &&
               !customerEditingId &&
@@ -29130,12 +29157,6 @@ export default function Home() {
                   !parseWhatsAppNumber(customer.whatsapp) &&
                   !parseWhatsAppNumber(customer.phone);
                 return (
-                  <CardDialog
-                    wide
-                    back={archived ? "Archived customers" : "Customers"}
-                    title={customer.customer_name}
-                    onClose={closeCustomerProfile}
-                  >
                     <div className="responsive-content min-w-0">
                       {archiveNotice?.failed && archiveNotice.org === currentOrganizationId && (
                         <p role="alert" className="mb-3 text-destructive">{archiveNotice.text}</p>
@@ -29143,7 +29164,8 @@ export default function Home() {
                       <CustomerHistory
                         key={customer.id}
                         {...historyProps}
-                        customerId={customer.id}
+                        customer={customer}
+                        onBack={closeCustomerProfile}
                         actions={
                           <>
                             {canManageCustomers && !archived && !isWalk && (
@@ -29397,7 +29419,6 @@ export default function Home() {
                         }
                       />
                     </div>
-                  </CardDialog>
                 );
               })()}
           </section>

@@ -562,3 +562,55 @@
 @media(max-width:1023px){.hybrid-sidebar .hybrid-edit-favourites{min-height:44px}}
 @media(max-width:1023px),(max-height:900px){.hybrid-sidebar .hybrid-pins{padding-inline-end:32px!important}.hybrid-sidebar .hybrid-edit-favourites{width:28px;overflow:hidden;font-size:0!important}}
 .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer button span{font-size:0!important}
+
+/* Reserve a separate track for Edit. Long translated labels wrap within a pin. */
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding-inline-end: 36px !important;
+  position: relative;
+}
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-pins .hybrid-edit-favourites {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  width: 32px;
+  min-height: 32px;
+}
+.hybrid-sidebar .hybrid-edit-favourites span { display: none; }
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins .hybrid-pin { min-width: 0; padding: 0; }
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins .aankh-nav-item {
+  min-width: 0;
+  padding-inline: 3px;
+  gap: 4px;
+  font-size: 12px;
+}
+.hybrid-sidebar .hybrid-nav .hybrid-pins .hybrid-nav-label {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.hybrid-sidebar .hybrid-nav .hybrid-pins .pin-current { display: none; }
+.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-y: auto;
+}
+.hybrid-sidebar .sidebar-footer.hybrid-footer > * { grid-column: 1 / -1; }
+.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .hybrid-help { grid-column: 1; order: 2; }
+.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .workspace-credit {
+  grid-column: 2;
+  order: 2;
+  font-size: 11px;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+/* On Sales the header scrolls away with the form, even when it wraps.
+   Keep the label in view when focus or a scanner scrolls an input to the top. */
+.aankh-owner-frame:has(.sales-workspace) :is(.aankh-workspace-sticky, .aankh-workspace-header) {
+  position: relative;
+  top: auto;
+}
+.sales-workspace :is(input, select, textarea) { scroll-margin-block-start: 4rem; }
