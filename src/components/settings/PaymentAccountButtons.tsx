@@ -119,8 +119,20 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
         const discount = document.querySelector<HTMLElement>('#pos-invoice-discount-type');
         if (discount && discount.getClientRects().length > 0) { discount.focus(); return; }
       }
-      const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
       const buttons = Array.from(groupRef.current?.querySelectorAll<HTMLButtonElement>('[data-pay-option]') ?? []);
+      // POS chain edges (Umair 2026-12-29): ArrowLeft on the first
+      // payment option goes back to the last product line's Remove;
+      // ArrowRight on the last option goes on to Total Bill Discount.
+      // Between options, Left/Right browse Cash/Card/accounts/Split.
+      if (!row && event.key === 'ArrowLeft' && index === 0) {
+        const removes = Array.from(document.querySelectorAll<HTMLElement>('[data-pos-remove]')).filter((el) => el.getClientRects().length > 0);
+        if (removes.length) { removes[removes.length - 1].focus(); return; }
+      }
+      if (!row && event.key === 'ArrowRight' && index === buttons.length - 1) {
+        const discount = document.querySelector<HTMLElement>('#pos-invoice-discount-type');
+        if (discount && discount.getClientRects().length > 0) { discount.focus(); return; }
+      }
+      const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
       buttons[(index + delta + buttons.length) % buttons.length]?.focus();
       return;
     }

@@ -303,6 +303,11 @@ type QueueOutcome = {
   confirmedCount: number;
   confirmedResults: AtomicSaleResult[];
   rejectedMessages: string[];
+  /** Why the drain stopped with sales still queued (ambiguous submit:
+   * timeout / lost response / status unreachable). Null when the
+   * queue drained or only final rejections remain. The UI shows this
+   * reason instead of a bare "waiting to sync" (Umair 2026-12-29). */
+  failureReason: string | null;
   remaining: number;
 };
 
@@ -355,6 +360,7 @@ async function processQueueLocked(
   let ownApproval: SaleApprovalSubmission | null = null;
   let parkedOwn: PendingSale | null = null;
   let parkedReason: string | null = null;
+  let failureReason: string | null = null;
   // Walk from the head; an ambiguous head stops the drain and keeps the
   // rest queued, in order. A rejected head is final and skipped.
   while (queue.length > 0) {
@@ -384,7 +390,12 @@ async function processQueueLocked(
         addQueueNotice(scope, `${status.data.orderNumber} was submitted for approval.`);
         continue;
       }
-      if (status.error) break;
+      // A failed status check must not stop the drain (Umair
+      // 2026-12-29: online sales sat "waiting to sync" forever when
+      // only the status RPC failed). Fall through to the submit: it
+      // carries the same idempotency request_id, so an already
+      // committed sale replays instead of double-posting, and the
+      // submit's own status check reports the real failure reason.
     }
     try {
       const submission = await submitAtomicSale(supabase, scope, head);
@@ -430,6 +441,7 @@ async function processQueueLocked(
         addQueueNotice(scope, caught.message);
         continue;
       }
+      failureReason = caught instanceof Error ? caught.message : "Sale status could not be confirmed.";
       break;
     }
   }
@@ -445,6 +457,7 @@ async function processQueueLocked(
     confirmedCount,
     confirmedResults,
     rejectedMessages,
+    failureReason,
     remaining: queue.length,
   };
 }
@@ -452,7 +465,7 @@ async function processQueueLocked(
 export type CreateAtomicSaleResult =
   | { result: AtomicSaleResult; previousPendingConfirmed: boolean }
   | { approval: SaleApprovalSubmission; confirmedCount: number }
-  | { queued: true; attempt: PendingSale; position: number; confirmedCount: number; rejectedMessages: string[] }
+  | { queued: true; attempt: PendingSale; position: number; confirmedCount: number; rejectedMessages: string[]; failureReason: string | null }
   /** Slice S3 (desktop only): the server refused the sale and it was
    * parked in Sync issues. The sale is safe on this device with its
    * provisional number — the caller shows the provisional receipt for
@@ -484,6 +497,7 @@ export async function createAtomicSale(
       position: outcome.ownPosition,
       confirmedCount: outcome.confirmedCount,
       rejectedMessages: outcome.rejectedMessages,
+      failureReason: outcome.failureReason,
     };
   }
   if (outcome.rejectedMessages.length > 0) {
@@ -500,9 +514,14 @@ export async function createAtomicSale(
 export async function reconcilePendingAtomicSale(
   supabase: SupabaseClient,
   scope: string,
-): Promise<{ result: AtomicSaleResult; previousPendingConfirmed: true } | null> {
+): Promise<
+  | { result: AtomicSaleResult; previousPendingConfirmed: true }
+  | { result: null; failureReason: string | null; rejectedMessages: string[]; remaining: number }
+> {
   const outcome = await runSerialized(scope, () => processQueueLocked(supabase, scope, null, true));
-  if (outcome.confirmedResults.length === 0) return null;
+  if (outcome.confirmedResults.length === 0) {
+    return { result: null, failureReason: outcome.failureReason, rejectedMessages: outcome.rejectedMessages, remaining: outcome.remaining };
+  }
   // The recovery UI shows one receipt: the most recent confirmed sale.
   // (Every confirmed sale is visible in the sales history after refetch.)
   return {
@@ -511,7 +530,7 @@ export async function reconcilePendingAtomicSale(
   };
 }
 
-export type DrainResult = { confirmedCount: number; rejectedMessages: string[]; remaining: number };
+export type DrainResult = { confirmedCount: number; rejectedMessages: string[]; failureReason: string | null; remaining: number };
 
 export async function drainPendingSalesQueue(
   supabase: SupabaseClient,
@@ -521,6 +540,7 @@ export async function drainPendingSalesQueue(
   return {
     confirmedCount: outcome.confirmedCount,
     rejectedMessages: outcome.rejectedMessages,
+    failureReason: outcome.failureReason,
     remaining: outcome.remaining,
   };
 }
@@ -550,6 +570,7 @@ export async function requeueParkedSale(
     return {
       confirmedCount: outcome.confirmedCount,
       rejectedMessages: outcome.rejectedMessages,
+      failureReason: outcome.failureReason,
       remaining: outcome.remaining,
     };
   });

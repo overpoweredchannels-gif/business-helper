@@ -12,6 +12,7 @@ import TemplateCustomizer from "@/components/print/TemplateCustomizer";
 interface LoadFormLine {
   product_id: number | string;
   product_name: string;
+  units_per_pack: number | null;
   unit_type: string | null;
   subunit_type: string | null;
   main_qty: number;
@@ -41,6 +42,27 @@ interface LoadFormBrand {
 interface Option {
   id: string;
   label: string;
+}
+
+interface RecentInvoice {
+  transaction_id: string;
+  invoice_number: string;
+  sale_date: string | null;
+  customer_id: string | null;
+  customer_name: string;
+  shop_name: string | null;
+  salesman_id: string | null;
+  salesman_name: string;
+  grand_total: number;
+  lines: {
+    product_id: string | number;
+    product_name: string;
+    unit_type: string | null;
+    subunit_type: string | null;
+    unit_mode: "main" | "subunit" | null;
+    quantity: number;
+    line_total: number;
+  }[];
 }
 
 type RangeKey = "today" | "last7" | "last30" | "custom";
@@ -79,6 +101,10 @@ export default function LoadFormGenerator() {
   const [orgBranding, setOrgBranding] = useState<{ name?: string; address?: string; city?: string; phone?: string } | null>(null);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("default-load-form");
+  const [recentInvoices, setRecentInvoices] = useState<RecentInvoice[]>([]);
+  const [selectedInvoices, setSelectedInvoices] = useState<string[]>([]);
+  const [invoicesLoading, setInvoicesLoading] = useState(false);
+  const [invoicesError, setInvoicesError] = useState<string | null>(null);
 
   // Fetch options + org branding + templates on mount
   useEffect(() => {
@@ -128,6 +154,41 @@ export default function LoadFormGenerator() {
     }
   }, [selectedTemplateId, templates]);
 
+  // Customer(s) selected -> their recent invoices in the chosen period, so
+  // the user ticks exactly which invoices go on the load form. There is no
+  // delivered/undelivered flag on a sale in the system yet, so "recent in
+  // period" is the closest honest list; the tick is what decides loading.
+  useEffect(() => {
+    if (selectedCustomers.length === 0) return; // panel hidden; invoice mode gated below
+    let cancelled = false;
+    setInvoicesLoading(true);
+    const params = new URLSearchParams({ customer_ids: selectedCustomers.join(",") });
+    if (selectedSalesmen.length > 0) params.set("salesman_ids", selectedSalesmen.join(","));
+    const from = dateFrom || new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10);
+    const to = dateTo || new Date().toISOString().slice(0, 10);
+    params.set("date_from", from);
+    params.set("date_to", to);
+    authorizedFetch(`/api/sales/invoices/query?${params.toString()}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (!data?.ok) throw new Error(data?.error || "Could not load invoices for the selected customers.");
+        const docs = (Array.isArray(data.docs) ? data.docs : []) as RecentInvoice[];
+        docs.sort((a, b) => String(b.sale_date ?? "").localeCompare(String(a.sale_date ?? "")));
+        setRecentInvoices(docs);
+        setSelectedInvoices((prev) => prev.filter((id) => docs.some((d) => d.transaction_id === id)));
+        setInvoicesError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setRecentInvoices([]);
+          setInvoicesError(err instanceof Error ? err.message : "Could not load invoices for the selected customers.");
+        }
+      })
+      .finally(() => { if (!cancelled) setInvoicesLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedCustomers, selectedSalesmen, dateFrom, dateTo]);
+
   const toggle = (list: string[], id: string, setList: (v: string[]) => void) =>
     setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
@@ -159,7 +220,71 @@ export default function LoadFormGenerator() {
     setRangeKey("custom");
   };
 
+  const buildSummaryFromInvoices = (): LoadFormSummary => {
+    const chosen = recentInvoices.filter((inv) => selectedInvoices.includes(inv.transaction_id));
+    const bySalesman = new Map<string, { name: string; customers: Map<string, LoadFormCustomer> }>();
+    for (const inv of chosen) {
+      const smId = selectedSalesmen.length > 0 ? (inv.salesman_id ?? "unknown") : "all";
+      if (!bySalesman.has(smId)) bySalesman.set(smId, { name: inv.salesman_name || "", customers: new Map() });
+      const sm = bySalesman.get(smId)!;
+      const custKey = inv.customer_id ?? inv.customer_name;
+      if (!sm.customers.has(custKey)) {
+        sm.customers.set(custKey, {
+          customer_id: inv.customer_id,
+          customer_name: inv.shop_name ? `${inv.shop_name} (${inv.customer_name})` : inv.customer_name,
+          lines: [], total_value: 0, bonus_value: 0,
+        });
+      }
+      const grp = sm.customers.get(custKey)!;
+      for (const line of inv.lines) {
+        let agg = grp.lines.find((l) => String(l.product_id) === String(line.product_id));
+        if (!agg) {
+          agg = {
+            product_id: line.product_id, product_name: line.product_name, units_per_pack: null,
+            unit_type: line.unit_type, subunit_type: line.subunit_type,
+            main_qty: 0, subunit_qty: 0, bonus_main_qty: 0, bonus_subunit_qty: 0,
+            total_value: 0, bonus_value: 0,
+          };
+          grp.lines.push(agg);
+        }
+        if (line.unit_mode === "subunit") agg.subunit_qty += line.quantity;
+        else agg.main_qty += line.quantity;
+        agg.total_value += line.line_total;
+        grp.total_value += line.line_total;
+      }
+    }
+    const salesmen = [...bySalesman.entries()].map(([id, sm]) => ({
+      salesman_id: id,
+      salesman_name: sm.name,
+      customers: [...sm.customers.values()],
+      brands: [],
+      total_value: [...sm.customers.values()].reduce((sum, c) => sum + c.total_value, 0),
+      bonus_value: 0,
+    }));
+    const grand = salesmen.reduce((sum, sm) => sum + sm.total_value, 0);
+    return {
+      org_name: orgBranding?.name ?? "",
+      org_address: [orgBranding?.address, orgBranding?.city].filter(Boolean).join(", "),
+      org_phone: orgBranding?.phone ?? "",
+      // Invoice documents carry no brand, so ticked-invoice load forms group
+      // by customer (salesman sections when salesmen are selected). Brand
+      // grouping stays available through Generate with no invoices ticked.
+      groupBy: "customer",
+      groupBySalesman: selectedSalesmen.length > 0,
+      salesmen,
+      grand_total: grand,
+      grand_bonus: 0,
+      grand_net: grand,
+    };
+  };
+
   const generate = async () => {
+    if (selectedCustomers.length > 0 && selectedInvoices.length > 0) {
+      setError(null);
+      setSummary(buildSummaryFromInvoices());
+      setGenerated(true);
+      return;
+    }
     setLoading(true);
     setError(null);
     setGenerated(false);
@@ -305,6 +430,51 @@ export default function LoadFormGenerator() {
           )}
         </div>
       </div>
+
+      {selectedCustomers.length > 0 && (
+        <div className="rounded border border-border bg-muted/30 p-4">
+          <div className="mb-2 flex flex-wrap items-center gap-3">
+            <h3 className="text-sm font-medium text-foreground">Recent invoices — tick the ones to load</h3>
+            <span className="text-xs text-muted-foreground">
+              {selectedInvoices.length} selected
+              {selectedInvoices.length > 0
+                ? ` · ${fmt(recentInvoices.filter((inv) => selectedInvoices.includes(inv.transaction_id)).reduce((sum, inv) => sum + (inv.grand_total || 0), 0))}`
+                : " · none ticked = whole period summary"}
+            </span>
+            {selectedInvoices.length > 0 && (
+              <button type="button" onClick={() => setSelectedInvoices([])} className="text-xs text-primary hover:underline">
+                Clear
+              </button>
+            )}
+          </div>
+          {invoicesLoading ? (
+            <p className="text-xs text-muted-foreground">Loading invoices...</p>
+          ) : invoicesError ? (
+            <p className="text-xs text-destructive">{invoicesError}</p>
+          ) : recentInvoices.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No invoices for the selected customers in this period.</p>
+          ) : (
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {recentInvoices.slice(0, 100).map((inv) => (
+                <label key={inv.transaction_id} className="flex items-center gap-2 text-sm text-foreground/80">
+                  <input
+                    type="checkbox"
+                    checked={selectedInvoices.includes(inv.transaction_id)}
+                    onChange={() => toggle(selectedInvoices, inv.transaction_id, setSelectedInvoices)}
+                    className="accent-primary"
+                  />
+                  <span className="truncate">
+                    {inv.invoice_number} — {inv.shop_name ? `${inv.shop_name} (${inv.customer_name})` : inv.customer_name}
+                    {inv.sale_date ? ` · ${inv.sale_date}` : ""}
+                    {inv.salesman_name ? ` · ${inv.salesman_name}` : ""}
+                    {` · ${inv.lines.length} items · ${fmt(inv.grand_total)}`}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="rounded border border-border bg-muted/30 p-4">
         <div className="flex flex-wrap items-center gap-3">

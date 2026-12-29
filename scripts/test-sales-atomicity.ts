@@ -57,7 +57,7 @@ async function testOfflineApprovalSubmission() {
     assert.deepEqual(await readPendingSalesQueue(scope), []);
     assert.ok("queued" in await createAtomicSale(client, scope, input));
     nextStatus = approval;
-    assert.equal(await reconcilePendingAtomicSale(client, scope), null, "Approval recovery never creates a paid receipt");
+    assert.equal((await reconcilePendingAtomicSale(client, scope)).result, null, "Approval recovery never creates a paid receipt");
     assert.equal(createCalls, 2, "Replay was reconciled without another posting call");
     assert.deepEqual(await readPendingSalesQueue(scope), []);
   } finally {
