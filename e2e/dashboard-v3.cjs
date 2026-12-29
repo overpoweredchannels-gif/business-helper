@@ -11,7 +11,7 @@ const { chromium, expect } = require("@playwright/test");const { attachDiagnosti
 const groups = [
   ["Stock & products", ["products", "inventory", "brands", "categories"]],
   ["Purchasing", ["purchases", "suppliers"]],
-  ["Money", ["customer-payments", "supplier-payments", "expenses", "supplier-ledger"]],
+  ["Money", ["supplier-payments", "expenses", "supplier-ledger"]],
   ["Reports & insights", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
   ["AI tools", ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"]],
 ];
@@ -32,7 +32,8 @@ async function walkthrough(browser, url, output) {
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
-  for (const id of ["sales", "customers", "customer-credit", "employees", "setup-import", "business-settings"]) await select(id);
+  for (const id of ["sales", "customers", "employees", "setup-import", "business-settings"]) await select(id);
+  for (const id of ["customer-credit", "customer-payments"]) await expect(canonical(id)).toHaveCount(0);
   await home();
   await shortcut("sales").click();
   await expect(page.getByTestId("destination")).toHaveText("sales");

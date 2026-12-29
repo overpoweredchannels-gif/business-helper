@@ -133,7 +133,8 @@ const { chromium, expect } = require('@playwright/test');
     await compact.goto(`http://127.0.0.1:${server.address().port}/?layout=1`);
     const desktopSidebar = compact.locator('.aankh-sidebar:visible');
     assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 252);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 7);
+    assert.deepEqual(await desktopSidebar.locator('[data-nav-id]').evaluateAll(rows => rows.map(row => row.dataset.navId)),
+      ['dashboard', 'sales', 'customers', 'employees', 'setup-import', 'business-settings']);
     await desktopSidebar.getByRole('button', {name:'Stock & products'}).click();
     const brands = desktopSidebar.getByRole('button', { name: 'Brands', exact: true });
     await brands.click();
@@ -157,7 +158,7 @@ const { chromium, expect } = require('@playwright/test');
     await editor.locator('.workspace-customize-done').click();
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 72);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 25);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 23);
     const employeeIcon=desktopSidebar.locator('[data-nav-id="employees"] button');
     await employeeIcon.hover();
     await expect(compact.getByRole('tooltip')).toHaveText('Employees');

@@ -211,7 +211,8 @@ import TerritoriesManager from "@/components/fsm/TerritoriesManager";
 import RoutesManager from "@/components/fsm/RoutesManager";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
-import CustomerHistory from "@/components/sales/CustomerHistory";
+import { present, totals, validCollection } from "@/lib/sales/customer-accounts";
+import CustomerHistory, { useAccounts, CreditList, PaymentLedger } from "@/components/sales/CustomerHistory";
 import {
   aiAssistantExampleCommands,
   aiAssistantRoadmapItems,
@@ -5997,7 +5998,16 @@ export default function Home() {
       setCustomerPaymentMessage(null);
       return;
     }
-    const allocationRows = unpaidCreditInvoicesForSelectedPaymentCustomer
+    const collecting = activeSection === "customers";
+    if (collecting && (!canCollect || bookBusy || editingPayment || customerSplitRows || !collection ||
+        !validCollection(customerPaymentAmount, collection.remaining) || !customerPaymentDate ||
+        Number(customerPaymentAllocationsByInvoice[collection.id]) !== paymentAmount)) {
+      setCustomerPaymentError("Select an unpaid invoice and enter an amount within its remaining balance.");
+      return;
+    }
+    const allocationRows = (collecting && collection
+      ? [{ transaction: collection, remainingUnpaidAmount: collection.remaining }]
+      : unpaidCreditInvoicesForSelectedPaymentCustomer)
       .map((invoice) => {
         // Rounded like the payment amount, for the same reason: the RPC
         // rejects allocations with more than two decimals, and the
@@ -6172,6 +6182,7 @@ export default function Home() {
         refreshAiAlertsAfterSave({ kind: "customer_payment", customerId: selectedCustomerPaymentId });
       }
 
+      if (collecting) book.reload();
       setCustomerPaymentMessage(customerPaymentSavedOffline ? t('offline.paymentSavedOffline') : isEditingCustomerPayment ? t('payments.paymentUpdated') : t('page.paymentSaved'));
       if (isEditingCustomerPayment) setEditingPayment(null);
       setSelectedCustomerPaymentId(null);
@@ -13728,21 +13739,25 @@ export default function Home() {
   // pass over the actor's visible customer list. Rank fields keep the
   // section's full searchable surface (name, shop, phone, contact,
   // organization, type, city/area/address) with name matches first.
+  const [showArchived, setShowArchived] = useState(false);
+  const [historyStart, setHistoryStart] = useState("");
+  const [collectionId, setCollectionId] = useState("");
+  const catalog = useMemo(() => visibleCustomers.filter(c => (c.is_active === false) === showArchived), [visibleCustomers, showArchived]);
   const customerSectionSuggestionData = useMemo(
-    () => buildCustomerSuggestionData(visibleCustomers),
-    [visibleCustomers],
+    () => buildCustomerSuggestionData(catalog),
+    [catalog],
   );
 
   const filteredCustomers = useMemo(() => {
     const ranked = !customerSearch.trim()
-      ? visibleCustomers
+      ? catalog
       : rankSearchResults(
-          visibleCustomers,
+          catalog,
           customerSearch,
           (customer) => customerSectionSuggestionData.rankFields.get(customer.id) ?? { name: customer.customer_name },
         );
     return pinSelectedFirst(ranked, selectedCustomerId, (customer) => customer.id);
-  }, [visibleCustomers, customerSearch, customerSectionSuggestionData, selectedCustomerId]);
+  }, [catalog, customerSearch, customerSectionSuggestionData, selectedCustomerId]);
   const selectedSalesCustomer = customers.find((customer) => customer.id === selectedCustomerIdForSale);
   const selectedCustomerCreditPolicy = selectedSalesCustomer?.credit_policy ?? "cash_only";
   const selectedCustomerCreditLimit = Number(selectedSalesCustomer?.credit_limit || 0);
@@ -13867,6 +13882,36 @@ export default function Home() {
   // already picked — but the walk-in fetch can fail, and the draft can still
   // be invalid (bad quantity/price, cash short). First blocker wins.
   const todayDateValue = toDateInputValue(new Date());
+
+  const book = useAccounts(activeSectionAllowed && (activeSection === "customers" || viewCustomerHistoryId) ? currentOrganizationId : null, customers, todayDateValue, booksCurrency);
+  const bookBusy = book.loading || !booksCurrencyKnown || currentOrganization?.id !== currentOrganizationId;
+  const activeAccounts = book.data.customers.filter(c => c.is_active !== false);
+  const walk = activeAccounts.find(c => c.customer_name === WALK_IN_CUSTOMER_NAME);
+  const walkBalance = walk && book.accounts.get(walk.id);
+  const activeIds = new Set(activeAccounts.map(c => c.id));
+  const overall = totals(book.rows.filter(tx => tx.customer_id && activeIds.has(tx.customer_id)), todayDateValue);
+  const canCollect = canAccessSection("customer-payments");
+  const collectionRows = book.accounts.get(selectedCustomerPaymentId ?? "")?.due ?? [];
+  const collection = collectionRows.find(row => row.id === collectionId);
+  function chooseInvoice(id: string, customerId = selectedCustomerPaymentId) {
+    const invoice = book.accounts.get(customerId ?? "")?.due.find(row => row.id === id);
+    setCollectionId(invoice?.id ?? "");
+    const amount = invoice?.remaining.toFixed(2) ?? "";
+    setCustomerPaymentAmount(amount);
+    setCustomerPaymentAllocationsByInvoice(invoice ? { [invoice.id]: amount } : {});
+  }
+  function openCollection(id: string) {
+    if (customerPaymentSavingRef.current) return;
+    handleCancelCustomerPaymentEdit();
+    setSelectedCustomerPaymentId(id || null);
+    const due = book.accounts.get(id)?.due;
+    chooseInvoice(due?.length === 1 ? due[0].id : "", id);
+    setViewCustomerHistoryId(null);
+    setCustomerWorkspaceTab("payments");
+    scrollPaymentFormIntoView();
+  }
+  const historyProps = { book, organizationId: currentOrganizationId, pay: canCollect ? openCollection : undefined, restore: handleRestoreCustomer };
+  const accountTabs = { management: t("customers.management"), history: t("customers.tabHistory"), payments: "Customer Payments", credit: "Customer Credit" };
   // Overselling warning (not a block — policy direction pending): warn
   // as soon as quantity+bonus passes available stock, whichever the
   // product policy; a "block" policy still stops the save itself.
@@ -28691,7 +28736,7 @@ export default function Home() {
           {currentProfile?.role === "owner" && <SetupReview entity="customers" onSaved={() => { void fetchCustomers(); }} />}
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">
-              {customerEditingId ? t('customers.editCustomer') : t('customers.management')}
+              {accountTabs[customerWorkspaceTab]}
             </h2>
             {canImportExport && (
               <ImportExportSection
@@ -28705,22 +28750,44 @@ export default function Home() {
               />
             )}
           </div>
-          <div className="mb-5 flex gap-2 border-b border-border pb-3">
-            <button type="button" onClick={() => setCustomerWorkspaceTab("management")}
-              className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === "management" ? "bg-primary text-white" : "border border-border bg-card text-foreground/80")}>{t('customers.management')}</button>
-            <button type="button" onClick={() => setCustomerWorkspaceTab("history")}
-              className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === "history" ? "bg-primary text-white" : "border border-border bg-card text-foreground/80")}>{t('customers.tabHistory')}</button>
-            <button type="button" onClick={() => setCustomerWorkspaceTab("payments")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">{t('customers.paymentsTab')}</button>
-            <button type="button" onClick={() => setCustomerWorkspaceTab("credit")} className="min-h-11 rounded border border-border bg-card px-3 py-2 text-sm text-foreground/80">{t('customers.creditTab')}</button>
-          </div>
+
+          <nav className="mb-5 flex flex-wrap gap-2 border-b border-border pb-3" aria-label="Customers">
+            {(Object.keys(accountTabs) as Array<keyof typeof accountTabs>).map(key =>
+              <button key={key} aria-pressed={customerWorkspaceTab === key} type="button"
+                onClick={() => {
+                  if (key === "payments" && customerWorkspaceTab !== key) openCollection("");
+                  else { setHistoryStart(""); setCustomerWorkspaceTab(key); }
+                }}
+                className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === key ? "bg-primary text-primary-foreground" : "border border-border bg-card")}>
+                {key === "payments" ? t("customers.paymentsTab") : key === "credit" ? t("customers.creditTab") : accountTabs[key]}
+              </button>)}
+          </nav>
+          {bookBusy ? <p role="status" className="animate-pulse p-5">Loading customer accounts…</p> :
+            book.error ? <p role="alert">{book.error} <button onClick={book.reload}>Retry</button></p> : <>
+            <p className="mb-3 text-sm">Active accounts · {booksCurrency} · {activeAccounts.length - Number(!!walk)} named · {Number(!!walk)} walk-in · {book.data.customers.length - activeAccounts.length} archived (excluded)</p>
+            <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {[
+                ["Active named customers", activeAccounts.length - Number(!!walk)],
+                ["Walk-in invoices / total", walkBalance ? walkBalance.rows.length + " / " + formatBooksMoney(walkBalance.total) : "—"],
+                ["Outstanding", formatBooksMoney(overall.outstanding)],
+                ["Unpaid invoices", overall.due.length],
+                ["Overdue", formatBooksMoney(overall.overdue)],
+                ["Credit customers", activeAccounts.filter(c => c.credit_policy && c.credit_policy !== "cash_only").length],
+              ].map(([label,value]) => <div key={label} className="rounded border border-border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><strong className="text-lg tabular-nums">{value}</strong></div>)}
+            </div>
+          </>}
+          {customerWorkspaceTab === "management" && (
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
             <span className="text-sm font-medium text-foreground">{t('customers.purchasePeriod')}</span>
             {([['today', t('customers.today')], ['7d', t('customers.last7Days')], ['30d', t('customers.last30Days')]] as const).map(([value, label]) => (
               <button key={value} type="button" onClick={() => setCustomerPurchasePeriod(value)} className={cn("min-h-10 rounded px-3 py-2 text-sm", customerPurchasePeriod === value ? "bg-primary text-white" : "border border-border text-foreground/80")}>{label}</button>
             ))}
           </div>
+          )}
           {customerWorkspaceTab === "management" ? (
           <>
+          <details key={customerEditingId ?? "add"} open={!!customerEditingId} className="rounded border border-border p-4">
+            <summary className="min-h-11 cursor-pointer font-medium">{customerEditingId ? t("customers.editCustomer") : "Add customer"}</summary>
           <div className="space-y-6" {...entryNavigationHandlers}>
             {customerEditingId && (
               <p className="rounded border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary/90">
@@ -28892,10 +28959,15 @@ export default function Home() {
             )}
           </div>
 
+          </details>
           {customerMessage && <p className="mt-4 text-sm text-success">{customerMessage}</p>}
           {customerError && <p className="mt-4 text-sm text-destructive">{customerError}</p>}
 
           <div className="mt-6 space-y-4">
+            <button className="min-h-11 rounded border border-primary px-3 text-primary" aria-pressed={showArchived}
+              onClick={() => { setShowArchived(!showArchived); setCustomerSearch(""); setSelectedCustomerId(null); }}>
+              {showArchived ? "Show active customers" : "Show archived customers"}
+            </button>
             <div>
               <label className="mb-2 block text-sm font-medium text-foreground/80">{t('customers.searchLabel')}</label>
               <SearchSuggestField
@@ -28914,7 +28986,7 @@ export default function Home() {
             </div>
 
             <div>
-              <h3 ref={customersListHeadingRef} tabIndex={-1} className="mb-3 text-lg font-medium text-foreground">{t('customers.existingCustomers')}</h3>
+              <h3 ref={customersListHeadingRef} tabIndex={-1} className="mb-3 text-lg font-medium text-foreground">{showArchived ? 'Archived customers' : t('customers.existingCustomers')}</h3>
               {customersReadStatus === "failed" && (
                 <div className="mb-3">
                   <CustomerCatalogErrorBanner onRetry={retryCustomersLoad} hasStaleData={customers.length > 0} />
@@ -28928,11 +29000,13 @@ export default function Home() {
                         <div>
                           <div className="font-medium text-foreground">{t('customers.walkInCollection')}</div>
                           <div className="text-sm text-muted-foreground">{t('customers.walkInSummary')}</div>
-                          <div className="mt-2 text-sm tabular-nums">Invoices: {salesTransactions.filter((tx) => String(tx.customer_id) === String(filteredCustomers.find((entry) => entry.customer_name === WALK_IN_CUSTOMER_NAME)?.id ?? "") && tx.status !== "cancelled").length}</div>
-                          <div className="text-sm tabular-nums">Business total: {formatBooksMoney(salesTransactions.filter((tx) => String(tx.customer_id) === String(filteredCustomers.find((entry) => entry.customer_name === WALK_IN_CUSTOMER_NAME)?.id ?? "") && tx.status !== "cancelled").reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0))}</div>
-                          {(() => { const balance = receivablesStats.find((r) => String(r.customerId) === String(filteredCustomers.find((entry) => entry.customer_name === WALK_IN_CUSTOMER_NAME)?.id ?? ""))?.outstanding ?? 0; return balance > 0 ? <div className="mt-2 font-medium text-warning-text">Remaining credit: {formatBooksMoney(balance)}</div> : null; })()}
+                          {walkBalance && !bookBusy ? <>
+                            <p>Invoices: {walkBalance.rows.length} · Total: {formatBooksMoney(walkBalance.total)}</p>
+                            <p>Outstanding: {formatBooksMoney(walkBalance.outstanding)} · Overdue: {formatBooksMoney(walkBalance.overdue)}</p>
+                            {canCollect && walkBalance.due.length > 0 && <button className="min-h-11 text-primary" onClick={() => openCollection(walk.id)}>Record payment</button>}
+                          </> : <p>{bookBusy ? "Loading…" : "Balance unavailable"}</p>}
                         </div>
-                        <button type="button" onClick={() => setCustomerWorkspaceTab("history")} className="min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary">Open walk-in history</button>
+                        <button type="button" disabled={!walk} onClick={() => { setHistoryStart(walk?.id ?? ""); setCustomerWorkspaceTab("history"); scrollPaymentFormIntoView(); }} className="min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary">Open walk-in history</button>
                       </div>
                     </li>
                   )}
@@ -28950,15 +29024,15 @@ export default function Home() {
                           : policy === "limit_and_days"
                             ? t('customers.creditSummaryLimitTerms').replace('{amount}', creditLimitSummary).replace('{days}', String(creditDaysSummary))
                             : policyLabel;
-                    const outstanding = receivablesStats.find((r) => String(r.customerId) === String(customer.id))?.outstanding ?? 0;
-                    const periodDays = customerPurchasePeriod === "today" ? 0 : customerPurchasePeriod === "7d" ? 6 : 29;
+                    const account = bookBusy ? undefined : book.accounts.get(customer.id);
+                    const outstanding = account?.outstanding ?? 0;
                     const periodStart = new Date();
-                    periodStart.setHours(0, 0, 0, 0);
-                    periodStart.setDate(periodStart.getDate() - periodDays);
-                    const purchaseTotal = salesTransactions
-                      .filter((tx) => String(tx.customer_id) === String(customer.id) && tx.status !== "cancelled")
-                      .filter((tx) => new Date(tx.sale_date ?? tx.created_at ?? 0).getTime() >= periodStart.getTime())
-                      .reduce((sum, tx) => sum + Number(salesInvoiceTotalsByTransaction[tx.id] ?? tx.total_amount ?? 0), 0);
+                    periodStart.setDate(periodStart.getDate() - (customerPurchasePeriod === "today" ? 0 : customerPurchasePeriod === "7d" ? 6 : 29));
+                    const start = toDateInputValue(periodStart);
+                    const purchaseTotal = account?.rows.reduce((sum, tx) => {
+                      const day = (tx.sale_date ?? tx.created_at).slice(0, 10);
+                      return sum + (day >= start && day <= todayDateValue ? tx.total_amount : 0);
+                    }, 0);
                     const remindText = fillWhatsAppTemplate(t('share.reminderText'), {
                       customer: customer.customer_name,
                       shop: currentOrganization?.name || "Aankh",
@@ -28975,21 +29049,22 @@ export default function Home() {
                         <div className="space-y-1 text-sm text-foreground/80">
                           <div className="font-medium text-foreground">
                             {customer.customer_name}
+                            {customer.is_active === false && " "}
                             {customer.is_active === false && (
                               <span className="ml-2 rounded bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
                                 {t('common.archived')}
                               </span>
                             )}
                           </div>
-                          <div>{t('customers.shopPrefix')} {customer.shop_name ?? t('common.none')}</div>
-                          <div>{t('customers.typePrefix')} {customer.customer_type ?? t('common.none')}</div>
-                          <div>{t('customers.phonePrefix')} {customer.phone ?? t('common.none')}</div>
-                          <div>{t('customers.cityPrefix')} {customer.city ?? t('common.none')}</div>\n                          <div>{t('customers.address')}: {customer.address ?? t('common.none')}</div>
-                          <div className="tabular-nums">{t('customers.purchasePeriod')} ({customerPurchasePeriod === "today" ? t('customers.today') : customerPurchasePeriod === "7d" ? t('customers.last7Days') : t('customers.last30Days')}): {formatBooksMoney(purchaseTotal)}</div>
+                          <div>{t('customers.shopPrefix')} {present(customer.shop_name)}</div>
+                          <div>{t('customers.typePrefix')} {present(customer.customer_type)}</div>
+                          <div>{t('customers.phonePrefix')} {present(customer.phone)}</div>
+                          <div>{t('customers.cityPrefix')} {present(customer.city)}</div>
+                          <div>{t('customers.address')}: {present(customer.address)}</div>
+                          <div className="tabular-nums">{t('customers.purchasePeriod')} ({customerPurchasePeriod === "today" ? t('customers.today') : customerPurchasePeriod === "7d" ? t('customers.last7Days') : t('customers.last30Days')}): {purchaseTotal == null ? (bookBusy ? "Loading…" : "—") : formatBooksMoney(purchaseTotal)}</div>
                           <div className="tabular-nums">{t('customers.creditPolicyPrefix')} {creditSummary}</div>
-                          {outstanding > 0 && (
-                            <div>{t('share.outstanding').replace('{amount}', formatBooksMoney(outstanding))}</div>
-                          )}
+                          {account && <p className="font-medium tabular-nums">Outstanding: {formatBooksMoney(outstanding)} · Overdue: {formatBooksMoney(account.overdue)}</p>}
+                          {canCollect && customer.is_active !== false && outstanding > 0 && <button className="min-h-11 rounded bg-primary px-3 text-primary-foreground" onClick={() => openCollection(customer.id)}>Record payment</button>}
                           {(() => {
                             const customerTxIds = new Set(
                               salesTransactions
@@ -29029,7 +29104,7 @@ export default function Home() {
                                       <li key={productId} className="flex flex-wrap gap-1">
                                         <span className="w-44 truncate">{product?.name ?? t('customers.productFallback').replace('{id}', String(productId))}</span>
                                         <span>{t('customers.qtyTotal').replace('{qty}', String(info.qty))}</span>
-                                        {info.last && <span className="text-muted-foreground/60">{t('customers.lastPrefix')} {formatDate(info.last)}</span>}
+                                        {info.last && <span className="text-muted-foreground/60">{t('customers.lastPrefix')} {info.last.slice(0, 10)}</span>}
                                       </li>
                                     );
                                   })}
@@ -29116,26 +29191,77 @@ export default function Home() {
           </div>
           </>
           ) : (
-            <CustomerHistory organizationId={currentOrganizationId} />
+            bookBusy || book.error ? null : customerWorkspaceTab === "history" ? (
+              <CustomerHistory {...historyProps} initialId={historyStart} />
+            ) : customerWorkspaceTab === "credit" ? (
+              <CreditList book={book} open={setViewCustomerHistoryId} pay={historyProps.pay} />
+            ) : (
+              <div className="space-y-5">
+                {canCollect && <fieldset disabled={customerPaymentLoading} className="grid min-w-0 gap-4 rounded border border-border bg-card p-4 sm:grid-cols-2">
+                  <legend className="font-semibold">Record payment · {booksCurrency}</legend>
+                  <label className="grid min-w-0 gap-1">Customer
+                    <select className="min-h-11 min-w-0 rounded border border-input" value={selectedCustomerPaymentId ?? ""} onChange={e => openCollection(e.target.value)}>
+                      <option value="">Choose customer</option>
+                      {activeAccounts.map(c => <option key={c.id} value={c.id}>{c.customer_name} · {formatBooksMoney(book.accounts.get(c.id)?.outstanding)}</option>)}
+                    </select>
+                  </label>
+                  <label className="grid min-w-0 gap-1">Payable invoice · Remaining
+                    <select className="min-h-11 min-w-0 rounded border border-input" value={collection?.id ?? ""} onChange={e => chooseInvoice(e.target.value)}>
+                      <option value="">{selectedCustomerPaymentId && !collectionRows.length ? "No unpaid invoices" : "Choose invoice"}</option>
+                      {collectionRows.map(row => <option key={row.id} value={row.id}>{row.invoice_number} · {formatBooksMoney(row.remaining)}</option>)}
+                    </select>
+                  </label>
+                  <label className="grid min-w-0 gap-1">Amount ({booksCurrency})
+                    <input className="min-h-11 min-w-0 rounded border border-input px-2" type="number" min="0.01" step="0.01" max={collection?.remaining} value={customerPaymentAmount}
+                      onChange={e => { setCustomerPaymentAmount(e.target.value); setCustomerPaymentAllocationsByInvoice({ [collectionId]: e.target.value }); }} />
+                    {collection && !validCollection(customerPaymentAmount, collection.remaining) && <span role="alert">Enter 0.01 to {formatBooksMoney(collection.remaining)}</span>}
+                  </label>
+             <label className="flex flex-col gap-1 text-xs text-foreground/80">
+               <span>{t('payments.paymentDate')}</span>
+               <input
+                 type="date"
+                 data-entry-skip
+                 value={customerPaymentDate}
+                 onChange={(e) => setCustomerPaymentDate(e.target.value)}
+                 className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+               />
+             </label>
+
+             <label className="flex flex-col gap-1 text-xs text-foreground/80">
+               <span>{t('payments.paymentMethod')}</span>
+               <select
+                 value={customerPaymentMethod}
+                 onChange={(e) => setCustomerPaymentMethod(e.target.value as "cash" | "bank" | "card" | "other")}
+                 className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+               >
+                 <option value="cash">{t('money.cash')}</option>
+                 <option value="bank">{t('money.bank')}</option>
+                 <option value="card">{t('money.card')}</option>
+                 <option value="other">{t('money.cheque')}</option>
+               </select>
+             </label>
+               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={customerPaymentAmount}
+                 onChange={(sel, err) => { setCustomerPaymentAccount(sel); setCustomerPaymentAccountError(err); }} />
+
+                  <label className="grid min-w-0 gap-1">Reference<input className="min-h-11 rounded border border-input px-2" value={customerPaymentReference} onChange={e => setCustomerPaymentReference(e.target.value)} /></label>
+                  <label className="grid min-w-0 gap-1">Note<input className="min-h-11 rounded border border-input px-2" value={customerPaymentNotes} onChange={e => setCustomerPaymentNotes(e.target.value)} /></label>
+                  <button className="min-h-11 rounded bg-primary text-primary-foreground disabled:opacity-50" type="button" onClick={handleSaveCustomerPayment}
+                    disabled={!collection || !validCollection(customerPaymentAmount, collection.remaining) || !customerPaymentDate || !!customerPaymentAccountError || customerPaymentLoading}>Record payment</button>
+                  {customerPaymentError && <p role="alert">{customerPaymentError}</p>}
+                  {customerPaymentMessage && <p role="status">{customerPaymentMessage}</p>}
+                </fieldset>}
+                <PaymentLedger book={book} />
+              </div>
+            )
           )}
         </section>
         )}
 
         {viewCustomerHistoryId && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <div className="relative w-full max-w-5xl max-h-[90vh] overflow-auto rounded-lg border border-border bg-background p-5 shadow-xl">
+          <div role="dialog" aria-modal="true" aria-labelledby="customer-heading" className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 sm:p-4">
+            <div className="responsive-content relative max-h-[98dvh] w-full min-w-0 max-w-5xl overflow-auto rounded-lg border border-border bg-background p-4 shadow-xl sm:max-h-[90vh]">
               <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-                <h2 className="text-lg font-semibold text-foreground">{t('customers.tabHistory')}</h2>
-              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Customer detail sections">
-                {[
-                  ['overview', t('customers.overview')],
-                  ['sales', t('customers.sales')],
-                  ['payments', t('customers.payments')],
-                  ['credit', t('customers.credit')],
-                  ['analytics', t('customers.analytics')],
-                  ['assignmentLocation', t('customers.assignmentLocation')],
-                ].map(([key, label]) => <span key={key} className="rounded border border-border bg-muted/20 px-3 py-2 text-sm font-medium text-foreground">{label}</span>)}
-              </div>
+                <h2 id="customer-heading" className="text-lg font-semibold text-foreground">{customers.find(c => c.id === viewCustomerHistoryId)?.customer_name ?? book.data.customers.find(c => c.id === viewCustomerHistoryId)?.customer_name}</h2>
                 <button
                   type="button"
                   onClick={() => setViewCustomerHistoryId(null)}
@@ -29145,7 +29271,8 @@ export default function Home() {
                 </button>
               </div>
               <CustomerHistory
-                organizationId={currentOrganizationId}
+                key={viewCustomerHistoryId}
+                {...historyProps}
                 customerId={viewCustomerHistoryId}
               />
             </div>

@@ -37,7 +37,9 @@ function Fixture() {
   const saveNav = (next: typeof navPrefs) => { setNavPrefs(next); localStorage.setItem("tradeos_nav_prefs_v3-fixture",JSON.stringify(next)); };
   const home = useDashboardWidgets("v3-fixture");
   const order = useDashboardOrder("v3-fixture");
-  const permitted = restricted ? navigationItems.filter(item => ["dashboard","sales","products"].includes(item.id)) : navigationItems;
+  // Match Home's visibleNavigationItems. Payments and Credit are tabs in Customers.
+  const permitted = restricted ? navigationItems.filter(item => ["dashboard","sales","products"].includes(item.id))
+    : navigationItems.filter(item => item.id !== "customer-payments" && item.id !== "customer-credit");
   const items = completeNavigationOrder(permitted,navPrefs.order).flatMap(id => permitted.filter(item => item.id === id));
   const open = (id: SectionId) => { setActive(id); };
   const labels = language === "ur" ? ["ادائیگی", "فروخت", "خریداری"] : ["Payment", "Sale", "Purchase"];

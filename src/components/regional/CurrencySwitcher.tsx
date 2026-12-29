@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { Coins } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 
-const SWITCH_CURRENCIES = Object.keys(currencies) as Currency[];
+const SWITCH_CURRENCIES = ["PKR", "EUR", "USD", "GBP"] as Currency[];
 
 /** Readable rate text: four decimals at and above 1, six below it. */
 function formatSwitchRate(rate: number): string {
@@ -111,11 +111,12 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
   // selected. The visible label therefore follows the provider value.
   const { setCurrency, ui, currency, t } = useRegional();
   const [open, setOpen] = useState(false);
-  const [booksCurrency, setBooksCurrency] = useState<Currency>(() => getActiveBooksCurrency());
-  useEffect(() => { setBooksCurrency(getActiveBooksCurrency()); }, [currency, open]);
+  const [openedCurrency, setBooksCurrency] = useState<Currency>(() => getActiveBooksCurrency());
+  const booksCurrency = open ? openedCurrency : currency;
   const [target, setTarget] = useState<Currency | null>(null);
   const [rate, setRate] = useState<number | null>(null);
   const [loadingRate, setLoadingRate] = useState(false);
+  const convertingRef = useRef(false);
   const [converting, setConverting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Rate-entry step: the books currency the switch starts from, the
@@ -141,10 +142,10 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
     const keyHandler = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", keyHandler);
     return () => { document.removeEventListener("mousedown", handler); document.removeEventListener("keydown", keyHandler); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function close() {
+    if (convertingRef.current) return;
     setOpen(false);
     setTarget(null);
     setRate(null);
@@ -345,7 +346,9 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
   }, [target, rate, enteringRate]);
 
   async function confirmSwitch() {
-    if (!target || rate === null) return;
+    if (!target || rate === null || convertingRef.current) return;
+    convertingRef.current = true;
+    let reloading = false;
     setConverting(true);
     setError(null);
     try {
@@ -419,6 +422,7 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
       // new currency everywhere instead of a stale display cookie.
       setCurrency(target);
       window.location.reload();
+      reloading = true;
     } catch (err) {
       // The request never left (network failure, aborted send): on a
       // network failure say the internet is required (HYBRID Slice 6),
@@ -430,7 +434,10 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
           : ui("header.currencySwitchNotSent"),
       );
     } finally {
-      setConverting(false);
+      if (!reloading) {
+        convertingRef.current = false;
+        setConverting(false);
+      }
     }
   }
 
@@ -444,16 +451,25 @@ export function CurrencySwitcher({ canSwitch, className, align = "right" }: { ca
         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-input bg-background text-sm font-medium text-foreground hover:bg-muted transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={ui("header.currencySwitch")}
         aria-expanded={open}
+        disabled={converting}
         data-currency-switch={booksCurrency}
       >
         <Coins className="h-4 w-4" />
         <span>{currency}</span>
       </button>
 
+      {converting && (
+        <dialog ref={node => { if (node && !node.open) node.showModal(); }}
+          onCancel={event => event.preventDefault()}
+          aria-label="Converting books" className="m-auto rounded-lg bg-card p-6 text-foreground backdrop:bg-background/80">
+          <p role="status" aria-live="polite">{ui("header.currencySwitching")} {booksCurrency} → {target}</p>
+          <progress className="mt-4 w-full" aria-label="Conversion in progress" />
+        </dialog>
+      )}
       {open && (
         <div className={`absolute ${align === "left" ? "left-0" : "right-0"} mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-background shadow-lg z-50 overflow-hidden`}>
           {target === null ? (
-            SWITCH_CURRENCIES.map((code) => (
+            (SWITCH_CURRENCIES.includes(booksCurrency) ? SWITCH_CURRENCIES : [booksCurrency, ...SWITCH_CURRENCIES.slice(0, 3)]).map((code) => (
               <button
                 key={code}
                 type="button"

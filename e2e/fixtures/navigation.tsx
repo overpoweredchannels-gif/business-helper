@@ -13,7 +13,7 @@ function Fixture() {
   const [customizing, setCustomizing] = useState(false);
   if (new URLSearchParams(location.search).has("layout")) {
     return <><DashboardLayout
-      navigationItems={items}
+      navigationItems={items.filter(item => item.id !== "customer-credit" && item.id !== "customer-payments")}
       activeSection={active}
       onSectionChange={setActive}
       organizationName="Fixture Workspace"
