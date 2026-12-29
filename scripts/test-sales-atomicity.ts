@@ -1042,8 +1042,9 @@ async function main() {
       const committedInvoice = (await db.query<{ invoice_number: string }>("select invoice_number from sales_transactions where request_id=$1", [recoveryRequestId])).rows[0].invoice_number;
       installWindow(); // New browser context, same durable local storage.
       const recovered = await reconcilePendingAtomicSale(recoveryClient, `${org}:${owner}`);
-      assert.equal(recovered?.result.transaction.invoice_number, committedInvoice);
-      assert.equal(recovered?.previousPendingConfirmed, true);
+      assert.ok(recovered.result, "Recovered sale result exists");
+      assert.equal(recovered.result.transaction.invoice_number, committedInvoice);
+      assert.ok("previousPendingConfirmed" in recovered && recovered.previousPendingConfirmed);
       assert.equal(createCalls, 1, "A confirmed request is recovered without another sale RPC");
       assert.equal(statusCalls, 2, "The initial status response is lost and the reloaded page reconciles it");
       assert.equal(await readPendingAtomicSale(`${org}:${owner}`), null);
