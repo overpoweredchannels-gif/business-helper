@@ -144,7 +144,7 @@ jobs:
           # - Already at this commit (a re-run): reuse it, no push.
           tag=""
           needs_push=true
-          for attempt in 1 2 3 4 5 6; do
+          for attempt in $(seq 1 100); do
             candidate="v$version"
             # Tag existence via `git ls-remote`: it prints
             # "<sha>\t<ref>" for an existing tag and NOTHING for a
@@ -183,7 +183,7 @@ jobs:
             break
           done
           if [ -z "$tag" ]; then
-            echo "Could not find a free tag after 6 attempts — refusing to guess." >&2
+            echo "Could not find a free tag after 100 attempts — refusing to guess." >&2
             exit 1
           fi
 
