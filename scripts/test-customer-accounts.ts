@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { accountRows, empty, present, totals, validCollection } from "../src/lib/sales/customer-accounts";
+import { formatBooksAmount } from "../src/lib/books/format";
+
+const day = "2026-12-29";
+const base = { customer_id: "fixture", created_at: day, payment_type: "credit", credit_due_date: "2026-12-28" };
+const tx = { ...base, id: "invoice", invoice_number: "INV", total_amount: 1588.90 };
+const data = {
+  ...empty,
+  transactions: [tx, { ...tx, id: "cancelled", status: "cancelled" }],
+  salesReturns: [{ id: "return", customer_id: "fixture", sales_transaction_id: tx.id, status: "confirmed" }],
+  salesReturnItems: [{ sales_return_id: "return", quantity: 1, unit_price: 19.43 }],
+  payments: [
+    { ...base, id: "paid", amount: 1568.14 },
+    { ...base, id: "void", amount: 1.33, voided_at: day },
+  ],
+  allocations: [{ customer_payment_id: "void", sales_transaction_id: tx.id, amount: 1.33 }],
+};
+const balance = totals(accountRows(data), day);
+assert.deepEqual([balance.rows.length, balance.total, balance.paid, balance.returned, balance.outstanding, balance.overdue, balance.late], [1, 1588.9, 1568.14, 19.43, 1.33, 1.33, 1]);
+for (const currency of ["EUR", "PKR", "USD", "GBP"] as const) {
+  const factor = currency === "PKR" ? 300 : currency === "USD" ? 1.1 : currency === "GBP" ? 0.85 : 1;
+  const convert = (n: number) => Number((n * factor).toFixed(2));
+  const rows = accountRows({
+    ...empty,
+    transactions: [
+      { ...tx, total_amount: convert(737.15) },
+      { ...tx, id: "settled", total_amount: convert(0.13), payment_type: "cash" },
+    ],
+    payments: [{ ...base, id: "partial", amount: convert(251.47) }],
+    allocations: [{ customer_payment_id: "partial", sales_transaction_id: tx.id, amount: convert(251.47) }],
+  });
+  const b = totals(rows, day);
+  assert.equal(b.due.length, 1);
+  assert.equal(b.outstanding, Number((convert(737.15) - convert(251.47)).toFixed(2)));
+  assert.equal(formatBooksAmount(b.outstanding, currency, "en-US"), formatBooksAmount(b.due[0].remaining, currency, "en-US"));
+  assert.equal(Math.round((b.total - b.paid - b.returned - b.adjustment) * 100), Math.round(b.outstanding * 100));
+}
+assert.equal(accountRows({ ...empty, transactions: [{ ...tx, total_amount: 0, discount_amount: 3, tax_amount: 1 }],
+  salesItems: [{ sales_transaction_id: tx.id, product_id: "p", quantity: 2, selling_price: 10, discount: 2, created_at: day }] })[0].remaining, 16);
+for (const value of ["", "0", "-1", "1.331", "1.34", "NaN", "Infinity"]) assert.equal(validCollection(value, 1.33), false);
+for (const value of ["0.01", "1", "1.33"]) assert.equal(validCollection(value, 1.33), true);
+for (const value of ["None", " none ", null, ""]) assert.equal(present(value), "—");
+console.log("PASS customer account fixtures, reconciliation, four currencies and collection bounds");

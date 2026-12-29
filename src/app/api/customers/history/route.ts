@@ -46,7 +46,7 @@ async function handleGet(request: NextRequest) {
       readCustomerBatches(assigned, (ids, from, to) => {
         let query = supabase
         .from("sales_transactions")
-        .select("id, customer_id, invoice_number, invoice_type, total_amount, status, sale_date, created_at, created_by_profile_id, payment_type, credit_due_date")
+        .select("id, customer_id, invoice_number, invoice_type, discount_amount, tax_amount, total_amount, status, sale_date, created_at, created_by_profile_id, payment_type, credit_due_date")
         .eq("organization_id", organizationId)
         .order("created_at", { ascending: false }).order("id").range(from, to);
         if (!canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
@@ -55,7 +55,7 @@ async function handleGet(request: NextRequest) {
       readCustomerBatches(assigned, (ids, from, to) => {
         const query = supabase
         .from("customer_payments")
-        .select("id, customer_id, amount, payment_date, payment_method, notes, created_at, voided_at")
+        .select("id, customer_id, amount, payment_date, payment_method, reference, notes, created_at, voided_at")
         .eq("organization_id", organizationId)
         .order("created_at", { ascending: false }).order("id").range(from, to);
         return ids ? query.in("customer_id", ids) : query;
@@ -109,24 +109,18 @@ async function handleGet(request: NextRequest) {
   });
   if (allocationsResult.error) return NextResponse.json({ ok: false, error: "Could not load customer allocations." }, { status: 500 });
   const [itemsResult, orderItemsResult, returnItemsResult] = await Promise.all([
-    transactionIds.length
-      ? supabase
+    readCustomerBatches(transactionIds, (ids, from, to) => supabase
           .from("sales_items")
           .select("id, sales_transaction_id, product_id, quantity, selling_price, discount, unit_mode, created_at")
-          .in("sales_transaction_id", transactionIds)
-      : Promise.resolve({ data: [], error: null }),
-    orderIds.length
-      ? supabase
+          .in("sales_transaction_id", ids ?? []).order("id").range(from, to)),
+    readCustomerBatches(orderIds, (ids, from, to) => supabase
           .from("sales_order_items")
           .select("id, sales_order_id, product_id, quantity_ordered, quantity_delivered, unit_price, discount, unit_mode, created_at")
-          .in("sales_order_id", orderIds)
-      : Promise.resolve({ data: [], error: null }),
-    returnIds.length
-      ? supabase
+          .in("sales_order_id", ids ?? []).order("id").range(from, to)),
+    readCustomerBatches(returnIds, (ids, from, to) => supabase
           .from("sales_return_items")
           .select("id, sales_return_id, quantity, unit_price, discount")
-          .in("sales_return_id", returnIds)
-      : Promise.resolve({ data: [], error: null }),
+          .in("sales_return_id", ids ?? []).order("id").range(from, to)),
   ]);
 
   if (itemsResult.error || orderItemsResult.error || returnItemsResult.error) {
