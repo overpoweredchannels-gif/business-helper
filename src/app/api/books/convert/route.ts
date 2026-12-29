@@ -1,14 +1,14 @@
 /**
  * Books-currency switch.
  *
- * POST /api/books/convert { toCurrency, rate } -> owner-only. Converts
+ * POST /api/books/convert (confirmed ShiftRequest) -> owner-only. Converts
  * every stored amount in the owner's organization from its current
  * books currency to `toCurrency` at the entered switch rate
  * ("1 <current> = rate <new>") and flips organizations.books_currency.
  *
  * The conversion itself is ONE atomic Postgres function
- * (convert_organization_books_currency — see the SQL package
- * Books_Currency_Migration_2026-10-23.sql): all updates, the
+ * (shift_workspace_books — see the SQL package
+ * 20270102_books_accounts.sql): all updates, the
  * control-total reconciliation, the currency flip and the audit event
  * commit or roll back together. This route owns authentication,
  * validation and error mapping only.
@@ -16,6 +16,7 @@
  * Until the migration runs, the endpoint answers 503
  * (books.migrationMissing) and the app behaves exactly as before.
  */
+import { validShift, shiftRevision, type ShiftRequest } from "@/lib/books/shift";
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/identity/authorization';
 import { createSupabaseService } from '@/lib/supabase/server';
@@ -48,6 +49,7 @@ export async function OPTIONS(request: NextRequest) {
 }
 
 const STATUS_BY_CODE: Record<string, number> = {
+  'books.stalePreview': 409,
   'books.currencyInvalid': 400,
   'books.invalidRate': 400,
   'books.sameCurrency': 409,
@@ -147,14 +149,14 @@ async function runPost(request: NextRequest) {
   const orgId = permission.actor.organizationId;
   const profileId = permission.actor.profileId;
 
-  let body: { toCurrency?: unknown; rate?: unknown };
+  let body: ShiftRequest;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ ok: false, error: 'Invalid JSON body' }, { status: 400 });
   }
-  const rateText =
-    typeof body.rate === 'string' ? body.rate : typeof body.rate === 'number' ? String(body.rate) : '';
+  if (!validShift(body) || !body.revision) return errorResponse('books.stalePreview');
+  const rateText = body.rate;
 
   let supabase: ReturnType<typeof createSupabaseService>;
   try {
@@ -202,11 +204,20 @@ async function runPost(request: NextRequest) {
     releasePause: (organizationId, claim) =>
       releaseConversionPause(supabase as unknown as ConversionPauseClient, organizationId, claim),
     async execute(input) {
-      const { data, error } = await supabase.rpc('convert_organization_books_currency', {
+      const current = await deps.loadState(input.organizationId);
+      const revision = await shiftRevision(supabase, orgId, body);
+      if (current.kind !== 'ready' || current.currency !== body.fromCurrency ||
+          input.fromCurrency !== body.fromCurrency || !validShift(body) ||
+          !revision || revision.token !== body.revision) {
+        throw new BooksConversionError('books.stalePreview');
+      }
+      const { data, error } = await supabase.rpc('shift_workspace_books', {
         p_organization_id: input.organizationId,
         p_actor_profile_id: input.actorProfileId,
         p_new_currency: input.toCurrency,
         p_rate: input.rateText,
+        p_from: input.fromCurrency,
+        p_revision: revision.count,
       });
       if (error) throw mapDatabaseError(error);
       const raw = (data ?? {}) as Record<string, unknown>;

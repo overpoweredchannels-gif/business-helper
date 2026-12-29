@@ -763,7 +763,7 @@ async function main() {
       "return delete failed to reverse stock",
     );
     await page
-      .getByRole("button", { name: "Sales Invoice Ledger", exact: true })
+      .getByRole("button", { name: "Sale History", exact: true })
       .first()
       .click();
     const search = page.getByPlaceholder(

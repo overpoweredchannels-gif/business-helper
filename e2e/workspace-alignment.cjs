@@ -108,8 +108,9 @@ async function main(){
         }
         if(mobile && (zoom===100 || zoom===125)) {
           const direct=await sidebar.locator('.hybrid-standalone .aankh-nav-item').all();
+          assert.deepEqual(await sidebar.locator('.hybrid-standalone [data-nav-id]').evaluateAll(rows=>rows.map(row=>row.dataset.navId)),["sales","customers","employees"]);
           const boxes=await Promise.all(direct.map(row=>row.boundingBox()));
-          if(boxes.length!==4 || boxes.some(box=>!box || box.y+box.height>n.nav.bottom+1 || box.y<n.nav.y-1) || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
+          if(boxes.length!==3 || boxes.some(box=>!box || box.y+box.height>n.nav.bottom+1 || box.y<n.nav.y-1) || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
         }
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-sidebar.png"),animations:"disabled"});
         if(!mobile && width===1366 && zoom===100) {

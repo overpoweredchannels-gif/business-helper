@@ -24,6 +24,42 @@ const { chromium, expect } = require('@playwright/test');
   let browser;
   try {
     browser = await chromium.launch({ headless: true, ...(process.env.POS_CHROME_PATH ? { executablePath: process.env.POS_CHROME_PATH } : {}) });
+    for (const width of [1366, 375]) {
+      const page = await browser.newPage({viewport:{width,height:width === 375 ? 812 : 768}});
+      page.setDefaultTimeout(6000);
+      await page.addInitScript(() => localStorage.setItem('tradeos-tutorial-opt-out:fixture','1'));
+      await page.goto(`http://127.0.0.1:${server.address().port}/?layout=1#sales`);
+      const shot = name => page.screenshot({path:path.join(output,width+'-'+name+'.png'),animations:'disabled'});
+      const sidebar = page.locator('.aankh-sidebar:visible');
+      if (width === 375) await page.getByRole('button',{name:'Open navigation menu'}).click();
+      await sidebar.locator('.hybrid-help button').waitFor();
+      await shot('sidebar');
+      for (const selector of ['[data-shortcut-id="sales"] span','[data-shortcut-id="inventory"] span','.workspace-credit bdi','.hybrid-help button']) {
+        const item = sidebar.locator(selector).first();
+        await expect(item).toBeVisible();
+        assert.ok(await item.evaluate(el=>{
+          const rect=el.getBoundingClientRect(), parent=el.closest('button').getBoundingClientRect();
+          return el.scrollWidth<=el.clientWidth+1 && rect.right<=parent.right+1 && rect.left>=parent.left-1 && rect.bottom<=innerHeight;
+        }),width+' clipped '+selector);
+      }
+      if (width === 375) await page.keyboard.press('Escape');
+      else {
+        await sidebar.getByRole('button',{name:'Collapse sidebar'}).click();
+        await page.waitForFunction(()=>document.querySelector('.aankh-sidebar').getBoundingClientRect().width===72);
+        await shot('collapsed');
+        await expect(sidebar.locator('.workspace-credit svg')).toBeVisible();
+      }
+      for (const label of ['Barcode','Find product','Customer']) {
+        const input=page.locator('.sales-workspace label').filter({hasText:label}).locator('input');
+        await input.evaluate(el=>el.scrollIntoView({block:'start'}));
+        const top=(await page.locator('.sales-workspace').getByText(label,{exact:true}).boundingBox()).y;
+        const header=await page.locator('.aankh-workspace-header').boundingBox();
+        assert.ok(top>=0 && top>=header.y+header.height-1,width+' obscured '+label);
+        if(label==='Barcode') await shot('sales-scroll');
+      }
+      console.log(width,'PASS favourites, footer, Sales label clearance');
+      await page.close();
+    }
     for (const width of [360, 390, 768, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 850 } });
       const errors = [];
@@ -133,7 +169,8 @@ const { chromium, expect } = require('@playwright/test');
     await compact.goto(`http://127.0.0.1:${server.address().port}/?layout=1`);
     const desktopSidebar = compact.locator('.aankh-sidebar:visible');
     assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 252);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 7);
+    assert.deepEqual(await desktopSidebar.locator('[data-nav-id]').evaluateAll(rows => rows.map(row => row.dataset.navId)),
+      ['dashboard', 'sales', 'customers', 'employees', 'setup-import', 'business-settings']);
     await desktopSidebar.getByRole('button', {name:'Stock & products'}).click();
     const brands = desktopSidebar.getByRole('button', { name: 'Brands', exact: true });
     await brands.click();
@@ -157,7 +194,7 @@ const { chromium, expect } = require('@playwright/test');
     await editor.locator('.workspace-customize-done').click();
     await desktopSidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
     await compact.waitForFunction(() => document.querySelector('.aankh-sidebar').getBoundingClientRect().width === 72);
-    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 25);
+    assert.equal(await desktopSidebar.locator('[data-nav-id]').count(), 23);
     const employeeIcon=desktopSidebar.locator('[data-nav-id="employees"] button');
     await employeeIcon.hover();
     await expect(compact.getByRole('tooltip')).toHaveText('Employees');

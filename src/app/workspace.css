@@ -110,6 +110,19 @@
 .retail-pos-workspace :where(button, summary, select, textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])) { min-height: 44px; }
 .retail-pos-workspace :where(button, summary) { min-width: 44px; }
 .retail-pos-workspace summary { align-content: center; }
+/* One-screen POS on desktop (Umair 2026-12-29, ~1366x768): compact
+   control heights/padding so header + entry + lines + payment fit
+   without scrolling. Phones keep the 44px touch targets above. */
+@media (min-width: 1024px) {
+  .retail-pos-workspace :is(button, summary, select, textarea, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])) { min-height: 2.25rem; }
+  .retail-pos-workspace :is(input, select) { padding-block: .375rem; }
+  .retail-pos-workspace [data-pos-payment-bar] button[data-entry-add] { min-height: 2.5rem; }
+  .retail-pos-workspace .retail-pos-header { padding: .375rem .75rem; }
+  .retail-pos-workspace .retail-pos-entry { padding: .625rem .75rem; }
+  .retail-pos-workspace [data-pos-desktop-table] :is(th, td) { padding-block: .375rem; }
+  .retail-pos-workspace .retail-pos-total { padding: .5rem .75rem; }
+  .retail-pos-workspace .retail-pos-empty { gap: .5rem; padding: 1rem; }
+}
 .retail-pos-workspace :where(button, a, summary, input, select, textarea):focus-visible {
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
@@ -549,3 +562,55 @@
 @media(max-width:1023px){.hybrid-sidebar .hybrid-edit-favourites{min-height:44px}}
 @media(max-width:1023px),(max-height:900px){.hybrid-sidebar .hybrid-pins{padding-inline-end:32px!important}.hybrid-sidebar .hybrid-edit-favourites{width:28px;overflow:hidden;font-size:0!important}}
 .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer button span{font-size:0!important}
+
+/* Reserve a separate track for Edit. Long translated labels wrap within a pin. */
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding-inline-end: 36px !important;
+  position: relative;
+}
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-pins .hybrid-edit-favourites {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  width: 32px;
+  min-height: 32px;
+}
+.hybrid-sidebar .hybrid-edit-favourites span { display: none; }
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins .hybrid-pin { min-width: 0; padding: 0; }
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins .aankh-nav-item {
+  min-width: 0;
+  padding-inline: 3px;
+  gap: 4px;
+  font-size: 12px;
+}
+.hybrid-sidebar .hybrid-nav .hybrid-pins .hybrid-nav-label {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.hybrid-sidebar .hybrid-nav .hybrid-pins .pin-current { display: none; }
+.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-y: auto;
+}
+.hybrid-sidebar .sidebar-footer.hybrid-footer > * { grid-column: 1 / -1; }
+.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .hybrid-help { grid-column: 1; order: 2; }
+.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .workspace-credit {
+  grid-column: 2;
+  order: 2;
+  font-size: 11px;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+
+/* On Sales the header scrolls away with the form, even when it wraps.
+   Keep the label in view when focus or a scanner scrolls an input to the top. */
+.aankh-owner-frame:has(.sales-workspace) :is(.aankh-workspace-sticky, .aankh-workspace-header) {
+  position: relative;
+  top: auto;
+}
+.sales-workspace :is(input, select, textarea) { scroll-margin-block-start: 4rem; }

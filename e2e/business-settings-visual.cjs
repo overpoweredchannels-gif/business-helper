@@ -39,7 +39,7 @@ async function main(){
         }
         if(route==="payment-accounts")await expect(page.locator(".bs-payment-panel")).toBeVisible();
         // Real loaded components have asynchronous in-memory request effects.
-        if(route==="currency") await expect(page.locator("#fx-rates-title")).toBeVisible();
+        if(route==="currency") await expect(page.locator("[data-currency-switch]")).toBeVisible();
         for(const zoom of presets){
           await page.evaluate(z=>{document.documentElement.style.setProperty("--app-scale",String(z/100));localStorage.setItem("tradeos_display_zoom",String(z/100));window.scrollTo(0,0);},zoom);
           await page.waitForFunction(z=>Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize)-16*z/100)<0.2,zoom);

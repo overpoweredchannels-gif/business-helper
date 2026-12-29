@@ -19,12 +19,12 @@ const control =
   "min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** Owner-facing FX rate manager. Rates are stored server-side (fx_quotes) as
- * PKR per 1 unit of the selected currency. A saved rate prices the
- * books-currency switch (and foreign-currency payment accounts); it never
+ * PKR per 1 unit of the selected currency. A saved rate prices foreign
+ * payment accounts only. It never
  * converts amounts at display time — books amounts always render in the
  * books currency, and a rate is never invented. */
 export function FxRatesPanel() {
-  const { t, currency: displayCurrency, refreshFxRate } = useRegional();
+  const { t, currency: displayCurrency } = useRegional();
   const [target, setTarget] = useState<Currency>(displayCurrency !== "PKR" ? displayCurrency : "EUR");
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [rateInput, setRateInput] = useState("");
@@ -96,7 +96,6 @@ export function FxRatesPanel() {
       setState({ kind: "ready", rate: payload.rate ?? rateInput.trim(), rateDate: payload.rateDate ?? null });
       setSavedTick(true);
       setToast({ id: Date.now(), kind: "success", message: t("fx.saved") });
-      refreshFxRate();
     } catch (err) {
       const message = isNetworkError(err) ? t("offline.internetRequired") : t("fx.error");
       setSaveError(message);

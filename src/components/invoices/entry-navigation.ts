@@ -38,6 +38,17 @@ export const entryNavigationHandlers = {
     // navigation. Date inputs and selects keep their native arrow behaviour
     // (date segments, option changes). Arrows never add a line.
     if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && event.currentTarget.hasAttribute("data-entry-arrows")) {
+      // Selects: Left/Right skip to the previous/next field without needing
+      // Enter (Up/Down still change the option). Number inputs have no
+      // caret selection (selectionStart is null in Chrome), so the caret
+      // edge test below could never pass and ArrowRight appeared dead on
+      // quantity/price — Umair's Sales Returns review, 29 Dec 2026.
+      if (target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && target.type === "number")) {
+        event.preventDefault();
+        event.stopPropagation();
+        advance(event.currentTarget, target, event.key === "ArrowLeft", false);
+        return;
+      }
       if (!(target instanceof HTMLInputElement) || !["text", "search", "tel"].includes(target.type)) return;
       const atEdge = event.key === "ArrowLeft"
         ? target.selectionStart === 0 && target.selectionEnd === 0

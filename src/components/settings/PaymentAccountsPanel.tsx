@@ -4,7 +4,7 @@ import { useRegional } from '@/components/regional/RegionalProvider';
 import { SaveFeedbackToast, type SaveFeedback } from './SaveFeedbackToast';
 import { CREATABLE_PAYMENT_ACCOUNT_TYPES, type PaymentAccountType } from '@/features/business-settings/payment-accounts';
 import { buildPaymentCardText, buildPaymentCardShareLink, preTickedAccountIds, type PaymentCardAccount } from '@/features/business-settings/payment-card';
-import { currencies } from '@/lib/regional/settings';
+
 import { Banknote, Landmark, Smartphone, Plus, ArrowLeftRight, SquarePen, History, WalletCards } from 'lucide-react';
 
 /** Slice 06A — Payment Accounts management (owner). Compact list + add/edit
@@ -232,7 +232,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
   const setType = (accountType: PaymentAccountType) =>
     setForm({
       ...form, accountType,
-      currency: accountType === 'easypaisa' || accountType === 'jazzcash' ? 'PKR' : form.currency,
+      currency: booksCurrency,
       ...(accountType === 'easypaisa' || accountType === 'jazzcash'
         ? { accountNumber: '', iban: '' }
         : { walletNumber: '' }),
@@ -443,9 +443,7 @@ export function PaymentAccountsPanel({ request, canEdit, booksCurrency, business
               </>
             )}
             <div><label className={label} htmlFor="pa-currency">{t('settings.paCurrency')}</label>
-              <select id="pa-currency" className={control} dir="ltr" value={form.currency} disabled={editing !== 'new'} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
-                {Object.keys(currencies).map((code) => <option key={code} value={code}>{code}</option>)}
-              </select></div>
+              <input id="pa-currency" className={control} dir="ltr" readOnly value={form.currency} /></div>
             <div><label className={label} htmlFor="pa-opening">{t('settings.paOpening')}</label>
               <input id="pa-opening" className={control} dir="ltr" inputMode="decimal" value={form.openingBalance} placeholder="0" onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} /></div>
             <div><label className={label} htmlFor="pa-opening-asof">{t('settings.paOpeningAsOf')}</label>

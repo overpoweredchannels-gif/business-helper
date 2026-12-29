@@ -15,7 +15,7 @@ export type CustomerCreditRow = {
 
 export async function readCustomerCredit(db: SupabaseClient, organizationId: string, ids: string[]): Promise<CustomerCreditRow[]> {
   const [customers, sales, payments, returns] = await Promise.all([
-    readCustomerBatches(ids, (batch, from, to) => db.from("customers").select("id,customer_name,shop_name").eq("organization_id", organizationId).in("id", batch!).order("id").range(from, to)),
+    readCustomerBatches(ids, (batch, from, to) => db.from("customers").select("id,customer_name,shop_name,is_active").eq("organization_id", organizationId).in("id", batch!).order("id").range(from, to)),
     readCustomerBatches(ids, (batch, from, to) => db.from("sales_transactions").select("id,customer_id,total_amount,payment_type,status,sale_date,created_at").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
     readCustomerBatches(ids, (batch, from, to) => db.from("customer_payments").select("id,customer_id,amount,voided_at").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
     readCustomerBatches(ids, (batch, from, to) => db.from("sales_returns").select("id,customer_id,sales_transaction_id,status").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
@@ -26,7 +26,7 @@ export async function readCustomerCredit(db: SupabaseClient, organizationId: str
     readCustomerBatches(returns.data!.map(row => row.id), (batch, from, to) => db.from("sales_return_items").select("sales_return_id,quantity,unit_price,discount").eq("organization_id", organizationId).in("sales_return_id", batch!).order("id").range(from, to)),
   ]);
   if (allocations.error || returnItems.error) throw new Error("Could not reconcile customer credit.");
-  return customers.data!.map(customer => {
+  return customers.data!.filter(customer => customer.is_active !== false).map(customer => {
     const customerSales = sales.data!.filter(row => row.customer_id === customer.id);
     const saleIds = new Set(customerSales.map(row => row.id));
     const customerReturns = returns.data!.filter(row => saleIds.has(row.sales_transaction_id));

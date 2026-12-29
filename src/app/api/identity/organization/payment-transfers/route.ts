@@ -45,10 +45,8 @@ async function handlePost(request: NextRequest) {
   const requestKey = typeof body?.requestKey === "string" && body.requestKey ? body.requestKey : null;
   const supabase = createSupabaseService();
 
-  // Same-currency rule: Cash is denominated in the books currency, so a
-  // Cash-side transfer in any other currency would corrupt the cashbook
-  // units. Reject it clearly instead of recording mixed units.
-  if (!parsed.value.fromAccountId || !parsed.value.toAccountId) {
+  // Both named accounts and cash share the current workspace currency.
+  {
     const { data: orgRow } = await supabase.from("organizations")
       .select("books_currency, regional_preferences")
       .eq("id", actor.organizationId).maybeSingle();
@@ -56,9 +54,9 @@ async function handlePost(request: NextRequest) {
       (orgRow as { books_currency?: unknown } | null)?.books_currency,
       (orgRow as { regional_preferences?: unknown } | null)?.regional_preferences,
     );
-    if (parsed.value.currency !== books) {
+    if (!orgRow || parsed.value.currency !== books) {
       return NextResponse.json(
-        { error: `Cash transfers must be in ${books} (the business currency). Both sides of a transfer must be the same currency.` },
+        { error: `Transfers must be in ${books} (the business currency). Both sides of a transfer must be the same currency.` },
         { status: 400 },
       );
     }

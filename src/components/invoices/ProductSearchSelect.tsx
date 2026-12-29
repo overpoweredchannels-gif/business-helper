@@ -8,7 +8,7 @@ import { isBarcodeShaped } from "@/lib/invoices/scan-submit";
 import { useSuggestionPlacement } from "@/components/search/useSuggestionPlacement";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
-export function ProductSearchSelect({ value, onChange, products, label, searchPlaceholder, rankedFields, frequency, maxSuggestions = 12, onBarcodeEnter, focusSignal = 0, inputRef, onChoose, arrowCycle = false }: {
+export function ProductSearchSelect({ value, onChange, products, label, searchPlaceholder, rankedFields, frequency, maxSuggestions = 12, onBarcodeEnter, focusSignal = 0, inputRef, onChoose, arrowCycle = false, onArrowBack, onArrowNext }: {
   value: string;
   onChange: (value: string) => void;
   products: Array<{ id: string; label: string }>;
@@ -47,10 +47,17 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
   inputRef?: RefObject<HTMLInputElement | null>;
   /** Return true when caller owns focus after a choice (POS customer step). */
   onChoose?: (id: string) => boolean;
-  /** POS customer step: Walk-in is first; ArrowUp/Down immediately
-   * switch the selected customer (no typing), Enter proceeds. Typing
-   * a search keeps the normal suggestion highlight behaviour. */
+  /** POS customer step: Walk-in is first in the list. ArrowUp/Down
+   * only move the highlight in the open list — they never select or
+   * close it (Umair 2026-12-29); typing filters by that keyword and
+   * Enter selects the highlighted customer and proceeds. */
   arrowCycle?: boolean;
+  /** POS arrow chain: ArrowLeft at the start of the text (or with no
+   * search typed) goes back a step; ArrowRight with no search typed
+   * goes to the next step. With a search typed, ArrowRight selects
+   * the highlighted suggestion instead. */
+  onArrowBack?: () => void;
+  onArrowNext?: () => void;
 }) {
   const listId = useId();
   const { t } = useRegional();
@@ -134,26 +141,32 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
     <input ref={node => { input.current = node; if (inputRef) inputRef.current = node; }} type="text" role="combobox" aria-label={resolvedLabel} aria-autocomplete="list"
       aria-expanded={open} aria-controls={listId} aria-activedescendant={open && matches.length ? `${listId}-${activeIndex}` : undefined}
       autoComplete="off" required placeholder={resolvedPlaceholder} value={query ?? selected?.label ?? ""}
-      onFocus={() => { setActive(null); setOpen(true); }} onBlur={() => setOpen(false)}
-      onChange={event => { setQuery(event.target.value); setOpen(true); setActive(0); if (value) onChange(""); }}
+      onFocus={event => { setActive(null); setOpen(true); if (query === null && selected) event.currentTarget.select(); }} onBlur={() => setOpen(false)}
+      onChange={event => {
+        // Typing over the selected record's label (e.g. the customer
+        // box showing "Walk-in Customer") searches by the typed
+        // keyword alone, never label+letter, which matched nobody.
+        let text = event.target.value;
+        if (query === null && selected && text !== selected.label) {
+          if (text.startsWith(selected.label)) text = text.slice(selected.label.length);
+          else if (text.endsWith(selected.label)) text = text.slice(0, -selected.label.length);
+        }
+        setQuery(text); setOpen(true); setActive(0); if (value) onChange("");
+      }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault(); event.stopPropagation();
-          const typing = query !== null && query.trim() !== "" && query !== selected?.label;
-          if (arrowCycle && !typing && products.length) {
-            const current = products.findIndex(product => product.id === value);
-            const delta = event.key === "ArrowDown" ? 1 : -1;
-            const next = products[(current + delta + products.length) % products.length] ?? products[0];
-            onChange(next.id); setQuery(null); setOpen(false); setActive(null);
-            return;
-          }
+          // Highlight only: the list stays open and nothing is
+          // selected until Enter (Umair 2026-12-29). This replaced
+          // the arrowCycle auto-switch, which closed the customer
+          // list on the first ArrowDown.
           const direction = event.key === "ArrowDown" ? 1 : -1;
           setActive(open ? activeSuggestionIndex(matches, value, activeIndex + direction) : null);
           setOpen(true);
         } else if (event.key === "Enter" && !event.shiftKey) {
           const typing = query !== null && query.trim() !== "" && query !== selected?.label;
-          if (arrowCycle && !typing && value && selected) {
+          if (arrowCycle && !typing && value && selected && !open) {
             event.preventDefault(); event.stopPropagation();
             if (!event.repeat) choose(value);
             return;
@@ -181,6 +194,24 @@ export function ProductSearchSelect({ value, onChange, products, label, searchPl
             event.preventDefault(); event.stopPropagation();
             if (!event.repeat && matches[activeIndex]) choose(matches[activeIndex].id);
             else input.current?.reportValidity();
+          }
+        } else if (event.key === "ArrowRight" && (onArrowNext || arrowCycle)) {
+          const typing = query !== null && query.trim() !== "" && query !== selected?.label;
+          if (typing && open && matches[activeIndex]) {
+            event.preventDefault(); event.stopPropagation();
+            if (!event.repeat) choose(matches[activeIndex].id);
+          } else if (!typing) {
+            event.preventDefault(); event.stopPropagation();
+            if (arrowCycle && value && selected && matches[activeIndex]?.id === value) choose(value);
+            else if (arrowCycle && open && matches[activeIndex]) choose(matches[activeIndex].id);
+            else onArrowNext?.();
+          }
+        } else if (event.key === "ArrowLeft" && onArrowBack) {
+          const typing = query !== null && query.trim() !== "" && query !== selected?.label;
+          const atStart = event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0;
+          if (!typing || atStart) {
+            event.preventDefault(); event.stopPropagation();
+            onArrowBack();
           }
         } else if (event.key === "Escape") {
           // Popup open: close it and swallow the key, as before. Popup

@@ -25,9 +25,9 @@ async function main(){
       for(const tool of ["history","loadform","invoices","pos"]){
         const q="lang="+lang+"&theme="+theme;
         await page.goto(url+(tool==="pos"?"/pos?sales-visual&long&":"/?tool="+tool+"&")+q);
-        await expect(page.locator(".sales-tool-nav button")).toHaveCount(7);
+        await expect(page.locator(".sales-tool-nav button")).toHaveCount(6);
         await expect(page.locator(".sales-tool-nav button[aria-pressed=true]")).toHaveCount(1);
-        if(tool==="pos")await expect(page.locator("option[value=demo-eur]")).toHaveCount(1);
+        if(tool==="pos")await expect(page.locator("option[value=demo-bank]")).toHaveCount(1);
         for(const zoom of [100,125,200]){
           await page.evaluate(z=>document.documentElement.style.setProperty("--app-scale",String(z/100)),zoom);
           await page.waitForFunction(z=>Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize)-16*z/100)<.2,zoom);
@@ -54,12 +54,12 @@ async function main(){
     const account=await browser.newPage({viewport:{width:360,height:800},isMobile:true,hasTouch:true});
     await account.route("**/*",r=>r.request().url().startsWith(url)?r.continue():r.abort());
     await account.goto(url+"/pos?sales-visual&long&lang=en&theme=dark");
-    const picker=account.locator("select").filter({has:account.locator("option[value=demo-eur]")});
-    await expect(picker).toHaveCount(1);await picker.selectOption("demo-eur");
-    await expect(account.locator("[data-pos-payment-bar] input[type=number]")).toHaveCount(2);
-    await expect(picker).toHaveValue('demo-eur'); await expect(account.locator('[data-pos-cash-received]')).toHaveCount(0);
+    const picker=account.locator("select").filter({has:account.locator("option[value=demo-bank]")});
+    await expect(picker).toHaveCount(1);await expect(picker.locator("option[value=demo-eur]")).toHaveCount(0);await picker.selectOption("demo-bank");
+    await expect(account.locator("[data-pos-payment-bar] input[type=number]")).toHaveCount(0);
+    await expect(picker).toHaveValue('demo-bank'); await expect(account.locator('[data-pos-cash-received]')).toHaveCount(0);
     await picker.selectOption(''); await expect(picker).toHaveValue(''); await expect(account.locator('[data-pos-cash-received]')).toHaveCount(1);
-    await account.close();console.log("POS payment-account picker and foreign-currency controls passed");
+    await account.close();console.log("POS payment-account picker and books-only controls passed");
   }catch(error){failures.push({error:String(error),stack:error.stack});}
   finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
   console.log(JSON.stringify({tested,failures},null,2));

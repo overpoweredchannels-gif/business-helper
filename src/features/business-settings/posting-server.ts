@@ -2,8 +2,7 @@
  * sale attach route, purchase create, collections and sale drafts.
  * The browser only picks; the server re-validates that the account
  * belongs to the actor's organization, is enabled/unarchived, and that
- * the native amount/currency/rate obey parsePostingSelection (foreign
- * currency is recorded at that day's rate, never silently converted).
+ * all amounts must use the current workspace currency and a unit rate.
  * Cash (no account id) resolves to null and writes all-NULL columns. */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { parsePostingSelection, type PostingSelection } from "./payment-posting";
@@ -61,6 +60,7 @@ export async function resolvePostingSelection(
       ? { error: "setupNeeded", status: 503, setupNeeded: true }
       : { error: "Could not verify the payment account.", status: 500 };
   }
+  if (!orgRow) return { error: "Could not verify the workspace currency.", status: 503 };
   if (!account) return { error: "Payment account not found in this organization.", status: 400 };
   const row = account as { currency: string; is_enabled: boolean; archived_at: string | null };
   if (row.archived_at || !row.is_enabled) {

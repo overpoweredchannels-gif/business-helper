@@ -31,8 +31,7 @@ export function getActiveCurrency(): Currency {
 }
 
 /** Legacy display FX rate (PKR per 1 unit). Recorded, never applied
- * to formatting — see setActiveCurrency above. The stored-rate
- * machinery itself stays: it prices the books-currency SWITCH. */
+ * to formatting — see setActiveCurrency above. Workspace shifts use an explicit owner-entered rate. */
 let activeRatePkrPerUnit: number | null = null;
 
 export function setActiveFxRate(ratePkrPerUnit: number | null) {
@@ -127,7 +126,9 @@ let activeBooksCurrency: Currency = (() => { try { const raw = typeof localStora
 export const formatQuantity = (value: unknown) => { const n = safeNumber(value); return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000); };
 
 export function setActiveBooksCurrency(currency: Currency) {
-  if (isCurrency(currency)) activeBooksCurrency = currency;
+  if (!isCurrency(currency) || currency === activeBooksCurrency) return;
+  activeBooksCurrency = currency;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("tradeos-currency-change"));
 }
 
 export function getActiveBooksCurrency(): Currency {

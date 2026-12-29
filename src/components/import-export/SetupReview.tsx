@@ -1,13 +1,18 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
-import { setupFields, validateSetupValue, type SetupEntity } from "@/lib/tradeos/data-quality";
+import type { Customer } from "@/lib/tradeos/types";
+import { missingSetup, setupFields, validateSetupValue, type SetupEntity } from "@/lib/tradeos/data-quality";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
-export function SetupReview({ entity, onSaved }: { entity: SetupEntity; onSaved: () => void }) {
+export function SetupReview({ entity, onSaved, activeCustomers }: { entity: SetupEntity; activeCustomers?: Customer[]; onSaved: () => void }) {
   const { t } = useRegional();
   const entityName = t(entity === "products" ? 'setup.entityProducts' : 'setup.entityCustomers');
-  const [rows, setRows] = useState<any[] | null>(null); const [options, setOptions] = useState<Record<string, any[]>>({});
+  const [serverRows, setRows] = useState<any[] | null>(null); const [options, setOptions] = useState<Record<string, any[]>>({});
+  // Use the same committed catalog as the cards, even if an old GET finishes later.
+  const rows = useMemo(() => activeCustomers
+    ? activeCustomers.map(c => ({ id: c.id, label: c.customer_name, missing: missingSetup("customers", { ...c }) }))
+    : serverRows, [activeCustomers, serverRows]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [expanded, setExpanded] = useState(false); const [selected, setSelected] = useState<string[]>([]);
   const [field, setField] = useState(Object.keys(setupFields[entity])[0]); const [value, setValue] = useState("");
@@ -19,10 +24,10 @@ export function SetupReview({ entity, onSaved }: { entity: SetupEntity; onSaved:
   const load = useCallback(async () => {
     try { const res = await cloudFetch(`/api/data-quality?entity=${entity}`); const data = await res.json(); if (!res.ok || !data.ok) throw new Error(data.error); setRows(data.rows); setOptions(data.options); setLoadFailed(false); }
     catch (error) { setLoadFailed(true); setMessage(error instanceof Error ? error.message : t('setup.loadError')); }
-  }, [entity]);
+  }, [entity, t]);
   // Fetch persisted server data when this entity changes; updates happen after the request.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (entity === "products") void load(); }, [load, entity]);
   useEffect(() => {
     const refresh = () => { void load(); };
     window.addEventListener("tradeos:import-complete", refresh);

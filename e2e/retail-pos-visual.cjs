@@ -133,7 +133,7 @@
       await phoneRow.getByRole('textbox', { name: 'Discount for Test Box 1' }).fill('1.00');
       const payment = page.getByRole('textbox', { name: 'Cash received' });
       const save = page.getByRole('button', { name: 'Pay & Save' });
-      const paymentTotal = page.locator('[data-pos-payment-bar] .text-3xl');
+      const paymentTotal = page.locator('[data-pos-payment-bar] .retail-pos-total > div');
       const baseTotalText = await paymentTotal.innerText();
       const baseTotal = Number(baseTotalText.replace(/[^\d.]/g, ''));
       const formatMoney = value => new Intl.NumberFormat('en-PK', { style: 'currency', currency: 'PKR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
@@ -209,11 +209,11 @@
       await dialog.getByRole('button', { name: 'Close' }).click();
       await barcode.fill('001202');
       await barcode.press('Enter');
-      const excessBaseText = await page.locator('[data-pos-payment-bar] .text-3xl').innerText();
+      const excessBaseText = await page.locator('[data-pos-payment-bar] .retail-pos-total > div').innerText();
       const excessBase = Number(excessBaseText.replace(/[^\d.]/g, ''));
       await page.getByRole('textbox', { name: 'Total Bill Discount amount' }).fill('2.50');
       const excessTotal = Math.round((excessBase - 2.5) * 100) / 100;
-      const excessTotalText = await page.locator('[data-pos-payment-bar] .text-3xl').innerText();
+      const excessTotalText = await page.locator('[data-pos-payment-bar] .retail-pos-total > div').innerText();
       assert.equal(Number(excessTotalText.replace(/[^\d.]/g, '')), excessTotal, 'phone amount discount yields the expected payable total');
       const excessCash = excessTotal + 2.5;
       const excessSave = page.getByRole('button', { name: 'Pay & Save' });
@@ -251,7 +251,7 @@
       const draftQuantity = draftPage.locator('[data-pos-desktop-table] input[aria-label="Quantity for Test Box 1"]');
       const draftPrice = draftPage.locator('[data-pos-desktop-table] input[aria-label="Price for Test Box 1"]');
       const draftLineDiscount = draftPage.locator('[data-pos-desktop-table] input[aria-label="Discount for Test Box 1"]');
-      const draftTotal = draftPage.locator('[data-pos-payment-bar] .text-3xl');
+      const draftTotal = draftPage.locator('[data-pos-payment-bar] .retail-pos-total > div');
       const draftSave = draftPage.getByRole('button', { name: 'Pay & Save' });
       const basket = draftPage.locator('[data-pos-desktop-table]');
       await draftQuantity.fill('');
@@ -365,16 +365,16 @@
       const removeHelpClose = removePage.getByRole('button', { name: 'Close help' });
       if (await removeHelpClose.isVisible().catch(() => false)) await removeHelpClose.click();
       const preservedInvoiceDiscount = removePage.getByRole('textbox', { name: 'Invoice discount' });
-      assert.match(await removePage.locator('[data-pos-payment-bar] .text-3xl').innerText(), /10\.00/);
+      assert.match(await removePage.locator('[data-pos-payment-bar] .retail-pos-total > div').innerText(), /10\.00/);
       await removePage.getByRole('button', { name: 'Remove Test Box 2' }).click();
       assert.equal(await removePage.locator('[data-pos-desktop-table]').count(), 1, 'removing an item keeps the basket mounted');
       assert.equal(await removePage.locator('[data-pos-desktop-table] tbody tr').count(), 1, 'only the selected item is removed');
       assert.equal(await preservedInvoiceDiscount.inputValue(), '90.00', 'removal preserves the invoice discount text');
       assert.equal(await removePage.getByRole('textbox', { name: 'Price for Test Box 1' }).inputValue(), '40.00', 'removal preserves the remaining line price');
-      assert.match(await removePage.locator('[data-pos-payment-bar] .text-3xl').innerText(), /Unavailable/);
+      assert.match(await removePage.locator('[data-pos-payment-bar] .retail-pos-total > div').innerText(), /Unavailable/);
       assert.equal(await removePage.getByRole('button', { name: 'Pay & Save' }).isDisabled(), true);
       await preservedInvoiceDiscount.fill('40.00');
-      assert.match(await removePage.locator('[data-pos-payment-bar] .text-3xl').innerText(), /0\.00/);
+      assert.match(await removePage.locator('[data-pos-payment-bar] .retail-pos-total > div').innerText(), /0\.00/);
       assert.deepEqual(removeErrors, [], 'item removal and invoice discount revalidation produce no browser exceptions');
       await removePage.close();
 
@@ -396,7 +396,7 @@
       await employeePage.getByRole('button', { name: 'Resume' }).click();
       assert.equal(await employeePage.locator('[data-pos-invoice-discount-type]').count(), 0, 'employee cannot edit an owner-only invoice discount');
       assert.ok(await employeePage.getByRole('alert').filter({ hasText: /not available for this approval flow/ }).isVisible(), 'employee sees why the restored discounted draft is blocked');
-      assert.match(await employeePage.locator('[data-pos-payment-bar] .text-3xl').innerText(), /Unavailable/, 'blocked restored draft does not show a misleading total');
+      assert.match(await employeePage.locator('[data-pos-payment-bar] .retail-pos-total > div').innerText(), /Unavailable/, 'blocked restored draft does not show a misleading total');
       assert.equal(await employeePage.getByRole('button', { name: 'Send for approval' }).isDisabled(), true, 'employee cannot submit the restored discounted draft');
       await employeePage.close();
       console.log('after desktop UI: complete receipt summaries, tax, restored employee discount error, draft validation, and discount workflows passed');
