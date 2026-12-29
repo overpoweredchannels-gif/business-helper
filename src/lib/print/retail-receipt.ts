@@ -160,7 +160,7 @@ export function receiptStackedDetail(line: ReceiptLineRow, columns: PrintColumn[
   if (keys.has("discount") && Number(line.discount || 0) !== 0) {
     detail += ` − ${nbsp(formatBooksMoney(Number(line.discount || 0)))}`;
   }
-  if (Number(line.bonus) > 0) {
+  if (keys.has("bonus") && Number(line.bonus) > 0) {
     detail += ` + ${line.bonus} ${line.unit}`;
   }
   if (keys.has("total")) {

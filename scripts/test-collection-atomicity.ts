@@ -27,6 +27,6 @@ assert.match(migration, /status = case when p_action = 'approve' then 'approved'
 assert.match(migration, /v_remaining := v_remaining - v_allocation/i, "approved collection leaves invoice remainder");
 assert.doesNotMatch(migration, /update public\\.sales_transactions/i, "collection approval cannot recount revenue");
 assert.doesNotMatch(migration, /insert into public\\.sales_transactions/i, "collection approval cannot create a sale");
-assert.match(route, /error\\.code === "P0001"[\\s\\S]*already/i, "replayed confirmation returns an already-processed response");
+assert.match(route, /error\.code === "P0001"[\s\S]*already/i, "replayed confirmation returns an already-processed response");
 
 console.log("atomic collection decision contract OK");

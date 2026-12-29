@@ -229,6 +229,7 @@ const baseInput = (overrides: Partial<CustomerBalanceLedgerInput> = {}): Custome
     paymentsApplied: 350,
     returnsCredited: 100,
     outstanding: 50,
+    overpayment: 0,
   });
   assert.equal(
     summary.creditSales - summary.paymentsApplied - summary.returnsCredited,
