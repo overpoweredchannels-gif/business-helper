@@ -225,27 +225,75 @@ async function removeAttempt(scope: string, requestId: string) {
   await removeFromQueue(scope, requestId);
 }
 
+type SaleRpcError = { code?: string; message?: string };
+
+/** Server errors that may succeed on a later retry with the same
+ * idempotency key: serialization/deadlock/lock/statement timeouts and
+ * connection-class failures. Everything else the server answers with
+ * is a definite refusal — the RPC transaction rolled back, so the
+ * sale was NOT recorded and retrying the identical payload can only
+ * fail the same way. */
+const TRANSIENT_SALE_ERROR_CODES = new Set([
+  "40001", "40P01", "55P03", "57014", "53300",
+  "08000", "08003", "08006", "08001", "08004", "57P01", "57P02", "57P03",
+  "PGRST000", "PGRST001", "PGRST002",
+]);
+
+function isAuthSaleError(error: SaleRpcError | null): boolean {
+  if (!error) return false;
+  if (error.code === "PGRST301" || error.code === "401") return true;
+  return /jwt (expired|invalid)|invalid jwt|refresh token|session.*(expired|missing)|not authenticated/i.test(error.message ?? "");
+}
+
 async function submitAtomicSale(
   supabase: SupabaseClient,
   scope: string,
   attempt: PendingSale,
 ): Promise<SaleSubmission> {
   let data: AtomicSaleResult | SaleApprovalSubmission | null = null;
-  let error: { code?: string; message?: string } | null = null;
-  try {
-    const outcome = await withSaleRequestTimeout(
-      supabase.rpc(attempt.input.payment_parts ? "create_sales_invoice_with_parts" : "create_sales_invoice_atomic", {
-        p_request_id: attempt.requestId,
-        p_input: attempt.input,
-      }) as unknown as Promise<{ data: AtomicSaleResult | SaleApprovalSubmission | null; error: { code?: string; message?: string } | null }>,
-    );
-    if (outcome === "timeout") {
-      error = { message: "Sale request timed out" };
-    } else {
-      ({ data, error } = outcome);
+  let error: SaleRpcError | null = null;
+  // True only when the server actually answered with an error object.
+  // A thrown error / timeout is ambiguous (the sale may have committed
+  // and the response was lost); a PostgREST error response is not —
+  // the transaction rolled back. The old code treated both alike
+  // unless the status RPC also answered "unknown" with a 5-character
+  // code, so one refused sale (or a broken status RPC) sat at the
+  // queue head forever as "waiting to sync" and blocked every later
+  // sale behind it (Umair 2026-12-29 screenshot: online, 1 sale
+  // waiting, nothing recording).
+  let serverAnswered = false;
+  const callRpc = async () => {
+    try {
+      const outcome = await withSaleRequestTimeout(
+        supabase.rpc(attempt.input.payment_parts ? "create_sales_invoice_with_parts" : "create_sales_invoice_atomic", {
+          p_request_id: attempt.requestId,
+          p_input: attempt.input,
+        }) as unknown as Promise<{ data: AtomicSaleResult | SaleApprovalSubmission | null; error: SaleRpcError | null }>,
+      );
+      if (outcome === "timeout") {
+        return { data: null, error: { message: "Sale request timed out" } as SaleRpcError, answered: false };
+      }
+      return { data: outcome.data, error: outcome.error, answered: outcome.error != null };
+    } catch (caught) {
+      return {
+        data: null,
+        error: { message: caught instanceof Error ? caught.message : "Sale request connection failed" } as SaleRpcError,
+        answered: false,
+      };
     }
-  } catch (caught) {
-    error = { message: caught instanceof Error ? caught.message : "Sale request connection failed" };
+  };
+  ({ data, error, answered: serverAnswered } = await callRpc());
+  if (serverAnswered && isAuthSaleError(error)) {
+    // An expired access token must not park an online sale in the
+    // queue: refresh the session once and resubmit the same
+    // idempotency key. If the refresh itself fails the sale stays
+    // queued with a plain sign-in reason below.
+    try {
+      const refreshed = await supabase.auth.refreshSession();
+      if (!refreshed.error && refreshed.data.session) {
+        ({ data, error, answered: serverAnswered } = await callRpc());
+      }
+    } catch { /* Falls through to the queued sign-in reason. */ }
   }
 
   if (!error && data && "status" in data && data.status === "submitted_for_approval") {
@@ -273,21 +321,41 @@ async function submitAtomicSale(
     await removeAttempt(scope, attempt.requestId);
     return { approval: status.data };
   }
-  if (!status.error && (status.data?.status === "access_revoked" ||
-    status.data?.status === "unknown" && /^[0-9A-Z]{5}$/.test(error?.code ?? ""))) {
+  if (!status.error && status.data?.status === "access_revoked") {
+    if (!attempt.input.payment_parts) await removeAttempt(scope, attempt.requestId);
+    throw new SaleRejectedError(error?.message || "Sale was rejected. Correct the sale details and try again.");
+  }
+  if (serverAnswered && error && !isAuthSaleError(error) && !TRANSIENT_SALE_ERROR_CODES.has(error.code ?? "")) {
+    // The server answered and refused: the sale did not record, and
+    // the identical payload will refuse again. Surface the real
+    // reason and take it out of the queue head (parked for split
+    // payments / desktop, notice on web) so later sales record
+    // normally — even when the status RPC itself is failing, which
+    // previously hid this refusal behind "waiting to sync" forever.
     if (!attempt.input.payment_parts) await removeAttempt(scope, attempt.requestId);
     // Books-currency conversion pause (database trigger): name the
     // pause plainly instead of surfacing the raw books.* code. The
     // basket stays in the UI, so the cashier retries after the switch.
-    if ((error?.message ?? "").includes("books.conversionInProgress")) {
+    if ((error.message ?? "").includes("books.conversionInProgress")) {
       throw new SaleRejectedError(
         "Sales are paused while the business currency is being converted. Please wait a moment and save again.",
       );
     }
-    throw new SaleRejectedError(error?.message || "Sale was rejected. Correct the sale details and try again.");
+    throw new SaleRejectedError(error.message || "Sale was rejected. Correct the sale details and try again.");
   }
 
-  throw new Error("Sale status could not be confirmed. Your basket and request are saved; retry to reconcile the same sale.");
+  // Ambiguous (timeout / lost response / transient server error /
+  // expired session): keep the sale queued under its idempotency key,
+  // but name the actual failure instead of a bare generic message.
+  const reasons = [
+    isAuthSaleError(error)
+      ? "Your sign-in session expired. Sign in again and this sale will sync."
+      : error?.message,
+    status.error?.message ? `Status check: ${status.error.message}` : null,
+  ].filter((reason): reason is string => !!reason);
+  throw new Error(
+    `Sale status could not be confirmed${reasons.length ? ` (${reasons.join("; ")})` : ""}. Your basket and request are saved; retry to reconcile the same sale.`,
+  );
 }
 
 type QueueOutcome = {
@@ -424,6 +492,11 @@ async function processQueueLocked(
         if (isDesktopApp() || head.input.payment_parts) {
           const parked = await parkSaleAsSyncIssue(supabase, scope, head, caught.message);
           if (parked) {
+            // A parked split sale is still in the queue (submit kept
+            // it there for parking): take it out now, or the drain
+            // loop re-submits the same head forever.
+            await removeAttempt(scope, head.requestId);
+            queue = await readQueue(scope);
             if (own && head.requestId === own.requestId) {
               parkedOwn = head;
               parkedReason = caught.message;

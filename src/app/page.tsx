@@ -203,6 +203,7 @@ import ImportExportSection from "@/components/import-export/ImportExportSection"
 import SetupImportHub from "@/components/import-export/SetupImportHub";
 import LoadFormGenerator from "@/components/sales/LoadFormGenerator";
 import SalesInvoiceGenerator from "@/components/sales/SalesInvoiceGenerator";
+import { DailyColumns, MixBar, RankedBars } from "@/components/sales/SalesReportCharts";
 import EmployeeSettingsHub from "@/components/employees/EmployeeSettingsHub";
 import { employeeDisplayName } from "@/lib/identity/employee-card";
 import NotificationCenter from "@/components/fsm/NotificationCenter";
@@ -26101,15 +26102,8 @@ export default function Home() {
                       : null;
                     return (
                     <div key={index} data-invoice-line className="rounded border border-border bg-card p-3">
-                      <div className="mb-2 flex items-center justify-between">
+                      <div className="mb-2">
                         <span className="text-sm font-medium text-foreground/80">{t('sell.line')} {index + 1}</span>
-                        <button
-                          type="button"
-                          onClick={() => setSrLines(srLines.filter((_, i) => i !== index))}
-                          className="text-xs text-destructive hover:text-destructive/90"
-                        >
-                          {t('sell.remove')}
-                        </button>
                       </div>
                       <div className="grid gap-2 sm:grid-cols-4">
                         <label className="flex flex-col gap-1 text-xs text-foreground/80">
@@ -26205,6 +26199,30 @@ export default function Home() {
                             className="rounded border border-border px-2 py-1 focus:border-ring focus:outline-none"
                           />
                         </label>
+                      </div>
+                      {/* Remove at the END of the line (Umair, 29 Dec 2026),
+                          like the sales product line: ArrowRight from price
+                          lands here, ArrowRight again goes to the next line
+                          or Add Product Line, Enter removes. */}
+                      <div className="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          data-line-end
+                          data-sr-remove-line
+                          onClick={() => {
+                            setSrLines(srLines.filter((_, i) => i !== index));
+                            requestAnimationFrame(() => {
+                              const rows = document.querySelectorAll("[data-invoice-line]");
+                              const nextRow = rows[index] ?? rows[index - 1];
+                              const first = nextRow?.querySelector<HTMLElement>("select, input");
+                              if (first) { first.focus(); return; }
+                              document.querySelector<HTMLButtonElement>("[data-sr-add-line]")?.focus();
+                            });
+                          }}
+                          className="min-h-11 rounded border border-destructive px-3 py-1.5 text-xs text-destructive transition hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
+                        >
+                          {t('sell.remove')}
+                        </button>
                       </div>
                     </div>
                     );
@@ -26441,6 +26459,27 @@ export default function Home() {
           );
           const customerRows = Object.entries(customerTotals).sort((a, b) => b[1].revenue - a[1].revenue);
 
+          // Previous period of the same length, so the headline sales
+          // figure carries a comparison (research: a number without a
+          // comparison is not news). Payment mix by payment_type.
+          const txTotal = (tx: SalesTransaction) => tx.total_amount != null
+            ? Number(tx.total_amount)
+            : salesItems.filter((item) => item.sales_transaction_id === tx.id)
+                .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount), 0);
+          const dayMs = 86400000;
+          const rangeDays = Math.max(1, Math.round((Date.parse(todayValue) - Date.parse(startValue)) / dayMs) + 1);
+          const prevEnd = new Date(Date.parse(startValue) - dayMs).toISOString().slice(0, 10);
+          const prevStart = new Date(Date.parse(prevEnd) - (rangeDays - 1) * dayMs).toISOString().slice(0, 10);
+          const prevSales = salesTransactions
+            .filter((tx) => { const d = getDateOnly(tx.sale_date) ?? getDateOnly(tx.created_at); return !!d && d >= prevStart && d <= prevEnd; })
+            .reduce((sum, tx) => sum + txTotal(tx), 0);
+          const vsPrevPercent = prevSales > 0 ? Math.round(((grossSales - prevSales) / prevSales) * 100) : null;
+          const paymentMixTotals = rangeTransactions.reduce<Record<string, number>>((totals, tx) => {
+            const key = tx.payment_type === "cash" || tx.payment_type === "card" || tx.payment_type === "credit" ? tx.payment_type : "other";
+            totals[key] = (totals[key] ?? 0) + txTotal(tx);
+            return totals;
+          }, {});
+
           return (
             <>
             <section className="workspace-section">
@@ -26463,6 +26502,11 @@ export default function Home() {
                   <div className="text-xs text-muted-foreground/80">{t('sell.grossSales')}</div>
                   <div className="mt-1 text-lg font-medium text-foreground">{formatBooksMoney(netSales)}</div>
                   <div className="text-xs text-muted-foreground/80">{t('sell.invoicesCount').replace('{count}', String(rangeTransactions.length))}</div>
+                  {vsPrevPercent !== null && (
+                    <div className={`text-xs ${vsPrevPercent >= 0 ? "text-success" : "text-destructive"}`}>
+                      {vsPrevPercent >= 0 ? "▲" : "▼"} {t('sell.vsPreviousPeriod').replace('{percent}', String(Math.abs(vsPrevPercent)))}
+                    </div>
+                  )}
                 </div>
                 <div className="workspace-panel rounded-xl border border-border bg-card p-4">
                   <div className="text-xs text-muted-foreground/80">{t('sell.discountsGiven')}</div>
@@ -26488,6 +26532,11 @@ export default function Home() {
 
               <div className="mt-6">
                 <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.dailySales')}</h3>
+                {dailyRows.length > 0 && (
+                  <div className="mb-4 rounded border border-border bg-card p-4">
+                    <DailyColumns bars={[...dailyRows].reverse().map(([day, total]) => ({ label: day.slice(5), value: total, display: formatBooksMoney(total) }))} />
+                  </div>
+                )}
                 {dailyRows.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{t('sell.noSalesInPeriod')}</p>
                 ) : (
@@ -26514,6 +26563,16 @@ export default function Home() {
 
               <div className="mt-6">
                 <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.productWiseSales')}</h3>
+                {productRows.length > 0 && (
+                  <div className="mb-4 rounded border border-border bg-card p-4">
+                    <RankedBars bars={productRows.slice(0, 8).map(([productId, totals]) => ({
+                      label: products.find((p) => String(p.id) === productId)?.name ?? t('sell.unknownProduct'),
+                      value: totals.revenue,
+                      display: formatBooksMoney(totals.revenue),
+                      note: `${t('sell.profit')}: ${formatBooksMoney(totals.revenue - totals.cost)}`,
+                    }))} />
+                  </div>
+                )}
                 {productRows.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{t('sell.noProductSalesInPeriod')}</p>
                 ) : (
@@ -26549,6 +26608,16 @@ export default function Home() {
 
               <div className="mt-6">
                 <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.customerWiseSales')}</h3>
+                {customerRows.length > 0 && (
+                  <div className="mb-4 rounded border border-border bg-card p-4">
+                    <RankedBars tone="bg-success" bars={customerRows.slice(0, 8).map(([customerId, totals]) => ({
+                      label: customers.find((c) => c.id === customerId)?.customer_name ?? t('sell.unknownCustomer'),
+                      value: totals.revenue,
+                      display: formatBooksMoney(totals.revenue),
+                      note: t('sell.invoicesCount').replace('{count}', String(totals.invoices)),
+                    }))} />
+                  </div>
+                )}
                 {customerRows.length === 0 ? (
                   <p className="text-sm text-muted-foreground">{t('sell.noCustomerSalesInPeriod')}</p>
                 ) : (
@@ -26576,6 +26645,18 @@ export default function Home() {
                     </table>
                   </div>
                 )}
+              </div>
+
+              <div className="mt-6">
+                <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.paymentMix')}</h3>
+                <div className="rounded border border-border bg-card p-4">
+                  <MixBar slices={[
+                    { label: t('sell.paymentCash'), value: paymentMixTotals.cash ?? 0, display: formatBooksMoney(paymentMixTotals.cash ?? 0), tone: "bg-success" },
+                    { label: t('sell.paymentCard'), value: paymentMixTotals.card ?? 0, display: formatBooksMoney(paymentMixTotals.card ?? 0), tone: "bg-primary" },
+                    { label: t('sell.paymentCredit'), value: paymentMixTotals.credit ?? 0, display: formatBooksMoney(paymentMixTotals.credit ?? 0), tone: "bg-warning" },
+                    { label: t('sell.paymentOther'), value: paymentMixTotals.other ?? 0, display: formatBooksMoney(paymentMixTotals.other ?? 0), tone: "bg-muted-foreground" },
+                  ]} />
+                </div>
               </div>
             </section>
             </>

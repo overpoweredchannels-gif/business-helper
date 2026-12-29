@@ -433,6 +433,93 @@ async function testAtomicSaleClientRejectionSurfacesReason() {
   }
 }
 
+/** Waiting-to-sync poisoned head (Umair 2026-12-29 screenshot): online,
+ * one sale sat "waiting to sync" and nothing recorded. A server-answered
+ * refusal whose status check ALSO fails (or whose code is not five
+ * characters, e.g. PGRST202) used to stay at the queue head forever,
+ * blocking every later sale. It must surface its real reason, leave the
+ * queue, and let the next sale record in the same drain. An expired
+ * session refreshes once and resubmits instead of queueing. A parked
+ * split sale must leave the queue or the drain loops on it forever. */
+async function testSyncWaitingPoisonedHead() {
+  const values = new Map<string, string>();
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  }, dispatchEvent: () => true } });
+  try {
+    const input = (price: number): AtomicSaleInput => ({
+      customer_id: cashCustomer, sale_date: "2026-12-29", payment_type: "cash",
+      invoice_discount: 0, invoice_discount_type: "flat", tax_rate: 0, cash_received: price,
+      credit_override_confirmed: false,
+      lines: [{ product_id: cashProduct, quantity: 1, selling_price: price, discount: 0, bonus: 0, unit_mode: "main" }],
+    });
+    const ok = (id: string) => ({ data: { transaction: { id, invoice_number: "S-100200" }, customer_name: "Walk-in", items: [], replayed: false }, error: null });
+
+    // 1) Refused head + failing status RPC: real reason, queue emptied,
+    //    and the following sale records in the same call.
+    let phase: "offline" | "refuse-head" = "offline";
+    const submitted: string[] = [];
+    const client = {
+      rpc: async (name: string, args: Record<string, unknown>) => {
+        if (phase === "offline") throw new Error("network down");
+        if (name === "get_sales_invoice_request_status") {
+          return { data: null, error: { code: "PGRST202", message: "Could not find the function get_sales_invoice_request_status" } };
+        }
+        submitted.push(String(args.p_request_id));
+        if (submitted.length === 1) {
+          return { data: null, error: { code: "PGRST202", message: "Could not find the function create_sales_invoice_atomic" } };
+        }
+        return ok("sale-after-head");
+      },
+    } as unknown as SupabaseClient;
+    const stuck = await createAtomicSale(client, "org:actor", input(0.04));
+    assert.ok("queued" in stuck, "offline sale queues");
+    phase = "refuse-head";
+    const next = await createAtomicSale(client, "org:actor", input(10));
+    assert.ok("result" in next, "the sale behind a refused head records instead of waiting forever");
+    assert.deepEqual(await readPendingSalesQueue("org:actor"), [], "refused head left the queue");
+
+    // 2) Expired session: refresh once, resubmit same key, confirm.
+    let authCalls = 0;
+    const authClient = {
+      auth: { refreshSession: async () => ({ data: { session: { access_token: "fresh" } }, error: null }) },
+      rpc: async (name: string) => {
+        if (name !== "create_sales_invoice_atomic") return { data: { status: "unknown" }, error: null };
+        authCalls += 1;
+        if (authCalls === 1) return { data: null, error: { code: "PGRST301", message: "JWT expired" } };
+        return ok("sale-after-refresh");
+      },
+    } as unknown as SupabaseClient;
+    const refreshed = await createAtomicSale(authClient, "org:actor", input(5));
+    assert.ok("result" in refreshed, "expired-session sale records after one refresh");
+    assert.equal(authCalls, 2);
+
+    // 3) Parked split sale leaves the queue (no drain loop).
+    const splitClient = {
+      rpc: async (name: string) => name === "create_sales_invoice_with_parts"
+        ? { data: null, error: { code: "22023", message: "Payment lines must match the exact invoice total" } }
+        : { data: { status: "unknown" }, error: null },
+      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { customer_name: "Walk-in" } }) }) }) }),
+    } as unknown as SupabaseClient;
+    const split = await createAtomicSale(splitClient, "org:actor", {
+      ...input(10),
+      payment_parts: [
+        { amount: "6", payment_account_id: null, account_currency: null, account_amount: null, exchange_rate: null },
+        { amount: "4", payment_account_id: null, account_currency: null, account_amount: null, exchange_rate: null },
+      ] as AtomicSaleInput["payment_parts"],
+    });
+    assert.ok("parked" in split, "refused split sale is parked, not lost");
+    assert.deepEqual(await readPendingSalesQueue("org:actor"), [], "parked split sale left the queue");
+    console.log("Sync waiting: refused head unblocks later sales, expired session refreshes, parked split leaves queue.");
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
 /** Sale RPC timeout (2026-11-15): a hung network must never hold the
  * queue mutex — and the Save button's "Saving…" state — indefinitely.
  * A promise that never settles resolves as "timeout"; a fast value and
@@ -1068,6 +1155,7 @@ async function main() {
     await testAtomicSaleClientRetry();
     await testOfflineApprovalSubmission();
     await testAtomicSaleClientRejectionSurfacesReason();
+    await testSyncWaitingPoisonedHead();
     await testOfflineQueueOrder();
     await testOfflineIdenticalFreshSaleQueues();
     await testSaleRequestTimeout();
