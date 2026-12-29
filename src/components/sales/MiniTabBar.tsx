@@ -119,7 +119,7 @@ export function MiniTabBar({
               <button
                 type="button"
                 aria-label={t("pos.closeTab")}
-                disabled={disabled}
+                data-pos-tab-close
                 onClick={() => requestClose(tab)}
                 className={`min-h-11 min-w-11 px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 ${
                   active
@@ -177,7 +177,6 @@ export function MiniTabBar({
                 <button type="button" onClick={() => setCloseTarget(null)} className="min-h-11 min-w-11 rounded border px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t("common.cancel")}</button>
                 <button
                   type="button"
-                  disabled={disabled}
                   onClick={() => {
                     const id = closeTarget.id;
                     setCloseTarget(null);
