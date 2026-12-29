@@ -16,16 +16,16 @@ function slice(a, b) {
 // Exercise the page wiring and original payment fieldset. Only data reads are
 // mocked. The write callbacks fail immediately if a test ever submits.
 const code = `
-import React,{useState,useMemo} from 'react';
+import React,{useState,useMemo,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CustomerDirectory} from '@/components/customers/CustomerDirectory';
-import {CardDialog,control as profileControl} from '@/components/employees/CardControls';
+import {control as profileControl} from '@/components/employees/CardControls';
 import CustomerHistory,{useAccounts} from '@/components/sales/CustomerHistory';
 import {CustomerCatalogState} from '@/components/customers/CustomerCatalogState';
 import {SearchSuggestField} from '@/components/search/SearchSuggestField';
 import {rankSearchResults} from '@/lib/products/search-rank';
 import {buildCustomerSuggestionData,pinSelectedFirst} from '@/components/search/suggestion-items';
-import {empty,validCollection,customerScope} from '@/lib/sales/customer-accounts';
+import {empty,collectionMethod,validCollection,customerScope} from '@/lib/sales/customer-accounts';
 import {formatBooksMoney,setActiveBooksCurrency} from '@/lib/tradeos/formatters';
 import {PaymentAccountSelect} from '@/components/settings/PaymentAccountSelect';
 import ImportExportSection from '@/components/import-export/ImportExportSection';
@@ -33,9 +33,9 @@ import {messages} from '@/lib/regional/messages';
 import {cloudFetch,WALK_IN_CUSTOMER_NAME} from '@/lib/desktop/cloud-endpoint';
 const day='2026-12-29',booksCurrency='EUR',t=k=>messages.en[k]||k;
 setActiveBooksCurrency(booksCurrency);
-const customers=['Aster Market','Orchard Foods','Juniper Supply','Oak Corner','Saffron Grocery','Harbor Stores','Meadow Foods','Pine Retail','Cedar Supply','Willow Foods','Summit Market','Aster West',WALK_IN_CUSTOMER_NAME,'Archived Store'].map((customer_name,i)=>({id:String(i),customer_name,is_active:i!==13,customer_type:i%3?'Retailer':'Wholesale',credit_policy:i%2?'limit_only':'cash_only',credit_limit:900,phone:'000 000 00'+i}));
+const customers=['Aster Market','Orchard Foods','Juniper Supply','Oak Corner','Saffron Grocery','Harbor Stores','Meadow Foods','Pine Retail','Cedar Supply','Willow Foods','Summit Market','Aster West',WALK_IN_CUSTOMER_NAME,'Archived Store'].map((customer_name,i)=>({id:String(i),customer_name,is_active:i!==13,customer_type:i%3?'Retailer':'Wholesale',credit_policy:i%2?'limit_only':'cash_only',address:"42 Market Street",preferred_payment_method:i===11?"card":null,credit_limit:900,phone:'000 000 00'+i}));
 const tx={customer_id:'0',created_at:day,payment_type:'credit',total_amount:737.15,id:'invoice',invoice_number:'INV-100'};
-window.fixture={ok:true,...empty,customers,transactions:[tx,{...tx,customer_id:'12',id:'walk',total_amount:20,invoice_number:'W-001',payment_type:'cash'},{...tx,id:'old',customer_id:'13',total_amount:999},{...tx,id:'second',customer_id:'11',total_amount:10,credit_due_date:'2026-12-20'}],payments:[{customer_id:'0',amount:251.47,reference:'REF123',payment_method:'bank',id:'paid',created_at:day}],allocations:[{customer_payment_id:'paid',sales_transaction_id:'invoice',amount:251.47}]};
+window.fixture={ok:true,...empty,customers,transactions:[tx,{...tx,customer_id:'12',id:'walk',total_amount:20,invoice_number:'W-001',payment_type:'cash'},{...tx,id:'old',customer_id:'13',total_amount:999},{...tx,id:'second',customer_id:'11',total_amount:15,credit_due_date:'2026-12-20'}],payments:[{customer_id:'11',payment_method:'bank',id:'prior',amount:5,created_at:day},{customer_id:'0',amount:251.47,reference:'REF123',payment_method:'bank',id:'paid',created_at:day}],allocations:[{customer_payment_id:'paid',sales_transaction_id:'invoice',amount:251.47}]};
 const write=()=>{throw Error('Writes disabled')},noop=()=>{};
 function Test(){
 const visibleCustomers=customers,activeSectionAllowed=true,activeSection="customers",currentOrganizationId="test",currentOrganization={id:"test"},currentProfile={},booksCurrencyKnown=true,todayDateValue=day,canAccessSection=()=>true,canImportExport=true,canManageCustomers=true,customerEditingId=null,customerMessage="",customerError="",customersReadStatus="ready",searchScopeKey="a",customersListHeadingRef=null,cn=(...args)=>args.join(' '),fillWhatsAppTemplate=()=>"",firstWhatsAppLink=()=>null,parseWhatsAppNumber=()=>true,toDateInputValue=()=>day,salesItems=[],salesTransactions=[],retryCustomersLoad=noop,statusLock={current:false},changingCustomer=null,archiveNotice=null,setArchiveNotice=noop,handleRestoreCustomer=write,changeCustomerStatus=write,handleStartCustomerEdit=noop,handleCancelCustomerEdit=noop,supabase={},createAuditLog=write;
@@ -102,10 +102,11 @@ async function run() {
       await p.addScriptTag({ content: bundle.outputFiles[0].text });
       const grid = p.locator("#customer-directory-results"),
         card = (id) => p.locator('[data-customer-id="' + id + '"]'),
-        d = p.locator("dialog[open]"),
+        d = p.locator(".sales-customer-history"),
+        back = () => d.getByRole("button",{name:/← Back to/}).click(),
         btn = (name) => p.getByRole("button", { name, exact: true }),
         section = (name) => d.getByRole("navigation").getByRole("button", { name, exact: true }),
-        shot = (name) => p.screenshot({ path: path.join(out, width + "-" + name + ".png") });
+        shot = (name) => p.screenshot({ fullPage:true, path: path.join(out, width + "-" + name + ".png") });
       const fits = async () =>
         assert.ok(
           await p.evaluate(() =>
@@ -129,25 +130,34 @@ async function run() {
         /unset settings|Review and bulk edit|Customer Management/,
       );
       assert.match(await card(0).innerText(), /485.68/);
+      assert.match(await card(0).innerText(),/42 Market Street/);
+      assert.match(await card(0).innerText(),/Alerts/);
       await shot("cards");
       await p.getByRole("combobox", {name:"Status",exact:true}).selectOption("flag");
       assert.equal(await grid.locator("li").count(),1);
       await p.getByRole("combobox", {name:"Status",exact:true}).selectOption("");
       await card(0).click();
       await d.waitFor();
-      assert.equal(await d.locator("h2").first().innerText(), "Aster Market");
+      assert.equal(await d.locator("h1").first().innerText(), "Aster Market");
       assert.match(await d.innerText(), /Outstanding €485.68/);
       await fits();
       await shot("overview");
-      for (const name of ["History", "Purchases", "Payments", "Credit", "Assignment", "Record payment"]) {
+      assert.equal(await p.locator("dialog[open]").count(),0);
+      assert.doesNotMatch(await d.innerText(), /Assignment/);
+      for (const name of ["Purchases & history", "Credit"]) {
         await section(name).click();
         await fits();
-        assert.equal(await section(name).getAttribute("aria-pressed"), "true");
-        const result = await d.innerText();
-        if (name === "Purchases") assert.match(result, /INV-100/);
-        if (name === "Payments") assert.match(result, /REF123/);
-        if (name === "Credit") assert.match(result, /Balance due/);
+        assert.match(await d.innerText(), name==="Credit" ? /Balance due/ : /INV-100/);
+        await shot(name==="Credit" ? "credit" : "purchases");
+        await back();
       }
+      await section("Payments").click();
+      await fits();
+      assert.match(await d.innerText(),/REF123/);
+      const method = d.locator("fieldset select").nth(1);
+      assert.equal(await method.inputValue(),"bank");
+      await method.selectOption("cash");
+      assert.equal(await method.inputValue(),"cash");
       assert.equal(await d.locator("input[readonly]").inputValue(), "Aster Market");
       assert.equal(await d.locator("fieldset select").first().inputValue(), "invoice");
       const amount = d.locator("input[type=number]");
@@ -160,29 +170,40 @@ async function run() {
       await amount.fill("10.01");
       assert.equal(await d.getByRole("alert").count(), 0);
       assert.ok(await d.getByRole("button",{name:"Save payment"}).isEnabled());
-      await p.keyboard.press("Escape");
+      await back();
+      await back();
       await d.waitFor({ state: "hidden" });
       await card(12).evaluate(el=>el.scrollIntoView({block:"center"}));
       const previous=await p.evaluate(()=>window.scrollY);
       await card(12).click();
       assert.equal(await section("Assignment").count(), 0);
-      await section("Purchases").click();
+      await section("Payments").click();
+      assert.equal(await method.inputValue(),"cash");
+      await back();
+      await section("Purchases & history").click();
       assert.match(await d.innerText(), /W-001/);
-      await p.keyboard.press("Escape");
+      await back();
+      await back();
       await d.waitFor({state:"hidden"});
-      assert.equal(await p.evaluate(()=>window.scrollY),previous);
+      await p.waitForFunction(y=>window.scrollY===y,previous);
       await btn("Archive").click();
       await card(13).click();
       await d.getByText(/Restore/).waitFor();
       assert.equal(await section("Record payment").count(), 0);
-      await p.keyboard.press("Escape");
+      await section("Payments").click();
+      assert.equal(await d.locator("fieldset").count(),0);
+      await back();
+      await back();
       await btn("Active customers").click();
       await p.getByRole("combobox", {name: "Credit policy", exact: true }).selectOption("limit_only");
       await p.getByPlaceholder("Search by name, shop, or phone").fill("Aster");
       await p.keyboard.press("Escape");
       await card(11).click();
       await d.getByText(/Outstanding €10.00/).waitFor();
-      await d.getByRole("button", { name: /← Customers/ }).click();
+      await section("Payments").click();
+      assert.equal(await method.inputValue(),"card");
+      await back();
+      await back();
       assert.equal(await grid.locator("li").count(), 1);
       assert.equal(await p.getByRole("combobox", {name: "Credit policy", exact: true }).inputValue(), "limit_only");
       assert.deepEqual(errors, []);

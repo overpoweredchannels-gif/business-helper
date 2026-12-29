@@ -5,7 +5,7 @@ import { control, primary, input, ProfileCardBody, profileCard } from "@/compone
 import { policies, type Book } from "@/components/sales/CustomerHistory";
 import type { Customer } from "@/lib/tradeos/types";
 import { WALK_IN_CUSTOMER_NAME } from "@/lib/offline/walk-in-customer";
-import { present, totals } from "@/lib/sales/customer-accounts";
+import { customerAlert, present, totals } from "@/lib/sales/customer-accounts";
 import { formatBooksMoney as money } from "@/lib/tradeos/formatters";
 
 export function CustomerDirectory({
@@ -171,15 +171,7 @@ export function CustomerDirectory({
           const rule = c.credit_policy || "cash_only";
           const flag = rule === "cash_only" && !!b?.outstanding;
           const placeholder = busy ? "Loading…" : "—";
-          const label = !b
-            ? placeholder
-            : flag
-              ? "Cash Only · Balance due"
-              : b.overdue
-                ? "Overdue"
-                : b.due.length
-                  ? `${b.due.length} unpaid`
-                  : "Settled";
+          const label = b ? "Alerts · " + customerAlert(b, rule) : placeholder;
           return (
             <li key={c.id} className="min-w-0">
               <button type="button" data-customer-id={c.id} onClick={() => open(c.id)} className={profileCard}>
@@ -190,8 +182,8 @@ export function CustomerDirectory({
                   }
                   status={archived ? "Archived" : "Active"}
                   fields={[
-                    isWalk ? ["Invoices", b ? String(b.rows.length) : placeholder] : ["Phone", present(c.phone)],
-                    isWalk ? ["Total", b ? money(b.total) : placeholder] : ["Credit policy", policies[rule]],
+                    isWalk ? ["Invoices", b ? String(b.rows.length) : placeholder] : ["Phone", present(c.phone || c.whatsapp)],
+                    isWalk ? ["Total", b ? money(b.total) : placeholder] : ["Address", [c.address, c.area, c.city].map(present).filter(v => v !== "—").join(", ") || "—"],
                     ["Outstanding", b ? money(b.outstanding) : placeholder],
                     ["Overdue", b ? money(b.overdue) : placeholder],
                   ]}

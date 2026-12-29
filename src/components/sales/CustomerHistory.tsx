@@ -3,25 +3,13 @@ import type { Customer } from "@/lib/tradeos/types";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
-import { readJsonBody } from "@/lib/tradeos/safe-json";
-import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
-import { WALK_IN_CUSTOMER_NAME } from "@/lib/offline/walk-in-customer";
-type AssignmentOptions = {
-  employees: Array<{ id: string; full_name: string; designation: string }>;
-  territories: Array<{ id: string; name: string }>;
-  routes: Array<{
-    id: string;
-    name: string;
-    territory_id: string | null;
-    assigned_salesman_id?: string | null;
-  }>;
-  routeStops: Array<{ route_id: string; customer_id: string }>;
-};
 import {
+  collectionMethod,
+  customerAlert,
   ledgerPayments,
   accountRows,
   totals,
@@ -66,9 +54,16 @@ export function useAccounts(
   const raw = snapshot?.key === key ? snapshot.data : empty;
   // An account refresh can finish after an archive. The catalog owns active status.
   const data = useMemo(() => {
-    const statuses = new Map(customers.map(c => [c.id, c.is_active !== false]));
-    return { ...raw, customers: raw.customers.map(c =>
-      ({ ...c, is_active: statuses.get(c.id) ?? c.is_active })) };
+    const statuses = new Map(
+      customers.map((c) => [c.id, c.is_active !== false]),
+    );
+    return {
+      ...raw,
+      customers: raw.customers.map((c) => ({
+        ...c,
+        is_active: statuses.get(c.id) ?? c.is_active,
+      })),
+    };
   }, [raw, customers]);
   const rows = useMemo(() => accountRows(data), [data]);
   const accounts = useMemo(() => {
@@ -169,7 +164,7 @@ export function PaymentLedger({
     }
   const payments = ledgerPayments(book.data, id);
   const rows = payments
-    .filter(p => !method || method === p.payment_method)
+    .filter((p) => !method || method === p.payment_method)
     .map((p) => [
       (p.payment_date || p.created_at).slice(0, 10),
       names.get(p.customer_id ?? "") ?? "—",
@@ -270,7 +265,10 @@ export function CreditList({
           ) : (
             c.customer_name
           ),
-          <span key="policy" className={flag ? "font-semibold text-warning" : ""}>
+          <span
+            key="policy"
+            className={flag ? "font-semibold text-warning" : ""}
+          >
             {policies[policy]}
             {flag ? " · Balance due" : ""}
           </span>,
@@ -346,19 +344,19 @@ export function CreditList({
 export default function CustomerHistory({
   book,
   organizationId,
-  customerId,
-  initialId,
+  customer,
   pay,
   restore,
   pending,
   actions,
   overview,
   recordPayment,
+  onBack,
 }: {
   book: Book;
   organizationId: string | null;
-  customerId?: string;
-  initialId?: string;
+  customer: Customer;
+  onBack: () => void;
   pay?: Pay;
   restore?: Pay;
   pending: boolean;
@@ -369,59 +367,9 @@ export default function CustomerHistory({
   const { t } = useRegional();
   const { data, loading, error } = book;
   const [section, tab] = useState("Overview");
-  const [archived, archive] = useState(false);
-  const options = useMemo(
-    () => data.customers.filter((c) => (c.is_active === false) === archived),
-    [data, archived],
-  );
-  const [requestedId, select] = useState(customerId ?? initialId ?? "");
-  const selectedId = customerId ?? (options.some(c => c.id === requestedId) ? requestedId : "");
-  function setSelectedId(id: string) {
-    setAssignmentTerritoryId(undefined);
-    setAssignmentRouteId(undefined);
-    setAssignmentEmployeeId(undefined);
-    setAssignmentMessage(null);
-    select(id);
-    tab("Overview");
-  }
-  const [search, setSearch] = useState("");
+  const selectedId = customer.id;
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-  const [assignmentOptions, setAssignmentOptions] =
-    useState<AssignmentOptions | null>(null);
-  const [draftTerritory, setAssignmentTerritoryId] = useState<string>();
-  const [draftRoute, setAssignmentRouteId] = useState<string>();
-  const [draftEmployee, setAssignmentEmployeeId] = useState<string>();
-  const [assignmentMessage, setAssignmentMessage] = useState<string | null>(
-    null,
-  );
-  const [assignmentSaving, setAssignmentSaving] = useState(false);
-
-  useEffect(() => {
-    if (!organizationId) return;
-    cloudFetch("/api/customers/assignment-options")
-      .then(async (response) => {
-        const result = await readJsonBody(response);
-        if (response.ok && result?.ok) {
-          const { employees, territories, routes, routeStops } = result;
-          if (
-            Array.isArray(employees) &&
-            Array.isArray(territories) &&
-            Array.isArray(routes) &&
-            Array.isArray(routeStops)
-          ) {
-            setAssignmentOptions({
-              employees,
-              territories,
-              routes,
-              routeStops,
-            });
-          }
-        }
-      })
-      .catch(() => undefined);
-  }, [organizationId]);
-
   const profiles = useMemo(
     () => new Map(data.profiles.map((row) => [String(row.id), row])),
     [data.profiles],
@@ -434,54 +382,6 @@ export default function CustomerHistory({
     () => new Map(data.transactions.map((row) => [String(row.id), row])),
     [data.transactions],
   );
-  const matchingCustomers = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    if (!term) return options;
-    const ids = new Set<string>();
-    for (const row of options) {
-      if (
-        [
-          row.customer_name,
-          row.shop_name,
-          row.organization_name,
-          row.contact_person,
-          row.phone,
-          row.whatsapp,
-          row.city,
-          row.area,
-        ].some((value) =>
-          String(value ?? "")
-            .toLowerCase()
-            .includes(term),
-        )
-      )
-        ids.add(String(row.id));
-    }
-    for (const row of [...data.transactions, ...data.orders]) {
-      const profile = profiles.get(String(row.created_by_profile_id));
-      const documentNumber =
-        "invoice_number" in row ? row.invoice_number : row.so_number;
-      if (
-        [documentNumber, profile?.display_name, profile?.email].some((value) =>
-          String(value ?? "")
-            .toLowerCase()
-            .includes(term),
-        )
-      )
-        ids.add(String(row.customer_id));
-    }
-    return options.filter((row) => ids.has(String(row.id)));
-  }, [options, data.orders, data.transactions, profiles, search]);
-  const customer = data.customers.find(
-    (row) => String(row.id) === String(selectedId),
-  );
-
-  const assignmentTerritoryId = draftTerritory ?? customer?.assigned_territory_id ?? "";
-  const assignmentEmployeeId = draftEmployee ?? customer?.assigned_salesman_id ?? "";
-  const assignmentRouteId = draftRoute ?? assignmentOptions?.routeStops.find(
-    stop => stop.customer_id === selectedId,
-  )?.route_id ?? "";
-
   const history = useMemo(() => {
     const within = (value: string) => {
       const day = value.slice(0, 10);
@@ -567,223 +467,87 @@ export default function CustomerHistory({
     };
   }, [history, transactionsById]);
 
-  const customerOverview = matchingCustomers.map((row) => {
-    const b = book.accounts.get(row.id)!;
-    return {
-      row,
-      invoiceCount: b.rows.length,
-      totalSales: b.total,
-      outstanding: b.outstanding,
-      unpaid: b.due.length,
-    };
-  });
-  const saveIndividualAssignment = async () => {
-    if (!customer || customer.customer_name === WALK_IN_CUSTOMER_NAME) return;
-    setAssignmentSaving(true);
-    setAssignmentMessage(null);
-    try {
-      const response = await authorizedFetch(
-        `/api/customers/${customer.id}/assignment`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            territory_id: assignmentTerritoryId || null,
-            route_id: assignmentRouteId || null,
-            salesman_id: assignmentEmployeeId || null,
-          }),
-        },
-      );
-      const result = await response.json();
-      if (!response.ok || !result.ok)
-        throw new Error(result.error ?? t("history.assignmentSaveError"));
-      book.reload();
-      setAssignmentMessage(t("history.assignmentSaved"));
-    } catch (reason) {
-      setAssignmentMessage(
-        reason instanceof Error
-          ? reason.message
-          : t("history.assignmentSaveError"),
-      );
-    } finally {
-      setAssignmentSaving(false);
-    }
+  function navigate(next: string) {
+    if (pending) return;
+    if (next === "Payments" && recordPayment) pay?.(selectedId);
+    setDateFrom("");
+    setDateTo("");
+    tab(next);
+    window.scrollTo(0, 0);
+  }
+  const home = section === "Overview";
+  const name = customer.customer_name;
+  const methods: Record<string, string> = {
+    cash: "Cash",
+    bank: "Bank",
+    card: "Card",
+    other: "Cheque",
+    credit: "Credit (sales)",
   };
-
-  const assignCompleteRoute = async () => {
-    if (!assignmentEmployeeId || !assignmentRouteId) {
-      setAssignmentMessage(t("history.selectEmployeeRouteFirst"));
-      return;
-    }
-    setAssignmentSaving(true);
-    setAssignmentMessage(null);
-    try {
-      const response = await cloudFetch(`/api/identity/employees/${assignmentEmployeeId}/assignment`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            territory_id: assignmentTerritoryId || null,
-            route_id: assignmentRouteId,
-            assignment_scope: "route_all",
-            customer_ids: [],
-          }),
-        },
-      );
-      const result = await readJsonBody(response);
-      if (!response.ok || !result?.ok)
-        throw new Error(result?.error ?? t("history.routeAssignError"));
-      setAssignmentMessage(
-        t("history.routeAssigned").replace(
-          "{count}",
-          String(result.customer_ids?.length ?? 0),
-        ),
-      );
-    } catch (reason) {
-      setAssignmentMessage(
-        reason instanceof Error
-          ? reason.message
-          : t("history.routeAssignError"),
-      );
-    } finally {
-      setAssignmentSaving(false);
-    }
-  };
-
+  const preferred = customer.preferred_payment_method;
+  const method = collectionMethod(data, selectedId, preferred);
   return (
     <div className="sales-customer-history min-w-0 space-y-5 [overflow-wrap:anywhere] [&_select]:max-w-full [&_select]:min-w-0 [&_button]:min-h-11">
-      {!customerId && (
-        <button
-          className={button}
-          aria-pressed={archived}
-          onClick={() => {
-            archive(!archived);
-            setSelectedId("");
-            setSearch("");
-          }}
-        >
-          {archived ? "Show active customers" : "Show archived customers"}
-        </button>
-      )}
-      {!customerId && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <label className="flex min-w-0 flex-col gap-1 text-sm">
-            <span>{t("history.searchLabel")}</span>
-            <input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setSelectedId("");
-              }}
-              placeholder={t("history.searchPlaceholder")}
-              className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </label>
-          <label className="flex min-w-0 flex-col gap-1 text-sm">
-            <span>{t("sell.customer")}</span>
-            <select
-              value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="">{t("history.selectCustomer")}</option>
-              {options.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.customer_name}
-                  {present(row.shop_name) !== "—" ? ` — ${row.shop_name}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
-      {loading && (
-        <p className="text-sm text-muted-foreground">{t("history.loading")}</p>
-      )}
+      <button
+        type="button"
+        className={button}
+        disabled={pending}
+        onClick={home ? onBack : () => navigate("Overview")}
+      >
+        ← Back to{" "}
+        {home
+          ? customer.is_active === false
+            ? "Archived customers"
+            : "Customers"
+          : name}
+      </button>
+      <h1 className="font-heading text-3xl font-semibold">
+        {home ? name : section + " · " + name}
+      </h1>
+      {loading && <p role="status">{t("history.loading")}</p>}
       {error && (
-        <p className="rounded border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-          {error}
+        <p role="alert">
+          {error} <button onClick={book.reload}>Retry</button>
         </p>
       )}
-
-      {!customerId && !selectedId && !loading && !error && (
-        <Table
-          headers={[
-            "Customer",
-            "Area",
-            "Invoices",
-            "Total",
-            "Outstanding",
-            "Unpaid",
-            "Profile",
-          ]}
-          rows={customerOverview.map(
-            ({ row, invoiceCount, totalSales, outstanding, unpaid }) => [
-              row.customer_name + (archived ? " · Archived" : ""),
-              present(row.area || row.city),
-              invoiceCount,
-              money(totalSales),
-              money(outstanding),
-              unpaid,
-              <button key="open" className={button} onClick={() => setSelectedId(row.id)}>
-                Open
-              </button>,
-            ],
-          )}
-        />
-      )}
-      {customer && account && (
+      {account && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            {!customerId && (
-              <h3 className="mr-auto text-xl font-semibold">
-                {customer.customer_name}
-              </h3>
-            )}
-            {actions}
-            {customer.is_active === false && restore && (
-              <button disabled={pending} className={button} onClick={() => restore(customer.id)}>
-                Archived · Restore
-              </button>
-            )}
-          </div>
-          <nav
-            aria-label="Customer detail sections"
-            className="flex flex-wrap gap-2"
-          >
-            {[
-              "Overview",
-              "History",
-              "Purchases",
-              "Payments",
-              "Credit",
-              ...(pay && recordPayment && customer.is_active !== false ? ["Record payment"] : []),
-              ...(customer.customer_name === WALK_IN_CUSTOMER_NAME
-                ? []
-                : ["Assignment"]),
-            ].map((name) => (
-              <button
-                key={name}
-                aria-pressed={section === name}
-                className={
-                  section === name
-                    ? "min-h-11 rounded bg-primary px-3 text-primary-foreground"
-                    : button
-                }
-                onClick={() => {
-                  if (section === name) return;
-                  if (name === "Record payment") pay?.(customer.id);
-                  setDateFrom("");
-                  setDateTo("");
-                  tab(name);
-                }}
+          {home && (
+            <>
+              <nav
+                aria-label="Customer detail sections"
+                className="grid gap-3 sm:grid-cols-3"
               >
-                {name}
-              </button>
-            ))}
-          </nav>
-          {section === "Record payment" && customer.is_active !== false && recordPayment}
-          {["History", "Purchases", "Payments"].includes(section) && (
+                {["Purchases & history", "Payments", "Credit"].map((next) => (
+                  <button
+                    key={next}
+                    type="button"
+                    disabled={pending}
+                    className={button}
+                    onClick={() => navigate(next)}
+                  >
+                    {next} <span aria-hidden>→</span>
+                  </button>
+                ))}
+              </nav>
+              <div className="flex flex-wrap items-center gap-2">
+                {actions}
+                {customer.is_active === false && restore && (
+                  <button
+                    disabled={pending}
+                    className={button}
+                    onClick={() => restore(customer.id)}
+                  >
+                    Archived · Restore
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {section === "Payments" &&
+            customer.is_active !== false &&
+            recordPayment}
+          {["Purchases & history", "Payments"].includes(section) && (
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="flex min-w-0 flex-col gap-1 text-sm">
                 <span>{t("records.from")}</span>
@@ -805,109 +569,6 @@ export default function CustomerHistory({
               </label>
             </div>
           )}
-          {section === "Assignment" &&
-            (assignmentOptions ? (
-              <div>
-                <section className="rounded border border-border bg-card p-5">
-                  <h4 className="mb-1 font-medium">
-                    {t("history.assignmentTitle")}
-                  </h4>
-                  <p className="mb-3 text-xs text-muted-foreground">
-                    {t("history.assignmentHint")}
-                  </p>
-                  <div className="grid gap-4 sm:grid-cols-3">
-                    <label className="flex min-w-0 flex-col gap-1 text-sm">
-                      <span>{t("history.territory")}</span>
-                      <select
-                        value={assignmentTerritoryId}
-                        onChange={(event) => {
-                          setAssignmentTerritoryId(event.target.value);
-                          setAssignmentRouteId("");
-                        }}
-                        className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="">{t("history.noTerritory")}</option>
-                        {assignmentOptions.territories.map((territory) => (
-                          <option key={territory.id} value={territory.id}>
-                            {territory.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-1 text-sm">
-                      <span>{t("history.route")}</span>
-                      <select
-                        value={assignmentRouteId}
-                        disabled={!assignmentTerritoryId}
-                        onChange={(event) =>
-                          setAssignmentRouteId(event.target.value)
-                        }
-                        className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="">{t("history.noRoute")}</option>
-                        {assignmentOptions.routes
-                          .filter(
-                            (route) =>
-                              route.territory_id === assignmentTerritoryId,
-                          )
-                          .map((route) => (
-                            <option key={route.id} value={route.id}>
-                              {route.name}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    <label className="flex min-w-0 flex-col gap-1 text-sm">
-                      <span>{t("history.employee")}</span>
-                      <select
-                        value={assignmentEmployeeId}
-                        onChange={(event) =>
-                          setAssignmentEmployeeId(event.target.value)
-                        }
-                        className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <option value="">{t("history.unassigned")}</option>
-                        {assignmentOptions.employees.map((employee) => (
-                          <option key={employee.id} value={employee.id}>
-                            {employee.full_name} ·{" "}
-                            {employee.designation.replaceAll("_", " ")}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={assignmentSaving}
-                      onClick={saveIndividualAssignment}
-                      className="min-h-11 rounded bg-primary px-3 py-2 text-sm text-white disabled:opacity-50"
-                    >
-                      {t("history.assignCustomer")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        assignmentSaving ||
-                        !assignmentRouteId ||
-                        !assignmentEmployeeId
-                      }
-                      onClick={assignCompleteRoute}
-                      className="min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary disabled:opacity-50"
-                    >
-                      {t("history.assignRoute")}
-                    </button>
-                  </div>
-                  {assignmentMessage && (
-                    <p className="mt-2 text-sm text-foreground/80">
-                      {assignmentMessage}
-                    </p>
-                  )}
-                </section>
-              </div>
-            ) : (
-              <p>Assignment options unavailable.</p>
-            ))}
           {section === "Payments" && (
             <PaymentLedger
               book={book}
@@ -917,7 +578,7 @@ export default function CustomerHistory({
             />
           )}
           {section === "Credit" && <CreditList book={book} id={selectedId} />}
-          {(section === "Purchases" || section === "Credit") && (
+          {(section === "Purchases & history" || section === "Credit") && (
             <>
               <h4 className="font-semibold">
                 {section === "Credit"
@@ -939,7 +600,9 @@ export default function CustomerHistory({
                 ]}
                 rows={history.transactions
                   .filter(
-                    (tx) => section === "Purchases" || tx.payment_type === "credit",
+                    (tx) =>
+                      section === "Purchases & history" ||
+                      tx.payment_type === "credit",
                   )
                   .map((tx) => [
                     tx.invoice_number,
@@ -968,8 +631,9 @@ export default function CustomerHistory({
               <section className="space-y-3 rounded border border-border bg-card p-4 tabular-nums">
                 <h4 className="font-semibold">
                   {dateFrom || dateTo ? "Selected invoices" : "All invoices"} ·{" "}
-                  {balance.rows.length} {balance.rows.length === 1 ? "invoice" : "invoices"} · {balance.due.length} unpaid ·{" "}
-                  {money(balance.overdue)} overdue
+                  {balance.rows.length}{" "}
+                  {balance.rows.length === 1 ? "invoice" : "invoices"} ·{" "}
+                  {balance.due.length} unpaid · {money(balance.overdue)} overdue
                 </h4>
                 <p>
                   Total {money(balance.total)} − Paid {money(balance.paid)} −
@@ -985,49 +649,76 @@ export default function CustomerHistory({
                   overdue invoices.
                 </p>
               </section>
-              <section className="rounded border border-border bg-card p-5">
 
-                <p className="text-sm text-muted-foreground">
-                  {present(customer.shop_name || customer.organization_name)}
-                </p>
-                <div className="mt-3 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                  <div>
-                    {t("history.contactPrefix")}{" "}
-                    {present(customer.contact_person)}
+              <h2 className="font-semibold">Overview</h2>
+              <dl className="grid gap-4 rounded border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
+                {[
+                  [
+                    "Status",
+                    customer.is_active === false ? "Archived" : "Active",
+                  ],
+                  ["Customer type", present(customer.customer_type)],
+                  ["Alerts", customerAlert(balance, customer.credit_policy)],
+                  ["Shop", present(customer.shop_name)],
+                  ["Organization", present(customer.organization_name)],
+                  ["Contact", present(customer.contact_person)],
+                  ["Phone", present(customer.phone)],
+                  ["WhatsApp", present(customer.whatsapp)],
+                  ["Address", present(customer.address)],
+                  ["Area", present(customer.area)],
+                  ["City", present(customer.city)],
+                  ["Shipping address", present(customer.shipping_address)],
+                  [
+                    "Default payment method",
+                    methods[method] +
+                      (preferred === method ? "" : " (automatic)"),
+                  ],
+                  [
+                    "Sales preference",
+                    preferred ? (methods[preferred] ?? preferred) : "—",
+                  ],
+                  [
+                    "Credit policy",
+                    policies[customer.credit_policy || "cash_only"],
+                  ],
+                  [
+                    "Credit limit",
+                    customer.credit_limit == null
+                      ? "—"
+                      : money(num(customer.credit_limit)),
+                  ],
+                  ["Credit days", customer.credit_days ?? "—"],
+                  [
+                    "Available credit",
+                    customer.credit_policy?.startsWith("limit")
+                      ? money(
+                          Math.max(
+                            0,
+                            num(customer.credit_limit) - balance.outstanding,
+                          ),
+                        )
+                      : "—",
+                  ],
+                  [
+                    "Allow over limit",
+                    customer.allow_over_limit ? "Yes" : "No",
+                  ],
+                  [
+                    "Allow overdue sales",
+                    customer.allow_overdue_sales ? "Yes" : "No",
+                  ],
+                  ["Notes", present(customer.notes)],
+                ].map(([key, value]) => (
+                  <div key={key}>
+                    <dt className="text-sm text-body">{key}</dt>
+                    <dd className="font-medium">{value}</dd>
                   </div>
-                  <div>
-                    {t("customers.phonePrefix")} {present(customer.phone)}
-                  </div>
-                  <div>
-                    {t("history.whatsappPrefix")} {present(customer.whatsapp)}
-                  </div>
-                  <div>
-                    {t("history.areaPrefix")}{" "}
-                    {[customer.area, customer.city]
-                      .map(present)
-                      .filter((v) => v !== "—")
-                      .join(", ") || "—"}
-                  </div>
-                  <div>
-                    {t("customers.typePrefix")}{" "}
-                    {present(customer.customer_type)}
-                  </div>
-                  <div className="capitalize">
-                    {t("history.creditPrefix")}{" "}
-                    {String(customer.credit_policy ?? "cash_only").replaceAll(
-                      "_",
-                      " ",
-                    )}
-                  </div>
-                  <div className="sm:col-span-2">
-                    {t("history.addressPrefix")} {present(customer.address)}
-                  </div>
-                </div>
-              </section>
+                ))}
+              </dl>
               {overview}
             </>
           )}
-          {section === "History" && (
+          {section === "Purchases & history" && (
             <>
               <div className="grid gap-4 lg:grid-cols-2">
                 <section className="rounded border border-border bg-card p-5">
