@@ -10,6 +10,11 @@ const fieldsIn = (row: Element): Field[] => Array.from(row.querySelectorAll<Fiel
 // and the next row's is not.
 const allFieldsIn = (row: Element): Field[] => Array.from(row.querySelectorAll<Field>("input, select"))
   .filter(field => !(field instanceof HTMLInputElement && (field.readOnly || field.type === "hidden")) && field.getClientRects().length > 0);
+// A line-end action (Sales Returns Remove, 29 Dec 2026) sits after the last
+// field of its line in the Left/Right arrow chain: price -> Remove -> next
+// line's first field (or Add Product Line after the last line).
+const lineEndButton = (row: Element): HTMLButtonElement | undefined =>
+  row.querySelector<HTMLButtonElement>("button[data-line-end]:not([disabled])") ?? undefined;
 const focusField = (field?: Field) => {
   field?.focus();
   if (field instanceof HTMLInputElement && ["text", "search", "tel"].includes(field.type)) field.select();
@@ -63,7 +68,8 @@ export function InvoiceLineNavigation({ children, onAddLine, onSkipLine, addButt
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
     const target = event.target;
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+    const isLineEndButton = target instanceof HTMLButtonElement && target.hasAttribute("data-line-end");
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || isLineEndButton)) return;
     const row = target.closest("[data-invoice-line]");
     if (!row) return;
     if (enableArrowKeys && (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight")) {
@@ -73,9 +79,12 @@ export function InvoiceLineNavigation({ children, onAddLine, onSkipLine, addButt
       const isDate = target instanceof HTMLInputElement && target.type === "date";
       if (isSelect && (event.key === "ArrowUp" || event.key === "ArrowDown")) return;
       if (isDate && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
-      // Left/Right in a text/number input still move the caret until the
-      // caret edge; only at the edge do they move to the next field.
-      if (target instanceof HTMLInputElement && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      // Left/Right in a text input still move the caret until the caret
+      // edge; only at the edge do they move to the next field. Number
+      // inputs have no caret selection (selectionStart is null), so that
+      // test could never pass — ArrowRight on quantity/price looked dead
+      // in Sales Returns (Umair, 29 Dec 2026). Numbers always advance.
+      if (target instanceof HTMLInputElement && target.type !== "number" && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         const atEdge = event.key === "ArrowLeft"
           ? target.selectionStart === 0 && target.selectionEnd === 0
           : target.selectionStart === target.value.length && target.selectionEnd === target.value.length;
@@ -86,11 +95,19 @@ export function InvoiceLineNavigation({ children, onAddLine, onSkipLine, addButt
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const nextRow = event.key === "ArrowDown" ? rows[rowIndex + 1] : rows[rowIndex - 1];
         if (!nextRow) return;
+        if (isLineEndButton) {
+          const nextButton = lineEndButton(nextRow);
+          if (!nextButton) return;
+          event.preventDefault();
+          event.stopPropagation();
+          nextButton.focus();
+          return;
+        }
         // Match the same column by position among all fields (including
         // disabled ones, so the column is stable when unit mode is
         // disabled in one row and enabled in the next). If that column is
         // disabled in the target row, take the nearest enabled field.
-        const column = allFieldsIn(row).indexOf(target);
+        const column = allFieldsIn(row).indexOf(target as Field);
         const targetFields = allFieldsIn(nextRow);
         let next: Field | undefined = targetFields[column];
         if (next && next.disabled) {
@@ -109,14 +126,48 @@ export function InvoiceLineNavigation({ children, onAddLine, onSkipLine, addButt
         return;
       }
       const fields = fieldsIn(row);
-      const fieldIndex = fields.indexOf(target);
+      if (isLineEndButton) {
+        // Remove -> next line's first field (or Add Product Line); back ->
+        // this line's last field.
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "ArrowLeft") { focusField(fields[fields.length - 1]); return; }
+        const nextRow = rows[rowIndex + 1];
+        if (nextRow) { focusField(fieldsIn(nextRow)[0]); return; }
+        const add = document.querySelector(addButtonSelector);
+        if (add instanceof HTMLButtonElement) add.focus();
+        return;
+      }
+      const fieldIndex = fields.indexOf(target as Field);
       const next = event.key === "ArrowRight" ? fields[fieldIndex + 1] : fields[fieldIndex - 1];
-      if (!next) return;
+      if (next) {
+        event.preventDefault();
+        event.stopPropagation();
+        focusField(next);
+        return;
+      }
+      // Line edges: Right from the last field lands on the line-end Remove
+      // button; Left from the first field goes back to the previous line's
+      // Remove (or its last field when there is no Remove).
+      if (event.key === "ArrowRight") {
+        const endButton = lineEndButton(row);
+        if (!endButton) return;
+        event.preventDefault();
+        event.stopPropagation();
+        endButton.focus();
+        return;
+      }
+      const prevRow = rows[rowIndex - 1];
+      if (!prevRow) return;
       event.preventDefault();
       event.stopPropagation();
-      focusField(next);
+      const prevEnd = lineEndButton(prevRow);
+      if (prevEnd) { prevEnd.focus(); return; }
+      const prevFields = fieldsIn(prevRow);
+      focusField(prevFields[prevFields.length - 1]);
       return;
     }
+    if (isLineEndButton) return; // Enter/Space click Remove natively.
     if (event.key === "Escape") {
       if (!onSkipLine) return;
       // Only a line with nothing typed into it may be skipped; the two
@@ -135,7 +186,7 @@ export function InvoiceLineNavigation({ children, onAddLine, onSkipLine, addButt
     event.stopPropagation();
     if (event.repeat || pendingRow.current !== null) return;
     const fields = fieldsIn(row);
-    const index = fields.indexOf(target);
+    const index = fields.indexOf(target as Field);
     if (event.shiftKey) {
       focusField(fields[Math.max(0, index - 1)]);
       return;

@@ -181,3 +181,23 @@ const css = readFileSync("src/app/workspace.css", "utf8");
 assert.match(css, /One-screen POS on desktop/, "compact desktop POS fit");
 assert.match(retail, /lg:grid-cols-3/, "entry barcode/find/customer in one desktop row");
 console.log("POS keyboard chain + customer dropdown + sync reason + compact checks passed.");
+
+// Sale History rename + Returns arrows/Remove + Report charts (Umair
+// review 2026-12-29 night): ledger tab is Sale History in every locale;
+// number inputs advance on ArrowRight (no caret selection to test);
+// Returns Remove sits at the end of the line in the arrow chain; report
+// has daily columns, product/customer ranked bars and payment mix.
+const messages = readFileSync("src/lib/regional/messages.ts", "utf8");
+assert.match(messages, /'sell\.tabLedger': 'Sale History'/, "tab renamed Sale History");
+assert.doesNotMatch(messages, /Sales Invoice Ledger/, "old ledger name gone");
+const lineNav = readFileSync("src/components/invoices/InvoiceLineNavigation.tsx", "utf8");
+assert.match(lineNav, /target\.type !== "number"/, "number quantity/price ArrowRight advances");
+assert.match(lineNav, /data-line-end/, "line-end Remove in arrow chain");
+const entryNav = readFileSync("src/components/invoices/entry-navigation.ts", "utf8");
+assert.match(entryNav, /target\.type === "number"/, "entry number ArrowRight advances");
+assert.match(page, /data-sr-remove-line/, "returns Remove at end of line");
+assert.match(page, /DailyColumns/, "report daily chart");
+assert.match(page, /RankedBars/, "report product/customer charts");
+assert.match(page, /MixBar/, "report payment mix chart");
+assert.match(page, /vsPrevPercent/, "report previous-period comparison");
+console.log("Sale History + returns arrows + report charts checks passed.");

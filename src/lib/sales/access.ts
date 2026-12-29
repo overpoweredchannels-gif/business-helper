@@ -1,6 +1,6 @@
 export const salesTools = [
   { id: "invoice", label: "Create Sales Invoice" },
-  { id: "history", label: "Sales Invoice Ledger" },
+  { id: "history", label: "Sale History" },
   { id: "orders", label: "Sales Orders" },
   { id: "returns", label: "Sales Returns" },
   { id: "report", label: "Sales Report" },

@@ -81,7 +81,7 @@ function main(): void {
   // --- Labels for stored keys ---
   assert.equal(labelForGrantKey("sales:configured"), null, "internal marker is never shown");
   assert.equal(labelForGrantKey("sales:invoice"), "Create Sales Invoice");
-  assert.equal(labelForGrantKey("sales:history"), "Sales Invoice Ledger");
+  assert.equal(labelForGrantKey("sales:history"), "Sale History");
   assert.equal(labelForGrantKey("sales:bogus"), null, "unknown sales sub-key is hidden, not printed raw");
   assert.equal(labelForGrantKey("customers"), undefined, "non-Sales keys keep the caller's label");
 
