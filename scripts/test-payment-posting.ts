@@ -23,7 +23,7 @@ async function checkSplitSubmission() {
       paymentAccountId: ID, accountCurrency: "PKR", accountAmount: "0.10", exchangeRate: "1",
     } },
     { amount: "0.20", accountId: ID2, error: null, selection: {
-      paymentAccountId: ID2, accountCurrency: "EUR", accountAmount: "0.10", exchangeRate: "2",
+      paymentAccountId: ID2, accountCurrency: "PKR", accountAmount: "0.20", exchangeRate: "1",
     } },
   ] satisfies Parameters<typeof prepareSplitPayment>[1];
   const parts = prepareSplitPayment("0.30", rows, [{ invoice_id: ID, amount: 0.30 }], "PKR");
@@ -32,7 +32,7 @@ async function checkSplitSubmission() {
   assert.throws(() => prepareSplitPayment("0.30", [{ ...legacy[0], accountId: "" }, legacy[1]], [], "PKR"), /not been validated/);
   assert.deepStrictEqual(parts.map(part => part.payment_account_id), [ID, ID2]);
   assert.deepStrictEqual(parts.map(part => part.allocations[0].amount), [0.1, 0.2]);
-  assert.deepStrictEqual(savedPaymentSelection(parts[1]), { id: ID2, currency: "EUR", nativeAmount: "0.10", rate: "2" });
+  assert.deepStrictEqual(savedPaymentSelection(parts[1]), { id: ID2, currency: "PKR", nativeAmount: "0.20", rate: "1" });
   assert.throws(() => prepareSplitPayment("0.30", [rows[0], { ...rows[1], selection: null }], [], "PKR"), /line 2.*not been validated/);
   assert.throws(() => prepareSplitPayment("0.30", [rows[0], { ...rows[1], amount: "0.205" }], [], "PKR"), /positive exact amount/);
   assert.throws(() => prepareSplitPayment("0.30", rows, [{ invoice_id: ID, amount: 0.31 }], "PKR"), /exceed/);
@@ -82,12 +82,12 @@ assert.ok("value" in r && r.value.accountAmount === "1500.50" && r.value.exchang
 assert.ok("error" in parsePostingSelection(
   { paymentAccountId: ID, accountCurrency: "EUR", accountAmount: "10", exchangeRate: "2" }, "EUR", "EUR"));
 
-// Foreign currency: actual amount + that day's rate required, never silent
+// Foreign postings rejected even with an explicit rate
 assert.ok("error" in parsePostingSelection(
   { paymentAccountId: ID, accountCurrency: "PKR", accountAmount: "50000" }, "PKR", "EUR"));
 r = parsePostingSelection(
   { paymentAccountId: ID, accountCurrency: "PKR", accountAmount: "50000", exchangeRate: "0.0033" }, "PKR", "EUR");
-assert.ok("value" in r && r.value.accountAmount === "50000.00" && r.value.exchangeRate === "0.0033");
+assert.ok("error" in r);
 // Currency must match the account's denomination
 assert.ok("error" in parsePostingSelection(
   { paymentAccountId: ID, accountCurrency: "USD", accountAmount: "10", exchangeRate: "0.9" }, "PKR", "EUR"));
@@ -120,8 +120,8 @@ assert.ok("error" in parseTransferInput({ amount: "10", currency: "EUR", transfe
 assert.ok("error" in parseTransferInput({ fromAccountId: ID, toAccountId: ID, amount: "10", currency: "EUR", transferDate: "2026-12-24" }));
 assert.ok("error" in parseTransferInput({ toAccountId: ID, amount: "-5", currency: "EUR", transferDate: "2026-12-24" }));
 
-// Monetary classification: native fields preserve, conversion never touches
-for (const v of Object.values(PAYMENT_POSTING_MONETARY_CLASSIFICATION)) assert.equal(v, "preserve-native");
+// Monetary classification: all account amounts shift
+for (const v of Object.values(PAYMENT_POSTING_MONETARY_CLASSIFICATION)) assert.equal(v, "shift-with-books");
 
 // Migration contract: additive, composite FKs, guards, no backfill
 const sql = readFileSync("src/lib/migrations/20261224_payment_posting_foundation.sql", "utf8");
@@ -160,12 +160,12 @@ assert.deepEqual(postingColumns(null), {
   payment_account_id: null, account_currency: null, account_amount: null, exchange_rate: null,
 });
 
-// 06E classification: sale/purchase/collection/draft native fields preserve
+// 06E classification: sale/purchase/collection/draft account fields shift
 for (const table of ["sales_transactions", "purchase_transactions", "collections", "sales_orders"]) {
   for (const col of ["account_amount", "account_currency", "exchange_rate"]) {
     assert.equal(
       PAYMENT_POSTING_MONETARY_CLASSIFICATION[`${table}.${col}` as keyof typeof PAYMENT_POSTING_MONETARY_CLASSIFICATION],
-      "preserve-native", `${table}.${col} must be preserve-native`);
+      "shift-with-books", `${table}.${col} must be shift-with-books`);
   }
 }
 

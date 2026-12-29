@@ -88,7 +88,7 @@ const descriptions: Record<string, string> = {
   "whatsapp": "The business WhatsApp number customers contact and the WhatsApp payment card shows. Use 'same as phone' if it is your phone number; leave it empty only if the business has no WhatsApp.",
   "cash drawer": "Controls whether staff may open the drawer with No Sale, and shows drawer activity. Filter by action/result; totals follow the filter. Every No Sale open is recorded for the owner.",
   "payment account": "Cash, bank, Easypaisa or JazzCash accounts where business money is kept. Sales and purchases pick an account; balances and history are owner-only, employees only select.",
-  "business currency": "The currency the books are kept in. Switching converts at your saved rate after your consent; payment accounts keep their own currency and sales pause during conversion.",
+  "business currency": "The currency the books are kept in. All recorded amounts, including payment accounts, convert at the rate entered when you confirm. Sales pause during conversion.",
   "settings": guideTopics[11].description,
 };
 

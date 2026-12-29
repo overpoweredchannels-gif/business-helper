@@ -6,12 +6,12 @@
  * switch moment: the owner picks a new currency, confirms the warning,
  * and enters "1 <old> = how much <new>?"; every stored amount is then
  * converted by that rate (see the SQL package
- * Books_Currency_Migration_2026-10-23.sql and POST /api/books/convert).
+ * 20270102_books_accounts.sql and POST /api/books/convert).
  *
  * This module is the app-side reference for that conversion: currency
  * resolution, rate validation, and the exact conversion arithmetic. The
  * arithmetic mirrors the SQL: amounts are handled as integer hundredths
- * (every monetary column is stored at 2dp scale), the rate as integer
+ * (legacy account inputs retain a third decimal until conversion), the rate as integer
  * micro-units (rate * 1e6, parsed exactly from the entered string), and
  * each converted value is round(value * rate, 2), half away from zero —
  * the same rule Postgres numeric rounding and src/lib/regional/money.ts
@@ -116,8 +116,18 @@ export function convertHundredths(hundredths: bigint, rateMicro: bigint): bigint
 }
 
 /** Convert one stored amount string at the switch rate. */
+function thousandths(value: string): bigint {
+  // Account openings and transfers can have 3dp. Never round before multiplying.
+  const text = value.trim();
+  if (text.length > 120 || !/^-?\d+(\.\d{1,3}0*)?$/.test(text)) {
+    throw new BooksConversionError('books.invalidAmount');
+  }
+  const [whole, fraction = ''] = text.split('.');
+  return BigInt(whole + fraction.slice(0, 3).padEnd(3, '0'));
+}
+
 export function convertAmount(value: string, rateMicro: bigint): string {
-  return hundredthsToAmount(convertHundredths(amountToHundredths(value), rateMicro));
+  return hundredthsToAmount(divRound(thousandths(value) * rateMicro, MICRO * BigInt(10)));
 }
 
 // ---------------------------------------------------------------------------
@@ -179,12 +189,10 @@ export function verifyControlTotals(
       violations.push(name);
       continue;
     }
-    const beforeHundredths = amountToHundredths(beforeEntry.total);
-    const afterHundredths = amountToHundredths(afterEntry.total);
-    // Work in micro-hundredths so the comparison stays exact.
-    const diffMicro = afterHundredths * MICRO - beforeHundredths * rateMicro;
+    // Compare in millionths of a thousandth, matching PostgreSQL numeric.
+    const diffMicro = thousandths(afterEntry.total) * MICRO - thousandths(beforeEntry.total) * rateMicro;
     const absDiff = diffMicro < BigInt(0) ? -diffMicro : diffMicro;
-    const toleranceMicro = BigInt(beforeEntry.units) * BigInt(500_000) + BigInt(1_000_000);
+    const toleranceMicro = BigInt(beforeEntry.units) * BigInt(5_000_000) + BigInt(10_000_000);
     if (absDiff > toleranceMicro) violations.push(name);
   }
   return violations;

@@ -9,7 +9,7 @@ import { convertAmount, parseConversionRate } from "@/lib/books/currency";
 /** Slice 12 — currency switch dry-run. Owner-only, read-only: returns
  * control totals before and projected after at the entered rate, so the
  * consent popup shows exactly what will change. Nothing is written;
- * payment accounts keep their native currency (preserve-native). */
+ * includes account opening balances, movements and transfers. */
 
 async function handlePost(request: NextRequest) {
   const permission = await requirePermission(request, "administration").catch(() => null);
@@ -35,9 +35,8 @@ async function handlePost(request: NextRequest) {
     return NextResponse.json({ ok: false, code: "books.stalePreview" }, { status: 409 });
   }
 
-  const { data, error } = await supabase.rpc("books_conversion_control_totals", {
+  const { data, error } = await supabase.rpc("workspace_books_totals", {
     p_organization_id: orgId,
-    p_doc_currency: false,
   });
   if (error) {
     const missing = error.code === "42883" || error.code === "PGRST202" || error.code === "42P01";
@@ -58,9 +57,9 @@ async function handlePost(request: NextRequest) {
   }
   if (!Object.keys(before).length) return NextResponse.json({ ok: false, code: "books.noTotals" }, { status: 503 });
   return NextResponse.json({
-    revision, ok: true, dryRun: true, fromCurrency, toCurrency, rate,
+    revision: revision.token, ok: true, dryRun: true, fromCurrency, toCurrency, rate,
     controlTotalsBefore: before, projectedControlTotalsAfter: projectedAfter,
-    note: "Payment accounts keep their own currency; only books amounts convert.",
+    note: "All amounts recorded in the app convert. External bank accounts are unchanged.",
   });
 }
 

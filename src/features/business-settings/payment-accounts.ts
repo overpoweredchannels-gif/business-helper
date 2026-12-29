@@ -9,13 +9,10 @@ export const PAYMENT_ACCOUNT_TYPES = ["cash", "bank", "easypaisa", "jazzcash", "
 export type PaymentAccountType = (typeof PAYMENT_ACCOUNT_TYPES)[number];
 export const CREATABLE_PAYMENT_ACCOUNT_TYPES = ["bank", "easypaisa", "jazzcash", "other"] as const;
 
-/** R10 monetary classification for books-currency conversion:
- * opening balance + currency are native denomination (Preserve — a PKR
- * account stays PKR 50,000 when books switch to EUR); identifiers are
- * Exclude. The conversion function must never touch this table. */
+/** Only financial values and their currency change during a shift. */
 export const PAYMENT_ACCOUNT_MONETARY_CLASSIFICATION = {
-  "payment_accounts.opening_balance": "preserve-native",
-  "payment_accounts.currency": "preserve-native",
+  "payment_accounts.opening_balance": "shift-with-books",
+  "payment_accounts.currency": "shift-with-books",
   "payment_accounts.account_number": "exclude-identifier",
   "payment_accounts.iban": "exclude-identifier",
   "payment_accounts.wallet_number": "exclude-identifier",
@@ -102,8 +99,8 @@ export function parsePaymentAccountInput(
   }
   if (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) return { error: "Enter a valid IBAN." };
 
-  const currencyRaw = (clean(b.currency, 10) || (isWallet ? "PKR" : fallbackCurrency)).toUpperCase();
-  if (!isCurrency(currencyRaw)) return { error: "Choose a supported currency." };
+  const currencyRaw = (clean(b.currency, 10) || fallbackCurrency).toUpperCase();
+  if (!isCurrency(currencyRaw) || currencyRaw !== fallbackCurrency) return { error: "Use the current workspace currency." };
   const currency = currencyRaw;
 
   const openingBalance = parseOpeningBalance(b.openingBalance, currency);

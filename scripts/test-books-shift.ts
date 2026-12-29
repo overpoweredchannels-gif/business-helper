@@ -5,7 +5,7 @@ import { validShift, shiftRevision } from "../src/lib/books/shift";
 import { convertAmount, parseConversionRate } from "../src/lib/books/currency";
 
 // Executable inventory of books amounts. Quantities, percentage discounts,
-// native account evidence, legacy FX documents and imports are not books.
+// identifiers and audit event snapshots are unchanged.
 const fields: Record<string, string> = {
   products: "default_selling_price default_purchase_price last_purchase_price",
   customer_product_prices: "last_selling_price",
@@ -32,7 +32,7 @@ const fields: Record<string, string> = {
 };
 const extras: Record<string, string> = {
   products: "current_stock integer default 12",
-  customer_payments: "account_amount numeric default 20",
+
   sales_order_items: "sales_order_id uuid",
   purchase_order_items: "purchase_order_id uuid",
   sales_orders: "invoice_discount_type text default 'flat'",
@@ -61,15 +61,31 @@ async function run() {
   } as unknown as Parameters<typeof shiftRevision>[0];
   const revision = await shiftRevision(db, "org", request);
   count = 2;
-  assert.notEqual(revision, await shiftRevision(db, "org", request));
+  assert.notEqual(
+    revision?.token,
+    (await shiftRevision(db, "org", request))?.token,
+  );
   // PostgreSQL numeric rounds ties away from zero at two decimals.
   assert.equal(
     convertAmount("1.25", parseConversionRate("0.004").micro),
     "0.01",
   );
+  assert.equal(
+    convertAmount("1.234", parseConversionRate("250").micro),
+    "308.50",
+  );
   const pg = new PGlite();
   const org = "'00000000-0000-0000-0000-000000000001'";
   const other = "'00000000-0000-0000-0000-000000000002'";
+  const postings = [
+    "customer_payments",
+    "supplier_payments",
+    "expenses",
+    "sales_transactions",
+    "purchase_transactions",
+    "collections",
+    "sales_orders",
+  ];
   try {
     await pg.exec(`
 create table organizations(id uuid, books_currency text);
@@ -91,10 +107,30 @@ insert into ${table}(id,organization_id) values (${org},${org}),(${other},${othe
 `,
   )
   .join("")}
+create role anon;
+create role authenticated;
+create role service_role;
+create table payment_accounts (id uuid,organization_id uuid, account_type text,display_name text, currency text,opening_balance numeric);
+insert into payment_accounts select gen_random_uuid(),${org},kind,'Foreign '||kind,'USD',10.25
+  from unnest(array['bank','cash','jazzcash','easypaisa','other']) kind;
+insert into payment_accounts values (${other},${other},'bank','Other','EUR',10.25);
+create table payment_account_transfers(organization_id uuid, amount numeric,currency text,exchange_rate numeric);
+insert into payment_account_transfers values (${org},10.25,'USD',3);
+create table historical_records(organization_id uuid,total_amount numeric,payload jsonb);
+insert into historical_records values (${org},10.25,'{"currency":"EUR","total_amount":10.25,"lines":[{"unit_price":10.25,"quantity":1}]}');
+${postings
+  .map(
+    (
+      table,
+    ) => `alter table ${table} add payment_account_id uuid,add account_amount numeric,add account_currency text,add exchange_rate numeric;
+update ${table} set payment_account_id=(select id from payment_accounts where organization_id=${org} and account_type='bank'),account_amount=10.25,account_currency='USD',exchange_rate=2 where organization_id=${org};`,
+  )
+  .join("")}
+alter table sales_transactions add currency text default 'EUR',add base_total numeric default 10.25;
 update sales_order_items set sales_order_id=id;
 update purchase_order_items set purchase_order_id=id;
 -- Stand-in for the installation's control totals function.
-create function books_conversion_control_totals(uuid,boolean) returns jsonb language sql as $$
+create function books_conversion_control_totals(uuid,boolean) returns jsonb language sql set search_path=public as $$
 select jsonb_build_object(${Object.entries(fields)
       .map(
         ([table, list]) =>
@@ -109,10 +145,22 @@ $$;
         "utf8",
       ),
     );
+    await pg.exec(
+      readFileSync("src/lib/migrations/20270102_books_accounts.sql", "utf8"),
+    );
     const shift = (target: string, rate: string, actor = org) =>
       pg.query(
-        `select convert_organization_books_currency(${org},${actor},'${target}',${rate})`,
+        `select shift_workspace_books(${org},${actor},'${target}',${rate},'${target === "PKR" ? "EUR" : "PKR"}',${target === "PKR" ? 0 : 1})`,
       );
+    // Force a late failure while the event is being written. Every table
+    // including the workspace denomination must roll back together.
+    await pg.exec(
+      "alter table currency_conversion_events add constraint forced_rollback check(rate < 250)",
+    );
+    await assert.rejects(shift("PKR", "250"), /forced_rollback/);
+    await pg.exec(
+      "alter table currency_conversion_events drop constraint forced_rollback",
+    );
     await assert.rejects(shift("PKR", "250", other), /books.forbidden/);
     for (const [target, rate, expected] of [
       ["PKR", "250", "2562.50"],
@@ -120,6 +168,64 @@ $$;
     ]) {
       await shift(target, rate);
       await assert.rejects(shift(target, rate), /books.sameCurrency/);
+      const checkCount = async (sql: string, n: number) =>
+        assert.equal((await pg.query(sql)).rows.length, n, sql);
+      await checkCount(
+        `select * from payment_accounts where organization_id=${org} and currency='${target}' and opening_balance=${expected}`,
+        5,
+      );
+      await checkCount(
+        `select * from payment_accounts where organization_id=${other} and currency='EUR' and opening_balance=10.25`,
+        1,
+      );
+      await checkCount(
+        `select * from payment_account_transfers where currency='${target}' and amount=${expected} and exchange_rate=1`,
+        1,
+      );
+      await checkCount(
+        `select * from historical_records where total_amount=${expected} and (payload#>>'{lines,0,unit_price}')::numeric=${expected} and payload->>'currency'='${target}'`,
+        1,
+      );
+      await checkCount(
+        `select * from sales_transactions where organization_id=${org} and currency='${target}' and base_total=${expected}`,
+        1,
+      );
+      for (const table of postings)
+        await checkCount(
+          `select * from ${table} where organization_id=${org} and account_currency='${target}' and account_amount=${expected} and exchange_rate=1`,
+          1,
+        );
+      // Named bank = opening + customer receipt - expense - supplier settlement
+      // - cash purchase. The mirrored sale and collection are not extra receipts.
+      await checkCount(
+        `select a.id from payment_accounts a where a.organization_id=${org} and account_type='bank'
+        and opening_balance + (select sum(account_amount) from customer_payments where payment_account_id=a.id)
+          - (select sum(account_amount) from expenses where payment_account_id=a.id)
+          - (select sum(account_amount) from supplier_payments where payment_account_id=a.id)
+          - (select sum(account_amount) from purchase_transactions where payment_account_id=a.id)
+          = -${expected}`,
+        1,
+      );
+      await assert.rejects(
+        pg.query(
+          `insert into payment_account_transfers values (${org},1,'USD',1)`,
+        ),
+        /current workspace currency/,
+      );
+      await assert.rejects(
+        pg.query(
+          `update expenses set account_currency='USD' where organization_id=${org}`,
+        ),
+        /current workspace currency/,
+      );
+      await pg.exec(`begin; insert into payment_account_transfers values (${org},1,'${target}',1);
+        insert into expenses(organization_id,payment_account_id,account_currency,account_amount,exchange_rate,amount)
+        select organization_id,id,'${target}',1,1,1 from payment_accounts where organization_id=${org};`);
+      await checkCount(
+        `select * from expenses where organization_id=${org} and account_currency='${target}' and amount=1`,
+        5,
+      );
+      await pg.exec("rollback");
       for (const [table, list] of Object.entries(fields)) {
         const rows = (
           await pg.query<Record<string, string>>(
@@ -145,14 +251,7 @@ $$;
         .length,
       2,
     );
-    assert.equal(
-      (
-        await pg.query(
-          "select * from customer_payments where account_amount=20",
-        )
-      ).rows.length,
-      2,
-    );
+    await assert.rejects(shift("PKR", "250"), /books.stalePreview/);
     assert.equal((await pg.query("select * from audit_logs")).rows.length, 2);
     assert.equal(
       (
@@ -163,7 +262,7 @@ $$;
       2,
     );
     console.log(
-      "PASS EUR ×250 → PKR ×0.004 → EUR, 21 tables, tenant isolation, duplicate and audit checks",
+      "PASS EUR ×250 → PKR ×0.004 → EUR, 24 tables including accounts, transfers, imported history, tenant isolation, duplicate and audit checks",
     );
   } finally {
     await pg.close();

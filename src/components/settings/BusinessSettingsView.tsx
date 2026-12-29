@@ -5,7 +5,6 @@ import { ArrowLeft, Banknote, ChevronRight, Coins, Languages, Store, SquarePen, 
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { navigationText } from "@/lib/regional/navigation";
 import { RegionalSettingsPanel } from "@/components/regional/RegionalSettingsPanel";
-import { FxRatesPanel } from "@/components/regional/FxRatesPanel";
 import { CurrencySwitcher } from "@/components/regional/CurrencySwitcher";
 import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
@@ -322,7 +321,6 @@ export function BusinessSettingsView({
                       <CurrencySwitcher canSwitch align="left" />
                     </div>
                   )}
-                  {activeOwner && <FxRatesPanel />}
                 </>
               )}
 
