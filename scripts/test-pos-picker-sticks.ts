@@ -146,7 +146,7 @@ assert.match(page, /reference: invoiceNumber/, "partial payment carries invoice 
 console.log("POS wholesale mode checks passed.");
 
 // POS review 2026-12-29
-assert.doesNotMatch(page, /saleMultiplePayment/, "no Multiple payment option in sales POS");
+assert.doesNotMatch(page, /[Ss]aleMultiplePayment/, "no Multiple payment option in sales POS");
 assert.match(tabBar, /data-pos-tab-close/, "tab cross present and not disabled by multiple payment");
 assert.match(retail, /role="switch" aria-checked=\{wholesaleMode\}/, "wholesale slide switch");
 assert.match(retail, /onWholesaleMode\(!wholesaleMode\); else onAdvanced\(\); requestAnimationFrame\(\(\) => focusVisible\("\[data-pos-barcode-box\] input"\)\)/, "wholesale toggle focuses barcode");
