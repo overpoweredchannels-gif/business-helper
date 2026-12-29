@@ -603,6 +603,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     focusVisible(nextSelector);
   };
   const handleTotalBillDiscountKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); if (!focusVisible("[data-pay-option][aria-pressed=\"true\"]")) focusVisible("[data-pay-option]"); return; }
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
@@ -614,10 +615,10 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     onSave();
   };
   const handleTotalBillTaxKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); focusVisible("#pos-invoice-discount"); return; }
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault(); event.stopPropagation();
     if (sale.paymentType === "cash" && !document.querySelector("[data-split-amount]")) { focusVisible("#pos-cash-received"); return; }
-    if (sale.paymentType === "credit" && !document.querySelector("[data-split-amount]")) { focusVisible("#pos-amount-received-now"); return; }
     clearPosPaymentEnter();
     if (saveDisabled) { focusFirstIssueField(); return; }
     onSave();
@@ -703,7 +704,7 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
   return <div className="retail-pos-workspace space-y-4" data-context-help-skip>
     <div className="retail-pos-header flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">{t("pos.scanHint").replace("{action}", owner || staffDirectSale ? t("pos.hintPayAndSave") : t("pos.sendForApproval"))}</p>
-      <button type="button" data-pos-wholesale-toggle aria-pressed={wholesaleMode} disabled={busy} onClick={() => onWholesaleMode ? onWholesaleMode(!wholesaleMode) : onAdvanced()} className={`min-h-11 rounded-lg border px-4 text-sm font-medium ${wholesaleMode ? "border-primary bg-primary text-primary-foreground" : ""}`}>{t("pos.wholesaleButton")}{wholesaleMode ? " ✓" : ""}</button>{wholesaleMode && <span className="text-sm text-muted-foreground">{invoiceNumberPreview ? `#${invoiceNumberPreview}` : ""}</span>}{wholesaleMode && onSaleDate && <input aria-label={t("sell.saleDate")} type="date" value={sale.date} max={new Date().toISOString().slice(0,10)} onChange={e => onSaleDate(e.target.value)} className="min-h-11 rounded border border-input bg-background px-2 text-sm" />}
+      <span className="text-sm font-medium tabular-nums">{invoiceNumberPreview ? `#${invoiceNumberPreview}` : ""}</span><button type="button" role="switch" aria-checked={wholesaleMode} data-pos-wholesale-toggle disabled={busy} onClick={() => { if (onWholesaleMode) onWholesaleMode(!wholesaleMode); else onAdvanced(); requestAnimationFrame(() => focusVisible("[data-pos-barcode-box] input")); }} className="flex min-h-11 items-center gap-3 rounded-lg border border-input bg-background px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><span>{t("pos.wholesaleButton")}</span><span aria-hidden="true" className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${wholesaleMode ? "bg-primary" : "bg-muted"}`}><span className={`absolute top-1 size-5 rounded-full bg-card shadow transition-all ${wholesaleMode ? "left-6" : "left-1"}`} /></span></button>{wholesaleMode && onSaleDate && <input aria-label={t("sell.saleDate")} type="date" value={sale.date} max={new Date().toISOString().slice(0,10)} onChange={e => onSaleDate(e.target.value)} className="min-h-11 rounded border border-input bg-background px-2 text-sm" />}
       {onDrawerNoSale && <button type="button" disabled={busy} onClick={openNoSaleDialog} className="min-h-11 rounded-lg border px-4 text-sm font-medium disabled:opacity-40">{t("drawer.openDrawer")}</button>}
     </div>
     <fieldset disabled={busy} className="retail-pos-entry grid min-w-0 gap-4 rounded-xl border bg-card p-4 md:grid-cols-2">
@@ -759,7 +760,6 @@ export function RetailPOS({ scope, sale, products, customers, busy, owner, produ
     <div data-pos-payment-bar className="relative z-auto flex flex-col gap-4 rounded-xl border border-primary/30 bg-card p-4 shadow-lg">
       {paymentAccountSlot}
       {wholesaleMode && <button type="button" data-pay-option="credit" aria-pressed={sale.paymentType === "credit"} disabled={busy} onClick={() => onPaymentType("credit")} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); onPaymentType("credit"); requestAnimationFrame(() => focusVisible("#pos-invoice-discount-type")); } }} className={`min-h-11 self-start rounded border px-4 text-sm font-medium ${sale.paymentType === "credit" ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"}`}>{t("sell.paymentCredit")}</button>}
-      {wholesaleMode && sale.paymentType === "credit" && !document.querySelector("[data-split-amount]") && <div><label className="block text-sm">{t("sell.amountReceivedNow")}<input id="pos-amount-received-now" data-pos-amount-received-now type="text" inputMode="decimal" value={cashReceived} placeholder="0" disabled={busy} onChange={event => onCashReceived(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); clearPosPaymentEnter(); if (!saveDisabled) onSave(); } }} className="mt-1 block min-h-11 w-40 rounded border border-input bg-background px-3 tabular-nums" /></label>{total !== null && cashReceived.trim() !== "" && <p className="mt-1 text-sm tabular-nums">{t("sell.remainingBalance")}: {formatBooksMoney(Math.max(0, total - (Number(cashReceived) || 0)))}</p>}</div>}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0"><div className="retail-pos-total"><span className="text-sm">{t("pos.totalPayable").replace("{method}", sale.paymentType === "card" ? t("sell.paymentCard") : sale.paymentType === "credit" ? t("sell.paymentCredit") : t("sell.paymentCash"))}</span><div className="text-3xl font-bold tabular-nums">{total === null ? <span className="text-lg">{t("sell.unavailable")}</span> : formatBooksMoney(total)}</div></div>{total === null && <p className="mt-1 text-sm text-destructive">{t("pos.totalHint")}</p>}{draftResult.issues.filter(issue => issue.lineIndex === undefined && issue.field !== "cash_received" && issue.field !== "invoice_discount").map(issue => <p key={issue.field + issue.message} className="mt-1 text-sm text-destructive" role="alert">{issue.message}</p>)}{Number(sale.tax) > 0 && <small>{t("pos.taxNote")}</small>}
       {owner && <div className="mt-3 flex flex-wrap items-center gap-3">

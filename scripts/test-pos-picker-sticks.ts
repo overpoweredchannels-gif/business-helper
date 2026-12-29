@@ -65,7 +65,7 @@ assert.equal(state[1].amount, "500", "other rows untouched");
 const page = readFileSync("src/app/page.tsx", "utf8");
 assert.doesNotMatch(page, /<SplitPaymentRows[^>]*onChange=\{set\w+SplitRows\}/,
   "no split call site passes a raw value setter");
-assert.match(page, /\{!quickSaleMode && !saleMultiplePayment && salesPaymentType !== "credit" && \(saleSplitRows/,
+assert.match(page, /\{!quickSaleMode && salesPaymentType !== "credit" && \(saleSplitRows/,
   "advanced block does not mount a second picker while POS is live");
 const picker = readFileSync("src/components/settings/PaymentAccountSelect.tsx", "utf8");
 assert.match(picker, /data-entry-no-advance/, "account picker keeps focus after choosing");
@@ -144,3 +144,14 @@ assert.match(split, /includeCredit/, "split rows can select Credit");
 assert.match(page, /splitCreditAmount/, "split cash+credit partial to customer record");
 assert.match(page, /reference: invoiceNumber/, "partial payment carries invoice reference");
 console.log("POS wholesale mode checks passed.");
+
+// POS review 2026-12-29
+assert.doesNotMatch(page, /saleMultiplePayment/, "no Multiple payment option in sales POS");
+assert.match(tabBar, /data-pos-tab-close/, "tab cross present and not disabled by multiple payment");
+assert.match(retail, /role="switch" aria-checked=\{wholesaleMode\}/, "wholesale slide switch");
+assert.match(retail, /onWholesaleMode\(!wholesaleMode\); else onAdvanced\(\); requestAnimationFrame\(\(\) => focusVisible\("\[data-pos-barcode-box\] input"\)\)/, "wholesale toggle focuses barcode");
+assert.doesNotMatch(retail, /pos-amount-received-now/, "credit does not ask amount received now");
+assert.match(retail, /handleTotalBillDiscountKeyDown[\s\S]*?ArrowLeft[\s\S]*?data-pay-option/, "back arrow discount to payment");
+assert.match(retail, /invoiceNumberPreview \? `#\$\{invoiceNumberPreview\}`/, "invoice number preview in POS always");
+assert.match(page, /drained\.rejectedMessages\.length/, "sync shows real rejection reason");
+console.log("POS review 2026-12-29 checks passed.");
