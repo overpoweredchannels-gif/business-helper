@@ -211,8 +211,10 @@ import TerritoriesManager from "@/components/fsm/TerritoriesManager";
 import RoutesManager from "@/components/fsm/RoutesManager";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
-import { customerScope, present, totals, validCollection } from "@/lib/sales/customer-accounts";
-import CustomerHistory, { useAccounts, CreditList, PaymentLedger } from "@/components/sales/CustomerHistory";
+import { customerScope, validCollection } from "@/lib/sales/customer-accounts";
+import { CustomerDirectory } from "@/components/customers/CustomerDirectory";
+import { CardDialog, control as profileControl } from "@/components/employees/CardControls";
+import CustomerHistory, { useAccounts } from "@/components/sales/CustomerHistory";
 import {
   aiAssistantExampleCommands,
   aiAssistantRoadmapItems,
@@ -854,7 +856,7 @@ export default function Home() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [customerEditingId, setCustomerEditingId] = useState<string | null>(null);
   const [viewCustomerHistoryId, setViewCustomerHistoryId] = useState<string | null>(null);
-  const [customerWorkspaceTab, setCustomerWorkspaceTab] = useState<"management" | "history" | "credit" | "payments">("management");
+  const [addingCustomer, setAddingCustomer] = useState(false);
   const [customerPurchasePeriod, setCustomerPurchasePeriod] = useState<"today" | "7d" | "30d">("30d");
   const [customerNotes, setCustomerNotes] = useState("");
 
@@ -1015,6 +1017,9 @@ export default function Home() {
     // key stable, so drafts and same-scope state are preserved.
     setProductSearch("");
     setCustomerSearch("");
+    setCustomerEditingId(null);
+    setViewCustomerHistoryId(null);
+    setAddingCustomer(false);
     setSelectedProductId(null);
     setSelectedCustomerId(null);
   }, [searchScopeKey]);
@@ -1448,7 +1453,7 @@ export default function Home() {
           return;
         }
         if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
-          if (hash === "customer-credit" || hash === "customer-payments") { setCustomerWorkspaceTab(hash === "customer-credit" ? "credit" : "payments"); handleSectionChange("customers"); } else { handleSectionChange(hash as SectionId); }
+          handleSectionChange(hash === "customer-credit" || hash === "customer-payments" ? "customers" : hash as SectionId);
         }
       } finally {
         applyingHashRef.current = false;
@@ -6188,10 +6193,10 @@ export default function Home() {
         refreshAiAlertsAfterSave({ kind: "customer_payment", customerId: selectedCustomerPaymentId });
       }
 
-      if (collecting) book.reload();
+      if (collecting) { setCollectionId(""); book.reload(); }
       setCustomerPaymentMessage(customerPaymentSavedOffline ? t('offline.paymentSavedOffline') : isEditingCustomerPayment ? t('payments.paymentUpdated') : t('page.paymentSaved'));
       if (isEditingCustomerPayment) setEditingPayment(null);
-      setSelectedCustomerPaymentId(null);
+      if (!collecting) setSelectedCustomerPaymentId(null);
       setCustomerPaymentAmount("");
       setCustomerPaymentNotes("");
       setCustomerPaymentReference("");
@@ -11159,6 +11164,7 @@ export default function Home() {
       const result = await response.json();
       setCustomersLoading(false);
       if (response.ok && isCreateApprovalReceipt(result)) {
+        handleCancelCustomerEdit();
         setCustomerMessage("Customer sent for approval.");
         return;
       }
@@ -11186,6 +11192,7 @@ export default function Home() {
       setCustomerMessage(t('page.customerSaved'));
     }
 
+    setAddingCustomer(false);
     setCustomerEditingId(null);
     setCustomerName("");
     setShopName("");
@@ -11232,14 +11239,15 @@ export default function Home() {
     setCustomerNotes(customer.notes ?? "");
     setCustomerError(null);
     setCustomerMessage(null);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleViewCustomerHistory = (customerId: string) => {
+    setArchiveNotice(null);
     setViewCustomerHistoryId(customerId);
   };
 
   const handleCancelCustomerEdit = () => {
+    setAddingCustomer(false);
     setCustomerEditingId(null);
     setCustomerName("");
     setShopName("");
@@ -13733,7 +13741,6 @@ export default function Home() {
   // section's full searchable surface (name, shop, phone, contact,
   // organization, type, city/area/address) with name matches first.
   const [showArchived, setShowArchived] = useState(false);
-  const [historyStart, setHistoryStart] = useState("");
   const [collectionId, setCollectionId] = useState("");
   const { active: activeCatalog, activeIds: catalogIds } = useMemo(() => customerScope(visibleCustomers), [visibleCustomers]);
   const catalog = useMemo(() => visibleCustomers.filter(c => (c.is_active === false) === showArchived), [visibleCustomers, showArchived]);
@@ -13877,15 +13884,11 @@ export default function Home() {
   // be invalid (bad quantity/price, cash short). First blocker wins.
   const todayDateValue = toDateInputValue(new Date());
 
-  const book = useAccounts(activeSectionAllowed && (activeSection === "customers" || viewCustomerHistoryId) ? currentOrganizationId : null, customers, todayDateValue, booksCurrency);
+  const book = useAccounts(activeSectionAllowed && activeSection === "customers" ? currentOrganizationId : null, customers, todayDateValue, booksCurrency);
   const bookBusy = book.loading || !booksCurrencyKnown || currentOrganization?.id !== currentOrganizationId;
-  const activeAccounts = book.data.customers.filter(c => c.is_active !== false);
-  const walk = activeAccounts.find(c => c.customer_name === WALK_IN_CUSTOMER_NAME);
-  const walkBalance = walk && book.accounts.get(walk.id);
-  const activeIds = new Set(activeAccounts.map(c => c.id));
-  const overall = totals(book.rows.filter(tx => tx.customer_id && activeIds.has(tx.customer_id)), todayDateValue);
+  const profileCustomer = viewCustomerHistoryId ? catalog.find(c => c.id === viewCustomerHistoryId) : undefined;
   const canCollect = canAccessSection("customer-payments");
-  const collectionRows = selectedCustomerPaymentId && activeIds.has(selectedCustomerPaymentId) ? book.accounts.get(selectedCustomerPaymentId)?.due ?? [] : [];
+  const collectionRows = selectedCustomerPaymentId && selectedCustomerPaymentId === viewCustomerHistoryId && catalogIds.has(selectedCustomerPaymentId) ? book.accounts.get(selectedCustomerPaymentId)?.due ?? [] : [];
   const collection = collectionRows.find(row => row.id === collectionId);
   function chooseInvoice(id: string, customerId = selectedCustomerPaymentId) {
     const invoice = book.accounts.get(customerId ?? "")?.due.find(row => row.id === id);
@@ -13900,12 +13903,15 @@ export default function Home() {
     setSelectedCustomerPaymentId(id || null);
     const due = book.accounts.get(id)?.due;
     chooseInvoice(due?.length === 1 ? due[0].id : "", id);
-    setViewCustomerHistoryId(null);
-    setCustomerWorkspaceTab("payments");
-    scrollPaymentFormIntoView();
+    setCustomerPaymentAccount(null);
+    setCustomerPaymentAccountError(null);
   }
-  const historyProps = { book, organizationId: currentOrganizationId, pay: canCollect ? openCollection : undefined, restore: handleRestoreCustomer, pending: changingCustomer !== null };
-  const accountTabs = { management: t("customers.management"), history: t("customers.tabHistory"), payments: "Customer Payments", credit: "Customer Credit" };
+  const historyProps = { book, organizationId: currentOrganizationId, pay: canCollect ? openCollection : undefined, restore: canManageCustomers ? handleRestoreCustomer : undefined, pending: changingCustomer !== null };
+  function closeCustomerProfile() {
+    if (customerPaymentSavingRef.current || statusLock.current) return;
+    if (selectedCustomerPaymentId === viewCustomerHistoryId) handleCancelCustomerPaymentEdit();
+    setViewCustomerHistoryId(null);
+  }
   // Overselling warning (not a block — policy direction pending): warn
   // as soon as quantity+bonus passes available stock, whichever the
   // product policy; a "block" policy still stops the save itself.
@@ -28755,562 +28761,646 @@ export default function Home() {
         )}
 
         {activeSectionAllowed && activeSection === "customers" && (
-        <section className="workspace-section">
-          {currentProfile?.role === "owner" && !bookBusy && !book.error && (
-            <SetupReview key={JSON.stringify([currentOrganizationId, ...catalogIds])} entity="customers"
-              activeCustomers={activeCatalog} onSaved={() => { void fetchCustomers(); }} />
-          )}
-          {archiveNotice && archiveNotice.org === currentOrganizationId && (
-            <div role={archiveNotice.failed ? "alert" : "status"} className="fixed inset-x-4 bottom-6 z-50 mx-auto flex max-w-lg items-center justify-between gap-3 rounded border border-border bg-card p-4 shadow-xl">
-              <span className={archiveNotice.failed ? "text-destructive" : "text-success"}>{archiveNotice.text}</span>
-              <button type="button" className="min-h-11 min-w-11" aria-label={t("common.close")} onClick={() => setArchiveNotice(null)}>×</button>
-            </div>
-          )}
-          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-2xl font-semibold text-foreground">
-              {accountTabs[customerWorkspaceTab]}
-            </h2>
-            {canImportExport && (
-              <ImportExportSection
-                entityKey="customers"
-                entityLabel={t('customers.title')}
-                supabase={supabase}
-                organizationId={currentOrganizationId}
-                actorProfileId={currentProfile?.id ?? null}
-                createAuditLog={createAuditLog}
-                onImported={() => fetchCustomers()}
-              />
-            )}
-          </div>
-
-          <nav className="mb-5 flex flex-wrap gap-2 border-b border-border pb-3" aria-label="Customers">
-            {(Object.keys(accountTabs) as Array<keyof typeof accountTabs>).map(key =>
-              <button key={key} aria-pressed={customerWorkspaceTab === key} type="button"
-                onClick={() => {
-                  if (key === "payments" && customerWorkspaceTab !== key) openCollection("");
-                  else { setHistoryStart(""); setCustomerWorkspaceTab(key); }
-                }}
-                className={cn("min-h-11 rounded px-3 py-2 text-sm", customerWorkspaceTab === key ? "bg-primary text-primary-foreground" : "border border-border bg-card")}>
-                {key === "payments" ? t("customers.paymentsTab") : key === "credit" ? t("customers.creditTab") : accountTabs[key]}
-              </button>)}
-          </nav>
-          {bookBusy ? <p role="status" className="animate-pulse p-5">Loading customer accounts…</p> :
-            book.error ? <p role="alert">{book.error} <button onClick={book.reload}>Retry</button></p> : <>
-            <p className="mb-3 text-sm">Active accounts · {booksCurrency} · {activeAccounts.length - Number(!!walk)} named · {Number(!!walk)} walk-in · {book.data.customers.length - activeAccounts.length} archived (excluded)</p>
-            <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {[
-                ["Active named customers", activeAccounts.length - Number(!!walk)],
-                ["Walk-in invoices / total", walkBalance ? walkBalance.rows.length + " / " + formatBooksMoney(walkBalance.total) : "—"],
-                ["Outstanding", formatBooksMoney(overall.outstanding)],
-                ["Unpaid invoices", overall.due.length],
-                ["Overdue", formatBooksMoney(overall.overdue)],
-                ["Credit customers", activeAccounts.filter(c => c.credit_policy && c.credit_policy !== "cash_only").length],
-              ].map(([label,value]) => <div key={label} className="rounded border border-border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><strong className="text-lg tabular-nums">{value}</strong></div>)}
-            </div>
-          </>}
-          {customerWorkspaceTab === "management" && (
-          <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
-            <span className="text-sm font-medium text-foreground">{t('customers.purchasePeriod')}</span>
-            {([['today', t('customers.today')], ['7d', t('customers.last7Days')], ['30d', t('customers.last30Days')]] as const).map(([value, label]) => (
-              <button key={value} type="button" onClick={() => setCustomerPurchasePeriod(value)} className={cn("min-h-10 rounded px-3 py-2 text-sm", customerPurchasePeriod === value ? "bg-primary text-white" : "border border-border text-foreground/80")}>{label}</button>
-            ))}
-          </div>
-          )}
-          {customerWorkspaceTab === "management" ? (
-          <>
-          <details key={customerEditingId ?? "add"} open={!!customerEditingId} className="rounded border border-border p-4">
-            <summary className="min-h-11 cursor-pointer font-medium">{customerEditingId ? t("customers.editCustomer") : "Add customer"}</summary>
-          <div className="space-y-6" {...entryNavigationHandlers}>
-            {customerEditingId && (
-              <p className="rounded border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary/90">
-                {t('customers.editingNotice')}
-              </p>
-            )}
-            <label className="flex flex-col gap-2 text-sm text-foreground/80">
-              <span>{t('customers.customerName')}</span>
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                required
-                className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </label>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>{t('customers.shopName')}</span><input type="text" value={shopName} onChange={(e) => setShopName(e.target.value)} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-              <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>{t('customers.organizationName')}</span><input type="text" value={customerOrganizationName} onChange={(e) => setCustomerOrganizationName(e.target.value)} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-              <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>{t('customers.contactPerson')}</span><input type="text" value={customerContactPerson} onChange={(e) => setCustomerContactPerson(e.target.value)} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-              <PhoneWithCode label={t('customers.phone')} value={phone} onChange={setPhone} />
-              <PhoneWithCode label={t('customers.whatsapp')} value={whatsapp} onChange={setWhatsapp} />
-              <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>{t('customers.city')}</span><input type="text" value={city} onChange={(e) => setCity(e.target.value)} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-              <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                <span>{t('customers.area')}</span>
-                <input
-                  type="text"
-                  value={area}
-                  onChange={(e) => setArea(e.target.value)}
-                  className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </label>
-
-              <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                <span>{t('customers.customerType')}</span>
-                <input
-                  type="text"
-                  list="customer-type-options"
-                  value={customerType}
-                  onChange={(e) => setCustomerType(e.target.value)}
-                  className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-                <datalist id="customer-type-options"><option value="Retailer" /><option value="Wholesaler" /><option value="Distributor" /><option value="Institutional" /></datalist>
-              </label>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>{t('customers.completeAddress')}</span><textarea value={address} onChange={(e) => setAddress(e.target.value)} rows={3} onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                  e.preventDefault();
-                  focusNextEntryField(e.currentTarget);
-                }
-              }} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-              <label className="flex flex-col gap-2 text-sm text-foreground/80"><span>{t('customers.shippingAddress')}</span><textarea value={shippingAddress} onChange={(e) => setShippingAddress(e.target.value)} rows={3} placeholder={t('customers.shippingAddressPlaceholder')} onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.metaKey && !e.altKey) {
-                  e.preventDefault();
-                  focusNextEntryField(e.currentTarget);
-                }
-              }} className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /></label>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                <span>{t('customers.creditPolicy')}</span>
-                <select
-                  value={creditPolicy}
-                  onChange={(e) => handleCreditPolicyChange(e.target.value)}
-                  className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <option value="cash_only">{t('customers.creditCashOnlyOption')}</option>
-                  <option value="limit_only">{t('customers.policyLimitOnly')}</option>
-                  <option value="days_only">{t('customers.policyDaysOnly')}</option>
-                  <option value="limit_and_days">{t('customers.policyLimitAndDays')}</option>
-                  <option value="unrestricted">{t('customers.policyUnrestricted')}</option>
-                </select>
-              </label>
-            </div>
-
-            {(policyUsesCreditLimit(creditPolicy) || policyUsesCreditDays(creditPolicy)) && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                {policyUsesCreditLimit(creditPolicy) && (
-                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                    <span>{t('customers.creditLimit')}</span>
-                    <input
-                      type="number"
-                      value={creditLimit}
-                      onChange={(e) => setCreditLimit(e.target.value)}
-                      min="0"
-                      step="0.01"
-                      required
-                      className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  </label>
-                )}
-
-                {policyUsesCreditDays(creditPolicy) && (
-                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                    <span>{t('customers.creditDays')}</span>
-                    <input
-                      type="number"
-                      value={creditDays}
-                      onChange={(e) => setCreditDays(e.target.value)}
-                      min="0"
-                      step="1"
-                      required
-                      className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    />
-                  </label>
-                )}
-              </div>
-            )}
-
-            {(policyUsesCreditLimit(creditPolicy) || policyUsesCreditDays(creditPolicy)) && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {policyUsesCreditLimit(creditPolicy) && (
-                  <label className="flex items-center gap-2 text-sm text-foreground/80">
-                    <input
-                      type="checkbox"
-                      checked={allowOverLimit}
-                      onChange={(e) => setAllowOverLimit(e.target.checked)}
-                      className="h-4 w-4 rounded border-border"
-                    />
-                    <span>{t('customers.allowOverLimit')}</span>
-                  </label>
-                )}
-
-                {policyUsesCreditDays(creditPolicy) && (
-                  <label className="flex items-center gap-2 text-sm text-foreground/80">
-                    <input
-                      type="checkbox"
-                      checked={allowOverdueSales}
-                      onChange={(e) => setAllowOverdueSales(e.target.checked)}
-                      className="h-4 w-4 rounded border-border"
-                    />
-                    <span>{t('customers.allowOverdue')}</span>
-                  </label>
-                )}
-              </div>
-            )}
-
-            <label className="flex flex-col gap-2 text-sm text-foreground/80">
-              <span>{t('sell.notesOptional')}</span>
-              <input
-                type="text"
-                value={customerNotes}
-                onChange={(e) => setCustomerNotes(e.target.value)}
-                className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </label>
-
-            <button
-              type="button"
-              data-entry-add
-              onClick={handleAddCustomer}
-              disabled={customersLoading}
-              className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
-            >
-              {customersLoading ? t('sell.saving') : customerEditingId ? t('customers.updateCustomer') : t('customers.saveCustomer')}
-            </button>
-
-            {customerEditingId && (
-              <button
-                type="button"
-                onClick={handleCancelCustomerEdit}
-                disabled={customersLoading}
-                className="w-full rounded border border-border bg-card px-4 py-2 text-foreground/80 transition hover:bg-muted/30"
-              >
-                {t('sell.cancelEdit')}
-              </button>
-            )}
-          </div>
-
-          </details>
-          {customerMessage && <p className="mt-4 text-sm text-success">{customerMessage}</p>}
-          {customerError && <p className="mt-4 text-sm text-destructive">{customerError}</p>}
-
-          <div className="mt-6 space-y-4">
-            <button className="min-h-11 rounded border border-primary px-3 text-primary" aria-pressed={showArchived}
-              onClick={() => { setShowArchived(!showArchived); setCustomerSearch(""); setSelectedCustomerId(null); }}>
-              {showArchived ? "Show active customers" : "Show archived customers"}
-            </button>
-            <div>
-              <label className="mb-2 block text-sm font-medium text-foreground/80">{t('customers.searchLabel')}</label>
-              <SearchSuggestField
-                key={searchScopeKey}
-                label={t('customers.searchFieldLabel')}
-                placeholder={t('customers.searchPlaceholder')}
-                value={customerSearch}
-                onChange={setCustomerSearch}
-                items={customerSectionSuggestionData.items}
-                rankedFields={customerSectionSuggestionData.rankFields}
-                selectedId={selectedCustomerId}
-                onSelectItem={(selection) => setSelectedCustomerId(selection?.id ?? null)}
-                onViewAll={() => customersListHeadingRef.current?.focus()}
-                status={customers.length > 0 ? "ready" : customersReadStatus === "failed" ? "error" : customersReadStatus === "loading" || customersReadStatus === "not-loaded" ? "loading" : "ready"}
-              />
-            </div>
-
-            <div>
-              <h3 ref={customersListHeadingRef} tabIndex={-1} className="mb-3 text-lg font-medium text-foreground">{showArchived ? 'Archived customers' : t('customers.existingCustomers')}</h3>
-              {customersReadStatus === "failed" && (
-                <div className="mb-3">
-                  <CustomerCatalogErrorBanner onRetry={retryCustomersLoad} hasStaleData={customers.length > 0} />
-                </div>
-              )}
-              {filteredCustomers.length > 0 ? (
-                <ul className="space-y-3">
-                  {filteredCustomers.some((customer) => customer.customer_name === WALK_IN_CUSTOMER_NAME) && (
-                    <li className="rounded border border-warning/40 bg-warning/5 p-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="font-medium text-foreground">{t('customers.walkInCollection')}</div>
-                          <div className="text-sm text-muted-foreground">{t('customers.walkInSummary')}</div>
-                          {walkBalance && !bookBusy ? <>
-                            <p>Invoices: {walkBalance.rows.length} · Total: {formatBooksMoney(walkBalance.total)}</p>
-                            <p>Outstanding: {formatBooksMoney(walkBalance.outstanding)} · Overdue: {formatBooksMoney(walkBalance.overdue)}</p>
-                            {canCollect && walkBalance.due.length > 0 && <button className="min-h-11 text-primary" onClick={() => openCollection(walk.id)}>Record payment</button>}
-                          </> : <p>{bookBusy ? "Loading…" : "Balance unavailable"}</p>}
-                        </div>
-                        <button type="button" disabled={!walk} onClick={() => { setHistoryStart(walk?.id ?? ""); setCustomerWorkspaceTab("history"); scrollPaymentFormIntoView(); }} className="min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary">Open walk-in history</button>
-                      </div>
-                    </li>
-                  )}
-                  {filteredCustomers.map((customer) => {
-                    if (customer.customer_name === WALK_IN_CUSTOMER_NAME) return null;
-                    const policy = customer.credit_policy ?? "cash_only";
-                    const policyLabel = ({ cash_only: t('customers.policyCashOnly'), limit_only: t('customers.policyLimitOnly'), days_only: t('customers.policyDaysOnly'), limit_and_days: t('customers.policyLimitAndDays'), unrestricted: t('customers.policyUnrestricted') } as Record<string, string>)[policy] ?? t('customers.policyCashOnly');
-                    const creditLimitSummary = formatBooksMoney(Number(customer.credit_limit || 0));
-                    const creditDaysSummary = Number(customer.credit_days || 0);
-                    const creditSummary =
-                      policy === "limit_only"
-                        ? t('customers.creditSummaryLimit').replace('{amount}', creditLimitSummary)
-                        : policy === "days_only"
-                          ? t('customers.creditSummaryTerms').replace('{days}', String(creditDaysSummary))
-                          : policy === "limit_and_days"
-                            ? t('customers.creditSummaryLimitTerms').replace('{amount}', creditLimitSummary).replace('{days}', String(creditDaysSummary))
-                            : policyLabel;
-                    const account = bookBusy ? undefined : book.accounts.get(customer.id);
-                    const outstanding = account?.outstanding ?? 0;
-                    const periodStart = new Date();
-                    periodStart.setDate(periodStart.getDate() - (customerPurchasePeriod === "today" ? 0 : customerPurchasePeriod === "7d" ? 6 : 29));
-                    const start = toDateInputValue(periodStart);
-                    const purchaseTotal = account?.rows.reduce((sum, tx) => {
-                      const day = (tx.sale_date ?? tx.created_at).slice(0, 10);
-                      return sum + (day >= start && day <= todayDateValue ? tx.total_amount : 0);
-                    }, 0);
-                    const remindText = fillWhatsAppTemplate(t('share.reminderText'), {
-                      customer: customer.customer_name,
-                      shop: currentOrganization?.name || "Aankh",
-                      amount: formatBooksMoney(outstanding),
-                    });
-                    const remindLink = outstanding > 0 ? firstWhatsAppLink(customer.whatsapp, customer.phone, remindText) : null;
-                    const remindContactNotInternational = outstanding > 0 && !remindLink && Boolean(customer.whatsapp || customer.phone) && !parseWhatsAppNumber(customer.whatsapp) && !parseWhatsAppNumber(customer.phone);
-
-                    return (
-                      <li
-                        key={customer.id}
-                        className="flex flex-col gap-2 rounded border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
+          <section className="workspace-section operations-screen">
+            <CustomerDirectory
+              key={searchScopeKey}
+              title={t("customers.title")}
+              book={book}
+              busy={bookBusy}
+              currency={booksCurrency}
+              customers={filteredCustomers}
+              archived={showArchived}
+              open={handleViewCustomerHistory}
+              toggle={() => {
+                setShowArchived(!showArchived);
+                setCustomerSearch("");
+                setSelectedCustomerId(null);
+              }}
+              add={() => {
+                handleCancelCustomerEdit();
+                setAddingCustomer(true);
+              }}
+              tools={
+                canImportExport && (
+                  <ImportExportSection
+                    entityKey="customers"
+                    entityLabel={t("customers.title")}
+                    supabase={supabase}
+                    organizationId={currentOrganizationId}
+                    actorProfileId={currentProfile?.id ?? null}
+                    createAuditLog={createAuditLog}
+                    onImported={() => fetchCustomers()}
+                  />
+                )
+              }
+              notices={
+                <>
+                  {archiveNotice && archiveNotice.org === currentOrganizationId && (
+                    <div
+                      role={archiveNotice.failed ? "alert" : "status"}
+                      className="fixed inset-x-4 bottom-6 z-50 mx-auto flex max-w-lg items-center justify-between gap-3 rounded border border-border bg-card p-4 shadow-xl"
+                    >
+                      <span className={archiveNotice.failed ? "text-destructive" : "text-success"}>{archiveNotice.text}</span>
+                      <button
+                        type="button"
+                        className="min-h-11 min-w-11"
+                        aria-label={t("common.close")}
+                        onClick={() => setArchiveNotice(null)}
                       >
-                        <div className="space-y-1 text-sm text-foreground/80">
-                          <div className="font-medium text-foreground">
-                            {customer.customer_name}
-                            {customer.is_active === false && " "}
-                            {customer.is_active === false && (
-                              <span className="ml-2 rounded bg-destructive/10 px-2 py-0.5 text-xs text-destructive">
-                                {t('common.archived')}
-                              </span>
+                        ×
+                      </button>
+                    </div>
+                  )}
+                  {customerMessage && (
+                    <p role="status" className="text-sm text-success">
+                      {customerMessage}
+                    </p>
+                  )}
+                  {customersReadStatus === "failed" && (
+                    <CustomerCatalogErrorBanner onRetry={retryCustomersLoad} hasStaleData={customers.length > 0} />
+                  )}
+                </>
+              }
+              search={
+                <>
+                  <label className="mb-2 block text-sm font-medium text-foreground/80">{t("customers.searchLabel")}</label>
+                  <SearchSuggestField
+                    key={searchScopeKey}
+                    label={t("customers.searchFieldLabel")}
+                    placeholder={t("customers.searchPlaceholder")}
+                    value={customerSearch}
+                    onChange={setCustomerSearch}
+                    items={customerSectionSuggestionData.items}
+                    rankedFields={customerSectionSuggestionData.rankFields}
+                    selectedId={selectedCustomerId}
+                    onSelectItem={(selection) => setSelectedCustomerId(selection?.id ?? null)}
+                    onViewAll={() => customersListHeadingRef.current?.focus()}
+                    status={
+                      customers.length > 0
+                        ? "ready"
+                        : customersReadStatus === "failed"
+                          ? "error"
+                          : customersReadStatus === "loading" || customersReadStatus === "not-loaded"
+                            ? "loading"
+                            : "ready"
+                    }
+                  />
+                  <h2 ref={customersListHeadingRef} className="sr-only" tabIndex={-1}>
+                    Customer profiles
+                  </h2>
+                </>
+              }
+              empty={
+                showArchived && !customerSearch ? (
+                  <p>No archived customers.</p>
+                ) : (
+                  <CustomerCatalogState
+                    status={customersReadStatus}
+                    searchQuery={customerSearch}
+                    matchCount={filteredCustomers.length}
+                    hasCustomers={customers.length > 0}
+                    onRetry={retryCustomersLoad}
+                  />
+                )
+              }
+            />
+            {(addingCustomer || customerEditingId) && (
+              <CardDialog
+                wide
+                title={customerEditingId ? t("customers.editCustomer") : "Add customer"}
+                back={customerEditingId ? "Profile" : "Customers"}
+                onClose={() => {
+                  if (!customersLoading) handleCancelCustomerEdit();
+                }}
+              >
+                {customerError && (
+                  <p role="alert" className="mb-3 text-sm text-destructive">
+                    {customerError}
+                  </p>
+                )}
+                <div className="space-y-6" {...entryNavigationHandlers}>
+                  {customerEditingId && (
+                    <p className="rounded border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary/90">
+                      {t("customers.editingNotice")}
+                    </p>
+                  )}
+                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                    <span>{t("customers.customerName")}</span>
+                    <input
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      required
+                      className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.shopName")}</span>
+                      <input
+                        type="text"
+                        value={shopName}
+                        onChange={(e) => setShopName(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.organizationName")}</span>
+                      <input
+                        type="text"
+                        value={customerOrganizationName}
+                        onChange={(e) => setCustomerOrganizationName(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.contactPerson")}</span>
+                      <input
+                        type="text"
+                        value={customerContactPerson}
+                        onChange={(e) => setCustomerContactPerson(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+                    <PhoneWithCode label={t("customers.phone")} value={phone} onChange={setPhone} />
+                    <PhoneWithCode label={t("customers.whatsapp")} value={whatsapp} onChange={setWhatsapp} />
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.city")}</span>
+                      <input
+                        type="text"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.area")}</span>
+                      <input
+                        type="text"
+                        value={area}
+                        onChange={(e) => setArea(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.customerType")}</span>
+                      <input
+                        type="text"
+                        list="customer-type-options"
+                        value={customerType}
+                        onChange={(e) => setCustomerType(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                      <datalist id="customer-type-options">
+                        <option value="Retailer" />
+                        <option value="Wholesaler" />
+                        <option value="Distributor" />
+                        <option value="Institutional" />
+                      </datalist>
+                    </label>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.completeAddress")}</span>
+                      <textarea
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        rows={3}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                            e.preventDefault();
+                            focusNextEntryField(e.currentTarget);
+                          }
+                        }}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.shippingAddress")}</span>
+                      <textarea
+                        value={shippingAddress}
+                        onChange={(e) => setShippingAddress(e.target.value)}
+                        rows={3}
+                        placeholder={t("customers.shippingAddressPlaceholder")}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.metaKey && !e.altKey) {
+                            e.preventDefault();
+                            focusNextEntryField(e.currentTarget);
+                          }
+                        }}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    </label>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                      <span>{t("customers.creditPolicy")}</span>
+                      <select
+                        value={creditPolicy}
+                        onChange={(e) => handleCreditPolicyChange(e.target.value)}
+                        className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <option value="cash_only">{t("customers.creditCashOnlyOption")}</option>
+                        <option value="limit_only">{t("customers.policyLimitOnly")}</option>
+                        <option value="days_only">{t("customers.policyDaysOnly")}</option>
+                        <option value="limit_and_days">{t("customers.policyLimitAndDays")}</option>
+                        <option value="unrestricted">{t("customers.policyUnrestricted")}</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {(policyUsesCreditLimit(creditPolicy) || policyUsesCreditDays(creditPolicy)) && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {policyUsesCreditLimit(creditPolicy) && (
+                        <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                          <span>{t("customers.creditLimit")}</span>
+                          <input
+                            type="number"
+                            value={creditLimit}
+                            onChange={(e) => setCreditLimit(e.target.value)}
+                            min="0"
+                            step="0.01"
+                            required
+                            className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          />
+                        </label>
+                      )}
+
+                      {policyUsesCreditDays(creditPolicy) && (
+                        <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                          <span>{t("customers.creditDays")}</span>
+                          <input
+                            type="number"
+                            value={creditDays}
+                            onChange={(e) => setCreditDays(e.target.value)}
+                            min="0"
+                            step="1"
+                            required
+                            className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {(policyUsesCreditLimit(creditPolicy) || policyUsesCreditDays(creditPolicy)) && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {policyUsesCreditLimit(creditPolicy) && (
+                        <label className="flex items-center gap-2 text-sm text-foreground/80">
+                          <input
+                            type="checkbox"
+                            checked={allowOverLimit}
+                            onChange={(e) => setAllowOverLimit(e.target.checked)}
+                            className="h-4 w-4 rounded border-border"
+                          />
+                          <span>{t("customers.allowOverLimit")}</span>
+                        </label>
+                      )}
+
+                      {policyUsesCreditDays(creditPolicy) && (
+                        <label className="flex items-center gap-2 text-sm text-foreground/80">
+                          <input
+                            type="checkbox"
+                            checked={allowOverdueSales}
+                            onChange={(e) => setAllowOverdueSales(e.target.checked)}
+                            className="h-4 w-4 rounded border-border"
+                          />
+                          <span>{t("customers.allowOverdue")}</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                    <span>{t("sell.notesOptional")}</span>
+                    <input
+                      type="text"
+                      value={customerNotes}
+                      onChange={(e) => setCustomerNotes(e.target.value)}
+                      className="w-full min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    data-entry-add
+                    onClick={handleAddCustomer}
+                    disabled={customersLoading}
+                    className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
+                  >
+                    {customersLoading ? t("sell.saving") : customerEditingId ? t("customers.updateCustomer") : t("customers.saveCustomer")}
+                  </button>
+
+                  <button type="button" className={profileControl} onClick={handleCancelCustomerEdit} disabled={customersLoading}>
+                    Cancel
+                  </button>
+                </div>
+              </CardDialog>
+            )}
+            {profileCustomer &&
+              !customerEditingId &&
+              !addingCustomer &&
+              (() => {
+                const customer = profileCustomer;
+                const isWalk = customer.customer_name === WALK_IN_CUSTOMER_NAME;
+                const archived = customer.is_active === false;
+                const account = bookBusy ? undefined : book.accounts.get(customer.id);
+                const outstanding = account?.outstanding ?? 0;
+                const periodStart = new Date();
+                periodStart.setDate(
+                  periodStart.getDate() - (customerPurchasePeriod === "today" ? 0 : customerPurchasePeriod === "7d" ? 6 : 29),
+                );
+                const start = toDateInputValue(periodStart);
+                const purchaseTotal = account?.rows.reduce((sum, tx) => {
+                  const day = (tx.sale_date ?? tx.created_at).slice(0, 10);
+                  return sum + (day >= start && day <= todayDateValue ? tx.total_amount : 0);
+                }, 0);
+                const remindText = fillWhatsAppTemplate(t("share.reminderText"), {
+                  customer: customer.customer_name,
+                  shop: currentOrganization?.name || "Aankh",
+                  amount: formatBooksMoney(outstanding),
+                });
+                const remindLink = outstanding > 0 ? firstWhatsAppLink(customer.whatsapp, customer.phone, remindText) : null;
+                const remindContactNotInternational =
+                  outstanding > 0 &&
+                  !remindLink &&
+                  Boolean(customer.whatsapp || customer.phone) &&
+                  !parseWhatsAppNumber(customer.whatsapp) &&
+                  !parseWhatsAppNumber(customer.phone);
+                return (
+                  <CardDialog
+                    wide
+                    back={archived ? "Archived customers" : "Customers"}
+                    title={customer.customer_name}
+                    onClose={closeCustomerProfile}
+                  >
+                    <div className="responsive-content min-w-0">
+                      {archiveNotice?.failed && archiveNotice.org === currentOrganizationId && (
+                        <p role="alert" className="mb-3 text-destructive">{archiveNotice.text}</p>
+                      )}
+                      <CustomerHistory
+                        key={customer.id}
+                        {...historyProps}
+                        customerId={customer.id}
+                        actions={
+                          <>
+                            {canManageCustomers && !archived && !isWalk && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={profileControl}
+                                  disabled={!!changingCustomer || customerPaymentLoading}
+                                  onClick={() => handleStartCustomerEdit(customer.id)}
+                                >
+                                  {t("common.edit")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={profileControl}
+                                  disabled={!!changingCustomer || !account || customerPaymentLoading}
+                                  onClick={() => changeCustomerStatus(customer.id, false)}
+                                >
+                                  {changingCustomer ? t("common.loading") : t("products.archive")}
+                                </button>
+                              </>
                             )}
-                          </div>
-                          <div>{t('customers.shopPrefix')} {present(customer.shop_name)}</div>
-                          <div>{t('customers.typePrefix')} {present(customer.customer_type)}</div>
-                          <div>{t('customers.phonePrefix')} {present(customer.phone)}</div>
-                          <div>{t('customers.cityPrefix')} {present(customer.city)}</div>
-                          <div>{t('customers.address')}: {present(customer.address)}</div>
-                          <div className="tabular-nums">{t('customers.purchasePeriod')} ({customerPurchasePeriod === "today" ? t('customers.today') : customerPurchasePeriod === "7d" ? t('customers.last7Days') : t('customers.last30Days')}): {purchaseTotal == null ? (bookBusy ? "Loading…" : "—") : formatBooksMoney(purchaseTotal)}</div>
-                          <div className="tabular-nums">{t('customers.creditPolicyPrefix')} {creditSummary}</div>
-                          {account && <p className="font-medium tabular-nums">Outstanding: {formatBooksMoney(outstanding)} · Overdue: {formatBooksMoney(account.overdue)}</p>}
-                          {canCollect && customer.is_active !== false && outstanding > 0 && <button className="min-h-11 rounded bg-primary px-3 text-primary-foreground" onClick={() => openCollection(customer.id)}>Record payment</button>}
-                          {(() => {
-                            const customerTxIds = new Set(
-                              salesTransactions
-                                .filter((tx) => String(tx.customer_id) === String(customer.id))
-                                .map((tx) => String(tx.id))
-                            );
-                            const byProduct = new Map<string, { qty: number; last: string | null; dateNum: number }>();
-                            for (const item of salesItems) {
-                              if (!customerTxIds.has(String(item.sales_transaction_id))) continue;
-                              const tx = salesTransactions.find((t) => String(t.id) === String(item.sales_transaction_id));
-                              if (tx?.status === "cancelled") continue;
-                              const px = String(item.product_id ?? "");
-                              if (!px) continue;
-                              const entry = byProduct.get(px) ?? { qty: 0, last: null, dateNum: 0 };
-                              entry.qty += Number(item.quantity || 0);
-                              const itemDate = tx?.sale_date ?? tx?.created_at ?? "";
-                              if (itemDate) {
-                                const num = new Date(itemDate).getTime();
-                                if (num > entry.dateNum) {
-                                  entry.dateNum = num;
-                                  entry.last = itemDate;
+                            {!archived && remindLink && (
+                              <a className={profileControl} href={remindLink} target="_blank" rel="noreferrer">
+                                {t("share.remind")}
+                              </a>
+                            )}
+                            {!archived && remindContactNotInternational && (
+                              <span className="text-sm text-body">{t("share.internationalHint")}</span>
+                            )}
+                          </>
+                        }
+                        overview={
+                          <div className="space-y-3 rounded-xl border border-border p-4 text-sm">
+                            <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
+                              <span className="text-sm font-medium text-foreground">{t("customers.purchasePeriod")}</span>
+                              {(
+                                [
+                                  ["today", t("customers.today")],
+                                  ["7d", t("customers.last7Days")],
+                                  ["30d", t("customers.last30Days")],
+                                ] as const
+                              ).map(([value, label]) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  onClick={() => setCustomerPurchasePeriod(value)}
+                                  className={cn(
+                                    "min-h-10 rounded px-3 py-2 text-sm",
+                                    customerPurchasePeriod === value
+                                      ? "bg-primary text-primary-foreground"
+                                      : "border border-border text-foreground/80",
+                                  )}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="tabular-nums">
+                              {t("customers.purchasePeriod")} (
+                              {customerPurchasePeriod === "today"
+                                ? t("customers.today")
+                                : customerPurchasePeriod === "7d"
+                                  ? t("customers.last7Days")
+                                  : t("customers.last30Days")}
+                              ): {purchaseTotal == null ? (bookBusy ? "Loading…" : "—") : formatBooksMoney(purchaseTotal)}
+                            </div>
+                            {(() => {
+                              const customerTxIds = new Set(
+                                salesTransactions.filter((tx) => String(tx.customer_id) === String(customer.id)).map((tx) => String(tx.id)),
+                              );
+                              const byProduct = new Map<string, { qty: number; last: string | null; dateNum: number }>();
+                              for (const item of salesItems) {
+                                if (!customerTxIds.has(String(item.sales_transaction_id))) continue;
+                                const tx = salesTransactions.find((t) => String(t.id) === String(item.sales_transaction_id));
+                                if (tx?.status === "cancelled") continue;
+                                const px = String(item.product_id ?? "");
+                                if (!px) continue;
+                                const entry = byProduct.get(px) ?? { qty: 0, last: null, dateNum: 0 };
+                                entry.qty += Number(item.quantity || 0);
+                                const itemDate = tx?.sale_date ?? tx?.created_at ?? "";
+                                if (itemDate) {
+                                  const num = new Date(itemDate).getTime();
+                                  if (num > entry.dateNum) {
+                                    entry.dateNum = num;
+                                    entry.last = itemDate;
+                                  }
                                 }
+                                byProduct.set(px, entry);
                               }
-                              byProduct.set(px, entry);
-                            }
-                            const top = [...byProduct.entries()]
-                              .sort((a, b) => b[1].qty - a[1].qty)
-                              .slice(0, 4);
-                            if (top.length === 0) return null;
-                            return (
-                              <div className="pt-1 text-xs text-muted-foreground/80">
-                                <div className="mb-1 font-medium text-foreground/90">{t('customers.reorderPattern')}</div>
-                                <ul className="space-y-0.5">
-                                  {top.map(([productId, info]) => {
-                                    const product = products.find((p) => String(p.id) === String(productId));
-                                    return (
-                                      <li key={productId} className="flex flex-wrap gap-1">
-                                        <span className="w-44 truncate">{product?.name ?? t('customers.productFallback').replace('{id}', String(productId))}</span>
-                                        <span>{t('customers.qtyTotal').replace('{qty}', String(info.qty))}</span>
-                                        {info.last && <span className="text-muted-foreground/60">{t('customers.lastPrefix')} {info.last.slice(0, 10)}</span>}
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
+                              const top = [...byProduct.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 4);
+                              if (top.length === 0) return null;
+                              return (
+                                <div className="pt-1 text-xs text-muted-foreground/80">
+                                  <div className="mb-1 font-medium text-foreground/90">{t("customers.reorderPattern")}</div>
+                                  <ul className="space-y-0.5">
+                                    {top.map(([productId, info]) => {
+                                      const product = products.find((p) => String(p.id) === String(productId));
+                                      return (
+                                        <li key={productId} className="flex flex-wrap gap-1">
+                                          <span className="w-44 truncate">
+                                            {product?.name ?? t("customers.productFallback").replace("{id}", String(productId))}
+                                          </span>
+                                          <span>{t("customers.qtyTotal").replace("{qty}", String(info.qty))}</span>
+                                          {info.last && (
+                                            <span className="text-muted-foreground/60">
+                                              {t("customers.lastPrefix")} {info.last.slice(0, 10)}
+                                            </span>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                </div>
+                              );
+                            })()}
+                            <div className="flex flex-wrap gap-2 text-xs">
+                              {customer.allow_over_limit && (
+                                <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">{t("customers.aboveLimitAllowed")}</span>
+                              )}
+                              {customer.allow_overdue_sales && (
+                                <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">{t("customers.overdueAllowed")}</span>
+                              )}
+                            </div>
+                            {customer.notes && (
+                              <div className="text-xs text-muted-foreground/80">
+                                {t("customers.notesPrefix")} {customer.notes}
                               </div>
-                            );
-                          })()}
-                          <div className="flex flex-wrap gap-2 text-xs">
-                            {customer.allow_over_limit && (
-                              <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">
-                                {t('customers.aboveLimitAllowed')}
-                              </span>
-                            )}
-                            {customer.allow_overdue_sales && (
-                              <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">
-                                {t('customers.overdueAllowed')}
-                              </span>
                             )}
                           </div>
-                          {customer.notes && (
-                            <div className="text-xs text-muted-foreground/80">{t('customers.notesPrefix')} {customer.notes}</div>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleStartCustomerEdit(customer.id)}
-                            className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary transition hover:bg-primary/5"
-                          >
-                            {t('common.edit')}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setViewCustomerHistoryId(customer.id)}
-                            className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary transition hover:bg-primary/5"
-                          >
-                            {t('customers.openDetail')}
-                          </button>
-                          {customer.is_active === false ? (
-                            <button
-                              type="button"
-                              disabled={changingCustomer !== null}
-                              onClick={() => handleRestoreCustomer(customer.id)}
-                              className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary transition hover:bg-primary/5"
+                        }
+                        recordPayment={
+                          canCollect &&
+                          !archived && (
+                            <fieldset
+                              disabled={customerPaymentLoading || customer.id !== selectedCustomerPaymentId || bookBusy}
+                              className="grid min-w-0 gap-4 [&_input]:min-w-0 [&_input]:max-w-full [&_select]:max-w-full rounded border border-border bg-card p-4 sm:grid-cols-2"
                             >
-                              {t('common.restore')}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={changingCustomer !== null || !account}
-                              onClick={() => changeCustomerStatus(customer.id, false)}
-                              className="min-h-11 rounded border border-destructive px-3 py-1 text-sm text-destructive transition hover:bg-destructive/5"
-                            >
-                              {changingCustomer === customer.id ? t('common.loading') : t('products.archive')}
-                            </button>
-                          )}
-                          {remindLink && (
-                            <a
-                              href={remindLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="rounded border border-success px-3 py-1 text-sm text-success transition hover:bg-success/5"
-                            >
-                              {t('share.remind')}
-                            </a>
-                          )}
-                        </div>
-                        {remindContactNotInternational && (
-                          <div className="text-xs text-muted-foreground">{t('share.internationalHint')}</div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <CustomerCatalogState
-                  status={customersReadStatus}
-                  searchQuery={customerSearch}
-                  matchCount={filteredCustomers.length}
-                  hasCustomers={customers.length > 0}
-                  onRetry={retryCustomersLoad}
-                />
-              )}
-            </div>
-          </div>
-          </>
-          ) : (
-            bookBusy || book.error ? null : customerWorkspaceTab === "history" ? (
-              <CustomerHistory {...historyProps} initialId={historyStart} />
-            ) : customerWorkspaceTab === "credit" ? (
-              <CreditList book={book} open={setViewCustomerHistoryId} pay={historyProps.pay} />
-            ) : (
-              <div className="space-y-5">
-                {canCollect && <fieldset disabled={customerPaymentLoading} className="grid min-w-0 gap-4 rounded border border-border bg-card p-4 sm:grid-cols-2">
-                  <legend className="font-semibold">Record payment · {booksCurrency}</legend>
-                  <label className="grid min-w-0 gap-1">Customer
-                    <select className="min-h-11 min-w-0 rounded border border-input" value={selectedCustomerPaymentId ?? ""} onChange={e => openCollection(e.target.value)}>
-                      <option value="">Choose customer</option>
-                      {activeAccounts.map(c => <option key={c.id} value={c.id}>{c.customer_name} · {formatBooksMoney(book.accounts.get(c.id)?.outstanding)}</option>)}
-                    </select>
-                  </label>
-                  <label className="grid min-w-0 gap-1">Payable invoice · Remaining
-                    <select className="min-h-11 min-w-0 rounded border border-input" value={collection?.id ?? ""} onChange={e => chooseInvoice(e.target.value)}>
-                      <option value="">{selectedCustomerPaymentId && !collectionRows.length ? "No unpaid invoices" : "Choose invoice"}</option>
-                      {collectionRows.map(row => <option key={row.id} value={row.id}>{row.invoice_number} · {formatBooksMoney(row.remaining)}</option>)}
-                    </select>
-                  </label>
-                  <label className="grid min-w-0 gap-1">Amount ({booksCurrency})
-                    <input className="min-h-11 min-w-0 rounded border border-input px-2" type="number" min="0.01" step="0.01" max={collection?.remaining} value={customerPaymentAmount}
-                      onChange={e => { setCustomerPaymentAmount(e.target.value); setCustomerPaymentAllocationsByInvoice({ [collectionId]: e.target.value }); }} />
-                    {collection && !validCollection(customerPaymentAmount, collection.remaining) && <span role="alert">Enter 0.01 to {formatBooksMoney(collection.remaining)}</span>}
-                  </label>
-             <label className="flex flex-col gap-1 text-xs text-foreground/80">
-               <span>{t('payments.paymentDate')}</span>
-               <input
-                 type="date"
-                 data-entry-skip
-                 value={customerPaymentDate}
-                 onChange={(e) => setCustomerPaymentDate(e.target.value)}
-                 className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-               />
-             </label>
+                              <legend className="font-semibold">Record payment · {booksCurrency}</legend>
+                              <label className="grid min-w-0 gap-1">
+                                Customer
+                                <input
+                                  className="min-h-11 min-w-0 rounded border border-input bg-muted px-2"
+                                  readOnly
+                                  value={customer.customer_name}
+                                />
+                              </label>
+                              <label className="grid min-w-0 gap-1">
+                                Payable invoice · Remaining
+                                <select
+                                  className="min-h-11 min-w-0 rounded border border-input"
+                                  value={collection?.id ?? ""}
+                                  onChange={(e) => chooseInvoice(e.target.value)}
+                                >
+                                  <option value="">
+                                    {selectedCustomerPaymentId && !collectionRows.length ? "No unpaid invoices" : "Choose invoice"}
+                                  </option>
+                                  {collectionRows.map((row) => (
+                                    <option key={row.id} value={row.id}>
+                                      {row.invoice_number} · {formatBooksMoney(row.remaining)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="grid min-w-0 gap-1">
+                                Amount ({booksCurrency})
+                                <input
+                                  className="min-h-11 min-w-0 rounded border border-input px-2"
+                                  type="number"
+                                  min="0.01"
+                                  step="0.01"
+                                  max={collection?.remaining}
+                                  value={customerPaymentAmount}
+                                  onChange={(e) => {
+                                    setCustomerPaymentAmount(e.target.value);
+                                    setCustomerPaymentAllocationsByInvoice({ [collectionId]: e.target.value });
+                                  }}
+                                />
+                                {collection && !validCollection(customerPaymentAmount, collection.remaining) && (
+                                  <span role="alert">Enter 0.01 to {formatBooksMoney(collection.remaining)}</span>
+                                )}
+                              </label>
+                              <label className="flex flex-col gap-1 text-xs text-foreground/80">
+                                <span>{t("payments.paymentDate")}</span>
+                                <input
+                                  type="date"
+                                  data-entry-skip
+                                  value={customerPaymentDate}
+                                  onChange={(e) => setCustomerPaymentDate(e.target.value)}
+                                  className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                />
+                              </label>
 
-             <label className="flex flex-col gap-1 text-xs text-foreground/80">
-               <span>{t('payments.paymentMethod')}</span>
-               <select
-                 value={customerPaymentMethod}
-                 onChange={(e) => setCustomerPaymentMethod(e.target.value as "cash" | "bank" | "card" | "other")}
-                 className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-               >
-                 <option value="cash">{t('money.cash')}</option>
-                 <option value="bank">{t('money.bank')}</option>
-                 <option value="card">{t('money.card')}</option>
-                 <option value="other">{t('money.cheque')}</option>
-               </select>
-             </label>
-               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={customerPaymentAmount}
-                 onChange={(sel, err) => { setCustomerPaymentAccount(sel); setCustomerPaymentAccountError(err); }} />
+                              <label className="flex flex-col gap-1 text-xs text-foreground/80">
+                                <span>{t("payments.paymentMethod")}</span>
+                                <select
+                                  value={customerPaymentMethod}
+                                  onChange={(e) => setCustomerPaymentMethod(e.target.value as "cash" | "bank" | "card" | "other")}
+                                  className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <option value="cash">{t("money.cash")}</option>
+                                  <option value="bank">{t("money.bank")}</option>
+                                  <option value="card">{t("money.card")}</option>
+                                  <option value="other">{t("money.cheque")}</option>
+                                </select>
+                              </label>
+                              <PaymentAccountSelect
+                                request={cloudFetch}
+                                booksCurrency={booksCurrency}
+                                booksAmount={customerPaymentAmount}
+                                onChange={(sel, err) => {
+                                  setCustomerPaymentAccount(sel);
+                                  setCustomerPaymentAccountError(err);
+                                }}
+                              />
 
-                  <label className="grid min-w-0 gap-1">Reference<input className="min-h-11 rounded border border-input px-2" value={customerPaymentReference} onChange={e => setCustomerPaymentReference(e.target.value)} /></label>
-                  <label className="grid min-w-0 gap-1">Note<input className="min-h-11 rounded border border-input px-2" value={customerPaymentNotes} onChange={e => setCustomerPaymentNotes(e.target.value)} /></label>
-                  <button className="min-h-11 rounded bg-primary text-primary-foreground disabled:opacity-50" type="button" onClick={handleSaveCustomerPayment}
-                    disabled={!collection || !validCollection(customerPaymentAmount, collection.remaining) || !customerPaymentDate || !!customerPaymentAccountError || customerPaymentLoading}>Record payment</button>
-                  {customerPaymentError && <p role="alert">{customerPaymentError}</p>}
-                  {customerPaymentMessage && <p role="status">{customerPaymentMessage}</p>}
-                </fieldset>}
-                <PaymentLedger book={book} />
-              </div>
-            )
-          )}
-        </section>
-        )}
-
-        {viewCustomerHistoryId && (
-          <div role="dialog" aria-modal="true" aria-labelledby="customer-heading" className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 sm:p-4">
-            <div className="responsive-content relative max-h-[98dvh] w-full min-w-0 max-w-5xl overflow-auto rounded-lg border border-border bg-background p-4 shadow-xl sm:max-h-[90vh]">
-              <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-                <h2 id="customer-heading" className="text-lg font-semibold text-foreground">{customers.find(c => c.id === viewCustomerHistoryId)?.customer_name ?? book.data.customers.find(c => c.id === viewCustomerHistoryId)?.customer_name}</h2>
-                <button
-                  type="button"
-                  onClick={() => setViewCustomerHistoryId(null)}
-                  className="min-h-11 rounded border border-border px-3 py-1.5 text-sm text-foreground/80 hover:bg-muted/30"
-                >
-                  {t('common.close')}
-                </button>
-              </div>
-              <CustomerHistory
-                key={viewCustomerHistoryId}
-                {...historyProps}
-                customerId={viewCustomerHistoryId}
-              />
-            </div>
-          </div>
+                              <label className="grid min-w-0 gap-1">
+                                Reference
+                                <input
+                                  className="min-h-11 rounded border border-input px-2"
+                                  value={customerPaymentReference}
+                                  onChange={(e) => setCustomerPaymentReference(e.target.value)}
+                                />
+                              </label>
+                              <label className="grid min-w-0 gap-1">
+                                Note
+                                <input
+                                  className="min-h-11 rounded border border-input px-2"
+                                  value={customerPaymentNotes}
+                                  onChange={(e) => setCustomerPaymentNotes(e.target.value)}
+                                />
+                              </label>
+                              <button
+                                className="min-h-11 rounded bg-primary text-primary-foreground disabled:opacity-50"
+                                type="button"
+                                onClick={handleSaveCustomerPayment}
+                                disabled={
+                                  !collection ||
+                                  !validCollection(customerPaymentAmount, collection.remaining) ||
+                                  !customerPaymentDate ||
+                                  !!customerPaymentAccountError ||
+                                  customerPaymentLoading
+                                }
+                              >
+                                Save payment
+                              </button>
+                              {customerPaymentError && <p role="alert">{customerPaymentError}</p>}
+                              {customerPaymentMessage && <p role="status">{customerPaymentMessage}</p>}
+                            </fieldset>
+                          )
+                        }
+                      />
+                    </div>
+                  </CardDialog>
+                );
+              })()}
+          </section>
         )}
 
         {activeSectionAllowed && activeSection === "suppliers" && (

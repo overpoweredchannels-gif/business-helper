@@ -25,7 +25,7 @@ async function main(){
       for(const tool of ["history","loadform","invoices","pos"]){
         const q="lang="+lang+"&theme="+theme;
         await page.goto(url+(tool==="pos"?"/pos?sales-visual&long&":"/?tool="+tool+"&")+q);
-        await expect(page.locator(".sales-tool-nav button")).toHaveCount(7);
+        await expect(page.locator(".sales-tool-nav button")).toHaveCount(6);
         await expect(page.locator(".sales-tool-nav button[aria-pressed=true]")).toHaveCount(1);
         if(tool==="pos")await expect(page.locator("option[value=demo-bank]")).toHaveCount(1);
         for(const zoom of [100,125,200]){

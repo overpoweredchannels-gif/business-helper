@@ -93,13 +93,13 @@ export function useAccounts(
     error: snapshot?.key === key ? snapshot.error : null,
   };
 }
-type Book = ReturnType<typeof useAccounts>;
+export type Book = ReturnType<typeof useAccounts>;
 type Pay = (id: string) => void;
 const button =
   "min-h-11 rounded border border-primary px-3 py-2 text-sm text-primary";
 const input =
   "min-h-11 min-w-0 max-w-full rounded border border-input bg-card px-3 py-2";
-const policies: Record<string, string> = {
+export const policies: Record<string, string> = {
   cash_only: "Cash Only",
   limit_only: "Limit",
   days_only: "Days",
@@ -351,14 +351,20 @@ export default function CustomerHistory({
   pay,
   restore,
   pending,
+  actions,
+  overview,
+  recordPayment,
 }: {
   book: Book;
   organizationId: string | null;
   customerId?: string;
   initialId?: string;
   pay?: Pay;
-  restore: Pay;
+  restore?: Pay;
   pending: boolean;
+  actions?: React.ReactNode;
+  overview?: React.ReactNode;
+  recordPayment?: React.ReactNode;
 }) {
   const { t } = useRegional();
   const { data, loading, error } = book;
@@ -691,26 +697,6 @@ export default function CustomerHistory({
           </label>
         </div>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="flex min-w-0 flex-col gap-1 text-sm">
-          <span>{t("records.from")}</span>
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </label>
-        <label className="flex min-w-0 flex-col gap-1 text-sm">
-          <span>{t("records.to")}</span>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </label>
-      </div>
       {loading && (
         <p className="text-sm text-muted-foreground">{t("history.loading")}</p>
       )}
@@ -754,17 +740,11 @@ export default function CustomerHistory({
                 {customer.customer_name}
               </h3>
             )}
-            {customer.is_active === false ? (
+            {actions}
+            {customer.is_active === false && restore && (
               <button disabled={pending} className={button} onClick={() => restore(customer.id)}>
                 Archived · Restore
               </button>
-            ) : (
-              pay &&
-              account.due.length > 0 && (
-                <button className={button} onClick={() => pay(customer.id)}>
-                  Record payment · {money(account.outstanding)}
-                </button>
-              )
             )}
           </div>
           <nav
@@ -773,9 +753,11 @@ export default function CustomerHistory({
           >
             {[
               "Overview",
-              "Sales",
+              "History",
+              "Purchases",
               "Payments",
               "Credit",
+              ...(pay && recordPayment && customer.is_active !== false ? ["Record payment"] : []),
               ...(customer.customer_name === WALK_IN_CUSTOMER_NAME
                 ? []
                 : ["Assignment"]),
@@ -788,12 +770,41 @@ export default function CustomerHistory({
                     ? "min-h-11 rounded bg-primary px-3 text-primary-foreground"
                     : button
                 }
-                onClick={() => tab(name)}
+                onClick={() => {
+                  if (section === name) return;
+                  if (name === "Record payment") pay?.(customer.id);
+                  setDateFrom("");
+                  setDateTo("");
+                  tab(name);
+                }}
               >
                 {name}
               </button>
             ))}
           </nav>
+          {section === "Record payment" && customer.is_active !== false && recordPayment}
+          {["History", "Purchases", "Payments"].includes(section) && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
+                <span>{t("records.from")}</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
+                <span>{t("records.to")}</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="min-h-11 rounded border border-input px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </label>
+            </div>
+          )}
           {section === "Assignment" &&
             (assignmentOptions ? (
               <div>
@@ -906,7 +917,7 @@ export default function CustomerHistory({
             />
           )}
           {section === "Credit" && <CreditList book={book} id={selectedId} />}
-          {(section === "Sales" || section === "Credit") && (
+          {(section === "Purchases" || section === "Credit") && (
             <>
               <h4 className="font-semibold">
                 {section === "Credit"
@@ -928,7 +939,7 @@ export default function CustomerHistory({
                 ]}
                 rows={history.transactions
                   .filter(
-                    (tx) => section === "Sales" || tx.payment_type === "credit",
+                    (tx) => section === "Purchases" || tx.payment_type === "credit",
                   )
                   .map((tx) => [
                     tx.invoice_number,
@@ -957,7 +968,7 @@ export default function CustomerHistory({
               <section className="space-y-3 rounded border border-border bg-card p-4 tabular-nums">
                 <h4 className="font-semibold">
                   {dateFrom || dateTo ? "Selected invoices" : "All invoices"} ·{" "}
-                  {balance.rows.length} invoices · {balance.due.length} unpaid ·{" "}
+                  {balance.rows.length} {balance.rows.length === 1 ? "invoice" : "invoices"} · {balance.due.length} unpaid ·{" "}
                   {money(balance.overdue)} overdue
                 </h4>
                 <p>
@@ -1013,6 +1024,11 @@ export default function CustomerHistory({
                   </div>
                 </div>
               </section>
+              {overview}
+            </>
+          )}
+          {section === "History" && (
+            <>
               <div className="grid gap-4 lg:grid-cols-2">
                 <section className="rounded border border-border bg-card p-5">
                   <h4 className="mb-3 font-medium">
