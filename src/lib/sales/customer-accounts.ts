@@ -78,6 +78,8 @@ type AllocationRow = {
   amount: number;
 };
 type SalesReturnRow = {
+  return_date?: string | null;
+  created_at?: string;
   id: string;
   customer_id: string | null;
   sales_transaction_id: string | null;
@@ -230,6 +232,65 @@ export function ledgerPayments(data: Data, customerId?: string) {
   const { activeIds } = customerScope(data.customers);
   return data.payments.filter(p => !isVoidedPayment(p) &&
     (customerId ? p.customer_id === customerId : activeIds.has(p.customer_id ?? "")));
+}
+
+// Only show the credit portion of a receipt. Checkout tenders can also
+// have payment rows, and a later collection can settle several invoices.
+export function creditCollections(data: Data, rows: Invoice[], id?: string) {
+  const invoices = new Map(rows.filter(r => r.payment_type === "credit").map(r => [r.id, r]));
+  const payments = new Map(ledgerPayments(data, id).map(p => [p.id, p]));
+  const groups = new Map<string, { amount: number; numbers: string[] }>();
+  for (const a of data.allocations) {
+    const tx = invoices.get(a.sales_transaction_id);
+    const p = payments.get(a.customer_payment_id ?? "");
+    if (!tx || !p || !tx.customer_id || tx.customer_id !== p.customer_id ||
+        Date.parse(p.created_at) <= Date.parse(tx.created_at) || !(num(a.amount) > 0)) continue;
+    const group = groups.get(p.id) ?? { amount: 0, numbers: [] };
+    group.amount += cents(num(a.amount));
+    group.numbers.push(tx.invoice_number);
+    groups.set(p.id, group);
+  }
+  return [...payments.values()].flatMap(p => {
+    const group = groups.get(p.id);
+    return group ? [{ ...p, amount: group.amount / 100, invoices: group.numbers.join(", ") }] : [];
+  });
+}
+
+export function creditStatement(data: Data, rows: Invoice[], id: string) {
+  const credit = rows.filter(r => r.customer_id === id && r.payment_type === "credit");
+  const summary = totals(credit, "");
+  const invoices = new Map(credit.map(r => [r.id, r]));
+  const events = credit.map(r => ({
+    date: (r.sale_date || r.created_at).slice(0, 10), time: r.created_at,
+    label: r.invoice_number, charge: cents(r.total_amount), paid: 0, offset: 0,
+  }));
+  for (const p of creditCollections(data, credit, id)) {
+    events.push({ date: (p.payment_date || p.created_at).slice(0, 10), time: p.created_at,
+      label: "Payment · " + p.invoices, charge: 0, paid: cents(p.amount), offset: 0 });
+  }
+  for (const r of data.salesReturns) {
+    const tx = invoices.get(r.sales_transaction_id ?? "");
+    if (!tx) continue;
+    const amount = computeReturnedValueBySalesTransaction([r], data.salesReturnItems)[tx.id];
+    if (amount) events.push({ date: (r.return_date || r.created_at || "—").slice(0, 10),
+      time: r.created_at || "", label: "Return · " + tx.invoice_number,
+      charge: 0, paid: 0, offset: cents(amount) });
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || Date.parse(a.time) - Date.parse(b.time));
+  // Preserve the existing FIFO engine's applied totals without inventing
+  // receipt dates for legacy balances or mislabelling them as collections.
+  const unlinked = cents(summary.paid) - events.reduce((n, e) => n + e.paid, 0);
+  const offset = cents(summary.total) - cents(summary.paid) - cents(summary.outstanding)
+    - events.reduce((n, e) => n + e.offset, 0);
+  if (unlinked || offset) events.push({ date: "—", time: "", label: "Other applied payments / adjustments",
+    charge: 0, paid: unlinked, offset });
+  let balance = 0;
+  const entries = events.map(e => {
+    const before = balance;
+    balance += e.charge - e.paid - e.offset;
+    return { ...e, before, remaining: balance };
+  });
+  return { summary, entries };
 }
 
 export function collectionMethod(data: Data, id: string, preferred?: string | null) {

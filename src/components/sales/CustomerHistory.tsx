@@ -3,14 +3,13 @@ import type { Customer } from "@/lib/tradeos/types";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
-import HistoricalRecords from "@/components/import-export/HistoricalRecords";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { useRegional } from "@/components/regional/RegionalProvider";
 
 import {
   collectionMethod,
   customerAlert,
-  ledgerPayments,
+  creditCollections, creditStatement,
   accountRows,
   totals,
   empty,
@@ -152,23 +151,13 @@ export function PaymentLedger({
   const names = new Map(
     book.data.customers.map((c) => [c.id, c.customer_name]),
   );
-  const invoices = new Map(
-    book.data.transactions.map((tx) => [tx.id, tx.invoice_number]),
-  );
-  const links = new Map<string, string[]>();
-  for (const a of book.data.allocations)
-    if (a.customer_payment_id) {
-      const list = links.get(a.customer_payment_id) ?? [];
-      list.push(invoices.get(a.sales_transaction_id) ?? "—");
-      links.set(a.customer_payment_id, list);
-    }
-  const payments = ledgerPayments(book.data, id);
+  const payments = creditCollections(book.data, book.rows, id);
   const rows = payments
     .filter((p) => !method || method === p.payment_method)
     .map((p) => [
       (p.payment_date || p.created_at).slice(0, 10),
       names.get(p.customer_id ?? "") ?? "—",
-      links.get(p.id)?.join(", ") || "Unallocated",
+      p.invoices,
       money(p.amount),
       present(p.payment_method),
       present(p.reference),
@@ -341,9 +330,34 @@ export function CreditList({
   );
 }
 
+function Statement({ book, id }: { book: Book; id: string }) {
+  const { entries, summary } = creditStatement(book.data, book.rows, id);
+  const amount = (value: number) => money(value / 100);
+  return (
+    <section className="space-y-4 rounded-xl border border-border bg-card p-4 tabular-nums">
+      <h3 className="font-semibold">Credit statement</h3>
+      <dl className="grid gap-3 sm:grid-cols-3">
+        {[
+          ["Total credit", summary.total, "bg-primary-light"],
+          ["Paid", summary.paid, "bg-success-light"],
+          ["Remaining", summary.outstanding, "bg-warning-light"],
+        ].map(([label, value, tone]) => (
+          <div key={label} className={`rounded-xl p-4 text-foreground ${tone}`}>
+            <dt>{label}</dt><dd className="text-lg font-semibold">{money(Number(value))}</dd>
+          </div>
+        ))}
+      </dl>
+      <p>Returns {money(summary.returned)} · Adjustments {money(summary.adjustment)}</p>
+      <Table headers={["Date", "Entry", "Before", "Credit added", "Paid", "Returns / adjustments", "Remaining"]}
+        rows={entries.map(e => [e.date, e.label, amount(e.before), amount(e.charge),
+          amount(e.paid), amount(e.offset), amount(e.remaining)])} />
+    </section>
+  );
+}
+
+const views = ["Sale invoices", "Top products", "Monthly sales"];
 export default function CustomerHistory({
   book,
-  organizationId,
   customer,
   pay,
   restore,
@@ -367,6 +381,7 @@ export default function CustomerHistory({
   const { t } = useRegional();
   const { data, loading, error } = book;
   const [section, tab] = useState("Overview");
+  const [view, setView] = useState(views[0]);
   const selectedId = customer.id;
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -397,29 +412,12 @@ export default function CustomerHistory({
     const salesItems = data.salesItems.filter((row) =>
       txIds.has(String(row.sales_transaction_id)),
     );
-    const payments = data.payments.filter(
-      (row) =>
-        String(row.customer_id) === String(selectedId) &&
-        within(row.payment_date ?? row.created_at),
-    );
-    const orders = data.orders.filter(
-      (row) =>
-        String(row.customer_id) === String(selectedId) &&
-        within(row.order_date ?? row.created_at),
-    );
-    const orderIds = new Set(orders.map((row) => String(row.id)));
-    const orderItems = data.orderItems.filter((row) =>
-      orderIds.has(String(row.sales_order_id)),
-    );
-    return { transactions, salesItems, payments, orders, orderItems };
+    return { transactions, salesItems };
   }, [book.rows, data, dateFrom, dateTo, selectedId]);
 
   const balance = totals(history.transactions, book.today);
   const account = book.accounts.get(selectedId);
   const summary = useMemo(() => {
-    const pendingOrders = history.orders.filter((row) =>
-      ["draft", "pending_approval", "confirmed"].includes(String(row.status)),
-    );
     const productStats = new Map<
       string,
       { qty: number; revenue: number; price: number; date: string }
@@ -433,7 +431,7 @@ export default function CustomerHistory({
           transactionsById.get(String(a.sales_transaction_id))?.sale_date ??
             a.created_at,
         ),
-      ),
+      ) || b.created_at.localeCompare(a.created_at),
     );
     for (const item of sortedItems) {
       const id = String(item.product_id);
@@ -459,7 +457,7 @@ export default function CustomerHistory({
       monthly.set(month, (monthly.get(month) ?? 0) + num(tx.total_amount));
     }
     return {
-      pendingOrders,
+      total: [...monthly.values()].reduce((sum, value) => sum + value, 0),
       topProducts: [...productStats.entries()].sort(
         (a, b) => b[1].revenue - a[1].revenue,
       ),
@@ -470,6 +468,7 @@ export default function CustomerHistory({
   function navigate(next: string) {
     if (pending) return;
     if (next === "Payments" && recordPayment) pay?.(selectedId);
+    setView(views[0]);
     setDateFrom("");
     setDateTo("");
     tab(next);
@@ -492,14 +491,14 @@ export default function CustomerHistory({
         type="button"
         className={button}
         disabled={pending}
-        onClick={home ? onBack : () => navigate("Overview")}
+        onClick={home ? onBack : () => navigate(section === "Payment history" ? "Payments" : "Overview")}
       >
         ← Back to{" "}
         {home
           ? customer.is_active === false
             ? "Archived customers"
             : "Customers"
-          : name}
+          : section === "Payment history" ? "Payments" : name}
       </button>
       <h1 className="font-heading text-3xl font-semibold">
         {home ? name : section + " · " + name}
@@ -518,12 +517,12 @@ export default function CustomerHistory({
                 aria-label="Customer detail sections"
                 className="grid gap-3 sm:grid-cols-3"
               >
-                {["Purchases & history", "Payments", "Credit"].map((next) => (
+                {["Purchases & history", "Payments", "Credit"].map((next, index) => (
                   <button
                     key={next}
                     type="button"
                     disabled={pending}
-                    className={button}
+                    className={`min-h-11 rounded-xl p-4 text-left font-semibold text-foreground ${["bg-primary-light", "bg-success-light", "bg-warning-light"][index]}`}
                     onClick={() => navigate(next)}
                   >
                     {next} <span aria-hidden>→</span>
@@ -544,10 +543,24 @@ export default function CustomerHistory({
               </div>
             </>
           )}
-          {section === "Payments" &&
-            customer.is_active !== false &&
-            recordPayment}
-          {["Purchases & history", "Payments"].includes(section) && (
+          {section === "Payments" && (
+            <>
+              <nav aria-label="Payment pages" className="flex flex-wrap gap-3">
+                <span aria-current="page" className="rounded-lg bg-success-light p-3 font-semibold">Record payment</span>
+                <button className={button} onClick={() => navigate("Payment history")}>Payment history →</button>
+              </nav>
+              {recordPayment || <p>Recording payments is unavailable for this account.</p>}
+            </>
+          )}
+          {section === "Purchases & history" && (
+            <nav aria-label="Purchase views" className="flex flex-wrap gap-2">
+              {views.map(v => (
+                <button key={v} aria-pressed={view === v} onClick={() => setView(v)}
+                  className={view === v ? "rounded bg-primary px-3 py-2 text-sm text-primary-foreground" : button}>{v}</button>
+              ))}
+            </nav>
+          )}
+          {["Purchases & history", "Payment history"].includes(section) && (
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="flex min-w-0 flex-col gap-1 text-sm">
                 <span>{t("records.from")}</span>
@@ -569,7 +582,7 @@ export default function CustomerHistory({
               </label>
             </div>
           )}
-          {section === "Payments" && (
+          {section === "Payment history" && (
             <PaymentLedger
               book={book}
               id={selectedId}
@@ -577,13 +590,16 @@ export default function CustomerHistory({
               to={dateTo}
             />
           )}
-          {section === "Credit" && <CreditList book={book} id={selectedId} />}
-          {(section === "Purchases & history" || section === "Credit") && (
+          {section === "Credit" && <>
+            <Statement book={book} id={selectedId} />
+            <CreditList book={book} id={selectedId} />
+          </>}
+          {((section === "Purchases & history" && view === views[0]) || section === "Credit") && (
             <>
               <h4 className="font-semibold">
                 {section === "Credit"
                   ? "Credit invoice ledger"
-                  : "Sales invoices"}
+                  : "Sale invoices"}
               </h4>
               <Table
                 headers={[
@@ -629,19 +645,17 @@ export default function CustomerHistory({
           {section === "Overview" && (
             <>
               <section className="space-y-3 rounded border border-border bg-card p-4 tabular-nums">
-                <h4 className="font-semibold">
-                  {dateFrom || dateTo ? "Selected invoices" : "All invoices"} ·{" "}
-                  {balance.rows.length}{" "}
-                  {balance.rows.length === 1 ? "invoice" : "invoices"} ·{" "}
-                  {balance.due.length} unpaid · {money(balance.overdue)} overdue
-                </h4>
-                <p>
-                  Total {money(balance.total)} − Paid {money(balance.paid)} −
-                  Returns {money(balance.returned)} − Adjustments (
-                  {money(balance.adjustment)}) ={" "}
-                  <strong>Outstanding {money(balance.outstanding)}</strong>
-                </p>
-                <p className="text-sm text-muted-foreground">
+                <h4 className="font-semibold">All invoices</h4>
+                <ul className="list-disc space-y-1 pl-5">
+                  <li>{balance.rows.length} invoices · {balance.due.length} unpaid</li>
+                  <li>Total {money(balance.total)}</li>
+                  <li>Paid {money(balance.paid)}</li>
+                  <li>Returns {money(balance.returned)}</li>
+                  <li>Adjustments {money(balance.adjustment)}</li>
+                  <li className="font-semibold">Outstanding {money(balance.outstanding)}</li>
+                  <li>Overdue {money(balance.overdue)}</li>
+                </ul>
+                <p className="rounded-lg border-l-4 border-warning bg-warning-light p-4 text-sm text-warning-text">
                   Totals include discounts. Paid includes net cash and card
                   sales at checkout and payments applied to credit invoices.
                   Adjustments offset excess payments or returns and rounding.
@@ -708,9 +722,9 @@ export default function CustomerHistory({
                     customer.allow_overdue_sales ? "Yes" : "No",
                   ],
                   ["Notes", present(customer.notes)],
-                ].map(([key, value]) => (
-                  <div key={key}>
-                    <dt className="text-sm text-body">{key}</dt>
+                ].map(([key, value], index) => (
+                  <div key={key} className={`rounded-xl p-4 text-foreground ${["bg-primary-light", "bg-success-light", "bg-warning-light"][index] ?? "bg-muted"}`}>
+                    <dt className="text-sm">{key}</dt>
                     <dd className="font-medium">{value}</dd>
                   </div>
                 ))}
@@ -720,7 +734,7 @@ export default function CustomerHistory({
           )}
           {section === "Purchases & history" && (
             <>
-              <div className="grid gap-4 lg:grid-cols-2">
+              {view === views[1] && (
                 <section className="rounded border border-border bg-card p-5">
                   <h4 className="mb-3 font-medium">
                     {t("history.topProductsTitle")}
@@ -764,120 +778,38 @@ export default function CustomerHistory({
                     </p>
                   )}
                 </section>
+              )}
+              {view === views[2] && (
                 <section className="rounded border border-border bg-card p-5">
                   <h4 className="mb-3 font-medium">
                     {t("history.monthlySales")}
                   </h4>
                   {summary.monthly.length ? (
-                    summary.monthly.slice(0, 12).map(([month, amount]) => (
-                      <div
-                        key={month}
-                        className="flex justify-between border-b border-border/60 py-2 text-sm"
-                      >
-                        <span>{month}</span>
-                        <strong>{formatBooksMoney(amount)}</strong>
-                      </div>
-                    ))
+                    <>
+                      <p className="mb-4 text-sm text-body">Share of sales in the selected dates · {money(summary.total)}</p>
+                      {summary.monthly.map(([month, amount]) => {
+                        const share = summary.total ? 100 * amount / summary.total : 0;
+                        return (
+                          <div key={month} className="space-y-2 py-3 text-sm tabular-nums">
+                            <div className="flex flex-wrap justify-between gap-2">
+                              <span>{month}</span>
+                              <strong>{money(amount)} · {share.toFixed(1)}%</strong>
+                            </div>
+                            <div aria-hidden className="h-3 overflow-hidden rounded-full bg-muted">
+                              <div className="h-full origin-left rounded-full bg-primary motion-safe:animate-[customer-bar_500ms_ease-out]"
+                                style={{ width: share + "%" }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </>
                   ) : (
                     <p className="text-sm text-muted-foreground">
                       {t("history.noMonthlySales")}
                     </p>
                   )}
                 </section>
-              </div>
-              <HistoricalRecords
-                key={selectedId}
-                organizationId={organizationId}
-                partyId={selectedId}
-                partyType="customer"
-              />
-              <div className="space-y-3 lg:hidden">
-                {history.orders.map((order) => (
-                  <article
-                    key={order.id}
-                    className="rounded border border-border bg-card p-4"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="font-medium text-foreground">
-                        {order.so_number}
-                      </p>
-                      <p className="text-sm tabular-nums text-foreground">
-                        {
-                          history.orderItems.filter(
-                            (item) =>
-                              String(item.sales_order_id) === String(order.id),
-                          ).length
-                        }{" "}
-                        {t("history.colItems")}
-                      </p>
-                    </div>
-                    <dl className="mt-2 space-y-1 text-sm text-muted-foreground">
-                      <div className="flex justify-between gap-3">
-                        <dt>{t("money.date")}</dt>
-                        <dd className="text-foreground/80">
-                          {showDate(order.order_date ?? order.created_at)}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <dt>{t("history.colExpected")}</dt>
-                        <dd className="text-foreground/80">
-                          {showDate(order.expected_date)}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-3">
-                        <dt>{t("sell.statusLabel")}</dt>
-                        <dd className="capitalize text-foreground/80">
-                          {String(order.status).replaceAll("_", " ")}
-                        </dd>
-                      </div>
-                    </dl>
-                  </article>
-                ))}
-              </div>
-              <section className="hidden lg:block overflow-x-auto rounded border border-border bg-card p-5">
-                <h4 className="mb-3 font-medium">{t("history.ordersTitle")}</h4>
-                <table className="w-full min-w-[620px] text-sm tabular-nums">
-                  <thead>
-                    <tr className="border-b text-left text-muted-foreground">
-                      <th className="py-2 pr-3">{t("sell.orderLabel")}</th>
-                      <th>{t("money.date")}</th>
-                      <th>{t("history.colExpected")}</th>
-                      <th>{t("sell.statusLabel")}</th>
-                      <th>{t("history.colItems")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.orders.map((order) => (
-                      <tr key={order.id} className="border-b border-border/60">
-                        <td className="py-2 pr-3 font-medium">
-                          {order.so_number}
-                        </td>
-                        <td>
-                          {showDate(order.order_date ?? order.created_at)}
-                        </td>
-                        <td>{showDate(order.expected_date)}</td>
-                        <td className="capitalize">
-                          {String(order.status).replaceAll("_", " ")}
-                        </td>
-                        <td>
-                          {
-                            history.orderItems.filter(
-                              (item) =>
-                                String(item.sales_order_id) ===
-                                String(order.id),
-                            ).length
-                          }
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {!history.orders.length && (
-                  <p className="py-3 text-sm text-muted-foreground">
-                    {t("history.noOrdersInPeriod")}
-                  </p>
-                )}
-              </section>
+              )}
             </>
           )}
         </>

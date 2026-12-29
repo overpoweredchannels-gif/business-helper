@@ -869,7 +869,6 @@ export default function Home() {
   const customerListScroll = useRef(0);
   const [customerDefault, setCustomerDefault] = useState("");
   const [addingCustomer, setAddingCustomer] = useState(false);
-  const [customerPurchasePeriod, setCustomerPurchasePeriod] = useState<"today" | "7d" | "30d">("30d");
   const [customerNotes, setCustomerNotes] = useState("");
 
   const [supplierName, setSupplierName] = useState("");
@@ -29310,15 +29309,6 @@ export default function Home() {
                 const archived = customer.is_active === false;
                 const account = bookBusy ? undefined : book.accounts.get(customer.id);
                 const outstanding = account?.outstanding ?? 0;
-                const periodStart = new Date();
-                periodStart.setDate(
-                  periodStart.getDate() - (customerPurchasePeriod === "today" ? 0 : customerPurchasePeriod === "7d" ? 6 : 29),
-                );
-                const start = toDateInputValue(periodStart);
-                const purchaseTotal = account?.rows.reduce((sum, tx) => {
-                  const day = (tx.sale_date ?? tx.created_at).slice(0, 10);
-                  return sum + (day >= start && day <= todayDateValue ? tx.total_amount : 0);
-                }, 0);
                 const remindText = fillWhatsAppTemplate(t("share.reminderText"), {
                   customer: customer.customer_name,
                   shop: currentOrganization?.name || "Aankh",
@@ -29375,39 +29365,6 @@ export default function Home() {
                         }
                         overview={
                           <div className="space-y-3 rounded-xl border border-border p-4 text-sm">
-                            <div className="mb-5 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
-                              <span className="text-sm font-medium text-foreground">{t("customers.purchasePeriod")}</span>
-                              {(
-                                [
-                                  ["today", t("customers.today")],
-                                  ["7d", t("customers.last7Days")],
-                                  ["30d", t("customers.last30Days")],
-                                ] as const
-                              ).map(([value, label]) => (
-                                <button
-                                  key={value}
-                                  type="button"
-                                  onClick={() => setCustomerPurchasePeriod(value)}
-                                  className={cn(
-                                    "min-h-10 rounded px-3 py-2 text-sm",
-                                    customerPurchasePeriod === value
-                                      ? "bg-primary text-primary-foreground"
-                                      : "border border-border text-foreground/80",
-                                  )}
-                                >
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
-                            <div className="tabular-nums">
-                              {t("customers.purchasePeriod")} (
-                              {customerPurchasePeriod === "today"
-                                ? t("customers.today")
-                                : customerPurchasePeriod === "7d"
-                                  ? t("customers.last7Days")
-                                  : t("customers.last30Days")}
-                              ): {purchaseTotal == null ? (bookBusy ? "Loading…" : "—") : formatBooksMoney(purchaseTotal)}
-                            </div>
                             {(() => {
                               const customerTxIds = new Set(
                                 salesTransactions.filter((tx) => String(tx.customer_id) === String(customer.id)).map((tx) => String(tx.id)),
