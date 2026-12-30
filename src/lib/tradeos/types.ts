@@ -87,6 +87,7 @@ export interface Supplier {
 }
 
 export interface PurchaseTransaction {
+  credit_due_date?: string | null;
   split_tender?: unknown;
   id: string;
   supplier_id: string;

@@ -214,6 +214,7 @@ import RoutesManager from "@/components/fsm/RoutesManager";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
 import { customerScope, validCollection } from "@/lib/sales/customer-accounts";
+import { LedgerCard } from "@/components/LedgerCard";
 import { CustomerDirectory } from "@/components/customers/CustomerDirectory";
 import { control as profileControl } from "@/components/employees/CardControls";
 import CustomerHistory, { useAccounts } from "@/components/sales/CustomerHistory";
@@ -7327,9 +7328,14 @@ export default function Home() {
             .select("id, supplier_id, invoice_number, created_at, purchase_date, payment_type, expense_review_status, expense_reviewed_at, total_amount, request_key" + splitColumn)
             .eq("organization_id", orgId)
             .order("created_at", { ascending: false });
-          let { data, error } = await readPurchases(", split_tender");
-          if (error?.code === "42703" && error.message.includes("split_tender")) {
-            ({ data, error } = await readPurchases(""));
+          // Older databases can lack either optional column.
+          let columns = ["split_tender", "credit_due_date"];
+          let { data, error } = await readPurchases(", " + columns.join(", "));
+          while (error?.code === "42703") {
+            const missing = columns.find(column => error?.message.includes(column));
+            if (!missing) break;
+            columns = columns.filter(column => column !== missing);
+            ({ data, error } = await readPurchases(columns.length ? ", " + columns.join(", ") : ""));
           }
           if (error) throw error;
           const rows = (data ?? []) as unknown as PurchaseTransaction[];
@@ -13815,6 +13821,8 @@ export default function Home() {
   // section's full searchable surface (name, shop, phone, contact,
   // organization, type, city/area/address) with name matches first.
   const [showArchived, setShowArchived] = useState(false);
+  const [directoryStatus, setDirectoryStatus] = useState("");
+  const [owingSuppliersOnly, setOwingSuppliersOnly] = useState(false);
   const [collectionId, setCollectionId] = useState("");
   const { active: activeCatalog, activeIds: catalogIds } = useMemo(() => customerScope(visibleCustomers), [visibleCustomers]);
   const catalog = useMemo(() => visibleCustomers.filter(c => (c.is_active === false) === showArchived), [visibleCustomers, showArchived]);
@@ -15332,9 +15340,13 @@ export default function Home() {
 
   // Payables per supplier
   const payablesStats = suppliers.map((supplier) => {
-    const supplierTxIds = purchaseTransactions
-      .filter((tx) => tx.supplier_id === supplier.id)
-      .map((t) => t.id);
+    const purchases = purchaseTransactions.filter(tx => tx.supplier_id === supplier.id);
+    const supplierTxIds = purchases.map(tx => tx.id);
+    const overduePayable = purchases.reduce((sum, tx) => {
+      const due = getDateOnly(tx.credit_due_date);
+      const remaining = supplierPaymentAllocationByPurchaseTransaction[tx.id]?.remainingPayableAmount ?? 0;
+      return due && due < todayDateValue && remaining > 0 ? sum + remaining : sum;
+    }, 0);
 
     const totalPurchases = supplierTxIds.reduce(
       (sum, transactionId) =>
@@ -15355,6 +15367,7 @@ export default function Home() {
     return {
       supplierId: supplier.id,
       supplierName: supplier.supplier_name,
+      overduePayable,
       totalPurchases,
       paymentsMade,
       remainingPayable,
@@ -15365,6 +15378,11 @@ export default function Home() {
   // export read this instead of the dead suppliers.outstanding_balance
   // column (always 0.00: no trigger and no writer ever updates it).
   const payablesRemainingBySupplierId = payableBySupplierId(payablesStats);
+  const supplierCards = activeSection === "supplier-ledger" && !selectedSupplierLedgerId
+    ? payablesStats.filter(p => !owingSuppliersOnly || p.remainingPayable > 0)
+        .sort((a, b) => b.remainingPayable - a.remainingPayable || a.supplierName.localeCompare(b.supplierName))
+    : [];
+  const selectedSupplierBalance = payablesStats.find(p => p.supplierId === selectedSupplierLedgerId);
   const selectedSupplierLedgerPurchaseTransactions = purchaseTransactions.filter(
     (transaction) => transaction.supplier_id === selectedSupplierLedgerId
   );
@@ -20709,6 +20727,8 @@ export default function Home() {
       setSettingsPage(settingsTarget);
     }
     const sectionChanged = activeSectionRef.current !== sectionId;
+    if (sectionId !== "customers") setDirectoryStatus("");
+    if (sectionId !== "supplier-ledger") setOwingSuppliersOnly(false);
     setActiveSection(sectionId);
     setMobileMenuOpen(false);
     if (typeof window !== "undefined") {
@@ -23126,7 +23146,11 @@ export default function Home() {
                 setPurchaseTab("invoice");
                 handleSectionChange("purchases");
               }
-              else if (title === "Outstanding Payables") handleSectionChange("supplier-payments");
+              else if (title === "Outstanding Payables") {
+                setSelectedSupplierLedgerId("");
+                setOwingSuppliersOnly(true);
+                handleSectionChange("supplier-ledger");
+              }
               else if (title === "Today's Sales" || title === "Orders Today") handleSectionChange("sales");
               else if (title === "Today's Profit" || title === "Profit Margin") handleSectionChange("profit-loss");
               // Urgent Reorders — and Low Stock Alerts, whose value IS
@@ -23141,7 +23165,18 @@ export default function Home() {
                 handleSectionChange("inventory");
               }
               else if (title === "Inventory Value") handleSectionChange("inventory");
-              else if (title === "Outstanding Receivables" || title === "Customers Today") handleSectionChange("customers");
+              else if (title === "Outstanding Receivables") {
+                setShowArchived(false);
+                setCustomerSearch("");
+                setSelectedCustomerId(null);
+                setViewCustomerHistoryId(null);
+                setCollectionId("");
+                setAddingCustomer(false);
+                setCustomerEditingId(null);
+                setDirectoryStatus("due");
+                handleSectionChange("customers");
+              }
+              else if (title === "Customers Today") handleSectionChange("customers");
             }}
           />
         )}
@@ -27632,10 +27667,55 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "supplier-ledger" && (
+        {activeSectionAllowed && activeSection === "supplier-ledger" && !selectedSupplierLedgerId && (
+          <section className="workspace-section space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-3xl font-bold">{t('buy.supplierLedger')}</h1>
+              <button className={profileControl} onClick={handleExportSupplierBalancesCsv}>{t('buy.exportBalancesCsv')}</button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[true, false].map(owing => (
+                <button key={String(owing)} aria-pressed={owingSuppliersOnly === owing}
+                  className={profileControl + " aria-pressed:ring-2 aria-pressed:ring-payable"}
+                  onClick={() => setOwingSuppliersOnly(owing)}>{owing ? "To pay" : "All suppliers"}</button>
+              ))}
+            </div>
+            {dashboardMetricReadStates.payables === "failed" ? (
+              <p role="alert">Could not load supplier balances. <button className={profileControl} onClick={retryFailedDashboardReads}>Retry</button></p>
+            ) : !dashboardMetricReadStates.payables.startsWith("successful") ? (
+              <p role="status">Loading supplier balances…</p>
+            ) : !supplierCards.length ? <p role="status">{owingSuppliersOnly ? "No outstanding suppliers." : t('buy.noSuppliers')}</p> : (
+            <ul className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+              {supplierCards.map(p => (
+                <LedgerCard key={p.supplierId} supplier name={p.supplierName} amount={p.remainingPayable}
+                  open={() => {
+                    applySupplierLedgerAllTime();
+                    setSelectedSupplierLedgerId(p.supplierId);
+                    handleSectionChange("supplier-ledger");
+                  }}>
+                  {p.overduePayable > 0 && <strong className="text-overdue">Overdue {formatBooksMoney(p.overduePayable)}</strong>}
+                  <span>{t('buy.totalPurchases')} · {formatBooksMoney(p.totalPurchases)}</span>
+                  <span>{t('buy.totalPayments')} · {formatBooksMoney(p.paymentsMade)}</span>
+                </LedgerCard>
+              ))}
+            </ul>
+            )}
+          </section>
+        )}
+        {activeSectionAllowed && activeSection === "supplier-ledger" && !!selectedSupplierLedgerId && (
         <section className="workspace-section trading-screen">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-2xl font-semibold text-foreground">{t('buy.supplierLedger')}</h2>
+            <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+              <button className={profileControl} onClick={() => setSelectedSupplierLedgerId("")}>← Suppliers</button>
+              <h2 className="text-2xl font-extrabold">{selectedSupplierBalance?.supplierName}</h2>
+              {selectedSupplierBalance && <p className={selectedSupplierBalance.remainingPayable > 0 ? "text-payable" : "text-settled"}>
+                <strong className="text-xl tabular-nums">{selectedSupplierBalance.remainingPayable > 0 ? "To pay" : "Settled"} · {formatBooksMoney(selectedSupplierBalance.remainingPayable)}</strong> (all time)
+              </p>}
+              {canAccessSection("supplier-payments") && <button className={profileControl} onClick={() => {
+                if (!editingPayment && !supplierPaymentAmount && !supplierSplitRows) handleSupplierPaymentSupplierChange(selectedSupplierLedgerId);
+                handleSectionChange("supplier-payments");
+              }}>Supplier payments</button>}
+            </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -27744,7 +27824,7 @@ export default function Home() {
                 </div>
                 <div className="workspace-panel rounded-xl border border-border bg-card p-4">
                   <div className="text-muted-foreground/80">{t('buy.currentLedgerBalance')}</div>
-                  <div className="font-semibold tabular-nums text-foreground">{formatBooksMoney(supplierLedgerCurrentBalance)}
+                  <div className="font-semibold tabular-nums text-foreground">{supplierLedgerCurrentBalance < 0 && !supplierLedgerStartDate && !supplierLedgerEndDate && <span className="text-advance">Advance · </span>}{formatBooksMoney(supplierLedgerCurrentBalance)}
                   </div>
                 </div>
                 <div className="workspace-panel rounded-xl border border-border bg-card p-4">
@@ -28057,7 +28137,7 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "supplier-ledger" && (
+        {activeSectionAllowed && activeSection === "supplier-ledger" && !!selectedSupplierLedgerId && (
         <section className="workspace-section trading-screen">
           <h2 className="mb-4 text-2xl font-semibold text-foreground">{t('buy.payablesDashboard')}</h2>
           {suppliers.length === 0 ? (
@@ -28941,6 +29021,7 @@ export default function Home() {
           <section className="workspace-section operations-screen">
             <div hidden={!!profileCustomer || addingCustomer || !!customerEditingId}>
             <CustomerDirectory
+              status={directoryStatus} setStatus={setDirectoryStatus}
               key={searchScopeKey}
               title={t("customers.title")}
               book={book}
