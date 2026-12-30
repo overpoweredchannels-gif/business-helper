@@ -56,7 +56,7 @@ export function ProfileCardBody({
         <ArrowUpRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
       </div>
       <dl className="grid w-full grid-cols-2 gap-x-2 gap-y-2 border-t border-border pt-3 text-sm">
-        {fields.map(([label, value]) => (
+        {fields.filter(([, value]) => value != null && value !== "" && value !== "—").map(([label, value]) => (
           <div key={label} className="min-w-0">
             <dt className="text-xs text-body">{label}</dt>
             <dd className="break-words [overflow-wrap:anywhere] font-medium tabular-nums">

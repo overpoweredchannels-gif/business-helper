@@ -138,7 +138,7 @@ export function Sidebar({
               <button
                 type="button"
                 aria-label={item.label}
-                aria-current={activeSection === item.id && kind !== "pin" && kind !== "recent" ? "page" : undefined}
+                aria-current={activeSection === item.id && (kind !== "pin" || item.id === "sales") && kind !== "recent" ? "page" : undefined}
                 onClick={() => selectDestination(item.id)}
                 draggable={canDropOnDashboard(item.id)}
                 onDragStart={(event) => {
@@ -166,7 +166,9 @@ export function Sidebar({
           );
   };
   const query = menuSearch.trim().toLocaleLowerCase();
-  const groups = groupNavigationItems(displayItems)
+  const groups = groupNavigationItems(displayItems.filter(item =>
+    query || item.id !== "sales" || !shortcuts.favourites.includes(item.id)
+  ))
     .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query)) }))
     .filter(group => group.items.length > 0);
   const searchResults = groups.flatMap(group => group.items);

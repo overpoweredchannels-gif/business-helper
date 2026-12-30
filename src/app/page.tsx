@@ -213,7 +213,7 @@ import TerritoriesManager from "@/components/fsm/TerritoriesManager";
 import RoutesManager from "@/components/fsm/RoutesManager";
 import LiveTrackingView from "@/components/fsm/LiveTrackingView";
 import HistoricalRecords from "@/components/import-export/HistoricalRecords";
-import { collectionMethod, customerScope, validCollection } from "@/lib/sales/customer-accounts";
+import { customerScope, validCollection } from "@/lib/sales/customer-accounts";
 import { CustomerDirectory } from "@/components/customers/CustomerDirectory";
 import { control as profileControl } from "@/components/employees/CardControls";
 import CustomerHistory, { useAccounts } from "@/components/sales/CustomerHistory";
@@ -6022,7 +6022,7 @@ export default function Home() {
       return;
     }
     const collecting = activeSection === "customers";
-    if (collecting && (!canCollect || bookBusy || editingPayment || customerSplitRows || !collection ||
+    if (collecting && (!collectionMethodChosen || !canCollect || bookBusy || editingPayment || customerSplitRows || !collection ||
         !validCollection(customerPaymentAmount, collection.remaining) || !customerPaymentDate ||
         Number(customerPaymentAllocationsByInvoice[collection.id]) !== paymentAmount)) {
       setCustomerPaymentError("Select an unpaid invoice and enter an amount within its remaining balance.");
@@ -6205,7 +6205,7 @@ export default function Home() {
         refreshAiAlertsAfterSave({ kind: "customer_payment", customerId: selectedCustomerPaymentId });
       }
 
-      if (collecting) { setCollectionId(""); book.reload(); }
+      if (collecting) { setCollectionMethodChosen(false); setCollectionId(""); book.reload(); }
       setCustomerPaymentMessage(customerPaymentSavedOffline ? t('offline.paymentSavedOffline') : isEditingCustomerPayment ? t('payments.paymentUpdated') : t('page.paymentSaved'));
       if (isEditingCustomerPayment) setEditingPayment(null);
       if (!collecting) setSelectedCustomerPaymentId(null);
@@ -7892,6 +7892,7 @@ export default function Home() {
   const [customerPaymentAmount, setCustomerPaymentAmount] = useState("");
   const [customerPaymentNotes, setCustomerPaymentNotes] = useState("");
   const [customerPaymentDate, setCustomerPaymentDate] = useState(toDateInputValue(new Date()));
+  const [collectionMethodChosen, setCollectionMethodChosen] = useState(false);
   const [customerPaymentMethod, setCustomerPaymentMethod] = useState<"cash" | "bank" | "card" | "other">("cash");
   const [customerPaymentReference, setCustomerPaymentReference] = useState("");
   const [customerPaymentAccount, setCustomerPaymentAccount] = useState<PostingSelection | null>(null);
@@ -9211,7 +9212,7 @@ export default function Home() {
   const [srInvoiceSearch, setSrInvoiceSearch] = useState("");
   const [srInvoiceOpen, setSrInvoiceOpen] = useState(false);
   const [srInvoiceHighlight, setSrInvoiceHighlight] = useState(0);
-  const [srLines, setSrLines] = useState<SalesLine[]>([]);
+  const [srLines, setSrLines] = useState<(SalesLine & { available?: string })[]>([]);
   const [srMessage, setSrMessage] = useState<string | null>(null);
   const [srError, setSrError] = useState<string | null>(null);
   const [srLoading, setSrLoading] = useState(false);
@@ -13422,6 +13423,8 @@ export default function Home() {
         const item = invoiceItems[index];
         return {
           ...line,
+          available: line.quantity,
+          quantity: "",
           selling_price: item?.selling_price != null ? String(item.selling_price) : "",
           discount: item?.discount != null ? String(item.discount) : "",
         };
@@ -13429,12 +13432,12 @@ export default function Home() {
     );
   };
 
-  const handleCreateSalesReturn = async () => {
-    const validation = validateSalesReturnInput({
+  const chosenReturnLines = srLines.filter(line => line.quantity !== "" && Number(line.quantity) !== 0);
+  const returnValidation = validateSalesReturnInput({
       customer_id: srCustomerId || null,
       return_date: srReturnDate,
       reason: srReturnReason,
-      lines: srLines.map((line) => ({
+      lines: chosenReturnLines.map((line) => ({
         product_id: line.product_id,
         quantity: line.quantity,
         unit_price: line.selling_price,
@@ -13443,12 +13446,14 @@ export default function Home() {
         expiry_date: line.expiry_date,
       })),
     });
-    if (!validation.ok) {
-      setSrError(validation.errors.join(" "));
-      setSrMessage(null);
-      return;
-    }
+  const returnHint = !srSalesTransactionId ? "Select an invoice to start a return."
+    : !chosenReturnLines.length ? "Enter a positive quantity for at least one product."
+    : chosenReturnLines.some(line => line.available != null && Number(line.quantity) > Number(line.available))
+      ? "Quantity exceeds the available balance."
+    : returnValidation.ok ? "" : returnValidation.errors[0];
 
+  const handleCreateSalesReturn = async () => {
+    if (returnHint) return;
     if (!requireOrganization("create sales return")) {
       setSrError(orgNotLoadedMessage);
       setSrMessage(null);
@@ -13470,7 +13475,7 @@ export default function Home() {
       salesTransactionId: srSalesTransactionId || null,
       returnDate: srReturnDate || null,
       reason: srReturnReason.trim() || null,
-      lines: srLines
+      lines: chosenReturnLines
         .filter((line) => line.product_id)
         .map((line) => ({
           productId: line.product_id,
@@ -13510,7 +13515,7 @@ export default function Home() {
         : undefined;
       const returnDrawerEvent = drawerEventTypeForReturn({ linkedPaymentType: linkedReturnSale?.payment_type ?? null });
       if (returnDrawerEvent) {
-        const refundAmount = srLines.reduce(
+        const refundAmount = chosenReturnLines.reduce(
           (sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount),
           0,
         );
@@ -13558,7 +13563,7 @@ export default function Home() {
             returnDate: srReturnDate || null,
             reason: srReturnReason.trim() || null,
             createdByProfileId: currentProfile?.id ?? null,
-            lines: srLines
+            lines: chosenReturnLines
               .filter((line) => line.product_id)
               .map((line) => ({
                 productId: line.product_id,
@@ -13601,7 +13606,7 @@ export default function Home() {
           customer_id: srCustomerId,
           sales_transaction_id: srSalesTransactionId || null,
           return_number: result.returnNumber,
-          line_count: srLines.filter((line) => line.product_id).length,
+          line_count: chosenReturnLines.filter((line) => line.product_id).length,
         },
       });
 
@@ -13962,15 +13967,14 @@ export default function Home() {
   function chooseInvoice(id: string, customerId = selectedCustomerPaymentId) {
     const invoice = book.accounts.get(customerId ?? "")?.due.find(row => row.id === id);
     setCollectionId(invoice?.id ?? "");
-    const amount = invoice?.remaining.toFixed(2) ?? "";
-    setCustomerPaymentAmount(amount);
-    setCustomerPaymentAllocationsByInvoice(invoice ? { [invoice.id]: amount } : {});
+    setCustomerPaymentAmount("");
+    setCustomerPaymentAllocationsByInvoice({});
   }
   function openCollection(id: string) {
     if (customerPaymentSavingRef.current) return;
     handleCancelCustomerPaymentEdit();
     setSelectedCustomerPaymentId(id || null);
-    setCustomerPaymentMethod(collectionMethod(book.data, id, profileCustomer?.preferred_payment_method));
+    setCollectionMethodChosen(false);
     const due = book.accounts.get(id)?.due;
     chooseInvoice(due?.length === 1 ? due[0].id : "", id);
     setCustomerPaymentAccount(null);
@@ -14176,10 +14180,10 @@ export default function Home() {
         return true;
       })
       .sort((a, b) => {
-        const aDate = getDateOnly(a.sale_date) ?? getDateOnly(a.created_at) ?? "";
-        const bDate = getDateOnly(b.sale_date) ?? getDateOnly(b.created_at) ?? "";
-        if (aDate !== bDate) return bDate.localeCompare(aDate);
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        // Match the timestamp displayed on the history card.
+        const time = (value: string) => Date.parse(value) || 0;
+        return time(b.created_at) - time(a.created_at) ||
+          b.invoice_number.localeCompare(a.invoice_number, undefined, { numeric: true });
       });
   })();
   // Credit balance timeline (2026-11-16): per customer, what they owed
@@ -25383,14 +25387,14 @@ export default function Home() {
         {isOwner() && (!quickSaleMode || salesTab === "history") && (
 <RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
-<div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+<div className="mb-4 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <input
               type="text"
               value={salesHistorySearch}
               onChange={(e) => setSalesHistorySearch(e.target.value)}
-              placeholder={t('sell.searchHistory')}
+              placeholder={language === 'en' ? 'Customer / invoice' : t('sell.searchHistory')}
               aria-label={t('sell.searchHistory')}
-              className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
             <input
               type="text"
@@ -25398,22 +25402,28 @@ export default function Home() {
               onChange={(e) => setSalesHistoryProductSearch(e.target.value)}
               placeholder={t('sell.searchByProduct')}
               aria-label={t('sell.searchByProduct')}
-              className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
+            <label className="grid min-w-0 gap-1">
+              <span className="text-sm">{t('records.from')}</span>
             <input
               type="date"
               value={salesHistoryDateFrom}
               onChange={(e) => setSalesHistoryDateFrom(e.target.value)}
-              className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
               aria-label={t('sell.dateFrom')}
             />
+            </label>
+            <label className="grid min-w-0 gap-1">
+              <span className="text-sm">{t('records.to')}</span>
             <input
               type="date"
               value={salesHistoryDateTo}
               onChange={(e) => setSalesHistoryDateTo(e.target.value)}
-              className="rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
               aria-label={t('sell.dateTo')}
             />
+            </label>
             <select
               value={salesHistoryPaymentFilter}
               onChange={(e) => setSalesHistoryPaymentFilter(e.target.value)}
@@ -26056,7 +26066,7 @@ export default function Home() {
                   placeholder={t('sell.selectInvoice')}
                   onFocus={() => { setSrInvoiceOpen(true); setSrInvoiceHighlight(0); }}
                   onBlur={() => window.setTimeout(() => setSrInvoiceOpen(false), 150)}
-                  onChange={(e) => { setSrInvoiceSearch(e.target.value); setSrInvoiceOpen(true); setSrInvoiceHighlight(0); }}
+                  onChange={(e) => { if (srSalesTransactionId) handleSalesInvoiceSelectionChange(""); setSrInvoiceSearch(e.target.value); setSrInvoiceOpen(true); setSrInvoiceHighlight(0); }}
                   onKeyDown={(e) => {
                     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                       e.preventDefault(); e.stopPropagation();
@@ -26165,6 +26175,7 @@ export default function Home() {
                             value={line.product_id ?? ""}
                             onChange={(e) => {
                               const newLines = [...srLines];
+                              newLines[index].available = undefined;
                               newLines[index].product_id = e.target.value === "" ? null : e.target.value;
                               if (e.target.value) {
                                 const prod = products.find((p) => String(p.id) === e.target.value);
@@ -26197,6 +26208,7 @@ export default function Home() {
                             onChange={(e) => {
                               const newLines = [...srLines];
                               const nextMode = e.target.value === "subunit" ? "subunit" : "main";
+                              newLines[index].available = undefined;
                               newLines[index].unit_mode = nextMode;
                               const prod = products.find((p) => String(p.id) === String(newLines[index].product_id));
                               const perPack = prod?.units_per_pack;
@@ -26229,6 +26241,8 @@ export default function Home() {
                           <span>{t('sell.quantity')} ({lineProduct ? unitLabelFor(lineProduct, line.unit_mode ?? "main") : t('sell.units')})</span>
                           <input
                             type="number"
+                            placeholder={line.available ? `Available: ${line.available}` : "0"}
+                            max={line.available}
                             value={line.quantity}
                             onChange={(e) => {
                               const newLines = [...srLines];
@@ -26303,13 +26317,15 @@ export default function Home() {
 
             <button
               type="button"
+              aria-describedby="return-hint"
               data-sr-save
               onClick={handleCreateSalesReturn}
-              disabled={srLoading}
+              disabled={srLoading || !!returnHint}
               className="w-full rounded bg-success px-4 py-2 text-white transition hover:bg-success/90 disabled:cursor-not-allowed disabled:bg-success/30"
             >
               {srLoading ? t('sell.saving') : t('sell.saveSalesReturn')}
             </button>
+            <p id="return-hint" role="status" className="text-sm text-body">{returnHint}</p>
 
             {srMessage && <p className="mt-4 text-sm text-success">{srMessage}</p>}
             {srError && <p className="mt-4 text-sm text-destructive">{srError}</p>}
@@ -26526,7 +26542,13 @@ export default function Home() {
           const prevSales = salesTransactions
             .filter((tx) => { const d = getDateOnly(tx.sale_date) ?? getDateOnly(tx.created_at); return !!d && d >= prevStart && d <= prevEnd; })
             .reduce((sum, tx) => sum + txTotal(tx), 0);
-          const vsPrevPercent = prevSales > 0 ? Math.round(((grossSales - prevSales) / prevSales) * 100) : null;
+          const vsPrevPercent = prevSales > 0 ? ((grossSales - prevSales) / prevSales) * 100 : null;
+          const invoiceCount = (count: number) => language === "en" && count === 1
+            ? "1 invoice" : t('sell.invoicesCount').replace('{count}', String(count));
+          const amounts = rangeTransactions.map(txTotal).filter(n => n > 0).sort((a, b) => a - b);
+          const median = amounts[Math.floor((amounts.length - 1) / 2)] ?? 0;
+          const outlier = rangeTransactions.find(tx => txTotal(tx) === amounts.at(-1) &&
+            txTotal(tx) >= 100 * (amounts.length > 1 ? median : prevSales || 1000000));
           const paymentMixTotals = rangeTransactions.reduce<Record<string, number>>((totals, tx) => {
             const key = tx.payment_type === "cash" || tx.payment_type === "card" || tx.payment_type === "credit" ? tx.payment_type : "other";
             totals[key] = (totals[key] ?? 0) + txTotal(tx);
@@ -26550,14 +26572,18 @@ export default function Home() {
                 </select>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {outlier && <p role="status" className="mb-4 rounded-lg bg-warning-light p-4 text-sm text-warning-text [overflow-wrap:anywhere]">
+                <strong>Unusually large invoice {outlier.invoice_number} · {formatBooksMoney(txTotal(outlier))}</strong>
+                {" "}Included in totals and charts. Smaller sales may be hard to see at this scale.
+              </p>}
+              <div className="grid gap-3 tabular-nums [overflow-wrap:anywhere] sm:grid-cols-2 lg:grid-cols-4">
                 <div className="workspace-panel rounded-xl border border-border bg-card p-4">
                   <div className="text-xs text-muted-foreground/80">{t('sell.grossSales')}</div>
                   <div className="mt-1 text-lg font-medium text-foreground">{formatBooksMoney(netSales)}</div>
-                  <div className="text-xs text-muted-foreground/80">{t('sell.invoicesCount').replace('{count}', String(rangeTransactions.length))}</div>
+                  <div className="text-xs text-muted-foreground/80">{invoiceCount(rangeTransactions.length)}</div>
                   {vsPrevPercent !== null && (
                     <div className={`text-xs ${vsPrevPercent >= 0 ? "text-success" : "text-destructive"}`}>
-                      {vsPrevPercent >= 0 ? "▲" : "▼"} {t('sell.vsPreviousPeriod').replace('{percent}', String(Math.abs(vsPrevPercent)))}
+                      {vsPrevPercent >= 0 ? "▲" : "▼"} {t('sell.vsPreviousPeriod').replace('{percent}', Math.abs(vsPrevPercent).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
                     </div>
                   )}
                 </div>
@@ -26667,7 +26693,7 @@ export default function Home() {
                       label: customers.find((c) => c.id === customerId)?.customer_name ?? t('sell.unknownCustomer'),
                       value: totals.revenue,
                       display: formatBooksMoney(totals.revenue),
-                      note: t('sell.invoicesCount').replace('{count}', String(totals.invoices)),
+                      note: invoiceCount(totals.invoices),
                     }))} />
                   </div>
                 )}
@@ -29430,8 +29456,7 @@ export default function Home() {
                           </div>
                         }
                         recordPayment={
-                          canCollect &&
-                          !archived && (
+                          canCollect && !archived ? (cancel) => (
                             <fieldset
                               disabled={customerPaymentLoading || customer.id !== selectedCustomerPaymentId || bookBusy}
                               className="grid min-w-0 gap-4 [&_input]:min-w-0 [&_input]:max-w-full [&_select]:max-w-full rounded border border-border bg-card p-4 sm:grid-cols-2"
@@ -29477,7 +29502,7 @@ export default function Home() {
                                   }}
                                 />
                                 {collection && !validCollection(customerPaymentAmount, collection.remaining) && (
-                                  <span role="alert">Enter 0.01 to {formatBooksMoney(collection.remaining)}</span>
+                                  <span className="text-sm text-body">Enter 0.01 to {formatBooksMoney(collection.remaining)}</span>
                                 )}
                               </label>
                               <label className="flex flex-col gap-1 text-xs text-foreground/80">
@@ -29494,10 +29519,14 @@ export default function Home() {
                               <label className="flex flex-col gap-1 text-xs text-foreground/80">
                                 <span>{t("payments.paymentMethod")}</span>
                                 <select
-                                  value={customerPaymentMethod}
-                                  onChange={(e) => setCustomerPaymentMethod(e.target.value as "cash" | "bank" | "card" | "other")}
+                                  required value={collectionMethodChosen ? customerPaymentMethod : ""}
+                                  onChange={(e) => {
+                                    setCustomerPaymentMethod(e.target.value as typeof customerPaymentMethod);
+                                    setCollectionMethodChosen(true);
+                                  }}
                                   className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 >
+                                  <option value="" disabled>Choose payment method</option>
                                   <option value="cash">{t("money.cash")}</option>
                                   <option value="bank">{t("money.bank")}</option>
                                   <option value="card">{t("money.card")}</option>
@@ -29530,12 +29559,17 @@ export default function Home() {
                                   onChange={(e) => setCustomerPaymentNotes(e.target.value)}
                                 />
                               </label>
+                              <div className="grid grid-cols-2 gap-3 sm:col-span-2">
+                              <button type="button" className="min-h-11 rounded border border-input"
+                                onClick={() => { handleCancelCustomerPaymentEdit(); cancel(); }}>
+                                Cancel
+                              </button>
                               <button
                                 className="min-h-11 rounded bg-primary text-primary-foreground disabled:opacity-50"
                                 type="button"
                                 onClick={handleSaveCustomerPayment}
                                 disabled={
-                                  !collection ||
+                                  !collectionMethodChosen || !collection ||
                                   !validCollection(customerPaymentAmount, collection.remaining) ||
                                   !customerPaymentDate ||
                                   !!customerPaymentAccountError ||
@@ -29544,10 +29578,11 @@ export default function Home() {
                               >
                                 Save payment
                               </button>
+                              </div>
                               {customerPaymentError && <p role="alert">{customerPaymentError}</p>}
                               {customerPaymentMessage && <p role="status">{customerPaymentMessage}</p>}
                             </fieldset>
-                          )
+                          ) : undefined
                         }
                       />
                     </div>

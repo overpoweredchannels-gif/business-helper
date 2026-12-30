@@ -376,7 +376,7 @@ export default function CustomerHistory({
   pending: boolean;
   actions?: React.ReactNode;
   overview?: React.ReactNode;
-  recordPayment?: React.ReactNode;
+  recordPayment?: (cancel: () => void) => React.ReactNode;
 }) {
   const { t } = useRegional();
   const { data, loading, error } = book;
@@ -549,7 +549,7 @@ export default function CustomerHistory({
                 <span aria-current="page" className="rounded-lg bg-success-light p-3 font-semibold">Record payment</span>
                 <button className={button} onClick={() => navigate("Payment history")}>Payment history →</button>
               </nav>
-              {recordPayment || <p>Recording payments is unavailable for this account.</p>}
+              {recordPayment?.(() => navigate("Overview")) || <p>Recording payments is unavailable for this account.</p>}
             </>
           )}
           {section === "Purchases & history" && (
@@ -646,15 +646,22 @@ export default function CustomerHistory({
             <>
               <section className="space-y-3 rounded border border-border bg-card p-4 tabular-nums">
                 <h4 className="font-semibold">All invoices</h4>
-                <ul className="list-disc space-y-1 pl-5">
-                  <li>{balance.rows.length} invoices · {balance.due.length} unpaid</li>
-                  <li>Total {money(balance.total)}</li>
-                  <li>Paid {money(balance.paid)}</li>
-                  <li>Returns {money(balance.returned)}</li>
-                  <li>Adjustments {money(balance.adjustment)}</li>
-                  <li className="font-semibold">Outstanding {money(balance.outstanding)}</li>
-                  <li>Overdue {money(balance.overdue)}</li>
-                </ul>
+                <div className="[&_tr>*:nth-child(n+4)]:text-end">
+                  <Table headers={["Invoice", "Date", "Status", "Total", "Paid", "Remaining"]}
+                    rows={balance.rows.map(row => [
+                      row.invoice_number, showDate(row.sale_date ?? row.created_at),
+                      <span key="status" className={`rounded-full px-2 py-1 text-xs font-medium ${row.remaining ? "bg-warning-light text-warning" : "bg-success-light text-success"}`}>
+                        {row.remaining ? row.paid ? "Partial" : "Unpaid" : row.returned ? "Settled" : "Paid"}
+                      </span>,
+                      money(row.total_amount), money(row.paid), money(row.remaining),
+                    ])} />
+                </div>
+                <p className="text-sm text-body">{balance.rows.length} {balance.rows.length === 1 ? "invoice" : "invoices"} · {balance.due.length} unpaid</p>
+                <dl className="grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere] lg:grid-cols-3">
+                  {Object.entries({ Total: balance.total, Paid: balance.paid, Returns: balance.returned,
+                    Adjustments: balance.adjustment, Outstanding: balance.outstanding, Overdue: balance.overdue })
+                    .map(([label, value]) => <div key={label}><dt className="text-body">{label}</dt><dd className="font-semibold">{money(value)}</dd></div>)}
+                </dl>
                 <p className="rounded-lg border-l-4 border-warning bg-warning-light p-4 text-sm text-warning-text">
                   Totals include discounts. Paid includes net cash and card
                   sales at checkout and payments applied to credit invoices.

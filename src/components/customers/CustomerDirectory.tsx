@@ -59,7 +59,7 @@ export function CustomerDirectory({
   });
   return (
     <div className="min-w-0 space-y-3 sm:space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         <div>
           <h1 className="font-heading text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
             {archived ? "Archived customers" : title}
@@ -164,7 +164,7 @@ export function CustomerDirectory({
         </label>
       </div>
       {!customers.length ? empty : !matches.length ? <p role="status">No customers match these filters.</p> : null}
-      <ul id="customer-directory-results" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul id="customer-directory-results" className="grid items-stretch gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         {matches.map((c) => {
           const b = busy ? undefined : book.accounts.get(c.id);
           const isWalk = c.customer_name === WALK_IN_CUSTOMER_NAME;
@@ -173,9 +173,9 @@ export function CustomerDirectory({
           const placeholder = busy ? "Loading…" : "—";
           const label = b ? "Alerts · " + customerAlert(b, rule) : placeholder;
           return (
-            <li key={c.id} className="min-w-0">
+            <li key={c.id} className="flex min-w-0">
               <button type="button" data-customer-id={c.id} onClick={() => open(c.id)}
-                className={`${profileCard} border-l-4 ${flag || b?.overdue ? "border-l-destructive" : b?.outstanding ? "border-l-warning" : "border-l-success"}`}>
+                className={`${profileCard} h-auto! self-stretch whitespace-normal [overflow-wrap:anywhere] border-l-4 ${flag || b?.overdue ? "border-l-destructive" : b?.outstanding ? "border-l-warning" : "border-l-success"}`}>
                 <ProfileCardBody
                   name={c.customer_name}
                   subtitle={

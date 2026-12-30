@@ -21,6 +21,7 @@ const reversed = navigationItems.toReversed();
 assert.deepEqual(groupNavigationItems(reversed).find(group => group.label === "Stock & products")?.items.map(item => item.id), ["inventory", "categories", "brands", "products"], "saved relative order is retained within groups");
 const render = (customizeMode = false) => renderToStaticMarkup(<Sidebar items={restricted} activeSection="sales" onSectionChange={() => undefined} hiddenIds={["customer-payments"]} canCustomize customizeMode={customizeMode} />);
 const html = render();
+assert.equal((html.match(/data-(?:nav|shortcut)-id="sales"/g) ?? []).length, 1, "pinned Sales appears only once");
 assert.match(html, /aankh-nav-group/, "permitted groups are rendered");
 assert.match(html, /hybrid-standalone/, "standalone groups are rendered");
 assert.equal((html.match(/aria-current="page"/g)??[]).length,1,"only canonical active item receives aria-current");

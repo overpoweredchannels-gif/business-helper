@@ -73,11 +73,13 @@ export default function EmployeeManagement({ onOpen, onRefresh, onSaved, visible
   const employees = data?.employees ?? [];
   const pending = employees.filter((employee) => employeeDirectoryStatus(employee, now) === "Pending invite").length;
   const query = search.trim().toLocaleLowerCase();
+  const testProfile = (name: string) => Number(/^(zz|qa(?:\b|_)|test(?:\b|_))/i.test(name.trim()));
   const matches = employees.filter((employee) =>
     (filter === "All statuses" || employeeDirectoryStatus(employee, now) === filter) &&
     [employee.full_name, employee.designation?.replaceAll("_", " "), employee.login_id, employee.employee_id,
       employee.phone, employee.territoryName]
-      .some((value) => value?.toLocaleLowerCase().includes(query)));
+      .some((value) => value?.toLocaleLowerCase().includes(query)))
+    .sort((a, b) => testProfile(a.full_name) - testProfile(b.full_name));
   function openEmployee(employee: EmployeeCardRecord) {
     // Single click opens immediately from the directory record; the full
     // record (unmasked CNIC, resolved territory) refreshes in behind it.
@@ -156,7 +158,7 @@ export default function EmployeeManagement({ onOpen, onRefresh, onSaved, visible
                   subtitle={employee.designation?.replaceAll("_", " ")} status={status}
                   fields={[
                     ["Territory", area], ["Joined", employee.joining_date],
-                    ["CNIC", maskEmployeeCnic(employee.cnic)], ["Phone", employee.phone], ["Profile ID", employee.login_id],
+                    ["CNIC", maskEmployeeCnic(employee.cnic)], ["Phone", maskEmployeeCnic(employee.phone)], ["Profile ID", employee.login_id],
                   ]} footer={duty} />
               </button>
             </li>

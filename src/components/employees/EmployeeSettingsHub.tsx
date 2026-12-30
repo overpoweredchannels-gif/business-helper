@@ -12,7 +12,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { buildWhatsAppInviteMessage, buildWhatsAppUrl } from "@/lib/identity/staff-invitation";
-import { employeeDirectoryStatus } from "@/lib/identity/employee-card";
+import { employeeDirectoryStatus, maskEmployeeCnic } from "@/lib/identity/employee-card";
 import type { Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, EmployeeAvatar, control, input, primary } from "./CardControls";
 import { cardPath, EmployeeAccess, EmployeeActivity, EmployeeArea, EmployeeCalendar, EmployeeCreateApprovals, EmployeeDuty } from "./EmployeeCardViews";
@@ -132,8 +132,8 @@ export default function EmployeeSettingsHub({ isOwner = false, currency, directo
         <>
           <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-border bg-card p-4 text-sm sm:grid-cols-4 sm:p-5">
             {[
-              ["Joining date", employee.joining_date], ["CNIC", employee.cnic], ["Phone", employee.phone], ["Profile ID", employee.login_id ?? "Assigned when invited"],
-            ].map(([label, value]) => <div className="min-w-0" key={label}><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
+              ["Joining date", employee.joining_date], ["CNIC", maskEmployeeCnic(employee.cnic)], ["Phone", maskEmployeeCnic(employee.phone)], ["Profile ID", employee.login_id ?? "Assigned when invited"],
+            ].filter(([, value]) => value && value !== "—").map(([label, value]) => <div className="min-w-0" key={label}><dt className="text-xs text-body">{label}</dt><dd className="break-words font-medium tabular-nums"><bdi>{value || "—"}</bdi></dd></div>)}
           </dl>
           {!archived && employee.invite_status !== "accepted" &&
             (!employee.profile_id || employee.invite_status === "pending" || employee.invite_status === "expired") &&

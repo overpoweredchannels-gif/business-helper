@@ -46,7 +46,7 @@ export function DailyColumns({ bars }: { bars: ReportBar[] }) {
   return (
     <div className="flex items-end gap-1 overflow-x-auto pb-1" role="img" aria-label={bars.map((b) => `${b.label}: ${b.display}`).join(", ")}>
       {bars.map((bar) => (
-        <div key={bar.label} className="flex min-w-10 flex-1 flex-col items-center gap-1" title={`${bar.label}: ${bar.display}`}>
+        <div key={bar.label} className="flex min-w-max flex-1 flex-col items-center gap-1" title={`${bar.label}: ${bar.display}`}>
           <span className="text-[11px] tabular-nums text-muted-foreground">{bar.display}</span>
           <span className="flex h-32 w-full items-end rounded bg-muted">
             <span
@@ -71,7 +71,11 @@ export interface MixSlice {
 /** Payment mix as one split bar (cash / card / credit / other share). */
 export function MixBar({ slices }: { slices: MixSlice[] }) {
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
-  if (total <= 0) return null;
+  const share = (value: number) => {
+    if (!total) return "—";
+    const percent = 100 * value / total;
+    return percent > 0 && percent < 0.01 ? "<0.01%" : percent.toFixed(2) + "%";
+  };
   return (
     <div className="space-y-2">
       <div className="flex h-5 overflow-hidden rounded" role="img" aria-label={slices.map((s) => `${s.label}: ${s.display}`).join(", ")}>
@@ -79,14 +83,23 @@ export function MixBar({ slices }: { slices: MixSlice[] }) {
           <span key={s.label} className={s.tone} style={{ width: `${(s.value / total) * 100}%` }} title={`${s.label}: ${s.display}`} />
         ))}
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-foreground/80">
-        {slices.map((s) => (
-          <span key={s.label} className="inline-flex items-center gap-1.5">
-            <span className={`inline-block size-2.5 rounded-sm ${s.tone}`} aria-hidden="true" />
-            {s.label}: <span className="tabular-nums">{s.display}</span>
-            <span className="tabular-nums text-muted-foreground">({Math.round((Math.max(0, s.value) / total) * 100)}%)</span>
-          </span>
-        ))}
+      <div className="overflow-x-auto">
+        <table aria-label="Payment mix" className="w-full text-start text-sm tabular-nums">
+          <thead className="bg-muted"><tr>
+            <th scope="col" className="p-2 text-start">Method</th>
+            <th scope="col" className="p-2 text-end">Amount</th>
+            <th scope="col" className="p-2 text-end">Share</th>
+          </tr></thead>
+          <tbody>{slices.map(s => (
+            <tr key={s.label} className="border-t border-border">
+              <th scope="row" className="p-2 text-start font-medium">
+                <span className={`me-2 inline-block size-2.5 rounded-sm ${s.tone}`} aria-hidden="true" />{s.label}
+              </th>
+              <td className="whitespace-nowrap p-2 text-end">{s.display}</td>
+              <td className="p-2 text-end">{share(s.value)}</td>
+            </tr>
+          ))}</tbody>
+        </table>
       </div>
     </div>
   );
