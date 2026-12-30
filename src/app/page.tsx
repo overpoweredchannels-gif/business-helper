@@ -142,6 +142,7 @@ import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-review-outcome";
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
+import SaleHistoryViews from "@/components/sales/SaleHistoryViews";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
 import { cn } from "@/lib/utils";
 import { useSetupCompletion } from "@/lib/setup/use-setup-completion";
@@ -9214,6 +9215,7 @@ export default function Home() {
   const [srCustomerId, setSrCustomerId] = useState("");
   const [srReturnDate, setSrReturnDate] = useState(toDateInputValue(new Date()));
   const [srReturnReason, setSrReturnReason] = useState("");
+  const [srRefundMethod, setSrRefundMethod] = useState<"cash" | "card" | "bank" | "credit_adjust">("cash");
   const [srSalesTransactionId, setSrSalesTransactionId] = useState("");
   const [srInvoiceSearch, setSrInvoiceSearch] = useState("");
   const [srInvoiceOpen, setSrInvoiceOpen] = useState(false);
@@ -13481,6 +13483,8 @@ export default function Home() {
       salesTransactionId: srSalesTransactionId || null,
       returnDate: srReturnDate || null,
       reason: srReturnReason.trim() || null,
+      refundMethod: srRefundMethod,
+      refundAmount: Math.max(0, chosenReturnLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0)),
       lines: chosenReturnLines
         .filter((line) => line.product_id)
         .map((line) => ({
@@ -25419,7 +25423,10 @@ export default function Home() {
         </section>
 
         )}
-        {isOwner() && (!quickSaleMode || salesTab === "history") && (
+        {isOwner() && salesTab === "history" && (
+<SaleHistoryViews transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
+)}
+{isOwner() && (!quickSaleMode || salesTab === "history") && (
 <RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
 <div className="mb-4 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -26184,6 +26191,22 @@ export default function Home() {
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
               />
             </label>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                <span>Refund method (full refund)</span>
+                <select value={srRefundMethod} onChange={(e) => setSrRefundMethod(e.target.value as typeof srRefundMethod)} className="min-h-11 w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none">
+                  <option value="cash">Cash refund</option>
+                  <option value="card">Card refund</option>
+                  <option value="bank">Bank / account refund</option>
+                  <option value="credit_adjust">Adjust against credit balance</option>
+                </select>
+              </label>
+              <div className="flex flex-col justify-end text-sm">
+                <span className="text-foreground/80">Refund amount (complete)</span>
+                <span className="text-lg font-semibold tabular-nums">{formatBooksMoney(Math.max(0, srLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0)))}</span>
+              </div>
+            </div>
 
             <div className="border-t pt-4">
               <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.returnLines')}</h3>
