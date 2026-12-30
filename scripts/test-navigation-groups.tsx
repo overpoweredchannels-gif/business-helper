@@ -6,19 +6,19 @@ import { navigationLabel } from "../src/lib/regional/navigation";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
 const groups = groupNavigationItems(navigationItems);
-assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Sales", ["sales"]], ["Customers", ["customers", "customer-payments", "customer-credit"]], ["Employees", ["employees"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
+assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Sales", ["sales"]], ["Customers", ["customers", "customer-payments", "customer-credit"]], ["Employees", ["employees"]], ["Inventory", ["inventory"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
 for (const [language, label] of [["en", "Employees"], ["es", "Empleados"], ["it", "Dipendenti"], ["ur", "ملازمین"]] as const) {
   assert.equal(navigationLabel("employees", "Employee Settings", language), label);
 }
 for (const id of ["territories", "routes", "live-tracking", "staff-duty", "staff-permissions", "approvals", "collections", "notifications"]) {
   assert.ok(!navigationItems.some(item => item.id === id), `${id} is outside the sidebar`);
 }
-assert.deepEqual(groups.map(group => group.label), ["Home", "Sales", "Customers", "Employees", "Stock & products", "Purchasing", "Money", "Reports & insights", "AI tools", "Setup & Data Import", "Settings"]);
-assert.deepEqual(groups.flatMap(group => group.items.map(item => item.id)).sort(), navigationItems.map(item => item.id).sort(), "every permitted destination occurs exactly once");
-const restricted = navigationItems.filter(item => ["dashboard", "sales", "products", "customer-payments"].includes(item.id));
-assert.deepEqual(groupNavigationItems(restricted).map(group => group.label), ["Home", "Sales", "Customers", "Stock & products"]);
+assert.deepEqual(groups.map(group => group.label), ["Home", "Sales", "Customers", "Employees", "Inventory", "Purchasing", "Money", "Reports & insights", "AI tools", "Setup & Data Import", "Settings"]);
+assert.deepEqual(groups.flatMap(group => group.items.map(item => item.id)).sort(), navigationItems.filter(item=>!["products","brands","categories"].includes(item.id)).map(item=>item.id).sort(), "products/brands/categories inside Inventory only");
+const restricted = navigationItems.filter(item => ["dashboard", "sales", "purchases", "customer-payments"].includes(item.id));
+assert.deepEqual(groupNavigationItems(restricted).map(group => group.label), ["Home", "Sales", "Customers", "Purchasing"]);
 const reversed = navigationItems.toReversed();
-assert.deepEqual(groupNavigationItems(reversed).find(group => group.label === "Stock & products")?.items.map(item => item.id), ["inventory", "categories", "brands", "products"], "saved relative order is retained within groups");
+assert.deepEqual(groupNavigationItems(reversed).find(group => group.label === "Inventory")?.items.map(item => item.id), ["inventory"]);
 const render = (customizeMode = false) => renderToStaticMarkup(<Sidebar items={restricted} activeSection="sales" onSectionChange={() => undefined} hiddenIds={["customer-payments"]} canCustomize customizeMode={customizeMode} />);
 const html = render();
 assert.equal((html.match(/data-(?:nav|shortcut)-id="sales"/g) ?? []).length, 1, "pinned Sales appears only once");
@@ -30,14 +30,14 @@ const editing = render(true);
 assert.doesNotMatch(editing, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "customization never replaces grouped navigation");
 assert.match(editing, /aankh-nav-group/, "grouped navigation stays stable");
 assert.match(editing, /hybrid-standalone/, "standalone navigation stays stable");
-const moved = moveGroupedNavigationItem(navigationItems, null, "brands", "up");
-assert.ok(moved.indexOf("brands") < moved.indexOf("products"));
-assert.deepEqual(moved.filter(id=>id!=="brands"&&id!=="products"),navigationItems.map(item=>item.id).filter(id=>id!=="brands"&&id!=="products"));
+const moved = moveGroupedNavigationItem(navigationItems, null, "suppliers", "up");
+assert.ok(moved.indexOf("suppliers") < moved.indexOf("purchases"));
+assert.deepEqual(moved.filter(id=>id!=="suppliers"&&id!=="purchases"),navigationItems.map(item=>item.id).filter(id=>id!=="suppliers"&&id!=="purchases"));
 for(const id of ["sales"]) assert.deepEqual(moveGroupedNavigationItem(navigationItems,null,id,"down"),navigationItems.map(item=>item.id),"Direct destinations do not cross groups");
 assert.deepEqual(moveGroupedNavigationItem(navigationItems, null, "sales", "up"), navigationItems.map(item=>item.id), "standalone Sales destination is not reordered into other groups");
-const saved = ["brands","products","inventory"];
-const restored = moveGroupedNavigationItem(navigationItems,saved,"products","up");
-assert.equal(restored[0],"products");
+const saved = ["suppliers","purchases","inventory"];
+const restored = moveGroupedNavigationItem(navigationItems,saved,"purchases","up");
+assert.equal(restored[0],"purchases");
 assert.equal(restored.length,navigationItems.length);
 assert.deepEqual(moveGroupedNavigationItem(navigationItems,saved,"employees","up"), moveGroupedNavigationItem(navigationItems,saved,"employees","down"), "direct destinations are not reordered into other groups");
 console.log("Navigation groups passed: destination coverage, permissions boundary, saved ordering, hidden pages, active page and customization.");

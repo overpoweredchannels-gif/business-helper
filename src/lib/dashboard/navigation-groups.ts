@@ -6,7 +6,7 @@ const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolea
   { label: "Sales", ids: ["sales"], standalone: true },
   { label: "Customers", ids: ["customers", "customer-credit", "customer-payments"], standalone: true },
   { label: "Employees", ids: ["employees"], standalone: true },
-  { label: "Stock & products", ids: ["products", "inventory", "brands", "categories"] },
+  { label: "Inventory", ids: ["inventory"], standalone: true },
   { label: "Purchasing", ids: ["purchases", "suppliers"] },
   { label: "Money", ids: ["supplier-payments", "expenses", "supplier-ledger"] },
   { label: "Reports & insights", ids: ["profit-loss", "business-intelligence", "business-records", "market-intelligence"] },
@@ -16,7 +16,9 @@ const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolea
 ];
 
 /** Presentation only: callers provide the already permission-filtered items. */
-export function groupNavigationItems(items: NavigationItem[]) {
+export function groupNavigationItems(allItems: NavigationItem[]) {
+  // UMAIR 2026-12-31: Products/Brands/Categories live inside Inventory cards, never sidebar.
+  const items = allItems.filter(item => !["products","brands","categories"].includes(item.id));
   const assigned = new Set<SectionId>(taskSections.flatMap(group => group.ids));
   return [
     ...taskSections.map(group => ({ label: group.label, standalone: Boolean(group.standalone), items: items.filter(item => group.ids.includes(item.id)) })),

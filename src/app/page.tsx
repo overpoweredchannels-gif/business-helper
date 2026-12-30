@@ -201,6 +201,7 @@ import { SetupReview } from "@/components/import-export/SetupReview";
 import { BusinessRecordsExport } from "@/components/dashboard/BusinessRecordsExport";
 import { DashboardQuickSaleWidget } from "@/components/dashboard/DashboardQuickSaleWidget";
 import ImportWizard from "@/components/inventory/ImportWizard";
+import InventoryCards from "@/components/inventory/InventoryCards";
 import ImportExportSection from "@/components/import-export/ImportExportSection";
 import SetupImportHub from "@/components/import-export/SetupImportHub";
 import LoadFormGenerator from "@/components/sales/LoadFormGenerator";
@@ -737,13 +738,13 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const [brandName, setBrandName] = useState("");
+  const [brandNameState, setBrandName] = useState("");
   const [brandMessage, setBrandMessage] = useState<string | null>(null);
   const [brandError, setBrandError] = useState<string | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [brandsLoading, setBrandsLoading] = useState(false);
 
-  const [categoryName, setCategoryName] = useState("");
+  const [categoryNameState, setCategoryName] = useState("");
   const [parentCategoryId, setParentCategoryId] = useState<string | null>(null);
   const [categoryOversellingPolicy, setCategoryOversellingPolicy] = useState("inherit");
   const [categoryMessage, setCategoryMessage] = useState<string | null>(null);
@@ -9509,7 +9510,7 @@ export default function Home() {
   };
   const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
-    () => navigationItems.filter((item) => item.id !== "customer-credit" && item.id !== "customer-payments" && canAccessSection(item.id)),
+    () => navigationItems.filter((item) => item.id !== "customer-credit" && item.id !== "customer-payments" && item.id !== "products" && item.id !== "brands" && item.id !== "categories" && canAccessSection(item.id)),
     // canAccessSection uses the server access mode, current role and legacy row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentProfile?.role, currentStaffPermission, workspaceAccess],
@@ -10738,7 +10739,8 @@ export default function Home() {
 
   };
 
-  const handleAddBrand = async () => {
+  const handleAddBrand = async (nameOverride?: string) => {
+    const brandName = nameOverride ?? brandNameState;
     const validation = validateBrandName(brandName);
     if (!validation.ok) {
       setBrandError(validation.errors.join(". "));
@@ -10825,7 +10827,8 @@ export default function Home() {
     fetchBrands();
   };
 
-  const handleAddCategory = async () => {
+  const handleAddCategory = async (nameOverride?: string) => {
+    const categoryName = nameOverride ?? categoryNameState;
     const validation = validateCategoryName(categoryName);
     if (!validation.ok) {
       setCategoryError(validation.errors.join(". "));
@@ -10953,6 +10956,21 @@ export default function Home() {
     fetchCategories();
   };
 
+
+  const handleRenameBrand = async (brandId: string, name: string) => {
+    if (!requireOrganization("rename brand")) return;
+    const { error } = await supabase.from("brands").update({ name }).eq("id", brandId).eq("organization_id", currentOrganizationId);
+    if (error) { setBrandError(t('page.brandAddFailed')); return; }
+    await createAuditLog({ action: "updated", entity_type: "brand", entity_id: brandId, entity_label: name, description: name, new_values: { name } });
+    fetchBrands();
+  };
+  const handleRenameCategory = async (categoryId: string, name: string) => {
+    if (!requireOrganization("rename category")) return;
+    const { error } = await supabase.from("categories").update({ name }).eq("id", categoryId).eq("organization_id", currentOrganizationId);
+    if (error) { setCategoryError(t('page.categoryAddFailed')); return; }
+    await createAuditLog({ action: "updated", entity_type: "category", entity_id: categoryId, entity_label: name, description: name, new_values: { name } });
+    fetchCategories();
+  };
   const handleArchiveProduct = async (productId: string) => {
     setMessage(null);
     setError(null);
@@ -23960,14 +23978,14 @@ export default function Home() {
               <span>{t('brands.name')}</span>
               <input
                 type="text"
-                value={brandName}
+                value={brandNameState}
                 onChange={(e) => setBrandName(e.target.value)}
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
               />
             </label>
             <button
               type="button"
-              onClick={handleAddBrand}
+              onClick={()=>void handleAddBrand()}
               disabled={brandsLoading}
               className="h-12 rounded bg-primary px-4 py-2 text-primary-foreground transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-primary/30"
             >
@@ -24081,6 +24099,13 @@ export default function Home() {
 
           {inventoryTab === "dashboard" && (
           <div className="space-y-6">
+            <InventoryCards categories={categories} brands={brands} products={products}
+              demand={Object.fromEntries(reorderRecommendations.map(r=>[r.productId,{soldQty:r.soldQty,recentSalesQuantity:r.recentSalesQuantity,estimatedDaysLeft:r.estimatedDaysLeft,status:r.status}]))}
+              canManage={isOwner() || canAccessSection("products")} formatMoney={formatBooksMoney}
+              onAddCategory={(name)=>handleAddCategory(name)} onRenameCategory={handleRenameCategory} onDeleteCategory={handleDeleteCategory}
+              onAddBrand={(name)=>handleAddBrand(name)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
+              onAddProduct={(categoryId,brandId)=>{setEditingProductId(null);setSelectedCategoryId(categoryId);setSelectedBrandId(brandId);setProductEditorOpen(true);handleSectionChange("products");}}
+              onEditProduct={(product)=>{startEditProduct(product);setProductEditorOpen(true);handleSectionChange("products");}} />
             <div className="catalog-summary grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="aankh-card rounded-xl border border-border bg-card p-4">
                 <div className="text-2xl font-semibold tabular-nums text-destructive">{inventorySummaryCounts.outOfStock}</div>
@@ -28121,7 +28146,7 @@ export default function Home() {
               <span>{t('categories.name')}</span>
               <input
                 type="text"
-                value={categoryName}
+                value={categoryNameState}
                 onChange={(e) => setCategoryName(e.target.value)}
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
               />
@@ -28159,7 +28184,7 @@ export default function Home() {
             <button
               type="button"
               data-entry-add
-              onClick={handleAddCategory}
+              onClick={()=>void handleAddCategory()}
               disabled={categoriesLoading}
               className="w-full rounded bg-primary px-4 py-2 text-primary-foreground transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-primary/30"
             >
