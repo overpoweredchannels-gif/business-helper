@@ -668,3 +668,5 @@
 
 /* Preserve Tailwind's hidden desktop rail when the mobile navigation dialog is open. */
 .hybrid-sidebar.hidden.lg\\:flex{display:none!important}
+
+@media (max-width:1023px){.hybrid-sidebar.hidden{display:none!important}}
