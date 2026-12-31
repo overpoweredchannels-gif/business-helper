@@ -121,7 +121,7 @@ function Table({
         </thead>
         <tbody>
           {rows.map((row, i) => (
-            <tr key={i} className="border-t border-border">
+            <tr key={i} className={`border-t border-border ${i % 2 ? "bg-muted/30" : "bg-card"}`}>
               {row.map((v, j) => (
                 <td key={j} className="p-3">
                   {v}
@@ -517,12 +517,12 @@ export default function CustomerHistory({
                 aria-label="Customer detail sections"
                 className="grid gap-3 sm:grid-cols-3"
               >
-                {["Purchases & history", "Payments", "Credit"].map((next, index) => (
+                {["Overview", "Purchases & history", "Payments", "Credit"].map((next, index) => (
                   <button
                     key={next}
                     type="button"
                     disabled={pending}
-                    className={`min-h-11 rounded-xl p-4 text-left font-semibold text-foreground ${["bg-primary-light", "bg-success-light", "bg-warning-light"][index]}`}
+                    className={`min-h-11 rounded-xl p-4 text-left font-semibold text-white ${["bg-blue-700", "bg-emerald-700", "bg-amber-600", "bg-violet-700"][index]}`}
                     onClick={() => navigate(next)}
                   >
                     {next} <span aria-hidden>→</span>
@@ -645,18 +645,7 @@ export default function CustomerHistory({
           {section === "Overview" && (
             <>
               <section className="space-y-3 rounded border border-border bg-card p-4 tabular-nums">
-                <h4 className="font-semibold">All invoices</h4>
-                <div className="[&_tr>*:nth-child(n+4)]:text-end">
-                  <Table headers={["Invoice", "Date", "Status", "Total", "Paid", "Remaining"]}
-                    rows={balance.rows.map(row => [
-                      row.invoice_number, showDate(row.sale_date ?? row.created_at),
-                      <span key="status" className={`rounded-full px-2 py-1 text-xs font-medium ${row.remaining ? "bg-warning-light text-warning" : "bg-success-light text-success"}`}>
-                        {row.remaining ? row.paid ? "Partial" : "Unpaid" : row.returned ? "Settled" : "Paid"}
-                      </span>,
-                      money(row.total_amount), money(row.paid), money(row.remaining),
-                    ])} />
-                </div>
-                <p className="text-sm text-body">{balance.rows.length} {balance.rows.length === 1 ? "invoice" : "invoices"} · {balance.due.length} unpaid</p>
+                <p className="text-sm text-body">{balance.rows.length} {balance.rows.length === 1 ? "invoice" : "invoices"} · {balance.due.length} unpaid. Open Purchases &amp; history for the invoice ledger.</p>
                 <dl className="grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere] lg:grid-cols-3">
                   {Object.entries({ Total: balance.total, Paid: balance.paid, Returns: balance.returned,
                     Adjustments: balance.adjustment, Outstanding: balance.outstanding, Overdue: balance.overdue })
