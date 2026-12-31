@@ -5,6 +5,7 @@ import { buildOrganizationContext } from "@/lib/identity/api-context";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
 import { normalizeOptionalDate, normalizeOptionalNumber, normalizeOptionalText, validateSalesReturnInput } from "@/lib/sales/validation";
+import { computeRefundSettlement } from "@/lib/sales/refund-settlement";
 import { generateInvoiceNumberWithClient } from "@/lib/invoices/invoice-number-service";
 
 export const runtime = "nodejs";
@@ -29,6 +30,7 @@ interface ReturnLinePayload {
   unitMode?: "main" | "subunit" | null;
   batchNumber?: string | null;
   expiryDate?: string | null;
+  condition?: string | null;
 }
 
 export async function POST(request: NextRequest) {
@@ -48,6 +50,9 @@ export async function POST(request: NextRequest) {
     const organizationId = organizationContext.actor.organizationId;
 
     const rawLines: ReturnLinePayload[] = Array.isArray(body?.lines) ? body.lines : [];
+    if (rawLines.some((line) => line?.condition != null && line.condition !== "sellable" && line.condition !== "damaged")) {
+      return NextResponse.json({ ok: false, error: "Return line condition must be sellable or damaged." }, { status: 400 });
+    }
     const lines = rawLines.map((line) => ({
       product_id: line?.productId,
       quantity: line?.quantity,
@@ -56,6 +61,7 @@ export async function POST(request: NextRequest) {
       unit_mode: line?.unitMode === "subunit" ? "subunit" : "main",
       batch_number: line?.batchNumber,
       expiry_date: line?.expiryDate,
+      condition: line?.condition === "damaged" ? "damaged" : "sellable",
     }));
 
     const validation = validateSalesReturnInput({
@@ -70,6 +76,81 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = createSupabaseUserClient(getAccessToken(request));
+    // Refund traceability: method/account/date from client, amount is
+    // always server-computed from validated lines (never trusted).
+    const refundMethod = ["cash", "card", "bank", "credit_adjust"].includes(body?.refundMethod)
+      ? (body.refundMethod as string) : "cash";
+    const refundPaymentAccountId = (refundMethod === "bank" || refundMethod === "card") && typeof body?.refundPaymentAccountId === "string" && body.refundPaymentAccountId
+      ? body.refundPaymentAccountId : null;
+    if (refundMethod === "bank" && !refundPaymentAccountId) {
+      return NextResponse.json({ ok: false, error: "Select the bank/account the refund was paid from." }, { status: 400 });
+    }
+    const returnValue = Math.round(lines.reduce((sum, line) =>
+      sum + Math.max(0, Number(line.quantity ?? 0) * Number(line.unit_price ?? 0) - Number(line.discount ?? 0)), 0) * 1000) / 1000;
+    // Settlement: return clears invoice outstanding first; only excess
+    // is refundable / customer credit (never refund more than paid).
+    let settlement = computeRefundSettlement({ invoiceTotal: 0, paidAllocated: 0, priorReturnOffset: 0, returnValue, method: refundMethod });
+    const salesTxIdForSettlement = body?.salesTransactionId || null;
+    if (salesTxIdForSettlement) {
+      const [{ data: txRow }, { data: allocRows }, { data: priorReturns }] = await Promise.all([
+        supabase.from("sales_transactions").select("total_amount").eq("id", salesTxIdForSettlement).eq("organization_id", organizationId).maybeSingle(),
+        supabase.from("customer_payment_allocations").select("amount").eq("sales_transaction_id", salesTxIdForSettlement),
+        supabase.from("sales_returns").select("id, refund_amount, refund_method, status").eq("sales_transaction_id", salesTxIdForSettlement).neq("status", "cancelled"),
+      ]);
+      const priorIds = (priorReturns ?? []).map((r) => r.id);
+      const { data: priorItems } = priorIds.length
+        ? await supabase.from("sales_return_items").select("sales_return_id, quantity, unit_price, discount").in("sales_return_id", priorIds)
+        : { data: [] as Array<Record<string, unknown>> };
+      const priorOffset = (priorReturns ?? []).reduce((sum, r) => {
+        const lineTotal = (priorItems ?? []).filter((i) => String(i.sales_return_id) === String(r.id))
+          .reduce((a, i) => a + Math.max(0, Number(i.quantity ?? 0) * Number(i.unit_price ?? 0) - Number(i.discount ?? 0)), 0);
+        return sum + Math.max(0, lineTotal - Number(r.refund_amount ?? 0));
+      }, 0);
+      settlement = computeRefundSettlement({
+        invoiceTotal: Number(txRow?.total_amount ?? 0),
+        paidAllocated: (allocRows ?? []).reduce((a, r) => a + Number(r.amount ?? 0), 0),
+        priorReturnOffset: priorOffset, returnValue, method: refundMethod,
+      });
+    }
+    const refundAmount = settlement.refundPayable;
+    const refundFields = {
+      refund_amount: refundAmount,
+      refund_method: refundMethod,
+      refund_payment_account_id: refundPaymentAccountId,
+      refund_status: refundAmount > 0 ? "recorded" : "not_applicable",
+      refund_recorded_by_profile_id: actor.profileId,
+      refund_recorded_at: new Date().toISOString(),
+      refund_date: normalizeOptionalDate(body?.refundDate) ?? normalizeOptionalDate(body?.returnDate),
+      settlement_applied_amount: settlement.appliedToOutstanding,
+      settlement_excess_amount: settlement.excess,
+      return_value: returnValue,
+    };
+    // Settlement posting record: the account ledger reads this row as
+    // the Sales Refund outflow (credit_adjust posts no cash). Unique
+    // per return + request_key, so a sync retry never double-posts.
+    const recordRefundSettlement = async (returnId: string, requestKey: string | null) => {
+      let accountCurrency: string | null = null;
+      if (refundPaymentAccountId) {
+        const { data: account } = await supabase.from("payment_accounts")
+          .select("currency").eq("id", refundPaymentAccountId)
+          .eq("organization_id", organizationId).maybeSingle();
+        accountCurrency = (account as { currency?: string } | null)?.currency ?? null;
+        if (!accountCurrency) return false;
+      }
+      const { error } = await supabase.from("refund_settlements").upsert({
+        organization_id: organizationId, sales_return_id: returnId,
+        classification: "Sales Refund", method: refundMethod,
+        amount: refundAmount,
+        payment_account_id: refundAmount > 0 ? refundPaymentAccountId : null,
+        account_currency: refundAmount > 0 ? accountCurrency : null,
+        account_amount: refundAmount > 0 && refundPaymentAccountId ? refundAmount : null,
+        exchange_rate: refundAmount > 0 && refundPaymentAccountId ? 1 : null,
+        refund_date: refundFields.refund_date,
+        status: "recorded", recovery_status: "not_applicable",
+        request_key: requestKey ?? `return:${returnId}`,
+      }, { onConflict: "organization_id,sales_return_id", ignoreDuplicates: true });
+      return !error;
+    };
     const salesTransactionId = body?.salesTransactionId || null;
     const customerId = String(body?.customerId ?? "");
     const requestKey =
@@ -82,7 +163,17 @@ export async function POST(request: NextRequest) {
           unit_price: normalizeOptionalNumber(line.unit_price), discount: normalizeOptionalNumber(line.discount) ?? 0,
           batch_number: normalizeOptionalText(line.batch_number), expiry_date: normalizeOptionalDate(line.expiry_date) })),
       });
-      if (!error) return NextResponse.json(data);
+      if (!error) {
+        const returnId = (data as { returnId?: string } | null)?.returnId;
+        let refundRecorded = false;
+        if (returnId) {
+          const { error: refundError } = await supabase.from("sales_returns")
+            .update(refundFields).eq("id", returnId).eq("organization_id", organizationId);
+          refundRecorded = !refundError;
+          if (refundRecorded) refundRecorded = await recordRefundSettlement(returnId, requestKey);
+        }
+        return NextResponse.json({ ...(data as object), refundAmount, refundMethod, refundRecorded });
+      }
       if (error.code === "42501") return NextResponse.json({ ok: false, error: "Sales return access required." }, { status: 403 });
       if (error.code === "22023") return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
       if (error.code?.startsWith("22")) return NextResponse.json({ ok: false, error: "Check the sales return details." }, { status: 400 });
@@ -112,6 +203,7 @@ export async function POST(request: NextRequest) {
           salesTransactionId,
           returnDate: body?.returnDate || null,
           reason: typeof body?.reason === "string" ? body.reason.trim() || null : null,
+          refundMethod, refundPaymentAccountId,
           lines,
         }),
       )
@@ -243,6 +335,7 @@ export async function POST(request: NextRequest) {
       // Slice S7 — the client request key (see the replay check
       // above). Omitted while the S7 SQL has not run yet.
       ...(requestKey ? { request_key: requestKey, request_fingerprint: fingerprint } : {}),
+      ...refundFields,
     };
     let { data: returnData, error: returnError } = await supabase
       .from("sales_returns")
@@ -250,6 +343,14 @@ export async function POST(request: NextRequest) {
       .select("id")
       .single();
 
+    if (returnError && (returnError as { code?: unknown }).code === "42703") {
+      const { refund_amount: _ra, refund_method: _rm, refund_payment_account_id: _rp,
+        refund_status: _rs, refund_recorded_by_profile_id: _rb, refund_recorded_at: _rt,
+        refund_date: _rd, settlement_applied_amount: _sa, settlement_excess_amount: _se, return_value: _rv, ...insertWithoutRefund } = returnInsert as Record<string, unknown>;
+      void _ra; void _rm; void _rp; void _rs; void _rb; void _rt; void _rd;
+      ({ data: returnData, error: returnError } = await supabase
+        .from("sales_returns").insert(insertWithoutRefund).select("id").single());
+    }
     if (returnError && requestKey && isUndefinedColumnError(returnError)) {
       // Transitional fallback: the `request_key` column does not
       // exist yet — retry the insert without the key (and without
@@ -303,15 +404,23 @@ export async function POST(request: NextRequest) {
         unit_mode: line.unit_mode,
         batch_number: line.batch_number || null,
         expiry_date: line.expiry_date || null,
+        condition: line.condition,
     }));
 
-    const { error: itemsError } = await supabase.from("sales_return_items").insert(itemsToInsert);
+    let { error: itemsError } = await supabase.from("sales_return_items").insert(itemsToInsert);
+    if (itemsError && (itemsError as { code?: unknown }).code === "42703") {
+      // Condition column lands with the damaged-returns migration;
+      // until then the return still saves (condition not persisted).
+      ({ error: itemsError } = await supabase.from("sales_return_items")
+        .insert(itemsToInsert.map(({ condition: _condition, ...rest }) => { void _condition; return rest; })));
+    }
     if (itemsError) {
       await supabase.from("sales_returns").delete().eq("id", returnId);
       return NextResponse.json({ ok: false, error: itemsError.message }, { status: 400 });
     }
 
-    return NextResponse.json({ ok: true, returnId, returnNumber });
+    const refundRecorded = await recordRefundSettlement(returnId, requestKey);
+    return NextResponse.json({ ok: true, returnId, returnNumber, refundAmount, refundMethod, refundRecorded });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to create sales return";
     return NextResponse.json({ ok: false, error: message }, { status: 500 });

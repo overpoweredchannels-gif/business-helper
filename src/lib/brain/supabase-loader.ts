@@ -72,7 +72,7 @@ export async function loadRawBusinessData(
     // non-core collections).
     supabase.from("purchase_returns").select("id, purchase_transaction_id, status").eq("organization_id", organizationId).order("created_at", { ascending: false }),
     supabase.from("purchase_return_items").select("id, purchase_return_id, quantity, unit_price").eq("organization_id", organizationId).order("created_at", { ascending: false }),
-    supabase.from("sales_returns").select("id, sales_transaction_id, status").eq("organization_id", organizationId).order("created_at", { ascending: false }),
+    supabase.from("sales_returns").select("id, sales_transaction_id, status, refund_method, refund_amount, refund_status").eq("organization_id", organizationId).order("created_at", { ascending: false }),
     supabase.from("sales_return_items").select("id, sales_return_id, quantity, unit_price, discount").eq("organization_id", organizationId).order("created_at", { ascending: false }),
     supabase.from("supplier_payment_allocations").select("id, supplier_payment_id, purchase_transaction_id, amount").eq("organization_id", organizationId).order("created_at", { ascending: false }),
     supabase.from("customer_payment_allocations").select("id, customer_payment_id, sales_transaction_id, amount").eq("organization_id", organizationId),

@@ -23,6 +23,9 @@ export interface SalesReturnOffsetRow {
   id: string;
   sales_transaction_id?: string | number | null;
   status?: string | null;
+  refund_method?: string | null;
+  refund_amount?: number | string | null;
+  refund_status?: string | null;
 }
 
 export interface SalesReturnItemOffsetRow {
@@ -52,8 +55,16 @@ export function computeReturnedValueBySalesTransaction(
             safeNumber(item.discount),
           0
         );
+      // Refund accounting (31 Dec 2026): a cash/card/bank refund already
+      // gave the customer money back, so that part must NOT also reduce
+      // the receivable (double benefit). credit_adjust (and legacy rows
+      // with no recorded method) offset the receivable in full.
+      const paidOut = ["cash", "card", "bank"].includes(String(salesReturn.refund_method ?? ""))
+        && salesReturn.refund_status !== "reversed"
+        ? (salesReturn.refund_amount == null ? Math.max(0, returnValue) : Math.max(0, safeNumber(salesReturn.refund_amount)))
+        : 0;
       totals[transactionId] =
-        (totals[transactionId] ?? 0) + Math.max(0, returnValue);
+        (totals[transactionId] ?? 0) + Math.max(0, returnValue - paidOut);
       return totals;
     }, {});
 }

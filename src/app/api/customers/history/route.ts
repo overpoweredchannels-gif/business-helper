@@ -68,7 +68,7 @@ async function handleGet(request: NextRequest) {
       readCustomerBatches(assigned, (ids, from, to) => {
         let query = supabase
         .from("sales_returns")
-        .select("id, customer_id, sales_transaction_id, status, return_date, created_at")
+        .select("id, customer_id, sales_transaction_id, status, return_date, created_at, return_number, refund_amount, refund_method, refund_payment_account_id, refund_status, refund_date")
         .eq("organization_id", organizationId)
         .order("id").range(from, to);
         if (pilot && !canViewTeamSales) query = query.eq("created_by_profile_id", actor.profileId);
