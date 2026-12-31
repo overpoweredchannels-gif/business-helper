@@ -670,3 +670,8 @@
 .hybrid-sidebar.hidden.lg\\:flex{display:none!important}
 
 @media (max-width:1023px){.hybrid-sidebar.hidden{display:none!important}}
+
+@media (max-width:1023px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group{position:relative!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{position:absolute!important;inset-inline:0!important;top:100%!important;width:100%!important;max-height:10rem!important;overflow-y:auto!important}
+}
