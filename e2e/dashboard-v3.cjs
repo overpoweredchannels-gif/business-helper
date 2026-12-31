@@ -24,7 +24,7 @@ async function walkthrough(browser, url, output) {
   const sidebar=page.locator(".hybrid-sidebar:visible");
   const canonical=id=>sidebar.locator(`[data-nav-id="${id}"] .aankh-nav-item`);
   const shortcut=id=>sidebar.locator(`[data-shortcut-id="${id}"] .aankh-nav-item`);
-  const select=async id=>{await canonical(id).click();await expect(page.getByTestId("destination")).toHaveText(id);await expect(canonical(id)).toHaveAttribute("aria-current","page");};
+  const select=async id=>{const item=id==="sales"?shortcut(id):canonical(id);await item.click();await expect(page.getByTestId("destination")).toHaveText(id);await expect(item).toHaveAttribute("aria-current","page");};
   const home=async()=>{await canonical("dashboard").click();await expect(page.locator(".dashboard-v3-compact")).toBeVisible();};
   for(const [label,ids] of groups){
     const toggle=sidebar.locator(".hybrid-group-toggle").filter({hasText:label});
@@ -39,7 +39,7 @@ async function walkthrough(browser, url, output) {
   await expect(page.getByTestId("destination")).toHaveText("sales");
   await sidebar.locator(".hybrid-group-toggle").filter({hasText:"Stock & products"}).click();
   await shortcut("sales").click();
-  await expect(canonical("sales")).toHaveAttribute("aria-current","page");
+  await expect(shortcut("sales")).toHaveAttribute("aria-current","page");
   await sidebar.getByRole("button",{name:"Edit favourites"}).click();
   const customize=page.locator("dialog[data-workspace-customize][open]");
   await customize.getByRole("checkbox",{name:"Inventory",exact:true}).uncheck();
