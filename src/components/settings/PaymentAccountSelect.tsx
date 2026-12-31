@@ -26,13 +26,16 @@ type Props = {
    * payment type and the account in agreement. */
   selectedId?: string;
   onUserSelect?: (id: string) => void;
+  /** Optional combined tender/account selector for collection forms. */
+  paymentMethod?: string;
+  onMethodChange?: (method: string) => void;
   /** The parent keys an edit picker by the saved payment ID. */
   saved?: { id: string; currency: string; nativeAmount: string; rate: string };
 };
 
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, selectedId: controlledId, onUserSelect, saved }: Props) {
+export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onChange, label, selectedId: controlledId, onUserSelect, saved, paymentMethod, onMethodChange }: Props) {
   const { t } = useRegional();
   const [accounts, setAccounts] = useState<Selectable[]>([]);
   const [lookupPending, setLookupPending] = useState(true);
@@ -93,16 +96,23 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
         <span>{label ?? t('settings.paSelectAccount')}</span>
         <select
           data-entry-no-advance
-          value={selectedId}
-          onChange={(e) => { setOwnSelectedId(e.target.value); onUserSelect?.(e.target.value); }}
+          value={onMethodChange ? (selectedId ? `account:${selectedId}` : paymentMethod || 'cash') : selectedId}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (onMethodChange) {
+              if (value.startsWith('account:')) { onMethodChange('bank'); const id = value.slice(8); setOwnSelectedId(id); onUserSelect?.(id); }
+              else { onMethodChange(value); setOwnSelectedId(''); onUserSelect?.(''); }
+            } else { setOwnSelectedId(value); onUserSelect?.(value); }
+          }}
           className={control}
         >
-          <option value="">{t('money.cash')}</option>
+          <option value="cash">{t('money.cash')}</option>
+          {onMethodChange && <><option value="card">{t('money.card')}</option><option value="other">{t('money.cheque')}</option></>}
           {selectedId && !selected && (
             <option disabled value={selectedId}>{t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable')}</option>
           )}
           {accounts.filter(a => a.currency === booksCurrency).map((a) => (
-            <option key={a.id} value={a.id}>
+            <option key={a.id} value={onMethodChange ? `account:${a.id}` : a.id}>
               {a.displayName}{a.maskedIdentifier ? ` ${a.maskedIdentifier}` : ''} · {a.currency}
             </option>
           ))}
