@@ -762,6 +762,7 @@ export default function Home() {
   const [trackExpiry, setTrackExpiry] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [inventoryProductEditorError, setInventoryProductEditorError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const [brandNameState, setBrandName] = useState("");
@@ -7762,11 +7763,13 @@ export default function Home() {
         throw new Error("Offline and no cached sales returns");
       }
 
-      const { data, error } = await supabase
+      const { data, error } = await allPages((from, to) => supabase
         .from("sales_returns")
         .select("*")
         .eq("organization_id", orgId)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to));
 
       if (error) {
         const mirrored = await loadMirror();
@@ -7822,10 +7825,12 @@ export default function Home() {
         throw new Error("Offline and no cached sales return items");
       }
 
-      const { data: returnRows, error: returnsError } = await supabase
+      const { data: returnRows, error: returnsError } = await allPages((from, to) => supabase
         .from("sales_returns")
         .select("id, request_key")
-        .eq("organization_id", orgId);
+        .eq("organization_id", orgId)
+        .order("id", { ascending: true })
+        .range(from, to));
       if (returnsError) {
         const mirrored = await loadMirror();
         if (mirrored) return mergeLocalItems(mirrored, new Set());
@@ -7839,19 +7844,24 @@ export default function Home() {
       );
       if (ids.length === 0) return mergeLocalItems([], syncedRequestKeys);
 
-      const { data, error } = await supabase
-        .from("sales_return_items")
-        .select("*")
-        .in("sales_return_id", ids)
-        .order("created_at", { ascending: true });
-
-      if (error) {
-        const mirrored = await loadMirror();
-        if (mirrored) return mergeLocalItems(mirrored, syncedRequestKeys);
-        throw error;
+      const rows: SalesReturnItem[] = [];
+      for (let index = 0; index < ids.length; index += 500) {
+        const { data, error } = await allPages((from, to) => supabase
+          .from("sales_return_items")
+          .select("*")
+          .in("sales_return_id", ids.slice(index, index + 500))
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to));
+        if (error) {
+          const mirrored = await loadMirror();
+          if (mirrored) return mergeLocalItems(mirrored, syncedRequestKeys);
+          throw error;
+        }
+        rows.push(...(data ?? []));
       }
 
-      const rows = data ?? [];
+      rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
       if (scope && isDesktopApp()) void saveHistoryMirror("sales_return_item", scope, rows);
       noteLedgerMirror("sales_return_item", null, false);
       return mergeLocalItems(rows, syncedRequestKeys);
@@ -10500,7 +10510,7 @@ export default function Home() {
           throw new Error("Offline and no cached sales items");
         }
         try {
-          const { data, error } = await query;
+          const { data, error } = await allPages((from, to) => query.range(from, to));
           if (error) throw error;
           const rows = data ?? [];
           if (scope && isDesktopApp()) void saveHistoryMirror("sales_item", scope, rows);
@@ -10768,13 +10778,17 @@ export default function Home() {
       "sales-transactions",
       orgId,
       async () => {
-        const readSales = (splitColumn: string) => {
-          let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number" + splitColumn)
+        const readSales = (splitColumn: string, includeRequestId = true) => {
+          const requestIdColumn = includeRequestId ? ", request_id" : "";
+          let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes" + requestIdColumn + ", provisional_receipt_number" + splitColumn)
             .eq("organization_id", orgId)
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true });
           if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
           return query;
         };
+        const readAllSales = (splitColumn: string, includeRequestId = true) =>
+          allPages((from, to) => readSales(splitColumn, includeRequestId).range(from, to));
         // Slice S4 — desktop history reads the SQLite mirror when the
         // network is gone (or the live fetch fails), exactly like the
         // product catalogue does. A mirrored history is stamped with
@@ -10797,17 +10811,14 @@ export default function Home() {
           throw new Error("Offline and no cached sales history");
         }
         try {
-          let { data, error } = await readSales(", split_tender");
+          let { data, error } = await readAllSales(", split_tender");
           if (error?.code === "42703" && error.message.includes("split_tender")) {
-            ({ data, error } = await readSales(""));
+            ({ data, error } = await readAllSales(""));
           }
           if (error?.code === "42703" && error.message.includes("request_id")) {
             // Transitional schema: history must still load (request_id
             // only dedupes pending rows) instead of erroring on save.
-            let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, provisional_receipt_number")
-              .eq("organization_id", orgId).order("created_at", { ascending: false });
-            if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
-            ({ data, error } = await query as any);
+            ({ data, error } = await readAllSales("", false));
           }
           if (error) throw error;
           const rows = (data ?? []) as unknown as SalesTransaction[];
@@ -20586,6 +20597,7 @@ export default function Home() {
 
   const resetProductForm = () => {
     productCreateAttempt.current = null;
+    setInventoryProductEditorError(null);
     setName("");
     setUnitType("");
     setSubunitType("");
@@ -20801,9 +20813,14 @@ export default function Home() {
     if (loading) return;
     setMessage(null);
     setError(null);
+    setInventoryProductEditorError(null);
+    const setProductSaveError = (message: string) => {
+      setError(message);
+      if (inventoryProductEditor) setInventoryProductEditorError(message);
+    };
 
     if (!requireOrganization("save product")) {
-      setError(orgNotLoadedMessage);
+      setProductSaveError(orgNotLoadedMessage);
       return;
     }
 
@@ -20822,7 +20839,7 @@ export default function Home() {
     });
 
     if (!validation.ok) {
-      setError(validation.errors.join(". "));
+      setProductSaveError(validation.errors.join(". "));
       return;
     }
 
@@ -20831,11 +20848,11 @@ export default function Home() {
     // the ledger and the product's stock figure always agree.
     const openingStock = productCurrentStock.trim() === "" ? 0 : Number(productCurrentStock);
     if (!editingProductId && openingStock > 0 && !canManageInventory) {
-      setError("Stock adjustment access is required to enter opening stock.");
+      setProductSaveError("Stock adjustment access is required to enter opening stock.");
       return;
     }
     if (!editingProductId && productCurrentStock.trim() !== "" && (!Number.isFinite(openingStock) || openingStock < 0)) {
-      setError(t('page.stockNonNegative'));
+      setProductSaveError(t('page.stockNonNegative'));
       return;
     }
 
@@ -20876,7 +20893,7 @@ export default function Home() {
         (p.brand_id ?? null) === selectedBrandId
     );
     if (duplicateProduct && !isCreateRetry) {
-      setError(t('page.productBrandExists').replace('{name}', trimmedName));
+      setProductSaveError(t('page.productBrandExists').replace('{name}', trimmedName));
       return;
     }
 
@@ -20906,7 +20923,7 @@ export default function Home() {
         });
         const validateData = await validateResponse.json().catch(() => null);
         if (!validateResponse.ok || !validateData?.ok) {
-          setError(validateData?.error ?? t('page.productValidationFailed'));
+          setProductSaveError(validateData?.error ?? t('page.productValidationFailed'));
           setLoading(false);
           return;
         }
@@ -20934,7 +20951,7 @@ export default function Home() {
 
       if (updateError) {
         setProducts(previousProducts);
-        setError(t('page.productUpdateFailed'));
+        setProductSaveError(t('page.productUpdateFailed'));
         console.error("Supabase update error:", updateError);
         return;
       }
@@ -20981,7 +20998,7 @@ export default function Home() {
           await adjustInventoryStock(String(editingProductId), addQty, "Add more stock (new batch)");
         } catch (e) {
           setMessage(null);
-          setError(`Product details saved, but stock could not be added: ${e instanceof Error ? e.message : "Please retry."}`);
+          setProductSaveError(`Product details saved, but stock could not be added: ${e instanceof Error ? e.message : "Please retry."}`);
           fetchProducts();
           return;
         }
@@ -21011,7 +21028,7 @@ export default function Home() {
         productData = data;
       }
     } catch (error) {
-      setError(t('page.productSaveFailed'));
+      setProductSaveError(t('page.productSaveFailed'));
       console.error("Supabase insert error:", error);
       return;
     } finally {
@@ -21956,7 +21973,8 @@ export default function Home() {
   // Slice 02: mirror overall dirtiness for navigation guards and the
   // browser-level unload warning (tab close / refresh with unsaved edits).
   const renderProductEditorForm = () => (
-<form onSubmit={handleSubmit} className="mt-5 space-y-4" onKeyDown={handleProductFormKeyDown}>
+<form onSubmit={handleSubmit} className="mt-5 space-y-4" onKeyDown={handleProductFormKeyDown}
+  onChange={() => { if (inventoryProductEditorError) setInventoryProductEditorError(null); }}>
           <div>
             <label className="mb-1 block text-sm font-medium text-foreground/80">
               {t('products.name')}
@@ -24954,6 +24972,11 @@ export default function Home() {
                   <h3 className="text-lg font-semibold">{inventoryProductEditor.productId ? "Edit product" : "New product"} — Inventory{catsNameFor(inventoryProductEditor.categoryId, categories)}{brandNameFor(inventoryProductEditor.brandId, brands)}</h3>
                   <button type="button" className="min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-muted" onClick={()=>{setInventoryProductEditor(null);setEditingProductId(null);resetProductForm();}}>← Back</button>
                 </div>
+                {inventoryProductEditorError && (
+                  <p role="alert" className="mb-4 rounded-lg border border-destructive bg-destructive-bg p-3 text-sm font-medium text-destructive">
+                    {inventoryProductEditorError}
+                  </p>
+                )}
                 {renderProductEditorForm()}
               </div>
             )}
