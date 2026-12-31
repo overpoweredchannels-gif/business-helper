@@ -10,13 +10,13 @@ export function categorySummaries(categories: Category[], brands: Brand[], produ
   const active = products.filter(p => p.is_active !== false);
   const rows = categories.map(c => {
     const items = active.filter(p => p.category_id === c.id);
-    return { category: c, products: items, brandCount: new Set(items.map(p => p.brand_id).filter(Boolean)).size,
+    return { category: c, products: items, brandCount: brands.length,
       stock: items.reduce((s,p)=>s+Number(p.current_stock??0),0),
       alerts: items.filter(p=>["out","low"].includes(stockState(p))).length };
   });
   const uncategorised = active.filter(p => !p.category_id || !categories.some(c=>c.id===p.category_id));
   if (uncategorised.length) rows.push({ category:{id:"__none",name:"No category",parent_category_id:null}, products:uncategorised,
-    brandCount:new Set(uncategorised.map(p=>p.brand_id).filter(Boolean)).size,
+    brandCount:brands.length,
     stock:uncategorised.reduce((s,p)=>s+Number(p.current_stock??0),0),
     alerts:uncategorised.filter(p=>["out","low"].includes(stockState(p))).length });
   return rows;
@@ -25,12 +25,14 @@ export function brandSummaries(categoryId: string, brands: Brand[], products: Pr
   const inCategory = products.filter(p=>p.is_active!==false && (categoryId==="__none"
     ? !p.category_id || Boolean(categories && !categories.some(c=>c.id===p.category_id))
     : p.category_id===categoryId));
-  const ids = new Set(inCategory.map(p=>p.brand_id).filter(Boolean));
-  const rows = brands.filter(b=>ids.has(b.id)).map(b=>{
+  // Include empty brands too: a brand saved during store setup must be
+  // visible immediately, before its first product exists in this category.
+  const rows = brands.map(b=>{
     const items=inCategory.filter(p=>p.brand_id===b.id);
     return { brand:b, products:items, stock:items.reduce((s,p)=>s+Number(p.current_stock??0),0),
       alerts:items.filter(p=>["out","low"].includes(stockState(p))).length };
   });
+  rows.sort((a,b)=>b.products.length-a.products.length || a.brand.name.localeCompare(b.brand.name));
   const none=inCategory.filter(p=>!p.brand_id);
   if(none.length) rows.push({brand:{id:"__none",name:"No brand"},products:none,stock:none.reduce((s,p)=>s+Number(p.current_stock??0),0),alerts:none.filter(p=>["out","low"].includes(stockState(p))).length});
   return rows;

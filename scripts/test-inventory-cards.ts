@@ -13,11 +13,12 @@ const products=[
 ] as never[];
 assert.equal(stockState(products[0] as never),"low");
 const c=categorySummaries(cats,brands,products as never);
-assert.equal(c[0].brandCount,1); assert.equal(c[0].alerts,1); assert.equal(c[1].category.name,"No category");
+assert.equal(c[0].brandCount,2); // all brands, incl. empty setup brands assert.equal(c[0].alerts,1); assert.equal(c[1].category.name,"No category");
 const b=brandSummaries("dairy",brands,products as never);
-assert.equal(b.length,1); assert.equal(b[0].brand.name,"Nestle"); assert.equal(b[0].products.length,2);
+assert.equal(b.length,2); assert.equal(b[0].brand.name,"Nestle"); assert.equal(b[0].products.length,2);
+assert.equal(b[1].brand.name,"Other"); assert.equal(b[1].products.length,0); // empty brand visible during setup
 const orphaned = { id: "4", name: "Orphaned", brand_id: "nestle", category_id: "deleted-category", current_stock: 2, reorder_level: 5 };
-assert.equal(brandSummaries("__none",brands,[...products,orphaned] as never,cats)[0].products.length,1);
+assert.equal(brandSummaries("__none",brands,[...products,orphaned] as never,cats).find(r=>r.brand.id==="nestle")?.products.length,1);
 assert.equal(formatStockQty(228.44444444444446),"228.44");assert.equal(formatStockQty(0.555558),"0.56");assert.equal(formatStockQty(20),"20");
 for (const [input, expected] of [
   [0.123456, "0.12"], ["1.500000", "1.5"], ["2.000000", "2"], [0, "0"], [-0, "0"],
@@ -51,6 +52,10 @@ assert.ok(cards.includes('state==="invalid"?"Stock unavailable"'));
 assert.ok(cards.includes('Stock value (FIFO landed cost)'));
 assert.ok(cards.includes('Unknown-cost estimate (selling price)'));
 assert.ok(cards.includes("canAdjustInventory&&<div"));
+assert.ok(cards.includes("if(result.ok)setForm(null)")); // duplicate/error keeps form open
+assert.ok(cards.includes("catalogMsg")); // visible success/error in Inventory
+assert.ok(page.includes("return { ok: false, message }"));
+assert.ok(page.includes('select("id,name,organization_id,created_at")'));
 assert.ok(!cards.includes("stock*priceOf"));
 assert.ok(page.includes("stockValuation={inventoryValuation.products}"));
 assert.ok(page.includes("canAdjustInventory={canManageInventory}"));

@@ -10843,22 +10843,21 @@ export default function Home() {
     const brandName = nameOverride ?? brandNameState;
     const validation = validateBrandName(brandName);
     if (!validation.ok) {
-      setBrandError(validation.errors.join(". "));
-      setBrandMessage(null);
-      return;
+      const message = validation.errors.join(". ");
+      setBrandError(message); setBrandMessage(null);
+      return { ok: false, message };
     }
 
     const duplicateBrand = brands.find((b) => b.name.trim().toLowerCase() === brandName.trim().toLowerCase());
     if (duplicateBrand) {
-      setBrandError(t('page.brandExists'));
-      setBrandMessage(null);
-      return;
+      const message = t('page.brandExists');
+      setBrandError(message); setBrandMessage(null);
+      return { ok: false, message };
     }
 
     if (!requireOrganization("add brand")) {
-      setBrandError(orgNotLoadedMessage);
-      setBrandMessage(null);
-      return;
+      setBrandError(orgNotLoadedMessage); setBrandMessage(null);
+      return { ok: false, message: orgNotLoadedMessage };
     }
 
     setBrandError(null);
@@ -10868,15 +10867,17 @@ export default function Home() {
     const { data, error } = await supabase.from("brands").insert({
       name: brandName.trim(),
       organization_id: currentOrganizationId,
-    }).select("id").single();
+    }).select("id,name,organization_id,created_at").single();
 
     setBrandsLoading(false);
 
-    if (error) {
-      setBrandError(t('page.brandAddFailed'));
+    if (error || !data) {
+      const message = `${t('page.brandAddFailed')}${error?.message ? ` ${error.message}` : ""}`;
+      setBrandError(message);
       console.error("Supabase add brand error:", error);
-      return;
+      return { ok: false, message };
     }
+    setBrands((prev) => prev.some((b) => b.id === data.id) ? prev : [...prev, data as Brand]);
 
     await createAuditLog({
       action: "created",
@@ -10886,9 +10887,11 @@ export default function Home() {
       description: t('page.createdBrand').replace('{name}', brandName),
       new_values: { name: brandName },
     });
-    setBrandMessage(t('page.brandAdded'));
+    const message = t('page.brandAdded');
+    setBrandMessage(message);
     setBrandName("");
-    fetchBrands();
+    await fetchBrands();
+    return { ok: true, message };
   };
 
   const handleDeleteBrand = async (brandId: string) => {
@@ -10931,24 +10934,23 @@ export default function Home() {
     const categoryName = nameOverride ?? categoryNameState;
     const validation = validateCategoryName(categoryName);
     if (!validation.ok) {
-      setCategoryError(validation.errors.join(". "));
-      setCategoryMessage(null);
-      return;
+      const message = validation.errors.join(". ");
+      setCategoryError(message); setCategoryMessage(null);
+      return { ok: false, message };
     }
 
     const duplicateCategory = categories.find(
       (c) => c.name.trim().toLowerCase() === categoryName.trim().toLowerCase()
     );
     if (duplicateCategory) {
-      setCategoryError(t('page.categoryExists'));
-      setCategoryMessage(null);
-      return;
+      const message = t('page.categoryExists');
+      setCategoryError(message); setCategoryMessage(null);
+      return { ok: false, message };
     }
 
     if (!requireOrganization("add category")) {
-      setCategoryError(orgNotLoadedMessage);
-      setCategoryMessage(null);
-      return;
+      setCategoryError(orgNotLoadedMessage); setCategoryMessage(null);
+      return { ok: false, message: orgNotLoadedMessage };
     }
 
     setCategoryError(null);
@@ -10963,15 +10965,17 @@ export default function Home() {
           ? categoryOversellingPolicy
           : null,
       organization_id: currentOrganizationId,
-    }).select("id").single();
+    }).select("id,name,parent_category_id,overselling_policy,organization_id,created_at").single();
 
     setCategoriesLoading(false);
 
-    if (error) {
-      setCategoryError(t('page.categoryAddFailed'));
+    if (error || !data) {
+      const message = `${t('page.categoryAddFailed')}${error?.message ? ` ${error.message}` : ""}`;
+      setCategoryError(message);
       console.error("Supabase add category error:", error);
-      return;
+      return { ok: false, message };
     }
+    setCategories((prev) => prev.some((c) => c.id === data.id) ? prev : [...prev, data as Category]);
 
     await createAuditLog({
       action: "created",
@@ -10981,11 +10985,13 @@ export default function Home() {
       description: t('page.createdCategory').replace('{name}', categoryName),
       new_values: { name: categoryName, parent_category_id: parentCategoryId },
     });
-    setCategoryMessage(t('page.categoryAdded'));
+    const message = t('page.categoryAdded');
+    setCategoryMessage(message);
     setCategoryName("");
     setParentCategoryId(null);
     setCategoryOversellingPolicy("inherit");
-    fetchCategories();
+    await fetchCategories();
+    return { ok: true, message };
   };
 
   const handleCategoryPolicyChange = async (categoryId: string, policy: string) => {
@@ -11058,18 +11064,28 @@ export default function Home() {
 
 
   const handleRenameBrand = async (brandId: string, name: string) => {
-    if (!requireOrganization("rename brand")) return;
-    const { error } = await supabase.from("brands").update({ name }).eq("id", brandId).eq("organization_id", currentOrganizationId);
-    if (error) { setBrandError(t('page.brandAddFailed')); return; }
+    if (!requireOrganization("rename brand")) return { ok: false, message: orgNotLoadedMessage };
+    if (brands.some((b) => b.id !== brandId && b.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      const message = t('page.brandExists'); setBrandError(message); return { ok: false, message };
+    }
+    const { error } = await supabase.from("brands").update({ name: name.trim() }).eq("id", brandId).eq("organization_id", currentOrganizationId);
+    if (error) { const message = `${t('page.brandAddFailed')} ${error.message}`; setBrandError(message); return { ok: false, message }; }
+    setBrands((prev) => prev.map((b) => b.id === brandId ? { ...b, name: name.trim() } : b));
     await createAuditLog({ action: "updated", entity_type: "brand", entity_id: brandId, entity_label: name, description: name, new_values: { name } });
-    fetchBrands();
+    await fetchBrands();
+    return { ok: true, message: t('page.brandAdded') };
   };
   const handleRenameCategory = async (categoryId: string, name: string) => {
-    if (!requireOrganization("rename category")) return;
-    const { error } = await supabase.from("categories").update({ name }).eq("id", categoryId).eq("organization_id", currentOrganizationId);
-    if (error) { setCategoryError(t('page.categoryAddFailed')); return; }
+    if (!requireOrganization("rename category")) return { ok: false, message: orgNotLoadedMessage };
+    if (categories.some((c) => c.id !== categoryId && c.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      const message = t('page.categoryExists'); setCategoryError(message); return { ok: false, message };
+    }
+    const { error } = await supabase.from("categories").update({ name: name.trim() }).eq("id", categoryId).eq("organization_id", currentOrganizationId);
+    if (error) { const message = `${t('page.categoryAddFailed')} ${error.message}`; setCategoryError(message); return { ok: false, message }; }
+    setCategories((prev) => prev.map((c) => c.id === categoryId ? { ...c, name: name.trim() } : c));
     await createAuditLog({ action: "updated", entity_type: "category", entity_id: categoryId, entity_label: name, description: name, new_values: { name } });
-    fetchCategories();
+    await fetchCategories();
+    return { ok: true, message: t('page.categoryAdded') };
   };
   const handleArchiveProduct = async (productId: string) => {
     setMessage(null);
