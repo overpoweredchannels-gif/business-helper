@@ -84,11 +84,11 @@ export default function InventoryCards(props:Props){
         return <div key={p.id} className={card}>
           <div className="flex items-start justify-between gap-2"><h4 className="font-semibold">{p.name}</h4>
           <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${state==="healthy"?"bg-success-light text-success":state==="missing"?"bg-muted text-muted-foreground":"bg-warning-light text-warning-text"}`}>
-            {state==="out"?"Out of stock":state==="low"?"Low stock":state==="missing"?"No reorder level":"Healthy"}</span></div>
+            {state==="out"?"Out of stock":state==="low"?"Low stock":state==="invalid"?"Stock unavailable":state==="missing"?"No reorder level":"Healthy"}</span></div>
           <p className="mt-2 text-sm text-muted-foreground">{p.sku?`SKU ${p.sku} · `:""}{p.unit_type??"units"}{p.default_selling_price!=null?` · ${props.formatMoney(Number(p.default_selling_price))}`:""}</p>
           <p className="mt-3 text-2xl font-semibold tabular-nums">{formatStockQty(stock)} <span className="text-sm font-normal text-muted-foreground">in stock{Number(p.reorder_level??p.minimum_stock_level??0)>0?` · reorder at ${formatStockQty(Number(p.reorder_level??p.minimum_stock_level))}`:""}</span></p>
           <div className="mt-4"><div className="flex justify-between text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{formatStockQty(d?.soldQty??0)} total · {formatStockQty(d?.recentSalesQuantity??0)} last 30 days{d?.estimatedDaysLeft!=null?` · ~${Math.round(d.estimatedDaysLeft)} days left`:""}</span></div>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${d?.soldQty??0}`}>
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${formatStockQty(d?.soldQty??0)}`}>
             <div className="h-full rounded-full bg-primary" style={{width:`${Math.round(((d?.soldQty??0)/max)*100)}%`}}/></div></div>
           {props.canManage&&<button className={`${btn} mt-4`} onClick={()=>props.onEditProduct(p)}>Edit product</button>}
         </div>;})}</div>;})()}</>}

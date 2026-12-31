@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readJsonBody } from "@/lib/tradeos/safe-json";
-import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import { formatBooksMoney, formatStockQty } from "@/lib/tradeos/formatters";
 import type { Currency } from "@/lib/regional/settings";
 import {
   ClipboardList, Loader2, AlertCircle, CheckCircle2, XCircle, ChevronDown, FileText, ThumbsUp, ThumbsDown,
@@ -169,7 +169,7 @@ export default function DraftApprovalsView({ profileId, currency }: { profileId?
                       {(d.sales_order_items ?? []).map((item, i) => (
                         <div key={i} className="flex items-center justify-between px-4 py-2.5 text-sm">
                           <span className="text-foreground">{item.products?.name ?? t('manager.drafts.productFallback').replace('{id}', String(item.product_id))}</span>
-                          <span className="text-body">{item.quantity_ordered} × {fmt(item.unit_price)}</span>
+                          <span className="text-body">{formatStockQty(item.quantity_ordered)} × {fmt(item.unit_price)}</span>
                           <span className="font-semibold text-foreground">{fmt(item.quantity_ordered * item.unit_price - (item.discount ?? 0))}</span>
                         </div>
                       ))}

@@ -254,8 +254,8 @@ import {
   formatBooksMoney,
   formatDate,
   formatDateTime,
-  formatNumber,
   formatQuantity,
+  formatStockQty,
   getActiveBooksCurrency,
   getActiveTimeZone,
   getDateOnly,
@@ -16595,7 +16595,7 @@ export default function Home() {
     const topOutstanding = businessIntelligenceAnalytics.customersWithHighOutstanding[0];
     if (topOutstanding) priorities.push(t('page.collectOverdue').replace('{customer}', topOutstanding.customerName).replace('{amount}', formatBooksMoney(topOutstanding.outstandingBalance)));
     const topOutOfStock = businessIntelligenceAnalytics.outOfStockProducts[0];
-    if (topOutOfStock) priorities.push(t('page.reorderCurrentStock').replace('{product}', topOutOfStock.productName).replace('{stock}', String(topOutOfStock.currentStock)));
+    if (topOutOfStock) priorities.push(t('page.reorderCurrentStock').replace('{product}', topOutOfStock.productName).replace('{stock}', formatStockQty(topOutOfStock.currentStock)));
     const topLowStock = businessIntelligenceAnalytics.lowStockProducts[0];
     if (!topOutOfStock && topLowStock) priorities.push(t('page.prepareReorderNearLevel').replace('{product}', topLowStock.productName));
     const topExpense = businessIntelligenceAnalytics.expensesByType[0];
@@ -18468,7 +18468,7 @@ export default function Home() {
         candidates.push({
           alert_type: "inventory",
           title: t('page.statusName').replace('{status}', recommendation.status).replace('{name}', recommendation.productName),
-          summary: t('page.productStockSummary').replace('{product}', recommendation.productName).replace('{stock}', String(recommendation.currentStock)).replace('{unit}', recommendation.unitType).replace('{reorder}', String(recommendation.reorderLevel)),
+          summary: t('page.productStockSummary').replace('{product}', recommendation.productName).replace('{stock}', formatStockQty(recommendation.currentStock)).replace('{unit}', recommendation.unitType).replace('{reorder}', formatStockQty(recommendation.reorderLevel)),
           severity: recommendation.status === "Out of Stock" ? "critical" : "high",
           source_type: "inventory",
           source_entity_type: "product",
@@ -22562,7 +22562,7 @@ export default function Home() {
             { label: t('summary.lowStock'), value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warning" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
           ],
           rowsLabel: t('summary.needsReorder'),
-          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', String(item.currentStock)) })),
+          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', formatStockQty(item.currentStock)) })),
           emptyText: t('summary.noStockAttention'),
           rowsReadStatus: dashboardReadStatusFor("products"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("products"),
@@ -22606,7 +22606,7 @@ export default function Home() {
             { label: t('summary.lowStock'), value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warning" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
             { label: t('summary.outOfStock'), value: String(reorderRecommendationSummary.outOfStockCount), tone: reorderRecommendationSummary.outOfStockCount > 0 ? "danger" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
           ],
-          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', String(item.currentStock)) })),
+          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', formatStockQty(item.currentStock)) })),
           emptyText: t('summary.stockHealthy'),
           rowsReadStatus: dashboardReadStatusFor("products"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("products"),
@@ -23085,7 +23085,7 @@ export default function Home() {
                           "shrink-0 font-medium",
                           item.currentStock === 0 ? "text-destructive" : "text-warning-text",
                         )}>
-                          {t('dashboard.inStockCount').replace('{count}', String(item.currentStock))}
+                          {t('dashboard.inStockCount').replace('{count}', formatStockQty(item.currentStock))}
                         </span>
                       </div>
                     ))}
@@ -23396,7 +23396,7 @@ export default function Home() {
                         <div key={product.productId}>
                           <div className="mb-1 flex items-center justify-between gap-3 text-sm">
                             <span className="truncate text-foreground">{product.productName}</span>
-                            <span className="font-medium text-foreground">{formatNumber(product.quantitySold)}</span>
+                            <span className="font-medium text-foreground">{formatStockQty(product.quantitySold)}</span>
                           </div>
                           <div className="h-2 rounded bg-muted">
                             <div className="h-2 rounded bg-primary" style={{ width: getBiBarWidth(product.quantitySold, maxValue) }} />
@@ -23442,13 +23442,13 @@ export default function Home() {
                   {businessIntelligenceAnalytics.outOfStockProducts.slice(0, 5).map((product) => (
                     <div key={product.productId} className="rounded border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm">
                       <div className="font-medium text-destructive/90">{product.productName}</div>
-                      <div className="text-destructive">{t('bi.outOfStockReorder').replace('{count}', String(product.suggestedReorderQuantity))}</div>
+                      <div className="text-destructive">{t('bi.outOfStockReorder').replace('{count}', formatStockQty(product.suggestedReorderQuantity))}</div>
                     </div>
                   ))}
                   {businessIntelligenceAnalytics.lowStockProducts.slice(0, 5).map((product) => (
                     <div key={product.productId} className="rounded border border-warning/20 bg-warning/5 px-3 py-2 text-sm">
                       <div className="font-medium text-warning-text/80">{product.productName}</div>
-                      <div className="text-warning-text">{t('bi.stockReorderLevel').replace('{stock}', String(product.currentStock)).replace('{level}', String(product.reorderLevel))}</div>
+                      <div className="text-warning-text">{t('bi.stockReorderLevel').replace('{stock}', formatStockQty(product.currentStock)).replace('{level}', formatStockQty(product.reorderLevel))}</div>
                     </div>
                   ))}
                   {businessIntelligenceAnalytics.outOfStockProducts.length === 0 && businessIntelligenceAnalytics.lowStockProducts.length === 0 && (
@@ -23635,10 +23635,10 @@ export default function Home() {
                       .map((product) => (
                         <tr key={product.productId}>
                           <td className="py-2 pr-3">{product.productName}</td>
-                          <td className="py-2 pr-3">{formatNumber(product.quantitySold)}</td>
-                          <td className="py-2 pr-3">{formatNumber(product.currentStock)}</td>
+                          <td className="py-2 pr-3">{formatStockQty(product.quantitySold)}</td>
+                          <td className="py-2 pr-3">{formatStockQty(product.currentStock)}</td>
                           <td className="py-2 pr-3">{product.estimatedDaysLeft === null ? t('bi.noRecentSales') : product.estimatedDaysLeft.toFixed(1)}</td>
-                          <td className="py-2 pr-3">{product.reorderLevel > 0 ? formatNumber(product.suggestedReorderQuantity) : t('bi.setReorderLevelFirst')}</td>
+                          <td className="py-2 pr-3">{product.reorderLevel > 0 ? formatStockQty(product.suggestedReorderQuantity) : t('bi.setReorderLevelFirst')}</td>
                           <td className="py-2 pr-3">{product.stockStatus}</td>
                         </tr>
                       ))}
@@ -23972,7 +23972,7 @@ export default function Home() {
                               <div className="text-xs text-warning-text">{t('profit.partialCostData')}</div>
                             )}
                           </td>
-                          <td className="py-2 pr-3 text-foreground/80">{formatQuantity(product.quantitySold)}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{formatStockQty(product.quantitySold)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.revenue)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.cost)}</td>
                           <td className="py-2 pr-3 font-medium text-foreground">
@@ -24225,8 +24225,8 @@ export default function Home() {
                       {bulkStockLines.map((line, index) => (
                         <tr key={index} className="border-b border-border/60">
                           <td className="py-2 pr-3 text-foreground">{line.name}</td>
-                          <td className="py-2 pr-3 text-foreground/80">{line.matched ? line.currentStock : "—"}</td>
-                          <td className="py-2 pr-3 text-foreground/80">{line.matched ? line.qty : "—"}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{line.matched ? formatStockQty(line.currentStock) : "—"}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{line.matched ? formatStockQty(line.qty) : "—"}</td>
                           <td className="py-2">
                             {line.matched ? (
                               <span className="text-success">{t('inventory.matched')}</span>
@@ -28758,8 +28758,8 @@ export default function Home() {
                                   {r.status === "Out of Stock" ? t('stock.outOfStock') : r.status === "Reorder Needed" ? t('products.statusReorderNeeded') : r.status === "No Reorder Level" ? t('inventory.missingReorderLevel') : t('stock.healthy')}
                                 </span>
                               </td>
-                              <td className="py-2 pr-3 text-foreground/80">{formatQuantity(r.stock)}</td>
-                              <td className="py-2 pr-3 text-foreground/80">{r.sold30}</td>
+                              <td className="py-2 pr-3 text-foreground/80">{formatStockQty(r.stock)}</td>
+                              <td className="py-2 pr-3 text-foreground/80">{formatStockQty(r.sold30)}</td>
                               <td className="py-2 text-foreground/80">
                                 {r.daysLeft === null ? "—" : Math.max(0, Math.round(r.daysLeft))}
                               </td>
@@ -34151,7 +34151,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         <li key={item.sales_order_id + String(item.product_id)} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                           <span className="min-w-0 truncate text-foreground/90">{product?.name ?? t('draft.unknownProduct')}</span>
                           <span className="shrink-0 text-muted-foreground">
-                            {formatQuantity(item.quantity_ordered)} × {formatBooksMoney(Number(item.unit_price ?? 0))}
+                            {formatStockQty(item.quantity_ordered)} × {formatBooksMoney(Number(item.unit_price ?? 0))}
                             {Number(item.discount ?? 0) > 0 && <span className="ml-1 text-destructive">-{formatBooksMoney(Number(item.discount))}</span>}
                           </span>
                         </li>

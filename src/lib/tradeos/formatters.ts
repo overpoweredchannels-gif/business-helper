@@ -206,6 +206,17 @@ export const formatNumber = (value: unknown) =>
     maximumFractionDigits: 2,
   }).format(safeNumber(value));
 
+// Preserve the sign and scale when two decimal places would hide nonzero stock.
+export function formatStockQty(value: unknown): string {
+  if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  if (n !== 0 && Math.abs(n) < 0.005) {
+    return new Intl.NumberFormat(activeNumberLocale, { maximumSignificantDigits: 2 }).format(n);
+  }
+  return formatNumber(n === 0 ? 0 : n);
+}
+
 export const formatPercent = (value: unknown) => `${formatNumber(value)}%`;
 
 export const calculateDistanceMeters = (
