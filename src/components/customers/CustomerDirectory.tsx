@@ -124,22 +124,14 @@ export function CustomerDirectory({
             className="grid grid-cols-3 gap-2 rounded-2xl border border-border bg-card p-3 text-sm sm:gap-3 sm:p-4 xl:grid-cols-6"
           >
             {[
-              ["Active named", active.length - Number(!!walk)],
-              [
-                "Walk-in invoices / total",
-                walkBalance ? walkBalance.rows.length + " / " + money(walkBalance.total) : "—",
-              ],
-              ["Outstanding", money(overall.outstanding)],
-              ["Unpaid invoices", overall.due.length],
-              ["Overdue", money(overall.overdue)],
-              [
-                "Credit customers",
-                active.filter((c) => c.credit_policy && c.credit_policy !== "cash_only").length,
-              ],
+              ["Total customers", active.length - Number(!!walk)],
+              ["With balance", active.filter((c) => (book.accounts.get(c.id)?.outstanding ?? 0) > 0).length],
+              ["Total receivable", money(overall.outstanding)],
+              ["Collected this period", money(overall.paid)],
             ].map(([label, value], index) => (
-              <div key={label} className={`min-w-0 rounded-xl p-3 text-foreground ${["bg-primary-light", "bg-muted", "bg-warning-light", "bg-sidebar-active", "bg-destructive-bg", "bg-success-light"][index]}`}>
+              <div key={label} className={`min-w-0 rounded-xl p-4 text-white shadow-sm ${["bg-blue-700", "bg-amber-600", "bg-rose-700", "bg-emerald-700"][index]}`}>
                 <dt className="text-xs font-medium">{label}</dt>
-                <dd className="font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+                <dd className="mt-1 text-xl font-bold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
               </div>
             ))}
           </dl>
