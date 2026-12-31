@@ -96,11 +96,11 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
         <span>{label ?? t('settings.paSelectAccount')}</span>
         <select
           data-entry-no-advance
-          value={onMethodChange ? (selectedId ? `account:${selectedId}` : paymentMethod || 'cash') : selectedId}
+          value={onMethodChange ? (selectedId || paymentMethod || 'cash') : selectedId}
           onChange={(e) => {
             const value = e.target.value;
             if (onMethodChange) {
-              if (value.startsWith('account:')) { onMethodChange('bank'); const id = value.slice(8); setOwnSelectedId(id); onUserSelect?.(id); }
+              if (!['cash','card','other'].includes(value)) { onMethodChange('bank'); const id = value; setOwnSelectedId(id); onUserSelect?.(id); }
               else { onMethodChange(value); setOwnSelectedId(''); onUserSelect?.(''); }
             } else { setOwnSelectedId(value); onUserSelect?.(value); }
           }}
@@ -112,7 +112,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
             <option disabled value={selectedId}>{t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable')}</option>
           )}
           {accounts.filter(a => a.currency === booksCurrency).map((a) => (
-            <option key={a.id} value={onMethodChange ? `account:${a.id}` : a.id}>
+            <option key={a.id} value={a.id}>
               {a.displayName}{a.maskedIdentifier ? ` ${a.maskedIdentifier}` : ''} · {a.currency}
             </option>
           ))}
