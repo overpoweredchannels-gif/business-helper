@@ -656,3 +656,12 @@
 
 .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{display:none}
 .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{display:block}
+
+@media (min-width:1024px) and (max-height:700px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group-toggle{min-height:22px!important;padding-block:0!important;font-size:12px;line-height:1.05}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-pin{min-height:20px!important;padding-block:0!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-section-label{display:none!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-search{padding-block:1px!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer button,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer a{min-height:22px!important;padding-block:0!important;font-size:11px}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:calc(100vh - 9rem)!important}
+}
