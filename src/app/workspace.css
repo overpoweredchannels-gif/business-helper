@@ -624,3 +624,8 @@
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{max-height:0!important;overflow:hidden!important}
   .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{max-height:160px!important;overflow-y:auto!important}
 }
+
+@media (max-height:900px){
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group{position:relative}
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{position:absolute;z-index:10;inset-inline-start:1.25rem;inset-inline-end:0;top:100%;width:auto;background:var(--color-panel);box-shadow:0 8px 20px rgb(0 0 0 / .18)}
+}
