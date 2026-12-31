@@ -70,7 +70,7 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
-import { computeRefundSettlement } from "@/lib/sales/refund-settlement";
+import { computeRefundSettlement, paidAllocatedForRefund } from "@/lib/sales/refund-settlement";
 import type { CustomerCreditRow } from "@/lib/accounting/customer-credit-read";
 import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sales/visible-customers";
 import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
@@ -10768,6 +10768,14 @@ export default function Home() {
           if (error?.code === "42703" && error.message.includes("split_tender")) {
             ({ data, error } = await readSales(""));
           }
+          if (error?.code === "42703" && error.message.includes("request_id")) {
+            // Transitional schema: history must still load (request_id
+            // only dedupes pending rows) instead of erroring on save.
+            let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, provisional_receipt_number")
+              .eq("organization_id", orgId).order("created_at", { ascending: false });
+            if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
+            ({ data, error } = await query as any);
+          }
           if (error) throw error;
           const rows = (data ?? []) as unknown as SalesTransaction[];
           setSalesHistoryFromCache(null);
@@ -13544,9 +13552,13 @@ export default function Home() {
   const srRefundValid = !returnHint && chosenReturnLines.length > 0;
   const srReturnValue = Math.max(0, chosenReturnLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0));
   const srInvoiceForRefund = salesTransactions.find((tx) => String(tx.id) === String(srSalesTransactionId));
-  const srPaidAllocated = customerPaymentAllocations
-    .filter((a) => String(a.sales_transaction_id) === String(srSalesTransactionId))
-    .reduce((sum, a) => sum + safeNumber(a.amount), 0);
+  const srPaidAllocated = paidAllocatedForRefund({
+    paymentType: srInvoiceForRefund?.payment_type,
+    invoiceTotal: safeNumber(srInvoiceForRefund?.total_amount),
+    allocated: customerPaymentAllocations
+      .filter((a) => String(a.sales_transaction_id) === String(srSalesTransactionId))
+      .reduce((sum, a) => sum + safeNumber(a.amount), 0),
+  });
   const srPriorReturnOffset = salesReturns
     .filter((r) => String(r.sales_transaction_id) === String(srSalesTransactionId) && r.status !== "cancelled")
     .reduce((sum, r) => {
@@ -14303,10 +14315,14 @@ export default function Home() {
           // provisional number, so a bill is findable by its L-number
           // after sync (decision 2).
           const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
+          const returnNumbers = salesReturns
+            .filter((r) => String(r.sales_transaction_id) === String(tx.id))
+            .map((r) => (r.return_number ?? "").toLowerCase());
           if (
             !customerName.includes(searchTerm) &&
             !invoiceNumber.includes(searchTerm) &&
-            !provisionalNumber.includes(searchTerm)
+            !provisionalNumber.includes(searchTerm) &&
+            !returnNumbers.some((n) => n.includes(searchTerm))
           ) {
             return false;
           }
@@ -25692,7 +25708,7 @@ export default function Home() {
               type="text"
               value={salesHistorySearch}
               onChange={(e) => setSalesHistorySearch(e.target.value)}
-              placeholder={language === 'en' ? 'Customer / invoice' : t('sell.searchHistory')}
+              placeholder={language === 'en' ? 'Customer / invoice / return (SRN)' : t('sell.searchHistory')}
               aria-label={t('sell.searchHistory')}
               className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
@@ -30023,8 +30039,8 @@ export default function Home() {
               [t('suppliers.overdue'), suppliersSummary.overdue],
               [t('suppliers.dueIn7Days'), suppliersSummary.dueIn7Days],
               [t('suppliers.advances'), suppliersSummary.advances],
-            ] as const).map(([label, value]) => (
-              <button key={label} type="button" onClick={() => { setProfileSupplierId(null); setSelectedSupplierLedgerId(""); setSupplierTab("ledger"); }}
+            ] as const).map(([label, value], summaryIndex) => (
+              <button key={label} type="button" onClick={() => { setProfileSupplierId(null); setSelectedSupplierLedgerId(""); setOwingSuppliersOnly(summaryIndex < 3); setSupplierTab("ledger"); }}
                 className="workspace-panel min-h-11 rounded-xl border border-border bg-card p-4 text-left hover:border-primary">
                 <div className="text-muted-foreground/80">{label}</div>
                 <div className="font-semibold tabular-nums text-foreground">{formatBooksMoney(value)}</div>

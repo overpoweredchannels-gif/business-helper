@@ -85,7 +85,7 @@
   overflow: visible;
 }
 #aankh-owner-content :is(.overview-hero,.overview-balances) button.aankh-metric:hover { background: var(--color-muted); }
-.overview-hero:has([role=group]) .aankh-metric > :first-child, .overview-balances[data-definitions=false] .metric-definition {
+.overview-hero:has([role=group]) .aankh-metric > :first-child, .overview-balances[data-definitions=false] .metric-definition:not(.metric-definition-visible) {
   position: absolute;
   clip-path: inset(50%);
   width: 1px; height: 1px; overflow: hidden;

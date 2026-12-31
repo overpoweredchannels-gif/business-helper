@@ -333,7 +333,7 @@ export function DashboardView({
     }] : []),
     ...(inventoryValue ? [{
       id: "kpi-inventory-value" as DashboardWidgetId,
-      node: <KPICard title={t('kpi.inventoryValue')} value={safeInventoryValue} readStatus={getMetricStatus("inventory-value")} lastSuccessfulAt={metricLastSuccessfulAt?.["inventory-value"]} onRetry={onRetryFailedReads} trend={inventoryValue.trend} icon={<Package className="size-4" />} definition={definitionFor('kpi.definitionInventoryValue')} onClick={() => onKPIClick?.("Inventory Value")} />,
+      node: <KPICard title={t('kpi.inventoryValue')} value={safeInventoryValue} readStatus={getMetricStatus("inventory-value")} lastSuccessfulAt={metricLastSuccessfulAt?.["inventory-value"]} onRetry={onRetryFailedReads} trend={inventoryValue.trend} icon={<Package className="size-4" />} definition={definitionFor('kpi.definitionInventoryValue')} definitionAlwaysVisible onClick={() => onKPIClick?.("Inventory Value")} />,
     }] : []),
     ...(outstandingReceivables ? [{
       id: "kpi-receivables" as DashboardWidgetId,
