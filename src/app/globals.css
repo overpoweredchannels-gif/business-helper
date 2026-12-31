@@ -21,6 +21,11 @@ html { font-size: calc(100% * var(--app-scale, 1)); color-scheme: light; }
 
 /* Keep utilities bound to the tokens so the active theme can override them. */
 @theme static {
+  --color-collect: #a84200;
+  --color-payable: #4932ba;
+  --color-advance: #006568;
+  --color-settled: #126639;
+  --color-overdue: #bb162d;
   --color-gold: #E0B070;
   --color-auth-navy: #0E1626;
   --color-auth-action: #0066D6;
@@ -183,6 +188,11 @@ html { font-size: calc(100% * var(--app-scale, 1)); color-scheme: light; }
 }
 
 .dark {
+  --color-collect: #ffb166;
+  --color-payable: #c2baff;
+  --color-advance: #65dfdc;
+  --color-settled: #72df98;
+  --color-overdue: #ff939e;
   color-scheme: dark;
   --color-workspace-canvas: var(--color-background);
   --color-forest: #0D3125;
