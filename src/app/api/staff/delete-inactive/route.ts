@@ -31,6 +31,7 @@ export async function POST(request: NextRequest) {
     const linked = await allPages((from, to) => supabase.from("employees").select("profile_id")
       .eq("organization_id", orgId).not("profile_id", "is", null).order("id").range(from, to));
     if (linked.error) throw linked.error;
+    if (!linked.data) throw new Error("Could not verify linked employee profiles");
     const employeeProfiles = new Set(linked.data.map(({ profile_id }) => profile_id));
     const profileIds = inactiveProfiles.map(({ id }) => id).filter((id) => !employeeProfiles.has(id));
     if (!profileIds.length) return NextResponse.json({ ok: true, deletedCount: 0 });

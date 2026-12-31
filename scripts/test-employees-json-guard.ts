@@ -94,6 +94,17 @@ async function main(): Promise<void> {
   check(componentSource.includes("readApiResponse(await cloudFetch(url)") && componentSource.includes("readApiResponse(response,"),
     "Directory loading and employee save both use guarded parsing");
 
+  const deleteInactiveSource = readFileSync(
+    new URL("../src/app/api/staff/delete-inactive/route.ts", import.meta.url),
+    "utf8",
+  );
+  const linkedDataGuard = deleteInactiveSource.indexOf("if (!linked.data)");
+  const linkedDataUse = deleteInactiveSource.indexOf("new Set(linked.data.map");
+  check(
+    linkedDataGuard >= 0 && linkedDataGuard < linkedDataUse,
+    "inactive staff deletion rejects a null linked-employee result before using it",
+  );
+
   console.log("(f) the test is wired into the suite");
   const packageSource = readFileSync(new URL("../package.json", import.meta.url), "utf8");
   check(
