@@ -50,7 +50,6 @@ type Props = {
   products: HistoryProduct[];
   formatMoney: (n: number) => string;
   statusOf: (tx: HistoryTx) => string; // paid|partial|overdue|returned|unpaid
-  initialInvoiceSearch?: string;
 };
 
 type View = "overview" | "invoice" | "customer" | "product";
@@ -88,6 +87,14 @@ export function paymentMethodOf(tx: HistoryTx): string {
   return "bank";
 }
 
+/** User-facing wording keeps unpaid credit distinct from a genuinely partial
+ * collection; the underlying status value remains unchanged for callers. */
+export function saleStatusLabel(status: string): string {
+  if (status === "partial") return "Credit unclear";
+  if (status === "unpaid" || status === "overdue") return "Credit clear";
+  return status === "paid" ? "Paid" : status === "returned" ? "Returned" : status;
+}
+
 export default function SaleHistoryViews({
   returns = [], returnItems = [],
   transactions,
@@ -96,16 +103,15 @@ export default function SaleHistoryViews({
   products,
   formatMoney,
   statusOf,
-  initialInvoiceSearch = "",
 }: Props) {
   const { t } = useRegional();
-  const [view, setView] = useState<View>(initialInvoiceSearch ? "invoice" : "overview");
-  const [preset, setPreset] = useState<Preset>(initialInvoiceSearch ? "all" : "month");
+  const [view, setView] = useState<View>("overview");
+  const [preset, setPreset] = useState<Preset>("month");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("all");
   const [method, setMethod] = useState("all");
-  const [invoiceSearch, setInvoiceSearch] = useState(initialInvoiceSearch);
+  const [invoiceSearch, setInvoiceSearch] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
   const [productSearch, setProductSearch] = useState("");
@@ -191,10 +197,10 @@ export default function SaleHistoryViews({
     ) : (
       <ul className="space-y-2">
         {rows.slice(0, 100).map((tx) => (
-          <li key={tx.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm">
+          <li key={tx.id} className={`flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm ${rows.indexOf(tx) % 2 ? "bg-muted/35" : "bg-card"}`}>
             <span className="min-w-0">
               <span className="font-semibold">{tx.invoice_number ?? tx.id}</span>{" "}
-              <span className="rounded bg-muted px-2 py-0.5 text-xs">{statusOf(tx)}</span>{" "}
+              <span className="rounded bg-muted px-2 py-0.5 text-xs">{saleStatusLabel(statusOf(tx))}</span>{" "}
               <span className="rounded bg-muted px-2 py-0.5 text-xs">{paymentMethodOf(tx)}</span>
               <span className="block truncate text-xs text-muted-foreground">
                 {customerName(tx.customer_id)} · {dayKey(tx.created_at)}
@@ -247,8 +253,11 @@ export default function SaleHistoryViews({
 
   const productDetail = useMemo(() => {
     if (!selectedProduct) return null;
+    // Product detail is deliberately all-time; the period switch controls the
+    // cards/list, while opening a product provides its complete history.
+    const allTxIds = new Set(transactions.map((tx) => tx.id));
     const rows = items.filter(
-      (i) => String(i.product_id) === selectedProduct && filteredTxIds.has(i.sales_transaction_id),
+      (i) => String(i.product_id) === selectedProduct && allTxIds.has(i.sales_transaction_id),
     );
     const byDay = new Map<string, number>();
     for (const row of rows) {
@@ -258,11 +267,11 @@ export default function SaleHistoryViews({
     }
     const days = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-30);
     const max = Math.max(1, ...days.map(([, q]) => q));
-    const sales = filtered.filter((tx) =>
+    const sales = transactions.filter((tx) =>
       rows.some((r) => r.sales_transaction_id === tx.id),
     );
     return { days, max, sales };
-  }, [selectedProduct, items, filteredTxIds, transactions, filtered]);
+  }, [selectedProduct, items, transactions]);
 
   const tabs: { id: View; label: string }[] = [
     { id: "overview", label: t('saleHistory.overview') },
