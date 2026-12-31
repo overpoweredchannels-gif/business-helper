@@ -618,3 +618,9 @@
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+
+/* Keep the shell one-screen at short heights: only the active group owns a bounded child viewport. */
+@media (max-height:900px){
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{max-height:0!important;overflow:hidden!important}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{max-height:160px!important;overflow-y:auto!important}
+}
