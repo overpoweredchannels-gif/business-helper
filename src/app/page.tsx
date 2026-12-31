@@ -9540,7 +9540,7 @@ export default function Home() {
   };
   const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
-    () => navigationItems.filter((item) => !["customer-credit", "customer-payments", "products", "brands", "categories", "purchases", "supplier-payments", "supplier-ledger"].includes(item.id) && (item.id === "suppliers" ? (canAccessSection("suppliers") || canAccessSection("purchases") || canAccessSection("supplier-payments") || canAccessSection("supplier-ledger")) : canAccessSection(item.id))),
+    () => navigationItems.filter((item) => !["customer-credit", "customer-payments", "products", "purchases", "supplier-payments", "supplier-ledger"].includes(item.id) && (item.id === "suppliers" ? (canAccessSection("suppliers") || canAccessSection("purchases") || canAccessSection("supplier-payments") || canAccessSection("supplier-ledger")) : canAccessSection(item.id))),
     // canAccessSection uses the server access mode, current role and legacy row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentProfile?.role, currentStaffPermission, workspaceAccess],
