@@ -205,6 +205,27 @@ import { BusinessRecordsExport } from "@/components/dashboard/BusinessRecordsExp
 import { DashboardQuickSaleWidget } from "@/components/dashboard/DashboardQuickSaleWidget";
 import ImportWizard from "@/components/inventory/ImportWizard";
 import InventoryCards from "@/components/inventory/InventoryCards";
+import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend, type AnalyticsPeriod } from "@/lib/inventory/analytics";
+function fmtQty(n:number){return String(Math.round(n*100)/100);}
+function catsNameFor(id:string|null,cats:{id:string;name:string}[]){const c=cats.find(x=>x.id===id);return c?` › ${c.name}`:"";}
+function brandNameFor(id:string|null,brs:{id:string;name:string}[]){const b=brs.find(x=>String(x.id)===String(id));return b?` › ${b.name}`:"";}
+function PeriodPicker({value,onChange}:{value:AnalyticsPeriod;onChange:(v:AnalyticsPeriod)=>void}){
+  return <div className="flex gap-2" role="group" aria-label="Analytics period">{(["day","week","month"] as AnalyticsPeriod[]).map(v=>
+    <button key={v} type="button" aria-pressed={value===v} onClick={()=>onChange(v)}
+      className={`min-h-11 rounded-lg px-3 py-2 text-sm font-medium capitalize ${value===v?"bg-primary text-primary-foreground":"border border-border hover:bg-muted"}`}>{v}</button>)}</div>;
+}
+function MiniBars({rows}:{rows:{label:string;value:number;display:string}[]}){
+  const max=Math.max(1,...rows.map(r=>Math.abs(r.value)));
+  if(!rows.length) return <p className="text-sm text-muted-foreground">No data yet.</p>;
+  return <div className="space-y-2">{rows.map((r,i)=><div key={i}>
+    <div className="flex justify-between gap-3 text-sm"><span className="truncate">{r.label}</span><span className="tabular-nums text-muted-foreground">{r.display}</span></div>
+    <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${r.value<0?"bg-destructive":"bg-primary"}`} style={{width:`${Math.round(Math.abs(r.value)/max*100)}%`}}/></div>
+  </div>)}</div>;
+}
+function AnalyticsBlock({title,rows}:{title:string;rows:{label:string;value:number;display:string}[]}){
+  return <div><h4 className="mb-2 text-sm font-semibold">{title}</h4><MiniBars rows={rows}/></div>;
+}
+
 import ImportExportSection from "@/components/import-export/ImportExportSection";
 import SetupImportHub from "@/components/import-export/SetupImportHub";
 import LoadFormGenerator from "@/components/sales/LoadFormGenerator";
@@ -778,6 +799,7 @@ export default function Home() {
   // Current Stock at creation (2026-10-26): optional opening stock typed
   // in the Add Product form. Create-only — editing never rewrites stock.
   const [productCurrentStock, setProductCurrentStock] = useState("");
+  const [productAddStock, setProductAddStock] = useState("");
   // Focus signal for the Add Product barcode box (bumped after a save or
   // cancel so the next product's scan starts there without a click).
   const [productBarcodeFocusSignal, setProductBarcodeFocusSignal] = useState(0);
@@ -1190,6 +1212,10 @@ export default function Home() {
   const [inventoryTransactions, setInventoryTransactions] = useState<InventoryTransaction[]>([]);
   const [inventoryTransactionsLoading, setInventoryTransactionsLoading] = useState(false);
   const [inventoryTab, setInventoryTab] = useState<"dashboard" | "adjustments" | "ledger" | "import">("dashboard");
+  const [inventoryPeriod, setInventoryPeriod] = useState<AnalyticsPeriod>("month");
+  const [inventoryMovementsOpen, setInventoryMovementsOpen] = useState(false);
+  const [inventoryAnalyticsOpen, setInventoryAnalyticsOpen] = useState(false);
+  const [inventoryProductEditor, setInventoryProductEditor] = useState<null | { categoryId: string | null; brandId: string | null; productId: string | null }>(null);
   const [adjustmentProductId, setAdjustmentProductId] = useState("");
   const [adjustmentDirection, setAdjustmentDirection] = useState<"in" | "out">("in");
   const [adjustmentQuantity, setAdjustmentQuantity] = useState("");
@@ -15260,7 +15286,9 @@ export default function Home() {
 
   // Inventory calculations per product
   const purchaseTransactionIds = purchaseTransactions.map((tx) => tx.id);
-  const salesTransactionIds = salesTransactions.map((tx) => tx.id);
+  const salesTransactionIds = salesTransactions
+    .filter((tx) => isInventorySaleIncluded(tx.status))
+    .map((tx) => tx.id);
   const filteredPurchaseItems = purchaseItems.filter((pi) => purchaseTransactionIds.includes(pi.purchase_transaction_id));
   const filteredSalesItems = salesItems.filter((si) => salesTransactionIds.includes(si.sales_transaction_id));
 
@@ -15294,15 +15322,22 @@ export default function Home() {
   // not go back into stock, so they stay consumed); sales items are
   // loaded in page state, so no received-minus-stock approximation.
   const fifoProductsById = new Map(products.map((product) => [String(product.id), product]));
+  const eligibleFifoSalesIds = new Set(salesTransactions
+    .filter(tx => isInventorySaleIncluded(tx.status))
+    .map(tx => String(tx.id)));
   const fifoNetSoldByProduct: Record<string, number> = {};
   for (const item of salesItems) {
+    if (!eligibleFifoSalesIds.has(String(item.sales_transaction_id))) continue;
     const key = String(item.product_id);
     fifoNetSoldByProduct[key] = (fifoNetSoldByProduct[key] ?? 0)
       + quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack);
   }
+  const salesReturnsById = new Map(salesReturns.map(salesReturn => [String(salesReturn.id), salesReturn]));
   for (const item of salesReturnItems) {
     if ((item as { condition?: string }).condition === "damaged") continue;
-    if (salesReturns.find((r) => r.id === item.sales_return_id)?.status === "cancelled") continue;
+    const salesReturn = salesReturnsById.get(String(item.sales_return_id));
+    if (!salesReturn || salesReturn.status !== "confirmed") continue;
+    if (salesReturn.sales_transaction_id && !eligibleFifoSalesIds.has(String(salesReturn.sales_transaction_id))) continue;
     const key = String(item.product_id);
     fifoNetSoldByProduct[key] = Math.max(0, (fifoNetSoldByProduct[key] ?? 0)
       - quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack));
@@ -15503,6 +15538,63 @@ export default function Home() {
       }),
     [inventoryTransactions, ledgerMovementFilter, ledgerProductFilter, ledgerSearch, productNameById]
   );
+  const inventoryAnalyticsData = useMemo(() => {
+    const customerById = new Map(customers.map(c => [String(c.id), c]));
+    const lines = inventoryAnalyticsLines(
+      salesTransactions.map(tx => ({
+        id: tx.id,
+        customerId: tx.customer_id,
+        customerName: tx.customer_id ? customerById.get(String(tx.customer_id))?.shop_name
+          || customerById.get(String(tx.customer_id))?.customer_name || null : null,
+        saleDate: tx.sale_date,
+        createdAt: tx.created_at,
+        status: tx.status,
+        discountAmount: tx.discount_amount,
+      })),
+      salesItems.map(item => ({
+        salesTransactionId: item.sales_transaction_id,
+        productId: item.product_id,
+        quantity: item.quantity,
+        sellingPrice: item.selling_price,
+        discount: item.discount,
+        unitMode: item.unit_mode,
+      })),
+      salesReturns.map(salesReturn => ({
+        id: salesReturn.id,
+        salesTransactionId: salesReturn.sales_transaction_id,
+        customerId: salesReturn.customer_id,
+        customerName: salesReturn.customer_id ? customerById.get(String(salesReturn.customer_id))?.shop_name
+          || customerById.get(String(salesReturn.customer_id))?.customer_name || null : null,
+        returnDate: salesReturn.return_date,
+        createdAt: salesReturn.created_at,
+        status: salesReturn.status,
+      })),
+      salesReturnItems.map(item => ({
+        salesReturnId: item.sales_return_id,
+        productId: item.product_id,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        discount: item.discount,
+        unitMode: item.unit_mode,
+      })),
+      products,
+    );
+    return inventoryAnalytics(lines, products, categories, brands, inventoryPeriod);
+  }, [salesItems, salesTransactions, salesReturns, salesReturnItems, customers, products, categories, brands, inventoryPeriod]);
+  const inventoryMovementTrend = useMemo(() => movementTrend(
+    inventoryTransactions.map(tx => ({ productId: tx.product_id, quantityDelta: Number(tx.quantity_delta), date: String(tx.created_at), movementType: String(tx.movement_type) })),
+    inventoryPeriod,
+    new Date(new Date(inventoryAnalyticsData.to).getTime() - 1)), [inventoryTransactions, inventoryPeriod, inventoryAnalyticsData]);
+  const adjustInventoryStock = async (productId: string, quantityDelta: number, reason: string) => {
+    if (!canManageInventory) throw new Error("Stock adjustment access is required.");
+    const inCount = inventoryTransactions.filter(tx => String(tx.product_id) === String(productId) && Number(tx.quantity_delta) > 0).length;
+    const batchNumber = quantityDelta > 0 ? `Batch ${inCount + 1}` : null;
+    const response = await cloudFetch("/api/inventory/adjust", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ organizationId: currentOrganizationId, productId, quantityDelta, reason, batchNumber, createdByProfileId: currentProfile?.id ?? null }) });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) throw new Error(result?.error ?? "Stock adjustment failed.");
+    await fetchInventoryTransactions(); await fetchProducts();
+  };
   const recentAdjustments = useMemo(
     () =>
       inventoryTransactions
@@ -20510,6 +20602,7 @@ export default function Home() {
     setProductIsActive(true);
     setProductOversellingPolicy("inherit");
     setProductCurrentStock("");
+    setProductAddStock("");
     setSelectedBrandId(null);
     setSelectedCategoryId(null);
     setEditingProductId(null);
@@ -20737,7 +20830,7 @@ export default function Home() {
     // It is applied after insert via the atomic adjustment endpoint, so
     // the ledger and the product's stock figure always agree.
     const openingStock = productCurrentStock.trim() === "" ? 0 : Number(productCurrentStock);
-    if (!editingProductId && workspaceAccess?.mode === "wizard" && openingStock > 0 && !canManageInventory) {
+    if (!editingProductId && openingStock > 0 && !canManageInventory) {
       setError("Stock adjustment access is required to enter opening stock.");
       return;
     }
@@ -20882,6 +20975,18 @@ export default function Home() {
           is_active: payload.is_active,
         },
       });
+      const addQty = canManageInventory && productAddStock.trim() !== "" ? Number(productAddStock) : 0;
+      if (addQty > 0) {
+        try {
+          await adjustInventoryStock(String(editingProductId), addQty, "Add more stock (new batch)");
+        } catch (e) {
+          setMessage(null);
+          setError(`Product details saved, but stock could not be added: ${e instanceof Error ? e.message : "Please retry."}`);
+          fetchProducts();
+          return;
+        }
+      }
+      setInventoryProductEditor(null);
       setMessage(t('page.productUpdated'));
       resetProductForm();
       fetchProducts();
@@ -20945,7 +21050,7 @@ export default function Home() {
           body: JSON.stringify({
             productId: productData.id,
             quantityDelta: openingStock,
-            reason: "Opening stock at product creation",
+            reason: "Opening stock at product creation", batchNumber: "Batch 1",
           }),
         });
         if (!adjustResponse.ok) {
@@ -20956,6 +21061,7 @@ export default function Home() {
         openingStockNote = t('page.openingStockFailed');
       }
     }
+    setInventoryProductEditor(null);
     setMessage(t('page.productSavedNote').replace('{note}', openingStockNote));
     resetProductForm();
     fetchProducts();
@@ -21849,6 +21955,303 @@ export default function Home() {
   };
   // Slice 02: mirror overall dirtiness for navigation guards and the
   // browser-level unload warning (tab close / refresh with unsaved edits).
+  const renderProductEditorForm = () => (
+<form onSubmit={handleSubmit} className="mt-5 space-y-4" onKeyDown={handleProductFormKeyDown}>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-foreground/80">
+              {t('products.name')}
+            </label>
+            <input
+              ref={productNameRef}
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.brand')}
+              </label>
+              <select
+                ref={productBrandRef}
+                value={selectedBrandId ?? ""}
+                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
+                onChange={(e) => { setSelectedBrandId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              >
+                <option value="">{t('common.none')}</option>
+                {brands.map((brand) => (
+                  <option key={brand.id} value={String(brand.id)}>
+                    {brand.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('stock.category')}
+              </label>
+              <select
+                ref={productCategoryRef}
+                value={selectedCategoryId ?? ""}
+                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
+                onChange={(e) => { setSelectedCategoryId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              >
+                <option value="">{t('common.none')}</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.sku')}
+              </label>
+              <input
+                ref={productSkuRef}
+                type="text"
+                value={productSku}
+                onChange={(e) => setProductSku(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <BarcodeInput label={t('products.barcode')} value={productBarcode} onChange={setProductBarcode} onScan={setProductBarcode} afterScan={handleProductBarcodeScanned} focusSignal={productBarcodeFocusSignal} autoFocus />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.unitType')}
+              </label>
+              <input
+                ref={productUnitTypeRef}
+                type="text"
+                value={unitType}
+                onChange={(e) => setUnitType(e.target.value)}
+                required
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.subunitType')}
+              </label>
+              <input
+                ref={productSubunitTypeRef}
+                type="text"
+                value={subunitType}
+                onChange={(e) => setSubunitType(e.target.value)}
+                placeholder={t('products.subunitPlaceholder')}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.unitsPerPack')}
+              </label>
+              <input
+                ref={productUnitsPerPackRef}
+                type="number"
+                min={1}
+                step={1}
+                value={unitsPerPack}
+                onChange={(e) => setUnitsPerPack(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.purchasePrice')}
+              </label>
+              <input
+                ref={productLastPurchaseRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productLastPurchasePrice}
+                onChange={(e) => setProductLastPurchasePrice(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.defaultPurchasePrice')}
+              </label>
+              <input
+                ref={productDefaultPurchaseRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productDefaultPurchasePrice}
+                onChange={(e) => setProductDefaultPurchasePrice(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.sellingPrice')}
+              </label>
+              <input
+                ref={productSellingRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productSellingPrice}
+                onChange={(e) => setProductSellingPrice(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+              {Number(productSellingPrice) > 0 && Number(unitsPerPack) > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('page.piecePriceHint').replace('{price}', formatBooksMoney(subunitPriceFromMain(Number(productSellingPrice), Number(unitsPerPack)))).replace('{selling}', String(productSellingPrice)).replace('{pack}', String(unitsPerPack))}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.minimumStockLevel')}
+              </label>
+              <input
+                ref={productMinStockRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={minimumStockLevel}
+                onChange={(e) => setMinimumStockLevel(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.reorderLevel')}
+              </label>
+              <input
+                ref={productReorderRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={reorderLevel}
+                onChange={(e) => setReorderLevel(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {!editingProductId && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.currentStock')}
+              </label>
+              <input
+                ref={productCurrentStockRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productCurrentStock}
+                disabled={!canManageInventory}
+                onChange={(e) => setProductCurrentStock(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Optional — stock already on hand at creation, counted in main units. Saved as an opening stock entry so the ledger agrees.
+              </p>
+            </div>
+          )}
+
+          {editingProductId && canManageInventory && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">Add more stock</label>
+              <input type="number" min={0} step="0.01" value={productAddStock}
+                onChange={(e) => setProductAddStock(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none" />
+              <p className="mt-1 text-xs text-muted-foreground">Added on top of current stock as a new batch (FIFO). Leave empty to keep stock unchanged.</p>
+            </div>
+          )}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <label className="flex items-center gap-2 text-sm text-foreground/80">
+              <input
+                ref={productTrackBatchRef}
+                type="checkbox"
+                checked={trackBatch}
+                onChange={(e) => setTrackBatch(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
+              />
+              {t('products.trackBatch')}
+            </label>
+
+            <label className="flex items-center gap-2 text-sm text-foreground/80">
+              <input
+                ref={productTrackExpiryRef}
+                type="checkbox"
+                checked={trackExpiry}
+                onChange={(e) => setTrackExpiry(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
+              />
+              {t('products.trackExpiry')}
+            </label>
+
+            <label className="flex items-center gap-2 text-sm text-foreground/80">
+              <input
+                ref={productActiveRef}
+                type="checkbox"
+                checked={productIsActive}
+                onChange={(e) => setProductIsActive(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
+              />
+              {t('products.active')}
+            </label>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-foreground/80">
+              {t('products.oversellingPolicy')}
+            </label>
+            <select
+              ref={productOversellingRef}
+              value={productOversellingPolicy}
+              onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
+              onChange={(e) => { setProductOversellingPolicy(e.target.value); advanceProductWalkAfterSelect(e); }}
+              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+            >
+              <option value="inherit">{t('products.oversellingInherit')}</option>
+              <option value="allow">{t('products.oversellingAllow')}</option>
+              <option value="block">{t('products.oversellingBlock')}</option>
+            </select>
+          </div>
+
+          <button
+            ref={productSaveRef}
+            type="submit"
+            disabled={loading}
+            className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
+          >
+            {loading ? t('products.saving') : editingProductId ? t('products.updateProduct') : t('products.saveProduct')}
+          </button>
+        </form>
+  );
+
   activeSectionRef.current = activeSection;
   settingsPageRef.current = settingsPage;
   settingsDirtyRef.current =
@@ -24535,11 +24938,50 @@ export default function Home() {
           <div className="space-y-6">
             <InventoryCards categories={categories} brands={brands} products={products}
               demand={Object.fromEntries(reorderRecommendations.map(r=>[r.productId,{soldQty:r.soldQty,recentSalesQuantity:r.recentSalesQuantity,estimatedDaysLeft:r.estimatedDaysLeft,status:r.status}]))}
-              canManage={isOwner() || canAccessSection("products")} formatMoney={formatBooksMoney}
+              canManage={isOwner() || canAccessSection("products")} canAdjustInventory={canManageInventory} formatMoney={formatBooksMoney}
+              stockValuation={inventoryValuation.products}
               onAddCategory={(name)=>handleAddCategory(name)} onRenameCategory={handleRenameCategory} onDeleteCategory={handleDeleteCategory}
               onAddBrand={(name)=>handleAddBrand(name)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
-              onAddProduct={(categoryId,brandId)=>{setEditingProductId(null);setSelectedCategoryId(categoryId);setSelectedBrandId(brandId);setProductEditorOpen(true);handleSectionChange("products");}}
-              onEditProduct={(product)=>{startEditProduct(product);setProductEditorOpen(true);handleSectionChange("products");}} />
+              movements={inventoryTransactions.map(tx=>({id:String(tx.id),productId:String(tx.product_id),quantityDelta:Number(tx.quantity_delta),reason:tx.reason??null,date:String(tx.created_at),batchNumber:tx.batch_number??null}))}
+              analytics={inventoryAnalyticsData}
+              onAddStock={async(product,qty,reason)=>{await adjustInventoryStock(product.id,qty,reason||"Add more stock (new batch)");}}
+              onAdjustStock={async(product,delta,reason)=>{await adjustInventoryStock(product.id,delta,reason||"Stock adjustment");}}
+              onAddProduct={(categoryId,brandId)=>{setEditingProductId(null);resetProductForm();setSelectedCategoryId(categoryId);setSelectedBrandId(brandId);setInventoryProductEditor({categoryId,brandId,productId:null});}}
+              onEditProduct={(product)=>{startEditProduct(product);setInventoryProductEditor({categoryId:product.category_id??null,brandId:product.brand_id??null,productId:String(product.id)});}} />
+            {inventoryProductEditor && (
+              <div className="rounded-xl border border-border bg-card p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-lg font-semibold">{inventoryProductEditor.productId ? "Edit product" : "New product"} — Inventory{catsNameFor(inventoryProductEditor.categoryId, categories)}{brandNameFor(inventoryProductEditor.brandId, brands)}</h3>
+                  <button type="button" className="min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-muted" onClick={()=>{setInventoryProductEditor(null);setEditingProductId(null);resetProductForm();}}>← Back</button>
+                </div>
+                {renderProductEditorForm()}
+              </div>
+            )}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-border bg-card p-4">
+                <button type="button" aria-expanded={inventoryMovementsOpen} className="flex min-h-11 w-full items-center justify-between text-left font-semibold" onClick={()=>setInventoryMovementsOpen(v=>!v)}>
+                  <span>Stock movements & history</span><span>{inventoryMovementsOpen?"−":"+"}</span></button>
+                <p className="text-sm text-muted-foreground">{inventoryTransactions.length} movements · click to see trends</p>
+                {inventoryMovementsOpen && <div className="mt-4 space-y-3">
+                  <PeriodPicker value={inventoryPeriod} onChange={setInventoryPeriod} />
+                  <MiniBars rows={inventoryMovementTrend.map(b=>({label:b.label,value:b.netQuantity,display:`in ${fmtQty(b.inQuantity)} · out ${fmtQty(b.outQuantity)} · net ${fmtQty(b.netQuantity)}`}))} />
+                  <ul className="space-y-2 text-sm">{[...inventoryTransactions].slice(-10).reverse().map(tx=><li key={String(tx.id)} className="flex justify-between gap-3"><span>{productNameById.get(String(tx.product_id))??"Product"} · {movementLabel(tx.movement_type)}</span><span className="tabular-nums">{formatMovementChange(Number(tx.quantity_delta))}</span></li>)}</ul>
+                </div>}
+              </div>
+              <div className="rounded-xl border border-border bg-card p-4">
+                <button type="button" aria-expanded={inventoryAnalyticsOpen} className="flex min-h-11 w-full items-center justify-between text-left font-semibold" onClick={()=>setInventoryAnalyticsOpen(v=>!v)}>
+                  <span>Inventory analytics</span><span>{inventoryAnalyticsOpen?"−":"+"}</span></button>
+                <p className="text-sm text-muted-foreground">Category, brand, product and customer demand</p>
+                {inventoryAnalyticsOpen && <div className="mt-4 space-y-5">
+                  <PeriodPicker value={inventoryPeriod} onChange={setInventoryPeriod} />
+                  <AnalyticsBlock title="Top categories" rows={inventoryAnalyticsData.categories.slice(0,5).map(r=>({label:r.name,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)} sold`}))} />
+                  <AnalyticsBlock title="Top brands" rows={inventoryAnalyticsData.brands.slice(0,5).map(r=>({label:r.name,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)} sold`}))} />
+                  <AnalyticsBlock title="Top products" rows={inventoryAnalyticsData.products.slice(0,5).map(r=>({label:r.name,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)} sold`}))} />
+                  <AnalyticsBlock title="Which customer buys what" rows={inventoryAnalyticsData.customerProducts.slice(0,8).map(r=>({label:`${r.customerName} → ${r.productName}`,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)}`}))} />
+                  <AnalyticsBlock title="Sales trend" rows={inventoryAnalyticsData.trend.slice(-12).map(b=>({label:b.label,value:b.amount,display:formatBooksMoney(b.amount)}))} />
+                </div>}
+              </div>
+            </div>
             <div className="catalog-summary grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="aankh-card rounded-xl border border-border bg-card p-4">
                 <div className="text-2xl font-semibold tabular-nums text-destructive">{inventorySummaryCounts.outOfStock}</div>
@@ -24997,7 +25439,7 @@ export default function Home() {
                   </article>
                 ))}
               </div>
-<div className="overflow-x-auto">
+<div className="hidden overflow-x-auto lg:block">
                   <table className="min-w-full divide-y divide-border text-sm tabular-nums">
                     <thead className="bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground/80">
                       <tr>
@@ -25025,7 +25467,6 @@ export default function Home() {
             )}
           </div>
           )}
-
           {inventoryTab === "import" && (
           <div className="space-y-6">
             {!canManageInventory && (
@@ -28650,7 +29091,7 @@ export default function Home() {
                 onImported={() => { fetchProducts(); fetchInventoryTransactions(); fetchCategories(); fetchBrands(); }}
               />
             )}
-            {editingProductId && (
+            {editingProductId && canManageInventory && (
               <button
                 type="button"
                 onClick={resetProductForm}
@@ -28683,291 +29124,7 @@ export default function Home() {
         )}
 
 <details className="workspace-form" open={Boolean(editingProductId) || productEditorOpen} onToggle={event => setProductEditorOpen(event.currentTarget.open)}><summary className="cursor-pointer rounded-lg text-sm font-semibold text-primary">{editingProductId ? t('products.editProduct') : t('stock.addProduct')}</summary>
-<form onSubmit={handleSubmit} className="mt-5 space-y-4" onKeyDown={handleProductFormKeyDown}>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-foreground/80">
-              {t('products.name')}
-            </label>
-            <input
-              ref={productNameRef}
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.brand')}
-              </label>
-              <select
-                ref={productBrandRef}
-                value={selectedBrandId ?? ""}
-                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-                onChange={(e) => { setSelectedBrandId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              >
-                <option value="">{t('common.none')}</option>
-                {brands.map((brand) => (
-                  <option key={brand.id} value={String(brand.id)}>
-                    {brand.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('stock.category')}
-              </label>
-              <select
-                ref={productCategoryRef}
-                value={selectedCategoryId ?? ""}
-                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-                onChange={(e) => { setSelectedCategoryId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              >
-                <option value="">{t('common.none')}</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.sku')}
-              </label>
-              <input
-                ref={productSkuRef}
-                type="text"
-                value={productSku}
-                onChange={(e) => setProductSku(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <BarcodeInput label={t('products.barcode')} value={productBarcode} onChange={setProductBarcode} onScan={setProductBarcode} afterScan={handleProductBarcodeScanned} focusSignal={productBarcodeFocusSignal} autoFocus />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.unitType')}
-              </label>
-              <input
-                ref={productUnitTypeRef}
-                type="text"
-                value={unitType}
-                onChange={(e) => setUnitType(e.target.value)}
-                required
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.subunitType')}
-              </label>
-              <input
-                ref={productSubunitTypeRef}
-                type="text"
-                value={subunitType}
-                onChange={(e) => setSubunitType(e.target.value)}
-                placeholder={t('products.subunitPlaceholder')}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.unitsPerPack')}
-              </label>
-              <input
-                ref={productUnitsPerPackRef}
-                type="number"
-                min={1}
-                step={1}
-                value={unitsPerPack}
-                onChange={(e) => setUnitsPerPack(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.purchasePrice')}
-              </label>
-              <input
-                ref={productLastPurchaseRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productLastPurchasePrice}
-                onChange={(e) => setProductLastPurchasePrice(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.defaultPurchasePrice')}
-              </label>
-              <input
-                ref={productDefaultPurchaseRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productDefaultPurchasePrice}
-                onChange={(e) => setProductDefaultPurchasePrice(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.sellingPrice')}
-              </label>
-              <input
-                ref={productSellingRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productSellingPrice}
-                onChange={(e) => setProductSellingPrice(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-              {Number(productSellingPrice) > 0 && Number(unitsPerPack) > 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t('page.piecePriceHint').replace('{price}', formatBooksMoney(subunitPriceFromMain(Number(productSellingPrice), Number(unitsPerPack)))).replace('{selling}', String(productSellingPrice)).replace('{pack}', String(unitsPerPack))}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.minimumStockLevel')}
-              </label>
-              <input
-                ref={productMinStockRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={minimumStockLevel}
-                onChange={(e) => setMinimumStockLevel(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.reorderLevel')}
-              </label>
-              <input
-                ref={productReorderRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={reorderLevel}
-                onChange={(e) => setReorderLevel(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {!editingProductId && (
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.currentStock')}
-              </label>
-              <input
-                ref={productCurrentStockRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productCurrentStock}
-                disabled={workspaceAccess?.mode === "wizard" && !canManageInventory}
-                onChange={(e) => setProductCurrentStock(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                Optional — stock already on hand at creation, counted in main units. Saved as an opening stock entry so the ledger agrees.
-              </p>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <label className="flex items-center gap-2 text-sm text-foreground/80">
-              <input
-                ref={productTrackBatchRef}
-                type="checkbox"
-                checked={trackBatch}
-                onChange={(e) => setTrackBatch(e.target.checked)}
-                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
-              />
-              {t('products.trackBatch')}
-            </label>
-
-            <label className="flex items-center gap-2 text-sm text-foreground/80">
-              <input
-                ref={productTrackExpiryRef}
-                type="checkbox"
-                checked={trackExpiry}
-                onChange={(e) => setTrackExpiry(e.target.checked)}
-                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
-              />
-              {t('products.trackExpiry')}
-            </label>
-
-            <label className="flex items-center gap-2 text-sm text-foreground/80">
-              <input
-                ref={productActiveRef}
-                type="checkbox"
-                checked={productIsActive}
-                onChange={(e) => setProductIsActive(e.target.checked)}
-                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
-              />
-              {t('products.active')}
-            </label>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium text-foreground/80">
-              {t('products.oversellingPolicy')}
-            </label>
-            <select
-              ref={productOversellingRef}
-              value={productOversellingPolicy}
-              onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-              onChange={(e) => { setProductOversellingPolicy(e.target.value); advanceProductWalkAfterSelect(e); }}
-              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-            >
-              <option value="inherit">{t('products.oversellingInherit')}</option>
-              <option value="allow">{t('products.oversellingAllow')}</option>
-              <option value="block">{t('products.oversellingBlock')}</option>
-            </select>
-          </div>
-
-          <button
-            ref={productSaveRef}
-            type="submit"
-            disabled={loading}
-            className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
-          >
-            {loading ? t('products.saving') : editingProductId ? t('products.updateProduct') : t('products.saveProduct')}
-          </button>
-        </form>
+{renderProductEditorForm()}
 </details>
 
         {productToView && (

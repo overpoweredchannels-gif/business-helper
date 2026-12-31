@@ -21,8 +21,10 @@ export function categorySummaries(categories: Category[], brands: Brand[], produ
     alerts:uncategorised.filter(p=>["out","low"].includes(stockState(p))).length });
   return rows;
 }
-export function brandSummaries(categoryId: string, brands: Brand[], products: Product[]) {
-  const inCategory = products.filter(p=>p.is_active!==false && (categoryId==="__none" ? !p.category_id : p.category_id===categoryId));
+export function brandSummaries(categoryId: string, brands: Brand[], products: Product[], categories?: Category[]) {
+  const inCategory = products.filter(p=>p.is_active!==false && (categoryId==="__none"
+    ? !p.category_id || Boolean(categories && !categories.some(c=>c.id===p.category_id))
+    : p.category_id===categoryId));
   const ids = new Set(inCategory.map(p=>p.brand_id).filter(Boolean));
   const rows = brands.filter(b=>ids.has(b.id)).map(b=>{
     const items=inCategory.filter(p=>p.brand_id===b.id);
