@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { formatBooksMoney } from "../src/lib/tradeos/formatters";
 import { brandSummaries, categorySummaries, formatStockQty, stockState } from "../src/lib/inventory/cards";
 import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend } from "../src/lib/inventory/analytics";
+import { allPages } from "../src/lib/supabase/all-pages";
 const cats=[{id:"dairy",name:"Dairy",parent_category_id:null}];
 const brands=[{id:"nestle",name:"Nestle"},{id:"other",name:"Other"}];
 const products=[
@@ -74,6 +75,15 @@ assert.ok(page.includes("products,\n    );"));
 assert.ok(page.includes("discountAmount: tx.discount_amount"));
 assert.ok(page.includes("status: tx.status"));
 assert.ok(page.includes("status: salesReturn.status"));
+assert.ok(page.includes("const readAllSales = (splitColumn: string, includeRequestId = true) =>"));
+assert.ok(page.includes("allPages((from, to) => readSales(splitColumn, includeRequestId).range(from, to))"));
+assert.ok(page.includes("allPages((from, to) => query.range(from, to))"));
+assert.ok(page.includes('allPages((from, to) => supabase\n        .from("sales_returns")'));
+assert.ok(page.includes("const rows: SalesReturnItem[] = [];"));
+assert.ok(page.includes(".in(\"sales_return_id\", ids.slice(index, index + 500))"));
+assert.ok(page.includes("inventoryProductEditorError && ("));
+assert.ok(page.includes("role=\"alert\" className=\"mb-4 rounded-lg border border-destructive"));
+assert.ok(page.includes("if (inventoryProductEditorError) setInventoryProductEditorError(null);"));
 assert.ok(!page.includes("item.line_total ?? item.total_amount"));
 const partialSaveFailure = page.indexOf("Product details saved, but stock could not be added:");
 assert.ok(page.slice(partialSaveFailure, page.indexOf("setInventoryProductEditor(null);", partialSaveFailure)).includes("return;"));
@@ -219,3 +229,18 @@ assert.deepEqual([moveWeek[11].inQuantity, moveWeek[11].outQuantity, moveWeek[11
 assert.deepEqual(movementTrend([], "day"), []);
 assert.equal(movementTrend([], "day", now).length, 30);
 console.log("inventory-analytics PASS");
+
+void (async () => {
+  const expected = Array.from({ length: 1_205 }, (_, index) => `row-${index}`);
+  let pageCount = 0;
+  const result = await allPages(async (from, to) => {
+    pageCount += 1;
+    return { data: expected.slice(from, to + 1), error: null };
+  });
+  assert.deepEqual(result, { data: expected, error: null });
+  assert.equal(pageCount, 3);
+  console.log("inventory-pagination PASS");
+})().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});
