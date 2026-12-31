@@ -427,7 +427,7 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
 
 @media (min-width: 1024px) {
   .aankh-owner-frame:has(.dashboard-v3-compact) .aankh-workspace-header > div:first-child { min-height: 56px; padding-block: 4px; }
-  .aankh-owner-frame:has(.dashboard-v3-compact) #aankh-owner-content { padding-bottom: 32px; }
+  .aankh-owner-frame:has(.dashboard-v3-compact) #aankh-owner-content { padding-bottom: 0; }
   #aankh-owner-content .dashboard-v3-compact { padding: 10px 18px 0; gap: 8px 12px; }
   .dashboard-v3-compact h1 { font-size: 25px; }
   .dashboard-v3-compact > header { min-height: 44px; }
