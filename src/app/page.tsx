@@ -29849,26 +29849,7 @@ export default function Home() {
                                   onChange={(e) => setCustomerPaymentDate(e.target.value)}
                                   className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 />
-                              </label>
-
-                              <label className="flex flex-col gap-1 text-xs text-foreground/80">
-                                <span>Payment method &amp; received account</span>
-                                <select
-                                  required value={collectionMethodChosen ? customerPaymentMethod : ""}
-                                  onChange={(e) => {
-                                    setCustomerPaymentMethod(e.target.value as typeof customerPaymentMethod);
-                                    setCollectionMethodChosen(true);
-                                  }}
-                                  className="min-h-11 rounded border border-input px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                  <option value="" disabled>Choose payment method</option>
-                                  <option value="cash">{t("money.cash")}</option>
-                                  <option value="bank">{t("money.bank")}</option>
-                                  <option value="card">{t("money.card")}</option>
-                                  <option value="other">{t("money.cheque")}</option>
-                                </select>
-                              </label>
-                              <PaymentAccountSelect
+                              </label><PaymentAccountSelect
                                 request={cloudFetch}
                                 booksCurrency={booksCurrency}
                                 booksAmount={customerPaymentAmount}
