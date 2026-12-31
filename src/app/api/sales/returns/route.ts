@@ -5,7 +5,7 @@ import { buildOrganizationContext } from "@/lib/identity/api-context";
 import { requireSalesTool } from "@/lib/sales/authorization";
 import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
 import { normalizeOptionalDate, normalizeOptionalNumber, normalizeOptionalText, validateSalesReturnInput } from "@/lib/sales/validation";
-import { computeRefundSettlement } from "@/lib/sales/refund-settlement";
+import { computeRefundSettlement, paidAllocatedForRefund } from "@/lib/sales/refund-settlement";
 import { generateInvoiceNumberWithClient } from "@/lib/invoices/invoice-number-service";
 
 export const runtime = "nodejs";
@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
     const salesTxIdForSettlement = body?.salesTransactionId || null;
     if (salesTxIdForSettlement) {
       const [{ data: txRow }, { data: allocRows }, { data: priorReturns }] = await Promise.all([
-        supabase.from("sales_transactions").select("total_amount").eq("id", salesTxIdForSettlement).eq("organization_id", organizationId).maybeSingle(),
+        supabase.from("sales_transactions").select("total_amount, payment_type").eq("id", salesTxIdForSettlement).eq("organization_id", organizationId).maybeSingle(),
         supabase.from("customer_payment_allocations").select("amount").eq("sales_transaction_id", salesTxIdForSettlement),
         supabase.from("sales_returns").select("id, refund_amount, refund_method, status").eq("sales_transaction_id", salesTxIdForSettlement).neq("status", "cancelled"),
       ]);
@@ -108,7 +108,11 @@ export async function POST(request: NextRequest) {
       }, 0);
       settlement = computeRefundSettlement({
         invoiceTotal: Number(txRow?.total_amount ?? 0),
-        paidAllocated: (allocRows ?? []).reduce((a, r) => a + Number(r.amount ?? 0), 0),
+        paidAllocated: paidAllocatedForRefund({
+          paymentType: (txRow as { payment_type?: string } | null)?.payment_type,
+          invoiceTotal: Number(txRow?.total_amount ?? 0),
+          allocated: (allocRows ?? []).reduce((a, r) => a + Number(r.amount ?? 0), 0),
+        }),
         priorReturnOffset: priorOffset, returnValue, method: refundMethod,
       });
     }

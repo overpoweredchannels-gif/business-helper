@@ -52,3 +52,17 @@ export function refundLedgerPostings(s: {
   }
   return [{ ...out, kind: "sales_refund_recovery_pending" }];
 }
+
+/** Paid amount for refund settlement: cash/card/bank sales are paid in
+ * full by construction, even when the allocation rows have not been
+ * refetched yet (preview showed refund 0 on a fully-paid invoice).
+ * Credit invoices use their explicit allocations only. */
+export function paidAllocatedForRefund(input: {
+  paymentType?: string | null; invoiceTotal: number; allocated: number;
+}): number {
+  const allocated = Math.max(0, r3(input.allocated));
+  if (input.paymentType && input.paymentType !== "credit") {
+    return Math.max(allocated, Math.max(0, r3(input.invoiceTotal)));
+  }
+  return allocated;
+}

@@ -49,3 +49,24 @@ assert.equal(resolveInlineDuplicateExpenseLines(lines, () => "€20.00", () => t
 assert.equal(resolveInlineDuplicateExpenseLines(lines, () => "€20.00", () => false).length, 1);
 assert.ok(duplicateExpensePopupText(candidate, "€20.00").startsWith("You have already added this expense to this purchase invoice:"));
 console.log("PASS duplicate expense popup: OK adds again, Cancel does not create");
+
+// Livefix2 partials (31 Dec retest).
+import { paidAllocatedForRefund } from "../src/lib/sales/refund-settlement";
+import { dedupeQueueNotices } from "../src/lib/sales/queue-notices";
+// Fully-paid cash invoice: preview refund 50, not 0 (allocations stale).
+assert.equal(paidAllocatedForRefund({ paymentType: "cash", invoiceTotal: 50, allocated: 0 }), 50);
+assert.equal(computeRefundSettlement({ invoiceTotal: 50, paidAllocated: paidAllocatedForRefund({ paymentType: "cash", invoiceTotal: 50, allocated: 0 }), priorReturnOffset: 0, returnValue: 50, method: "cash" }).refundPayable, 50);
+// Partial credit case stays 200.
+assert.equal(paidAllocatedForRefund({ paymentType: "credit", invoiceTotal: 1000, allocated: 400 }), 400);
+assert.equal(computeRefundSettlement({ invoiceTotal: 1000, paidAllocated: 400, priorReturnOffset: 0, returnValue: 800, method: "cash" }).refundPayable, 200);
+// Duplicate stale request_id notices show once.
+assert.deepEqual(dedupeQueueNotices(['column "request_id" does not exist', 'column "request_id" does not exist', "other"]), ['column "request_id" does not exist', "other"]);
+const page = readFileSync("src/app/page.tsx", "utf8");
+assert.ok(page.includes("setOwingSuppliersOnly(summaryIndex < 3)"), "Total Payable opens To pay preselected");
+assert.ok(page.includes("returnNumbers.some"), "lower Sale History search matches SRN");
+assert.ok(page.includes('error.message.includes("request_id")'), "history load falls back without request_id column");
+const dash = readFileSync("src/components/dashboard/DashboardView.tsx", "utf8");
+const css = readFileSync("src/components/dashboard/overview.css", "utf8");
+assert.ok(dash.includes("definitionAlwaysVisible"), "FIFO definition always visible");
+assert.ok(css.includes(".metric-definition:not(.metric-definition-visible)"), "visible definition exempt from collapse");
+console.log("PASS livefix2: To pay preselect, FIFO label, SRN lower search, refund preview, notice dedupe");

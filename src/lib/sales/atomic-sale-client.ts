@@ -8,6 +8,8 @@ import {
 import { parkSaleAsSyncIssue } from "@/lib/offline/sync-issues";
 import { afterSaleConfirmed } from "@/lib/offline/provisional-link";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
+import { dedupeQueueNotices } from "@/lib/sales/queue-notices";
+export { dedupeQueueNotices };
 import type { InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
 
 export { QUEUE_CHANGED_EVENT };
@@ -142,7 +144,9 @@ export function readQueueNotices(scope: string): string[] {
   if (typeof window === "undefined") return [];
   try {
     const parsed = JSON.parse(window.localStorage.getItem(noticesStorageKey(scope)) ?? "[]") as unknown;
-    return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
+    return Array.isArray(parsed)
+      ? dedupeQueueNotices(parsed.filter((n): n is string => typeof n === "string"))
+      : [];
   } catch {
     return [];
   }
@@ -157,7 +161,7 @@ export function clearQueueNotices(scope: string) {
 
 function addQueueNotice(scope: string, message: string) {
   try {
-    const notices = [...readQueueNotices(scope), message].slice(-3);
+    const notices = dedupeQueueNotices([...readQueueNotices(scope), message]).slice(-3);
     window.localStorage.setItem(noticesStorageKey(scope), JSON.stringify(notices));
   } catch { /* Ignored. */ }
 }
