@@ -15,6 +15,8 @@
 // quantity/amount lines (returns) net against the totals they belong to.
 // Amounts are rounded to 2dp, quantities to 3dp, shares to 1dp.
 
+import { quantityToMainUnits } from "../tradeos/units";
+
 export type AnalyticsPeriod = "day" | "week" | "month";
 
 export interface SaleLineInput {
@@ -63,6 +65,7 @@ export interface InventorySalesItemInput {
   quantity: number | string;
   sellingPrice: number | string | null;
   discount?: number | string | null;
+  unitMode?: "main" | "subunit" | null;
 }
 
 export interface InventorySalesReturnInput {
@@ -81,6 +84,12 @@ export interface InventorySalesReturnItemInput {
   quantity: number | string;
   unitPrice: number | string | null;
   discount?: number | string | null;
+  unitMode?: "main" | "subunit" | null;
+}
+
+export interface InventoryProductUnitInput {
+  id: string | number;
+  units_per_pack?: number | null;
 }
 
 export interface RankedTotal {
@@ -168,6 +177,7 @@ export interface MovementTrendBucket {
 
 const BUCKET_COUNT: Record<AnalyticsPeriod, number> = { day: 30, week: 12, month: 12 };
 const NONE_ID = "__none";
+const CONFIRMED_SALE_STATUSES = new Set(["confirmed", "paid", "partially_paid"]);
 
 const round = (value: number, dp: number) => {
   const factor = 10 ** dp;
@@ -182,7 +192,7 @@ const finiteNumber = (value: unknown) => {
 
 export function isInventorySaleIncluded(status?: string | null): boolean {
   const normalized = String(status ?? "").trim().toLowerCase();
-  return !["cancelled", "canceled", "void", "voided"].includes(normalized);
+  return CONFIRMED_SALE_STATUSES.has(normalized);
 }
 
 /** Build net sales lines using persisted sale discounts and confirmed returns. */
@@ -191,7 +201,17 @@ export function inventoryAnalyticsLines(
   saleItems: readonly InventorySalesItemInput[],
   returns: readonly InventorySalesReturnInput[],
   returnItems: readonly InventorySalesReturnItemInput[],
+  products: readonly InventoryProductUnitInput[] = [],
 ): SaleLineInput[] {
+  const unitsPerPackByProduct = new Map(
+    products.map((product) => [String(product.id), product.units_per_pack]),
+  );
+  const toMainQuantity = (productId: string | number, quantity: number | string, unitMode?: "main" | "subunit" | null) =>
+    quantityToMainUnits(
+      finiteNumber(quantity),
+      unitMode === "subunit" ? "subunit" : "main",
+      unitsPerPackByProduct.get(String(productId)),
+    );
   const allTransactionsById = new Map(transactions.map((tx) => [String(tx.id), tx]));
   const includedTransactions = new Map(
     transactions.filter((tx) => isInventorySaleIncluded(tx.status)).map((tx) => [String(tx.id), tx]),
@@ -226,7 +246,7 @@ export function inventoryAnalyticsLines(
       allocatedAmount += amount;
       lines.push({
         productId: item.productId,
-        quantity: finiteNumber(item.quantity),
+        quantity: toMainQuantity(item.productId, item.quantity, item.unitMode),
         amount,
         date: transaction.saleDate || transaction.createdAt || "",
         customerId: transaction.customerId ?? null,
@@ -238,7 +258,7 @@ export function inventoryAnalyticsLines(
   const returnsById = new Map(returns.map((salesReturn) => [String(salesReturn.id), salesReturn]));
   for (const item of returnItems) {
     const salesReturn = returnsById.get(String(item.salesReturnId));
-    if (!salesReturn || salesReturn.status !== "confirmed") continue;
+    if (!salesReturn || String(salesReturn.status ?? "").trim().toLowerCase() !== "confirmed") continue;
     const transactionId = salesReturn.salesTransactionId == null ? null : String(salesReturn.salesTransactionId);
     if (transactionId && allTransactionsById.has(transactionId) && !includedTransactions.has(transactionId)) continue;
     const transaction = transactionId ? includedTransactions.get(transactionId) : undefined;
@@ -249,7 +269,7 @@ export function inventoryAnalyticsLines(
     const netFactor = transactionId ? invoiceNetFactors.get(transactionId) ?? 1 : 1;
     lines.push({
       productId: item.productId,
-      quantity: -Math.abs(finiteNumber(item.quantity)),
+      quantity: -Math.abs(toMainQuantity(item.productId, item.quantity, item.unitMode)),
       amount: -money(returnAmount * netFactor),
       date: salesReturn.returnDate || salesReturn.createdAt || transaction?.saleDate || transaction?.createdAt || "",
       customerId: salesReturn.customerId ?? transaction?.customerId ?? null,

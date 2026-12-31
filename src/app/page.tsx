@@ -15211,7 +15211,9 @@ export default function Home() {
 
   // Inventory calculations per product
   const purchaseTransactionIds = purchaseTransactions.map((tx) => tx.id);
-  const salesTransactionIds = salesTransactions.map((tx) => tx.id);
+  const salesTransactionIds = salesTransactions
+    .filter((tx) => isInventorySaleIncluded(tx.status))
+    .map((tx) => tx.id);
   const filteredPurchaseItems = purchaseItems.filter((pi) => purchaseTransactionIds.includes(pi.purchase_transaction_id));
   const filteredSalesItems = salesItems.filter((si) => salesTransactionIds.includes(si.sales_transaction_id));
 
@@ -15480,6 +15482,7 @@ export default function Home() {
         quantity: item.quantity,
         sellingPrice: item.selling_price,
         discount: item.discount,
+        unitMode: item.unit_mode,
       })),
       salesReturns.map(salesReturn => ({
         id: salesReturn.id,
@@ -15497,13 +15500,16 @@ export default function Home() {
         quantity: item.quantity,
         unitPrice: item.unit_price,
         discount: item.discount,
+        unitMode: item.unit_mode,
       })),
+      products,
     );
     return inventoryAnalytics(lines, products, categories, brands, inventoryPeriod);
   }, [salesItems, salesTransactions, salesReturns, salesReturnItems, customers, products, categories, brands, inventoryPeriod]);
   const inventoryMovementTrend = useMemo(() => movementTrend(
     inventoryTransactions.map(tx => ({ productId: tx.product_id, quantityDelta: Number(tx.quantity_delta), date: String(tx.created_at), movementType: String(tx.movement_type) })),
-    inventoryPeriod), [inventoryTransactions, inventoryPeriod]);
+    inventoryPeriod,
+    new Date(new Date(inventoryAnalyticsData.to).getTime() - 1)), [inventoryTransactions, inventoryPeriod, inventoryAnalyticsData]);
   const adjustInventoryStock = async (productId: string, quantityDelta: number, reason: string) => {
     if (!canManageInventory) throw new Error("Stock adjustment access is required.");
     const inCount = inventoryTransactions.filter(tx => String(tx.product_id) === String(productId) && Number(tx.quantity_delta) > 0).length;

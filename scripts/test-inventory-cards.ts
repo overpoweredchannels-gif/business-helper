@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { formatBooksMoney } from "../src/lib/tradeos/formatters";
 import { brandSummaries, categorySummaries, formatStockQty, stockState } from "../src/lib/inventory/cards";
-import { inventoryAnalytics, inventoryAnalyticsLines, movementTrend } from "../src/lib/inventory/analytics";
+import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend } from "../src/lib/inventory/analytics";
 const cats=[{id:"dairy",name:"Dairy",parent_category_id:null}];
 const brands=[{id:"nestle",name:"Nestle"},{id:"other",name:"Other"}];
 const products=[
@@ -57,8 +57,14 @@ assert.ok(page.includes("{editingProductId && canManageInventory && ("));
 assert.ok(page.includes("disabled={!canManageInventory}"));
 assert.ok(page.includes("Product details saved, but stock could not be added:"));
 assert.ok(page.includes("inventoryAnalyticsLines("));
+assert.ok(page.includes(".filter((tx) => isInventorySaleIncluded(tx.status))"));
+assert.ok(page.includes("quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? \"main\", fifoProductsById.get(key)?.units_per_pack)"));
+assert.ok(page.includes("- quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? \"main\", fifoProductsById.get(key)?.units_per_pack)"));
+assert.ok(page.includes("new Date(new Date(inventoryAnalyticsData.to).getTime() - 1)"));
 assert.ok(page.includes("sellingPrice: item.selling_price"));
 assert.ok(page.includes("discount: item.discount"));
+assert.ok(page.includes("unitMode: item.unit_mode"));
+assert.ok(page.includes("products,\n    );"));
 assert.ok(page.includes("discountAmount: tx.discount_amount"));
 assert.ok(page.includes("status: tx.status"));
 assert.ok(page.includes("status: salesReturn.status"));
@@ -102,6 +108,33 @@ assert.deepEqual(netLines.map(line => [line.productId, line.quantity, line.amoun
   ["1", 2, 182.08], ["2", 1, 47.92], ["1", -1, -91.04],
 ]);
 assert.equal(inventoryAnalytics(netLines, products as never, cats, brands, "day", now).totals.amount, 138.96);
+
+for (const status of ["confirmed", "paid", "partially_paid"]) assert.equal(isInventorySaleIncluded(status), true);
+for (const status of ["draft", "pending_approval", "cancelled", "void", "unknown", null]) {
+  assert.equal(isInventorySaleIncluded(status), false, String(status));
+}
+const subunitLines = inventoryAnalyticsLines(
+  [
+    { id: "subunit-sale", status: "paid", saleDate: "2026-12-31" },
+    { id: "draft-sale", status: "draft", saleDate: "2026-12-31" },
+    { id: "pending-sale", status: "pending_approval", saleDate: "2026-12-31" },
+  ],
+  [
+    { salesTransactionId: "subunit-sale", productId: "1", quantity: 20, sellingPrice: 5, unitMode: "subunit" },
+    { salesTransactionId: "draft-sale", productId: "1", quantity: 10, sellingPrice: 5, unitMode: "subunit" },
+    { salesTransactionId: "pending-sale", productId: "1", quantity: 10, sellingPrice: 5, unitMode: "subunit" },
+  ],
+  [
+    { id: "subunit-return", salesTransactionId: "subunit-sale", status: "confirmed", returnDate: "2026-12-31" },
+    { id: "draft-sale-return", salesTransactionId: "draft-sale", status: "confirmed", returnDate: "2026-12-31" },
+  ],
+  [
+    { salesReturnId: "subunit-return", productId: "1", quantity: 5, unitPrice: 5, unitMode: "subunit" },
+    { salesReturnId: "draft-sale-return", productId: "1", quantity: 10, unitPrice: 5, unitMode: "subunit" },
+  ],
+  [{ id: "1", units_per_pack: 10 }],
+);
+assert.deepEqual(subunitLines.map(line => [line.quantity, line.amount]), [[2, 100], [-0.5, -25]]);
 
 const lines = [
   { productId: "1", quantity: 2, amount: 200, date: "2026-12-31", customerId: "c1", customerName: "Ali" },
@@ -163,6 +196,13 @@ assert.deepEqual([moveDay[0].inQuantity, moveDay[0].outQuantity, moveDay[0].netQ
 assert.equal(moveDay[1].movementCount, 0);
 assert.deepEqual([moveDay[16].inQuantity, moveDay[16].outQuantity, moveDay[16].netQuantity], [0, 4, -4]);
 assert.equal(moveDay[16].byType.sale_out, -3);
+const boundedMoveDay = movementTrend([
+  ...movements,
+  { productId: "1", quantityDelta: 100, date: "2025-01-01", movementType: "purchase_in" },
+], "day", now);
+assert.equal(boundedMoveDay.length, 30);
+assert.equal(boundedMoveDay[0].key, "2026-12-02");
+assert.equal(boundedMoveDay.reduce((sum, bucket) => sum + bucket.inQuantity, 0), 15);
 const moveMonth = movementTrend(movements, "month");
 assert.equal(moveMonth.length, 1);
 assert.deepEqual([moveMonth[0].inQuantity, moveMonth[0].outQuantity, moveMonth[0].netQuantity, moveMonth[0].movementCount], [15, 4, 11, 4]);
