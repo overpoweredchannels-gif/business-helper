@@ -252,7 +252,11 @@ async function main(){
     await expect(side.locator('[data-shortcut-id="products"]')).toBeVisible();
     await expect(side.locator('[data-shortcut-id="inventory"]')).toHaveCount(0);
     await side.getByRole("button",{name:"Stock & products"}).click();
-    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","brands");
+    // Favourited pages are pinned instead of duplicated in the workspace list.
+    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","inventory");
+    await trigger.click();
+    await expect(dialog.locator('[data-customize-group="Stock & products"] [data-customize-id]').first()).toHaveAttribute("data-customize-id","brands");
+    await dialog.getByRole("button",{name:"Done customizing"}).click();
     assert.equal(await page.evaluate(()=>localStorage.getItem("tradeos_display_zoom")),"1.25");
     assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize),"20px");
     await trigger.click();
