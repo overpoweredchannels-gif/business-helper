@@ -649,3 +649,7 @@
  .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-nav{min-height:0;overflow-y:auto}
  .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{inset-inline-start:0;inset-inline-end:0;top:100%;width:100%;max-height:10rem}
 }
+
+@media (min-width:1024px) and (max-height:900px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{position:fixed!important;inset-inline-start:252px!important;inset-inline-end:auto!important;top:4rem!important;width:252px!important;max-height:calc(100vh - 5rem)!important;overflow-y:auto!important}
+}
