@@ -77,6 +77,7 @@ import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
 import { formatProductsSummary, getPaymentStatusBadgeKind, getSalesPaymentStatusKind, paymentStatusBadgeClass } from "@/lib/history/payment-status";
 import { excludeVoidedPayments, historyAmountsForPayment, isVoidedPayment } from "@/lib/payments/voided-payments";
 import { computeFifoInventoryValuation, FIFO_VALUATION_CUTOVER } from "@/lib/inventory/valuation";
+import { brandsForCategory } from "@/lib/inventory/cards";
 import { BarcodeInput } from "@/components/invoices/BarcodeInput";
 import { useScannerCapture } from "@/components/invoices/scanner-capture";
 import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
@@ -2988,13 +2989,11 @@ export default function Home() {
     }
 
     await readDashboardSource("brands", orgId, async () => {
-      const { data, error } = await supabase
-        .from("brands")
-        .select("id, name")
-        .eq("organization_id", orgId)
-        .order("name", { ascending: true });
+      const query = (cols: string) => supabase.from("brands").select(cols).eq("organization_id", orgId).order("name", { ascending: true });
+      let { data, error } = await query("id, name, category_id");
+      if (error) ({ data, error } = await query("id, name")); // pre-migration fallback
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as unknown as Brand[];
     }, setBrands, (error) => console.error("Supabase fetch brands error:", error));
     setBrandsLoading(false);
   };
@@ -10839,7 +10838,7 @@ export default function Home() {
 
   };
 
-  const handleAddBrand = async (nameOverride?: string) => {
+  const handleAddBrand = async (nameOverride?: string, categoryId?: string | null) => {
     const brandName = nameOverride ?? brandNameState;
     const validation = validateBrandName(brandName);
     if (!validation.ok) {
@@ -10848,7 +10847,7 @@ export default function Home() {
       return { ok: false, message };
     }
 
-    const duplicateBrand = brands.find((b) => b.name.trim().toLowerCase() === brandName.trim().toLowerCase());
+    const duplicateBrand = brands.find((b) => b.name.trim().toLowerCase() === brandName.trim().toLowerCase() && (!categoryId || !b.category_id || b.category_id === categoryId));
     if (duplicateBrand) {
       const message = t('page.brandExists');
       setBrandError(message); setBrandMessage(null);
@@ -10864,10 +10863,15 @@ export default function Home() {
     setBrandMessage(null);
     setBrandsLoading(true);
 
-    const { data, error } = await supabase.from("brands").insert({
+    let { data, error } = await supabase.from("brands").insert({
       name: brandName.trim(),
       organization_id: currentOrganizationId,
-    }).select("id,name,organization_id,created_at").single();
+      ...(categoryId ? { category_id: categoryId } : {}),
+    }).select("id,name,category_id,organization_id,created_at").single();
+    if (error && categoryId) { // pre-migration fallback: brand still saves
+      ({ data, error } = await supabase.from("brands").insert({ name: brandName.trim(), organization_id: currentOrganizationId }).select("id,name,organization_id,created_at").single());
+      if (data) (data as Brand).category_id = categoryId;
+    }
 
     setBrandsLoading(false);
 
@@ -20717,8 +20721,8 @@ export default function Home() {
     switch (index) {
       case 0: focusProductBarcode("name"); return true;
       case 1: return focusProductWalkInput(productNameRef);
-      case 2: productBrandRef.current?.focus(); return Boolean(productBrandRef.current);
-      case 3: productCategoryRef.current?.focus(); return Boolean(productCategoryRef.current);
+      case 2: productCategoryRef.current?.focus(); return Boolean(productCategoryRef.current);
+      case 3: if (!selectedCategoryId) return false; productBrandRef.current?.focus(); return Boolean(productBrandRef.current);
       case 4: return focusProductWalkInput(productSkuRef);
       case 5: focusProductBarcode("unitType"); return true;
       case 6: return focusProductWalkInput(productUnitTypeRef);
@@ -20739,7 +20743,7 @@ export default function Home() {
     }
   };
   const productWalkFieldIndex = (target: EventTarget | null): number => {
-    const elements = [null, productNameRef.current, productBrandRef.current, productCategoryRef.current, productSkuRef.current, null, productUnitTypeRef.current, productSubunitTypeRef.current, productUnitsPerPackRef.current, productLastPurchaseRef.current, productDefaultPurchaseRef.current, productSellingRef.current, productMinStockRef.current, productReorderRef.current, productCurrentStockRef.current, productTrackBatchRef.current, productTrackExpiryRef.current, productActiveRef.current, productOversellingRef.current, productSaveRef.current];
+    const elements = [null, productNameRef.current, productCategoryRef.current, productBrandRef.current, productSkuRef.current, null, productUnitTypeRef.current, productSubunitTypeRef.current, productUnitsPerPackRef.current, productLastPurchaseRef.current, productDefaultPurchaseRef.current, productSellingRef.current, productMinStockRef.current, productReorderRef.current, productCurrentStockRef.current, productTrackBatchRef.current, productTrackExpiryRef.current, productActiveRef.current, productOversellingRef.current, productSaveRef.current];
     return elements.findIndex((element) => element === target);
   };
   const advanceProductWalk = (fromIndex: number, backwards = false) => {
@@ -20872,6 +20876,10 @@ export default function Home() {
       return;
     }
 
+    if (selectedBrandId && !brandsForCategory(selectedCategoryId, brands, products).some((b) => b.id === selectedBrandId)) {
+      setProductSaveError("Selected brand does not belong to the selected category. Please choose a brand from this category.");
+      return;
+    }
     const trimmedName = name.trim();
     const payload = {
       name: trimmedName,
@@ -22008,19 +22016,19 @@ export default function Home() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.brand')}
+                {t('stock.category')}
               </label>
               <select
-                ref={productBrandRef}
-                value={selectedBrandId ?? ""}
+                ref={productCategoryRef}
+                value={selectedCategoryId ?? ""}
                 onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-                onChange={(e) => { setSelectedBrandId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
+                onChange={(e) => { const next = e.target.value === "" ? null : e.target.value; setSelectedCategoryId(next); if (!brandsForCategory(next, brands, products).some((b) => b.id === selectedBrandId)) setSelectedBrandId(null); advanceProductWalkAfterSelect(e); }}
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
               >
                 <option value="">{t('common.none')}</option>
-                {brands.map((brand) => (
-                  <option key={brand.id} value={String(brand.id)}>
-                    {brand.name}
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
                   </option>
                 ))}
               </select>
@@ -22028,19 +22036,20 @@ export default function Home() {
 
             <div>
               <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('stock.category')}
+                {t('products.brand')}
               </label>
               <select
-                ref={productCategoryRef}
-                value={selectedCategoryId ?? ""}
+                ref={productBrandRef}
+                value={selectedBrandId ?? ""}
+                disabled={!selectedCategoryId}
                 onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-                onChange={(e) => { setSelectedCategoryId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+                onChange={(e) => { setSelectedBrandId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <option value="">{t('common.none')}</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
+                <option value="">{selectedCategoryId ? t('common.none') : "Select category first"}</option>
+                {brandsForCategory(selectedCategoryId, brands, products).map((brand) => (
+                  <option key={brand.id} value={String(brand.id)}>
+                    {brand.name}
                   </option>
                 ))}
               </select>
@@ -24975,7 +24984,7 @@ export default function Home() {
               canManage={isOwner() || canAccessSection("products")} canAdjustInventory={canManageInventory} formatMoney={formatBooksMoney}
               stockValuation={inventoryValuation.products}
               onAddCategory={(name)=>handleAddCategory(name)} onRenameCategory={handleRenameCategory} onDeleteCategory={handleDeleteCategory}
-              onAddBrand={(name)=>handleAddBrand(name)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
+              onAddBrand={(name,categoryId)=>handleAddBrand(name,categoryId)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
               movements={inventoryTransactions.map(tx=>({id:String(tx.id),productId:String(tx.product_id),quantityDelta:Number(tx.quantity_delta),reason:tx.reason??null,date:String(tx.created_at),batchNumber:tx.batch_number??null}))}
               analytics={inventoryAnalyticsData}
               onAddStock={async(product,qty,reason)=>{await adjustInventoryStock(product.id,qty,reason||"Add more stock (new batch)");}}

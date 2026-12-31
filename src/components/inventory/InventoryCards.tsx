@@ -36,7 +36,7 @@ type Props = {
   categories: Category[]; brands: Brand[]; products: Product[];
   demand: Record<string, ProductDemand>; canManage: boolean; canAdjustInventory: boolean; formatMoney: (n:number)=>string;
   onAddCategory:(name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameCategory:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteCategory:(id:string)=>void;
-  onAddBrand:(name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameBrand:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteBrand:(id:string)=>void;
+  onAddBrand:(name:string,categoryId?:string|null)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameBrand:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteBrand:(id:string)=>void;
   onAddProduct:(categoryId:string|null,brandId:string|null)=>void; onEditProduct:(p:Product)=>void;
   /** Optional: "Add more stock" on the product profile. qty is always > 0. */
   onAddStock?:(product:Product,qty:number,reason:string)=>Promise<void>|void;
@@ -152,7 +152,7 @@ export default function InventoryCards(props:Props){
     try{
       const result=form.kind==="category"
         ?(form.id?await props.onRenameCategory(form.id,form.name.trim()):await props.onAddCategory(form.name.trim()))
-        :(form.id?await props.onRenameBrand(form.id,form.name.trim()):await props.onAddBrand(form.name.trim()));
+        :(form.id?await props.onRenameBrand(form.id,form.name.trim()):await props.onAddBrand(form.name.trim(),categoryId==="__none"?null:categoryId));
       setCatalogMsg({ok:result.ok,text:result.message});
       if(result.ok)setForm(null); // keep form + typed name open on duplicate/error
     }catch(e){ setCatalogMsg({ok:false,text:e instanceof Error?e.message:`Could not save ${form.kind}. Please try again.`}); }
