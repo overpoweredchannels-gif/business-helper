@@ -5,6 +5,7 @@
 // cards -> ohdi sales), Product-wise (category + product cards -> product
 // di sales history + graph). Har subpage vich date + payment filters.
 import { useMemo, useState } from "react";
+import { useRegional } from "@/components/regional/RegionalProvider";
 
 export type HistoryTx = {
   id: string;
@@ -30,7 +31,19 @@ export type HistoryProduct = {
   category_name?: string | null;
 };
 
+export type HistoryReturn = {
+  id: string; return_number?: string | null; customer_id?: string | null;
+  sales_transaction_id?: string | null; return_date?: string | null; status?: string | null;
+  refund_amount?: number | string | null; refund_method?: string | null;
+  refund_payment_account_id?: string | null; refund_status?: string | null; refund_date?: string | null;
+};
+export type HistoryReturnItem = {
+  sales_return_id: string; quantity?: number | string | null;
+  unit_price?: number | string | null; discount?: number | string | null;
+};
 type Props = {
+  returns?: HistoryReturn[];
+  returnItems?: HistoryReturnItem[];
   transactions: HistoryTx[];
   items: HistoryItem[];
   customers: HistoryCustomer[];
@@ -75,6 +88,7 @@ export function paymentMethodOf(tx: HistoryTx): string {
 }
 
 export default function SaleHistoryViews({
+  returns = [], returnItems = [],
   transactions,
   items,
   customers,
@@ -82,6 +96,7 @@ export default function SaleHistoryViews({
   formatMoney,
   statusOf,
 }: Props) {
+  const { t } = useRegional();
   const [view, setView] = useState<View>("overview");
   const [preset, setPreset] = useState<Preset>("month");
   const [from, setFrom] = useState("");
@@ -96,7 +111,7 @@ export default function SaleHistoryViews({
   const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
 
   const customerName = (id?: string | null) =>
-    customers.find((c) => c.id === id)?.customer_name ?? "Walk-in customer";
+    customers.find((c) => c.id === id)?.customer_name ?? t('receipt.walkInCustomer');
 
   const filtered = useMemo(() => {
     const [lo, hi] = presetRange(preset, from, to);
@@ -123,41 +138,54 @@ export default function SaleHistoryViews({
           onClick={() => setPreset(p)}
           className={`min-h-11 rounded border px-3 text-sm ${preset === p ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
         >
-          {p === "today" ? "Today" : p === "week" ? "This week" : p === "month" ? "This month" : p === "all" ? "All time" : "Custom"}
+          {p === "today" ? t('sell.rangeToday') : p === "week" ? t('saleHistory.thisWeek') : p === "month" ? t('suppliers.thisMonth') : p === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
         </button>
       ))}
       {preset === "custom" && (
         <>
-          <label className="text-xs">From
+          <label className="text-xs">{t('hist.fromLabel')}
             <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="ml-1 min-h-11 rounded border border-border px-2" />
           </label>
-          <label className="text-xs">To
+          <label className="text-xs">{t('hist.toLabel')}
             <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="ml-1 min-h-11 rounded border border-border px-2" />
           </label>
         </>
       )}
       <select aria-label="Payment status" value={status} onChange={(e) => setStatus(e.target.value)} className="min-h-11 rounded border border-border px-2 text-sm">
-        <option value="all">All payment statuses</option>
-        <option value="paid">Paid</option>
-        <option value="partial">Partial</option>
-        <option value="unpaid">Unpaid</option>
-        <option value="overdue">Overdue</option>
-        <option value="returned">Returned</option>
+        <option value="all">{t('buy.allPaymentStatuses')}</option>
+        <option value="paid">{t('sell.statusPaid')}</option>
+        <option value="partial">{t('sell.statusPartial')}</option>
+        <option value="unpaid">{t('buy.statusUnpaid')}</option>
+        <option value="overdue">{t('sell.statusOverdue')}</option>
+        <option value="returned">{t('buy.returnedLabel')}</option>
       </select>
       <select aria-label="Payment method" value={method} onChange={(e) => setMethod(e.target.value)} className="min-h-11 rounded border border-border px-2 text-sm">
-        <option value="all">All payment methods</option>
-        <option value="cash">Cash</option>
-        <option value="card">Card</option>
-        <option value="bank">Bank / account</option>
-        <option value="credit">Credit</option>
-        <option value="split">Split</option>
+        <option value="all">{t('saleHistory.allPaymentMethods')}</option>
+        <option value="cash">{t('sell.paymentCash')}</option>
+        <option value="card">{t('sell.paymentCard')}</option>
+        <option value="bank">{t('saleHistory.bankAccount')}</option>
+        <option value="credit">{t('sell.paymentCredit')}</option>
+        <option value="split">{t('saleHistory.split')}</option>
       </select>
     </div>
   );
 
+  const refundLine = (tx: HistoryTx) => {
+    const linked = returns.filter((r) => String(r.sales_transaction_id) === String(tx.id) && r.status !== "cancelled");
+    if (!linked.length) return null;
+    return linked.map((r) => {
+      const lineTotal = returnItems.filter((i) => String(i.sales_return_id) === String(r.id))
+        .reduce((sum, i) => sum + Math.max(0, num(i.quantity) * num(i.unit_price) - num(i.discount)), 0);
+      const amount = r.refund_amount != null ? num(r.refund_amount) : lineTotal;
+      const method = r.refund_method === "cash" ? t('refund.cash') : r.refund_method === "card" ? t('refund.card')
+        : r.refund_method === "bank" ? `${t('refund.bank')}${r.refund_payment_account_id ? ` (…${String(r.refund_payment_account_id).slice(-4)})` : ""}`
+        : r.refund_method === "credit_adjust" ? t('refund.creditAdjust') : t('refund.notRecorded');
+      return `${r.return_number ?? "Return"} ↔ ${tx.invoice_number ?? ""}: ${formatMoney(amount)} · ${method}${r.refund_status ? ` · ${r.refund_status}` : ""}${r.refund_date || r.return_date ? ` · ${r.refund_date ?? r.return_date}` : ""}`;
+    }).join(" | ");
+  };
   const txList = (rows: HistoryTx[]) =>
     rows.length === 0 ? (
-      <p className="text-sm text-muted-foreground">No sales match these filters.</p>
+      <p className="text-sm text-muted-foreground">{t('saleHistory.noSalesMatch')}</p>
     ) : (
       <ul className="space-y-2">
         {rows.slice(0, 100).map((tx) => (
@@ -169,6 +197,7 @@ export default function SaleHistoryViews({
               <span className="block truncate text-xs text-muted-foreground">
                 {customerName(tx.customer_id)} · {dayKey(tx.created_at)}
               </span>
+              {refundLine(tx) && <span className="block text-xs text-muted-foreground">{refundLine(tx)}</span>}
             </span>
             <span className="shrink-0 font-semibold tabular-nums">{formatMoney(num(tx.total_amount))}</span>
           </li>
@@ -234,10 +263,10 @@ export default function SaleHistoryViews({
   }, [selectedProduct, items, filteredTxIds, transactions, filtered]);
 
   const tabs: { id: View; label: string }[] = [
-    { id: "overview", label: "Overview" },
-    { id: "invoice", label: "Invoice-wise" },
-    { id: "customer", label: "Customer-wise" },
-    { id: "product", label: "Product-wise" },
+    { id: "overview", label: t('saleHistory.overview') },
+    { id: "invoice", label: t('saleHistory.invoiceWise') },
+    { id: "customer", label: t('saleHistory.customerWise') },
+    { id: "product", label: t('saleHistory.productWise') },
   ];
 
   return (
@@ -261,9 +290,9 @@ export default function SaleHistoryViews({
       {view === "overview" && (
         <>
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
-            <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">Invoices</p><p className="text-lg font-semibold">{filtered.length}</p></div>
-            <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">Total sales</p><p className="text-lg font-semibold tabular-nums">{formatMoney(total)}</p></div>
-            <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">Paid invoices</p><p className="text-lg font-semibold">{filtered.filter((tx) => statusOf(tx) === "paid").length}</p></div>
+            <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold">{filtered.length}</p></div>
+            <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('history.totalSales')}</p><p className="text-lg font-semibold tabular-nums">{formatMoney(total)}</p></div>
+            <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('saleHistory.paidInvoices')}</p><p className="text-lg font-semibold">{filtered.filter((tx) => statusOf(tx) === "paid").length}</p></div>
           </div>
           {txList(filtered)}
         </>
@@ -275,24 +304,30 @@ export default function SaleHistoryViews({
             type="text"
             value={invoiceSearch}
             onChange={(e) => setInvoiceSearch(e.target.value)}
-            placeholder="Search invoice number…"
+            placeholder={t('saleHistory.searchInvoice')}
             aria-label="Search invoice number"
             className="mb-4 min-h-11 w-full rounded border border-border px-3"
           />
-          {txList(filtered.filter((tx) => (tx.invoice_number ?? "").toLowerCase().includes(invoiceSearch.toLowerCase())))}
+          {txList(filtered.filter((tx) => {
+            const q = invoiceSearch.toLowerCase();
+            return (tx.invoice_number ?? "").toLowerCase().includes(q)
+              || customerName(tx.customer_id).toLowerCase().includes(q)
+              || returns.some((r) => String(r.sales_transaction_id) === String(tx.id)
+                && (r.return_number ?? "").toLowerCase().includes(q));
+          }))}
         </>
       )}
 
       {view === "customer" &&
         (selectedCustomer ? (
           <>
-            <button type="button" onClick={() => setSelectedCustomer(null)} className="mb-3 min-h-11 rounded border border-border px-3 text-sm">← All customers</button>
+            <button type="button" onClick={() => setSelectedCustomer(null)} className="mb-3 min-h-11 rounded border border-border px-3 text-sm">← {t('bi.allCustomers')}</button>
             <h3 className="mb-3 font-semibold">{customerName(selectedCustomer)}</h3>
             {txList(filtered.filter((tx) => (tx.customer_id ?? "walk-in") === selectedCustomer))}
           </>
         ) : (
           <>
-            <input type="text" value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder="Search customer…" aria-label="Search customer" className="mb-4 min-h-11 w-full rounded border border-border px-3" />
+            <input type="text" value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder={t('saleHistory.searchCustomer')} aria-label={t('saleHistory.searchCustomer')} className="mb-4 min-h-11 w-full rounded border border-border px-3" />
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {customerCards.map((card) => (
                 <button key={card.id} type="button" onClick={() => setSelectedCustomer(card.id)} className="min-h-11 rounded-lg border border-border p-4 text-left hover:border-primary">
@@ -308,7 +343,7 @@ export default function SaleHistoryViews({
       {view === "product" &&
         (selectedProduct && productDetail ? (
           <>
-            <button type="button" onClick={() => setSelectedProduct(null)} className="mb-3 min-h-11 rounded border border-border px-3 text-sm">← All products</button>
+            <button type="button" onClick={() => setSelectedProduct(null)} className="mb-3 min-h-11 rounded border border-border px-3 text-sm">← {t('bi.allProducts')}</button>
             <h3 className="mb-3 font-semibold">{products.find((p) => String(p.id) === selectedProduct)?.name ?? "Product"}</h3>
             <div className="mb-4 flex h-32 items-end gap-1" aria-label="Quantity sold per day graph">
               {productDetail.days.map(([day, qty]) => (
@@ -318,16 +353,16 @@ export default function SaleHistoryViews({
                   <span className="mt-1 text-[10px] text-muted-foreground">{day.slice(5)}</span>
                 </div>
               ))}
-              {productDetail.days.length === 0 && <p className="text-sm text-muted-foreground">No sales in this period.</p>}
+              {productDetail.days.length === 0 && <p className="text-sm text-muted-foreground">{t('sell.noSalesInPeriod')}</p>}
             </div>
             {txList(productDetail.sales)}
           </>
         ) : (
           <>
             <div className="mb-4 flex flex-wrap gap-2">
-              <input type="text" value={productSearch} onChange={(e) => setProductSearch(e.target.value)} placeholder="Search product…" aria-label="Search product" className="min-h-11 flex-1 rounded border border-border px-3" />
+              <input type="text" value={productSearch} onChange={(e) => setProductSearch(e.target.value)} placeholder={t('saleHistory.searchProduct')} aria-label={t('saleHistory.searchProduct')} className="min-h-11 flex-1 rounded border border-border px-3" />
               <select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)} className="min-h-11 rounded border border-border px-2 text-sm">
-                <option value="all">All categories</option>
+                <option value="all">{t('bi.allCategories')}</option>
                 {categories.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>

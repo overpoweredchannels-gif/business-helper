@@ -6,29 +6,29 @@ import { navigationLabel } from "../src/lib/regional/navigation";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
 const groups = groupNavigationItems(navigationItems);
-assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Sales", ["sales"]], ["Customers", ["customers", "customer-payments", "customer-credit"]], ["Employees", ["employees"]], ["Inventory", ["inventory"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
+assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Sales", ["sales"]], ["Customers", ["customers", "customer-payments", "customer-credit"]], ["Employees", ["employees"]], ["Inventory", ["inventory"]], ["Suppliers", ["suppliers", "purchases", "supplier-payments", "supplier-ledger"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
 for (const [language, label] of [["en", "Employees"], ["es", "Empleados"], ["it", "Dipendenti"], ["ur", "ملازمین"]] as const) {
   assert.equal(navigationLabel("employees", "Employee Settings", language), label);
 }
 for (const id of ["territories", "routes", "live-tracking", "staff-duty", "staff-permissions", "approvals", "collections", "notifications"]) {
   assert.ok(!navigationItems.some(item => item.id === id), `${id} is outside the sidebar`);
 }
-assert.deepEqual(groups.map(group => group.label), ["Home", "Sales", "Customers", "Employees", "Inventory", "Purchasing", "Money", "Reports & insights", "AI tools", "Setup & Data Import", "Settings"]);
+assert.deepEqual(groups.map(group => group.label), ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Money", "Reports & insights", "AI tools", "Setup & Data Import", "Settings"]);
 assert.deepEqual(groups.flatMap(group => group.items.map(item => item.id)).sort(), navigationItems.filter(item=>!["products","brands","categories"].includes(item.id)).map(item=>item.id).sort(), "products/brands/categories inside Inventory only");
 const restricted = navigationItems.filter(item => ["dashboard", "sales", "purchases", "customer-payments"].includes(item.id));
-assert.deepEqual(groupNavigationItems(restricted).map(group => group.label), ["Home", "Sales", "Customers", "Purchasing"]);
+assert.deepEqual(groupNavigationItems(restricted).map(group => group.label), ["Home", "Sales", "Customers", "Suppliers"]);
 const reversed = navigationItems.toReversed();
 assert.deepEqual(groupNavigationItems(reversed).find(group => group.label === "Inventory")?.items.map(item => item.id), ["inventory"]);
 const render = (customizeMode = false) => renderToStaticMarkup(<Sidebar items={restricted} activeSection="sales" onSectionChange={() => undefined} hiddenIds={["customer-payments"]} canCustomize customizeMode={customizeMode} />);
 const html = render();
 assert.equal((html.match(/data-(?:nav|shortcut)-id="sales"/g) ?? []).length, 2, "pinned Sales stays pinned and in its workspace group");
-assert.match(html, /aankh-nav-group/, "permitted groups are rendered");
+assert.match(html, /data-standalone-group="Suppliers"/, "permitted groups are rendered");
 assert.match(html, /hybrid-standalone/, "standalone groups are rendered");
 assert.equal((html.match(/aria-current="page"/g)??[]).length,2,"pinned Sales and its canonical group item both receive aria-current");
 assert.doesNotMatch(html, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "hidden and ungranted pages stay out of navigation");
 const editing = render(true);
 assert.doesNotMatch(editing, /data-nav-id="customer-payments"|data-nav-id="business-settings"/, "customization never replaces grouped navigation");
-assert.match(editing, /aankh-nav-group/, "grouped navigation stays stable");
+assert.match(editing, /data-standalone-group="Suppliers"/, "grouped navigation stays stable");
 assert.match(editing, /hybrid-standalone/, "standalone navigation stays stable");
 const moved = moveGroupedNavigationItem(navigationItems, null, "suppliers", "up");
 assert.ok(moved.indexOf("suppliers") < moved.indexOf("purchases"));

@@ -3,6 +3,7 @@ import { desktopPreflightResponse, withDesktopCors } from "@/lib/desktop/cors";
 import { resolveActor } from "@/lib/identity/api-context";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveBooksCurrency } from "@/lib/books/currency";
+import { refundLedgerPostings } from "@/lib/sales/refund-settlement";
 
 /** Slice 07A — per-account money in/out (owner only, default #5).
  * Balance = opening balance + native in − native out. Customer payments
@@ -66,7 +67,7 @@ async function handleGet(request: NextRequest) {
     (orgRow as { regional_preferences?: unknown } | null)?.regional_preferences,
   );
 
-  const [accountsQ, customerQ, supplierQ, expensesQ, transfersQ, purchasesQ] = await Promise.all([
+  const [accountsQ, customerQ, supplierQ, expensesQ, transfersQ, purchasesQ, refundsQ] = await Promise.all([
     supabase.from("payment_accounts")
       .select("id,display_name,currency,opening_balance,opening_balance_as_of")
       .eq("organization_id", org).order("display_order").order("created_at"),
@@ -81,7 +82,7 @@ async function handleGet(request: NextRequest) {
       .order("payment_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
     allRows((from, to) => supabase.from("expenses")
-      .select("id,payment_account_id,account_amount,amount,expense_date")
+      .select("id,payment_account_id,account_amount,amount,expense_date,payee_type")
       .eq("organization_id", org)
       .order("expense_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
@@ -94,6 +95,11 @@ async function handleGet(request: NextRequest) {
       .select("id,payment_account_id,account_amount,total_amount,purchase_date,payment_type,status")
       .eq("organization_id", org)
       .order("purchase_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>),
+    allRows((from, to) => supabase.from("refund_settlements")
+      .select("id,payment_account_id,account_amount,amount,method,status,recovery_status,refund_date,reversed_at")
+      .eq("organization_id", org)
+      .order("refund_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
   ]);
   // Only split-tender supplier payments REPLACE the purchase header
@@ -125,11 +131,21 @@ async function handleGet(request: NextRequest) {
   // 06E columns may not exist yet (migration pending): the ledger keeps
   // working without purchase postings instead of failing whole, and says
   // so via purchasesSetupNeeded. Any other purchase read error is real.
+  // payee_type column may not exist yet (migration pending): retry
+  // expenses without it; legacy rows all post as paid, as before.
+  let expensesRows = expensesQ;
+  if (expensesQ.error && missing(expensesQ.error)) {
+    expensesRows = await allRows((from, to) => supabase.from("expenses")
+      .select("id,payment_account_id,account_amount,amount,expense_date")
+      .eq("organization_id", org)
+      .order("expense_date", { ascending: false }).order("id", { ascending: false })
+      .range(from, to) as PromiseLike<PageResult>);
+  }
   const purchasesSetupNeeded = !!purchasesQ.error && missing(purchasesQ.error);
   if (purchasesQ.error && !purchasesSetupNeeded) {
     return NextResponse.json({ error: "Could not load account ledger." }, { status: 500 });
   }
-  for (const q of [accountsQ, customerQ, supplierQ, expensesQ, transfersQ]) {
+  for (const q of [accountsQ, customerQ, supplierQ, expensesRows, transfersQ]) {
     if (q.error) {
       return missing(q.error)
         ? NextResponse.json({ error: "setupNeeded", setupNeeded: true }, { status: 503 })
@@ -170,8 +186,30 @@ async function handleGet(request: NextRequest) {
     post(r.payment_account_id, r.account_amount, r.amount, r.payment_date, "customer_payment", "in");
   for (const r of supplierQ.data ?? [])
     post(r.payment_account_id, r.account_amount, r.amount, r.payment_date, "supplier_payment", "out");
-  for (const r of expensesQ.data ?? [])
+  for (const r of expensesRows.data ?? []) {
+    // Unpaid landed payees (supplier-billed / employee reimbursement /
+    // transporter invoiced) are payables, not cash out — posting them
+    // would drain Cash that never left. Legacy null = paid as before.
+    if (["supplier_billed", "employee_paid", "transporter_invoiced"].includes(String(r.payee_type ?? ""))) continue;
     post(r.payment_account_id, r.account_amount, r.amount, r.expense_date, "expense", "out");
+  }
+  // Sales Refund outflows (excess only; credit_adjust never posts).
+  // Missing table = refund migration pending: ledger keeps working.
+  if (!refundsQ.error) {
+    for (const r of refundsQ.data ?? []) {
+      for (const posting of refundLedgerPostings({
+        method: typeof r.method === "string" ? r.method : null,
+        amount: Number(r.amount ?? 0), status: String(r.status ?? "recorded"),
+        recoveryStatus: typeof r.recovery_status === "string" ? r.recovery_status : null,
+        paymentAccountId: typeof r.payment_account_id === "string" ? r.payment_account_id : null,
+        accountAmount: r.account_amount != null ? Number(r.account_amount) : null,
+        refundDate: typeof r.refund_date === "string" ? r.refund_date : null,
+        reversedAt: typeof r.reversed_at === "string" ? r.reversed_at : null,
+      })) {
+        post(posting.accountId, posting.amount, posting.amount, posting.date, posting.kind, posting.direction);
+      }
+    }
+  }
   if (!purchasesSetupNeeded) {
     for (const r of purchasesQ.data ?? []) {
       // Paid at entry only: credit purchases are payables, settled later

@@ -75,7 +75,7 @@ import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sale
 import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
 import { formatProductsSummary, getPaymentStatusBadgeKind, getSalesPaymentStatusKind, paymentStatusBadgeClass } from "@/lib/history/payment-status";
 import { excludeVoidedPayments, historyAmountsForPayment, isVoidedPayment } from "@/lib/payments/voided-payments";
-import { computeInventoryValuation } from "@/lib/inventory/valuation";
+import { computeFifoInventoryValuation, FIFO_VALUATION_CUTOVER } from "@/lib/inventory/valuation";
 import { BarcodeInput } from "@/components/invoices/BarcodeInput";
 import { useScannerCapture } from "@/components/invoices/scanner-capture";
 import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
@@ -267,6 +267,7 @@ import {
   toDateInputValue,
 } from "@/lib/tradeos/formatters";
 import { buildSupplierExportRows } from "@/lib/suppliers/export";
+import { computeSuppliersSummary, allocateOldestDueFirst, ledgerPeriod, dueDateOf } from "@/lib/suppliers/summary";
 import {
   supplierCreditSummary,
   supplierOverLimitSummary,
@@ -895,10 +896,14 @@ export default function Home() {
   const [suppliersLoading, setSuppliersLoading] = useState(false);
   const [supplierEditingId, setSupplierEditingId] = useState<string | null>(null);
   const [supplierSearch, setSupplierSearch] = useState("");
+  const [profileSupplierId, setProfileSupplierId] = useState<string | null>(null);
+  const [supplierTab, setSupplierTab] = useState<"overview" | "purchases" | "payments" | "ledger" | "expenses">("overview");
+  const [addingSupplier, setAddingSupplier] = useState(false);
 
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [purchaseLines, setPurchaseLines] = useState<PurchaseLine[]>([]);
+  const [purchaseExpenseLines, setPurchaseExpenseLines] = useState<Array<{ expense_type: string; amount: string; notes: string; payee_type: string; payment_account_id: string | null }>>([]);
   // Cash vs credit (2026-11-25): the purchase form's payment-type
   // selector. "cash" means paid at entry (no payable); "credit" means
   // not yet paid (payable). Default cash — the previous behaviour was a
@@ -1417,7 +1422,7 @@ export default function Home() {
     // declared later in this component; every call site runs after mount, so
     // the closure references are safe.)
     setSalesLines([]);
-    setPurchaseLines([]);
+    setPurchaseLines([]); setPurchaseExpenseLines([]);
     setSelectedCustomerIdForSale(null);
     setSelectedSupplierId(null);
   };
@@ -1468,7 +1473,12 @@ export default function Home() {
           return;
         }
         if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
-          handleSectionChange(hash === "customer-credit" || hash === "customer-payments" ? "customers" : hash as SectionId);
+          if (hash === "purchases" || hash === "supplier-payments" || hash === "supplier-ledger") {
+            setSupplierTab(hash === "purchases" ? "purchases" : hash === "supplier-payments" ? "payments" : "ledger");
+            handleSectionChange("suppliers");
+          } else {
+            handleSectionChange(hash === "customer-credit" || hash === "customer-payments" ? "customers" : hash as SectionId);
+          }
         }
       } finally {
         applyingHashRef.current = false;
@@ -3474,19 +3484,30 @@ export default function Home() {
       return;
     }
 
-    let remainingPaymentAmount = paymentAmount;
-    const nextAllocations: Record<string, string> = {};
-
-    unpaidPurchaseInvoicesForSelectedPaymentSupplier.forEach((invoice) => {
-      if (remainingPaymentAmount <= 0) return;
-      const allocationAmount = Math.min(remainingPaymentAmount, invoice.remainingPayableAmount);
-      if (allocationAmount > 0) {
-        nextAllocations[invoice.transaction.id] = String(allocationAmount);
-        remainingPaymentAmount -= allocationAmount;
-      }
+    // Oldest due first (due = purchase date + supplier credit days);
+    // manual edits afterwards still override. Any excess stays
+    // unallocated and is the supplier's explicit advance.
+    const { allocations, advance } = allocateOldestDueFirst({
+      amount: paymentAmount,
+      openInvoices: unpaidPurchaseInvoicesForSelectedPaymentSupplier.map((invoice) => ({
+        id: invoice.transaction.id,
+        remainingPayable: invoice.remainingPayableAmount,
+        purchaseDate: invoice.purchaseDate,
+        dueDate: dueDateOf({
+          supplierId: invoice.transaction.supplier_id,
+          remainingPayable: invoice.remainingPayableAmount,
+          purchaseDate: invoice.purchaseDate,
+          creditDays: invoice.supplier?.credit_days ?? null,
+        }),
+      })),
     });
+    const nextAllocations: Record<string, string> = {};
+    allocations.forEach(({ id, amount }) => { nextAllocations[id] = String(amount); });
 
     setSupplierPaymentError(null);
+    setSupplierPaymentMessage(advance > 0
+      ? `Allocated oldest due first. ${formatBooksMoney(advance)} extra will stay as this supplier's advance.`
+      : null);
     setSupplierPaymentAllocationsByInvoice(nextAllocations);
   };
 
@@ -7696,7 +7717,7 @@ export default function Home() {
 
       const { data, error } = await supabase
         .from("sales_returns")
-        .select("id, organization_id, return_number, customer_id, sales_transaction_id, return_date, reason, status, created_by_profile_id, created_at, updated_at, request_key")
+        .select("*")
         .eq("organization_id", orgId)
         .order("created_at", { ascending: false });
 
@@ -7773,7 +7794,7 @@ export default function Home() {
 
       const { data, error } = await supabase
         .from("sales_return_items")
-        .select("id, sales_return_id, product_id, quantity, unit_price, discount, unit_mode, batch_number, expiry_date, created_at")
+        .select("*")
         .in("sales_return_id", ids)
         .order("created_at", { ascending: true });
 
@@ -9217,14 +9238,16 @@ export default function Home() {
   const [srReturnDate, setSrReturnDate] = useState(toDateInputValue(new Date()));
   const [srReturnReason, setSrReturnReason] = useState("");
   const [srRefundMethod, setSrRefundMethod] = useState<"cash" | "card" | "bank" | "credit_adjust">("cash");
+  const [srRefundAccountId, setSrRefundAccountId] = useState<string | null>(null);
   const [srSalesTransactionId, setSrSalesTransactionId] = useState("");
   const [srInvoiceSearch, setSrInvoiceSearch] = useState("");
   const [srInvoiceOpen, setSrInvoiceOpen] = useState(false);
   const [srInvoiceHighlight, setSrInvoiceHighlight] = useState(0);
-  const [srLines, setSrLines] = useState<(SalesLine & { available?: string })[]>([]);
+  const [srLines, setSrLines] = useState<(SalesLine & { available?: string; condition?: "sellable" | "damaged" })[]>([]);
   const [srMessage, setSrMessage] = useState<string | null>(null);
   const [srError, setSrError] = useState<string | null>(null);
   const [srLoading, setSrLoading] = useState(false);
+  const [settlingId, setSettlingId] = useState<string | null>(null);
 
   const [salesReportRange, setSalesReportRange] = useState("this_month");
   const [profitLossStartDate, setProfitLossStartDate] = useState(currentMonthRange.start);
@@ -9502,6 +9525,7 @@ export default function Home() {
     if (sectionId === "dashboard") return true;
     if (isOwner()) return true;
     if (sectionId === "customers") return false;
+    if (sectionId === "suppliers" && workspaceAccess?.mode !== "wizard" && workspaceAccess?.mode !== "legacy") return false;
     if (workspaceAccess?.mode === "wizard") return wizardSectionAllowed(workspaceAccess.actions, sectionId);
     if (workspaceAccess?.mode !== "legacy") return false;
     const requiredPermission = sectionPermissionMap[sectionId];
@@ -9516,7 +9540,7 @@ export default function Home() {
   };
   const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
-    () => navigationItems.filter((item) => item.id !== "customer-credit" && item.id !== "customer-payments" && item.id !== "products" && item.id !== "brands" && item.id !== "categories" && canAccessSection(item.id)),
+    () => navigationItems.filter((item) => !["customer-credit", "customer-payments", "products", "brands", "categories", "purchases", "supplier-payments", "supplier-ledger"].includes(item.id) && (item.id === "suppliers" ? (canAccessSection("suppliers") || canAccessSection("purchases") || canAccessSection("supplier-payments") || canAccessSection("supplier-ledger")) : canAccessSection(item.id))),
     // canAccessSection uses the server access mode, current role and legacy row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentProfile?.role, currentStaffPermission, workspaceAccess],
@@ -10114,7 +10138,7 @@ export default function Home() {
         try {
           const { data, error } = await supabase
             .from("purchase_items")
-            .select("id, purchase_transaction_id, product_id, quantity, purchase_price, selling_price, unit_mode, batch_number, expiry_date")
+            .select("id, purchase_transaction_id, product_id, quantity, purchase_price, selling_price, unit_mode, batch_number, expiry_date, allocated_expense_amount, landed_unit_cost, created_at")
             .eq("organization_id", orgId)
             .order("id", { ascending: true });
           if (error) throw error;
@@ -10562,6 +10586,9 @@ export default function Home() {
             quantityDelta: qty,
             reason: "Bulk add-to-stock (opening stock / restock upload)",
             createdByProfileId: currentProfile?.id ?? null,
+            refundMethod: srRefundMethod,
+            refundPaymentAccountId: srRefundMethod === "bank" || srRefundMethod === "card" ? srRefundAccountId : null,
+            refundDate: srReturnDate || null,
           }),
         });
         const result = await response.json();
@@ -11950,6 +11977,8 @@ export default function Home() {
         payment_type: purchasePaymentType,
         ...(paymentParts ? { payment_parts: paymentParts.parts } : {}),
         lines: invoiceLines,
+        expense_lines: purchaseExpenseLines.filter((e) => Number(e.amount) > 0)
+          .map((e) => ({ expense_type: e.expense_type, amount: Number(e.amount), notes: e.notes.trim() || null, payee_type: e.payee_type, payment_account_id: e.payment_account_id })),
         // Slice 06E: account paid from (Cash = nulls). Travels with the
         // offline local row too, so a synced purchase keeps its account.
         paymentAccountId: !paymentParts && purchasePaymentType !== "credit" && purchaseTotalForAccount > 0 ? purchaseAccount?.paymentAccountId ?? null : null,
@@ -11989,7 +12018,7 @@ export default function Home() {
         if (paymentParts) setPurchaseMultiplePayment(false);
         setSelectedSupplierId(null);
         setSupplierInvoiceNumber("");
-        setPurchaseLines([]);
+        setPurchaseLines([]); setPurchaseExpenseLines([]);
         setPurchasePaymentType(PURCHASE_PAYMENT_TYPE_DEFAULT);
         await refreshPendingPurchases();
         return true;
@@ -12046,7 +12075,7 @@ export default function Home() {
         if (paymentParts) setPurchaseMultiplePayment(false);
         setSelectedSupplierId(null);
         setSupplierInvoiceNumber("");
-        setPurchaseLines([]);
+        setPurchaseLines([]); setPurchaseExpenseLines([]);
         setPurchasePaymentType(PURCHASE_PAYMENT_TYPE_DEFAULT);
         return;
       }
@@ -12069,7 +12098,7 @@ export default function Home() {
       setPurchaseExpenseStatusMessage(null);
       setSelectedSupplierId(null);
       setSupplierInvoiceNumber("");
-      setPurchaseLines([]);
+      setPurchaseLines([]); setPurchaseExpenseLines([]);
       setPurchasePaymentType(PURCHASE_PAYMENT_TYPE_DEFAULT);
       fetchPurchaseTransactions();
       fetchPurchaseItems();
@@ -13395,7 +13424,7 @@ export default function Home() {
   const handleAddSrLine = () => {
     setSrLines([
       ...srLines,
-      { product_id: null, quantity: "", selling_price: "", discount: "", batch_number: "", expiry_date: "" },
+      { product_id: null, quantity: "", selling_price: "", discount: "", batch_number: "", expiry_date: "", condition: "sellable" as const },
     ]);
   };
 
@@ -13450,6 +13479,7 @@ export default function Home() {
         return {
           ...line,
           available: line.quantity,
+          condition: "sellable" as const,
           quantity: "",
           selling_price: item?.selling_price != null ? String(item.selling_price) : "",
           discount: item?.discount != null ? String(item.discount) : "",
@@ -13478,6 +13508,13 @@ export default function Home() {
       ? "Quantity exceeds the available balance."
     : returnValidation.ok ? "" : returnValidation.errors[0];
 
+  const refundMethodLabel = (m?: string | null) => m === "cash" ? "Cash refund (excess only)" : m === "card" ? "Card refund (excess only)" : m === "bank" ? "Bank / account refund (excess only)" : m === "credit_adjust" ? "Customer credit (excess only, after invoice balance)" : "Refund not recorded";
+  const srRefundValid = !returnHint && chosenReturnLines.length > 0;
+  const srRefundAmount = srRefundValid
+    ? Math.max(0, chosenReturnLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0))
+    : 0;
+  const srRefundIsFull = srLines.length > 0 && srLines.every(line =>
+    line.available == null || Number(line.quantity || 0) >= Number(line.available));
   const handleCreateSalesReturn = async () => {
     if (returnHint) return;
     if (!requireOrganization("create sales return")) {
@@ -13502,6 +13539,8 @@ export default function Home() {
       returnDate: srReturnDate || null,
       reason: srReturnReason.trim() || null,
       refundMethod: srRefundMethod,
+      refundPaymentAccountId: srRefundMethod === "bank" || srRefundMethod === "card" ? srRefundAccountId : null,
+      refundDate: srReturnDate || null,
       refundAmount: Math.max(0, chosenReturnLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0)),
       lines: chosenReturnLines
         .filter((line) => line.product_id)
@@ -13513,6 +13552,7 @@ export default function Home() {
           unitMode: line.unit_mode ?? "main",
           batchNumber: line.batch_number?.trim() || null,
           expiryDate: line.expiry_date || null,
+          condition: line.condition === "damaged" ? "damaged" : "sellable",
         })),
     };
     // Slice S7 — desktop offline (or a POST that never reaches the
@@ -13541,7 +13581,7 @@ export default function Home() {
       const linkedReturnSale = srSalesTransactionId
         ? salesTransactions.find((item) => String(item.id) === String(srSalesTransactionId))
         : undefined;
-      const returnDrawerEvent = drawerEventTypeForReturn({ linkedPaymentType: linkedReturnSale?.payment_type ?? null });
+      const returnDrawerEvent = srRefundMethod === "cash" ? drawerEventTypeForReturn({ linkedPaymentType: "cash" }) : null; void linkedReturnSale;
       if (returnDrawerEvent) {
         const refundAmount = chosenReturnLines.reduce(
           (sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount),
@@ -13561,6 +13601,7 @@ export default function Home() {
       setSrInvoiceSearch("");
       setSrReturnDate(toDateInputValue(new Date()));
       setSrReturnReason("");
+      setSrRefundMethod("cash"); setSrRefundAccountId(null);
       setSrLines([]);
       await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
     };
@@ -13590,6 +13631,9 @@ export default function Home() {
             salesTransactionId: srSalesTransactionId || null,
             returnDate: srReturnDate || null,
             reason: srReturnReason.trim() || null,
+            refundMethod: srRefundMethod,
+            refundPaymentAccountId: srRefundMethod === "bank" || srRefundMethod === "card" ? srRefundAccountId : null,
+            refundDate: srReturnDate || null,
             createdByProfileId: currentProfile?.id ?? null,
             lines: chosenReturnLines
               .filter((line) => line.product_id)
@@ -13601,6 +13645,7 @@ export default function Home() {
                 unitMode: line.unit_mode ?? "main",
                 batchNumber: line.batch_number?.trim() || null,
                 expiryDate: line.expiry_date || null,
+                condition: line.condition === "damaged" ? "damaged" : "sellable",
               })),
           }),
         });
@@ -13635,6 +13680,7 @@ export default function Home() {
           sales_transaction_id: srSalesTransactionId || null,
           return_number: result.returnNumber,
           line_count: chosenReturnLines.filter((line) => line.product_id).length,
+          refund_method: srRefundMethod, refund_amount: srRefundAmount,
         },
       });
 
@@ -13654,6 +13700,7 @@ export default function Home() {
       setSrInvoiceSearch("");
       setSrReturnDate(toDateInputValue(new Date()));
       setSrReturnReason("");
+      setSrRefundMethod("cash"); setSrRefundAccountId(null);
       setSrLines([]);
       await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
       await fetchInventoryTransactions();
@@ -13727,6 +13774,28 @@ export default function Home() {
     }
   };
 
+  // Refund recovery / landed-payee settlement (migration delta RPCs).
+  // Errors surface as a message; nothing is marked locally on failure.
+  const handleMarkRefundRecovered = async (returnId: string) => {
+    if (!currentOrganizationId || settlingId) return;
+    setSettlingId(returnId); setSrError(null);
+    const { error } = await supabase.rpc("mark_refund_recovered", { p_org: currentOrganizationId, p_sales_return: returnId });
+    setSettlingId(null);
+    if (error) { setSrError(error.message); return; }
+    setSrMessage(t('sell.markRecovered'));
+    await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
+  };
+  const handleSettlePurchaseExpense = async (expenseId: string) => {
+    if (!currentOrganizationId || settlingId) return;
+    setSettlingId(expenseId); setPurchaseExpenseStatusMessage(null);
+    // p_account null = cash settlement.
+    const { error } = await supabase.rpc("settle_purchase_expense", { p_org: currentOrganizationId, p_expense: expenseId, p_account: null });
+    setSettlingId(null);
+    if (error) { setPurchaseExpenseStatusMessage(error.message); return; }
+    setPurchaseExpenseStatusMessage(t('suppliers.markSettled'));
+    await fetchExpenses(currentOrganizationId);
+  };
+
   const handlePrintSalesReturn = (returnId: string) => {
     const salesReturn = salesReturns.find((item) => item.id === returnId);
     if (!salesReturn) return;
@@ -13742,7 +13811,7 @@ export default function Home() {
         const discount = safeNumber(item.discount);
         const unit = item.unit_mode === "subunit" ? unitLabelFor(product, "subunit") : unitLabelFor(product, "main");
         return {
-          productName: product?.name ?? t('sell.unknownProduct'),
+          productName: `${product?.name ?? t('sell.unknownProduct')}${(item as { condition?: string }).condition === "damaged" ? ` (${t('sell.conditionDamaged')})` : ""}`,
           quantity: safeNumber(item.quantity),
           unit,
           priceText: formatBooksMoney(unitPrice),
@@ -13766,6 +13835,12 @@ export default function Home() {
         <thead>${renderHeaderRows([t('sell.product'), t('sell.quantity'), t('buy.unitPrice'), t('buy.lineTotal')])}</thead>
         <tbody>${lineRowsHtml}</tbody>
       </table>
+      <div class="summary">
+        <p><strong>Refund total:</strong> ${escapeHtml(formatBooksMoney(salesReturn.refund_amount != null ? safeNumber(salesReturn.refund_amount) : lineItems.reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0)))}</p>
+        <p><strong>Refund method:</strong> ${escapeHtml(refundMethodLabel(salesReturn.refund_method))}${salesReturn.refund_status === "reversed" ? " (reversed)" : ""}</p>
+        ${(() => { const dq = lineItems.filter((i) => (i as { condition?: string }).condition === "damaged").reduce((s, i) => s + safeNumber(i.quantity), 0); return dq > 0 ? `<p><strong>${escapeHtml(t('sell.damagedQty').replace('{qty}', String(dq)))}</strong></p>` : ""; })()}
+        ${salesReturn.sales_transaction_id ? `<p><strong>Source invoice:</strong> ${escapeHtml(salesTransactions.find((tx) => tx.id === salesReturn.sales_transaction_id)?.invoice_number ?? "-")}</p>` : ""}
+      </div>
       ${salesReturn.reason ? `<div class="summary"><p><strong>${t('sell.reasonLabel')}:</strong> ${escapeHtml(salesReturn.reason)}</p></div>` : ""}
       ${businessPrintFooterHtml()}`
     );
@@ -15136,6 +15211,55 @@ export default function Home() {
       reorderLevel: product.reorder_level ?? 0,
     };
   });
+  // FIFO landed-cost valuation inputs — ONE set shared by Dashboard and
+  // BI so both figures are identical. Batches = purchase items (landed
+  // unit cost, falling back to purchase price; null = cost unknown,
+  // never zero). Quantities/costs are normalised to main units.
+  // Net sold = sales items minus sellable returns (damaged returns do
+  // not go back into stock, so they stay consumed); sales items are
+  // loaded in page state, so no received-minus-stock approximation.
+  const fifoProductsById = new Map(products.map((product) => [String(product.id), product]));
+  const fifoNetSoldByProduct: Record<string, number> = {};
+  for (const item of salesItems) {
+    const key = String(item.product_id);
+    fifoNetSoldByProduct[key] = (fifoNetSoldByProduct[key] ?? 0)
+      + quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack);
+  }
+  for (const item of salesReturnItems) {
+    if ((item as { condition?: string }).condition === "damaged") continue;
+    if (salesReturns.find((r) => r.id === item.sales_return_id)?.status === "cancelled") continue;
+    const key = String(item.product_id);
+    fifoNetSoldByProduct[key] = Math.max(0, (fifoNetSoldByProduct[key] ?? 0)
+      - quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack));
+  }
+  const fifoPurchaseTxById = new Map(purchaseTransactions.map((tx) => [String(tx.id), tx]));
+  const fifoBatches = purchaseItems.map((item) => {
+    const product = fifoProductsById.get(String(item.product_id));
+    const perPack = safeNumber(product?.units_per_pack);
+    const rawCost = item.landed_unit_cost ?? item.purchase_price ?? null;
+    const landedUnitCost = rawCost == null ? null
+      : item.unit_mode === "subunit" && perPack > 0 ? safeNumber(rawCost) * perPack : safeNumber(rawCost);
+    const tx = fifoPurchaseTxById.get(String(item.purchase_transaction_id));
+    const createdAt = item.created_at ?? tx?.purchase_date ?? tx?.created_at ?? "";
+    return {
+      productId: item.product_id,
+      purchaseItemId: String(item.id),
+      batchNumber: item.batch_number ?? null,
+      quantity: quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", product?.units_per_pack),
+      receivedQty: quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", product?.units_per_pack),
+      landedUnitCost,
+      purchasePrice: item.purchase_price ?? null,
+      unitCost: landedUnitCost,
+      createdAt,
+      receivedAt: createdAt,
+    };
+  });
+  // Oversell / unknown batch cost: flagged, never valued at zero.
+  const unresolvedCostProductIds = new Set<string>([
+    ...products.filter((product) => safeNumber(product.current_stock ?? 0) < 0).map((product) => String(product.id)),
+    ...fifoBatches.filter((batch) => batch.landedUnitCost == null).map((batch) => String(batch.productId)),
+  ]);
+  const fifoBasisLabel = `${t('stock.fifoLandedBasis')}${FIFO_VALUATION_CUTOVER ? ` · ${String(FIFO_VALUATION_CUTOVER)}` : ""}`;
   const thirtyDaysAgo = new Date();
   thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
   const thirtyDaysAgoValue = toDateInputValue(thirtyDaysAgo);
@@ -15360,6 +15484,20 @@ export default function Home() {
     };
   });
 
+  // Supplier-billed landed expenses are supplier payable on top of
+  // invoice payables. Transporter/employee payees never touch this.
+  const supplierBilledLandedBySupplierId = expenses.reduce<Record<string, number>>((acc, expense) => {
+    if (expense.payee_type === "supplier_billed" && expense.supplier_id) {
+      acc[expense.supplier_id] = (acc[expense.supplier_id] ?? 0) + safeNumber(expense.amount);
+    }
+    return acc;
+  }, {});
+  const employeeReimbursementPending = expenses
+    .filter((e) => e.payee_type === "employee_paid" && e.reimbursement_status === "pending")
+    .reduce((sum, e) => sum + safeNumber(e.amount), 0);
+  const transporterInvoicedPayable = expenses
+    .filter((e) => e.payee_type === "transporter_invoiced")
+    .reduce((sum, e) => sum + safeNumber(e.amount), 0);
   // Payables per supplier
   const payablesStats = suppliers.map((supplier) => {
     const purchases = purchaseTransactions.filter(tx => tx.supplier_id === supplier.id);
@@ -15384,7 +15522,7 @@ export default function Home() {
           supplierPaymentAllocationByPurchaseTransaction[transactionId]?.remainingPayableAmount ?? 0
         ),
       0
-    );
+    ) + (supplierBilledLandedBySupplierId[supplier.id] ?? 0);
 
     return {
       supplierId: supplier.id,
@@ -15400,11 +15538,37 @@ export default function Home() {
   // export read this instead of the dead suppliers.outstanding_balance
   // column (always 0.00: no trigger and no writer ever updates it).
   const payablesRemainingBySupplierId = payableBySupplierId(payablesStats);
-  const supplierCards = activeSection === "supplier-ledger" && !selectedSupplierLedgerId
+  const supplierCards = (activeSection === "supplier-ledger" || (activeSection === "suppliers" && supplierTab === "ledger" && !profileSupplierId)) && !selectedSupplierLedgerId
     ? payablesStats.filter(p => !owingSuppliersOnly || p.remainingPayable > 0)
         .sort((a, b) => b.remainingPayable - a.remainingPayable || a.supplierName.localeCompare(b.supplierName))
     : [];
   const selectedSupplierBalance = payablesStats.find(p => p.supplierId === selectedSupplierLedgerId);
+  // Suppliers summary: advances are per supplier, never netted across
+  // suppliers. Advance = unapplied payment pool + explicit allocation
+  // beyond invoice value. Due date = purchase date + supplier credit
+  // days; no credit terms = payable but not overdue/due-soon.
+  const supplierAdvanceBySupplierId = suppliers.reduce<Record<string, number>>((acc, supplier) => {
+    const ignored = purchaseTransactions
+      .filter((tx) => tx.supplier_id === supplier.id)
+      .reduce((sum, tx) => sum + Math.max(0, supplierPaymentAllocationByPurchaseTransaction[tx.id]?.ignoredAllocatedAmount ?? 0), 0);
+    acc[supplier.id] = Math.max(0, remainingLegacySupplierPaymentPoolBySupplier[supplier.id] ?? 0) + ignored;
+    return acc;
+  }, {});
+  const suppliersSummaryBase = computeSuppliersSummary({
+    today: toDateInputValue(new Date()),
+    advanceBySupplier: supplierAdvanceBySupplierId,
+    openInvoices: purchaseTransactions.map((tx) => ({
+      supplierId: tx.supplier_id,
+      remainingPayable: supplierPaymentAllocationByPurchaseTransaction[tx.id]?.remainingPayableAmount ?? 0,
+      purchaseDate: tx.purchase_date ?? getDateOnly(tx.created_at),
+      creditDays: suppliers.find((sup) => sup.id === tx.supplier_id)?.credit_days ?? null,
+    })),
+  });
+  const suppliersSummary = {
+    ...suppliersSummaryBase,
+    totalPayable: suppliersSummaryBase.totalPayable
+      + Object.values(supplierBilledLandedBySupplierId).reduce((a, b) => a + b, 0),
+  };
   const selectedSupplierLedgerPurchaseTransactions = purchaseTransactions.filter(
     (transaction) => transaction.supplier_id === selectedSupplierLedgerId
   );
@@ -15473,6 +15637,23 @@ export default function Home() {
           credit: supplierLedgerReturnValueByReturnId[purchaseReturn.id] ?? 0,
         };
       }),
+    ...expenses
+      .filter((expense) => expense.payee_type === "supplier_billed"
+        && expense.supplier_id === selectedSupplierLedgerId)
+      .map((expense) => {
+        const timestamp = getUsableTimestamp(expense.expense_date, expense.created_at);
+        return {
+          id: `landed-${expense.id}`,
+          date: getDateOnly(timestamp.value),
+          eventTimestamp: timestamp.value,
+          eventTime: timestamp.time,
+          eventType: "purchase" as const,
+          reference: "Supplier-billed purchase expense",
+          notes: expense.expense_type ?? "Landed cost billed by supplier",
+          debit: safeNumber(expense.amount),
+          credit: 0,
+        };
+      }),
     ...selectedSupplierLedgerPayments.map((payment) => {
       const timestamp = getUsableTimestamp(payment.payment_date, payment.created_at);
       const paymentId = String(payment.id ?? "");
@@ -15518,10 +15699,13 @@ export default function Home() {
   // every ledger entry (debit − credit), not purchases − payments −
   // returns — a cash purchase's "Paid at entry" credit must net its
   // debit to zero instead of inflating what is owed.
-  const supplierLedgerCurrentBalance = supplierLedgerEntriesInDateRange.reduce(
-    (sum, entry) => sum + entry.debit - entry.credit,
-    0
+  const supplierLedgerPeriod = ledgerPeriod(
+    supplierLedgerRawEntries,
+    supplierLedgerStartDate || null,
+    supplierLedgerEndDate || null
   );
+  const supplierLedgerOpeningBalance = supplierLedgerPeriod.opening;
+  const supplierLedgerCurrentBalance = supplierLedgerPeriod.closing;
   const supplierLedgerUnallocatedPayments = selectedSupplierLedgerPayments
     .filter((payment) =>
       isDateInRange(
@@ -15542,7 +15726,7 @@ export default function Home() {
     }, 0);
   const supplierLedgerEntries: SupplierLedgerDisplayEntry[] = supplierLedgerEntriesInDateRange
     .reduce<SupplierLedgerDisplayEntry[]>((entries, entry) => {
-      const previousBalance = entries[entries.length - 1]?.runningBalance ?? 0;
+      const previousBalance = entries[entries.length - 1]?.runningBalance ?? supplierLedgerOpeningBalance;
       entries.push({
         id: entry.id,
         date: entry.date,
@@ -15563,13 +15747,11 @@ export default function Home() {
   const totalSuppliers = suppliers.length;
   const totalReceivables = receivablesStats.reduce((sum, customer) => sum + customer.outstanding, 0);
   const totalPayables = payablesStats.reduce((sum, supplier) => sum + supplier.remainingPayable, 0);
-  // Inventory value uses the ONE shared cost basis (src/lib/inventory/
-  // valuation.ts, M1 decision 1): stock × last purchase price, unknown cost
-  // contributes 0 (never a silent selling-price fallback), negative stock
-  // clamps at 0. Business Intelligence consumes the same computation, so
-  // the two figures are identical by construction. Unknown-cost stock is
-  // surfaced separately below as a flagged estimate.
-  const inventoryValuation = computeInventoryValuation(inventoryStats);
+  // Inventory value uses FIFO landed-cost batches (Umair, 31 Dec 2026,
+  // superseding the 22 Oct last-price basis; no historical profit
+  // rewrite). Unknown-cost stock is flagged, never valued at zero or
+  // selling price. BI consumes the same inputs, so figures match.
+  const inventoryValuation = computeFifoInventoryValuation(inventoryStats, fifoBatches, fifoNetSoldByProduct);
   const inventoryValue = inventoryValuation.totalValue;
   // Low stock comes from the ONE shared classifier (stockStatusFor, M1
   // decision 2): only "urgent_reorder" counts — stock above zero but at or
@@ -16211,15 +16393,7 @@ export default function Home() {
     // valuation.ts, M1 decision 1), computed over the full product list —
     // not the BI-filtered productAnalytics subset — so this figure always
     // equals the Dashboard's Inventory Value.
-    const inventoryValuation = computeInventoryValuation(
-      products.map((product) => ({
-        productId: product.id,
-        productName: product.name,
-        currentStock: safeNumber(product.current_stock ?? 0),
-        lastPurchasePrice: product.last_purchase_price,
-        defaultSellingPrice: product.default_selling_price,
-      }))
-    );
+    const inventoryValuation = computeFifoInventoryValuation(inventoryStats, fifoBatches, fifoNetSoldByProduct);
     const inventoryStockValue = inventoryValuation.totalValue;
     const topCustomersBySales = customerAnalytics.slice().sort((a, b) => b.totalSales - a.totalSales).slice(0, 10);
     const topCustomersByPayments = customerAnalytics.slice().sort((a, b) => b.paymentsReceived - a.paymentsReceived).slice(0, 10);
@@ -16850,10 +17024,14 @@ export default function Home() {
   const totalRecordedExpenses = purchaseLinkedExpenses + operatingExpenses;
   const grossProfitOnCostedSales =
     profitLossTotals.costedSalesRevenue - profitLossTotals.knownCostOfGoodsSold;
+  // Capitalised purchase-linked (landed) expenses are NOT subtracted
+  // here: they sit in inventory/landed cost and reach profit through
+  // COGS when the batch sells. Subtracting them now too would
+  // double-count. Only operating expenses reduce net profit.
   const mvpNetProfit =
     profitLossTotals.totalRevenue -
     profitLossTotals.knownCostOfGoodsSold -
-    totalRecordedExpenses;
+    operatingExpenses;
   const costCoverage =
     profitLossTotals.totalRevenue > 0
       ? (profitLossTotals.costedSalesRevenue / profitLossTotals.totalRevenue) * 100
@@ -20233,7 +20411,7 @@ export default function Home() {
       </div>
       <table>
         <thead>${renderHeaderRows([t('money.date'), t('buy.reference'), t('sell.notesLabel'), t('buy.debit'), t('buy.credit'), t('buy.runningBalance')])}</thead>
-        <tbody>${renderRows([["-", t('print.openingBalance'), t('buy.openingBalanceNote'), formatBooksMoney(0), formatBooksMoney(0), formatBooksMoney(0)], ...ledgerRows])}</tbody>
+        <tbody>${renderRows([["-", t('print.openingBalance'), t('buy.openingBalanceNote'), formatBooksMoney(0), formatBooksMoney(0), formatBooksMoney(supplierLedgerOpeningBalance)], ...ledgerRows])}</tbody>
       </table>
       ${businessPrintFooterHtml()}`
     );
@@ -20712,7 +20890,13 @@ export default function Home() {
     fetchInventoryTransactions();
   };
 
-  const handleSectionChange = (sectionId: SectionId, settingsTarget: SettingsPage = "home") => {
+  const handleSectionChange = (sectionIdIn: SectionId, settingsTarget: SettingsPage = "home") => {
+    // Suppliers is one section: old Purchasing/Payments/Ledger entries
+    // land on the matching supplier tab instead of a separate screen.
+    if (sectionIdIn === "purchases" || sectionIdIn === "supplier-payments" || sectionIdIn === "supplier-ledger") {
+      setSupplierTab(sectionIdIn === "purchases" ? "purchases" : sectionIdIn === "supplier-payments" ? "payments" : "ledger");
+    }
+    const sectionId: SectionId = sectionIdIn === "purchases" || sectionIdIn === "supplier-payments" || sectionIdIn === "supplier-ledger" ? "suppliers" : sectionIdIn;
     // Slice 02: leaving Business Settings (or switching its subpage via
     // hash/back-forward) with unsaved edits asks first. Cancelling
     // restores the settings hash so URL and screen stay in sync.
@@ -20750,7 +20934,7 @@ export default function Home() {
     }
     const sectionChanged = activeSectionRef.current !== sectionId;
     if (sectionId !== "customers") setDirectoryStatus("");
-    if (sectionId !== "supplier-ledger") setOwingSuppliersOnly(false);
+    if (sectionIdIn !== "supplier-ledger") setOwingSuppliersOnly(false);
     setActiveSection(sectionId);
     setMobileMenuOpen(false);
     if (typeof window !== "undefined") {
@@ -22601,7 +22785,7 @@ export default function Home() {
           description: t('summary.inventoryDesc'),
           onOpen: () => handleSectionChange("inventory"),
           metrics: [
-            { label: t('summary.stockValue'), value: money(inventoryValue), readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
+            { label: `${t('summary.stockValue')} (${fifoBasisLabel})`, value: money(inventoryValue), readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
             ...(inventoryValuation.unknownCostProductCount > 0 ? [{ label: t('stock.unknownCost'), value: t('stock.unknownCostDetail').replace('{count}', String(inventoryValuation.unknownCostProductCount)).replace('{units}', String(inventoryValuation.unknownCostUnits)).replace('{amount}', money(inventoryValuation.unknownCostSellingEstimate)), tone: "warning" as const, readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") }] : []),
             { label: t('summary.lowStock'), value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warning" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
             { label: t('summary.outOfStock'), value: String(reorderRecommendationSummary.outOfStockCount), tone: reorderRecommendationSummary.outOfStockCount > 0 ? "danger" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
@@ -22708,6 +22892,96 @@ export default function Home() {
   // of line discounts, unknown-cost lines excluded and disclosed — the
   // same honest split as the Today's Profit KPI (todayProfitTotals).
   const profitTrend = buildProfitTrendData(businessIntelligenceAnalytics.dailyTrends);
+  const profileSupplier = profileSupplierId ? suppliers.find((item) => item.id === profileSupplierId) ?? null : null;
+  const openSupplierProfile = (supplierId: string, tab: typeof supplierTab = "overview") => {
+    setProfileSupplierId(supplierId); setSupplierTab(tab);
+    setSelectedSupplierId(supplierId); setSelectedSupplierPaymentId(supplierId); setSelectedSupplierLedgerId(supplierId);
+  };
+  const supplierProfilePurchases = profileSupplier ? purchaseTransactions.filter((tx) => tx.supplier_id === profileSupplier.id) : [];
+  const supplierPurchaseTotalIn = (from: string, to: string) => supplierProfilePurchases.reduce((sum, tx) => {
+    const d = getDateOnly(tx.purchase_date) ?? getDateOnly(tx.created_at) ?? "";
+    return d >= from && d <= to ? sum + safeNumber(tx.total_amount) : sum;
+  }, 0);
+  const supplierMonthKey = (offset: number) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - offset); return d.toISOString().slice(0, 7); };
+  const supplierMonthlyTrend = [5, 4, 3, 2, 1, 0].map((offset) => {
+    const key = supplierMonthKey(offset);
+    return { key, total: supplierProfilePurchases.reduce((sum, tx) => ((getDateOnly(tx.purchase_date) ?? getDateOnly(tx.created_at) ?? "").startsWith(key) ? sum + safeNumber(tx.total_amount) : sum), 0) };
+  });
+  const supplierProfileExpenses = profileSupplier ? expenses.filter((e) => e.supplier_id === profileSupplier.id || supplierProfilePurchases.some((tx) => tx.id === e.purchase_transaction_id)) : [];
+  const supplierDetailHeader = profileSupplier ? (
+    <section className="workspace-section mb-4">
+      <button type="button" className="mb-2 min-h-11 rounded border border-border px-3 py-2 text-sm" onClick={() => { setProfileSupplierId(null); setSupplierTab("overview"); }}>{t('buy.allSuppliers')}</button>
+      <h2 className="text-2xl font-semibold text-foreground">{profileSupplier.supplier_name}</h2>
+      <p className="text-sm text-foreground/80">{[profileSupplier.contact_person, profileSupplier.phone, profileSupplier.city, profileSupplier.area].filter(Boolean).join(" · ") || t('suppliers.noContactDetails')}</p>
+      <p className="mt-1 text-sm font-medium">{t('suppliers.payable')}: {formatBooksMoney(payablesRemainingBySupplierId[profileSupplier.id] ?? 0)}</p>
+      <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={t('suppliers.sectionsAria')}>
+        {([["overview", t('suppliers.overview')], ["purchases", t('suppliers.purchases')], ["payments", t('suppliers.payments')], ["ledger", t('suppliers.ledger')], ["expenses", t('suppliers.purchaseExpenses')]] as const).map(([tab, label]) => (
+          <button key={tab} type="button" role="tab" aria-selected={supplierTab === tab}
+            className={`min-h-11 rounded border px-3 py-2 text-sm ${supplierTab === tab ? "border-primary bg-primary text-white" : "border-border"}`}
+            onClick={() => openSupplierProfile(profileSupplier.id, tab)}>{label}</button>
+        ))}
+      </div>
+      {supplierTab === "overview" && (
+        <div className="mt-4 space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[[t('suppliers.purchasesToday'), supplierPurchaseTotalIn(toDateInputValue(new Date()), toDateInputValue(new Date()))],
+              [t('suppliers.thisMonth'), supplierPurchaseTotalIn(`${supplierMonthKey(0)}-01`, `${supplierMonthKey(0)}-31`)],
+              [t('suppliers.lastMonth'), supplierPurchaseTotalIn(`${supplierMonthKey(1)}-01`, `${supplierMonthKey(1)}-31`)],
+              [t('suppliers.thisYear'), supplierPurchaseTotalIn(`${new Date().getFullYear()}-01-01`, `${new Date().getFullYear()}-12-31`)]].map(([label, value]) => (
+              <div key={label as string} className="rounded border border-border bg-card p-4">
+                <div className="text-xs text-foreground/70">{label}</div>
+                <div className="text-lg font-semibold tabular-nums">{formatBooksMoney(value as number)}</div>
+              </div>))}
+          </div>
+          <div className="rounded border border-border bg-card p-4">
+            <div className="mb-2 text-sm font-medium">{t('suppliers.purchaseTrend')}</div>
+            <div className="flex items-end gap-2" aria-label="Monthly purchase totals">
+              {supplierMonthlyTrend.map((m) => { const max = Math.max(1, ...supplierMonthlyTrend.map((x) => x.total)); return (
+                <div key={m.key} className="flex flex-1 flex-col items-center gap-1">
+                  <div className="w-full rounded bg-primary/70" style={{ height: `${Math.max(4, (m.total / max) * 80)}px` }} title={`${m.key}: ${formatBooksMoney(m.total)}`} />
+                  <span className="text-[11px] text-foreground/70">{m.key.slice(5)}</span>
+                </div>); })}
+            </div>
+          </div>
+          {unresolvedCostProductIds.size > 0 && (
+            <p className="rounded border border-warning bg-warning/10 px-3 py-2 text-sm text-warning" role="status">
+              {t('stock.costUnconfirmed').replace('{count}', String(unresolvedCostProductIds.size))}
+            </p>
+          )}
+          <p className="text-sm text-foreground/80">Transactions: {supplierProfilePurchases.length} purchase(s) · Payments recorded: {supplierPayments.filter((pay) => pay.supplier_id === profileSupplier.id).length} · Purchase expenses: {formatBooksMoney(supplierProfileExpenses.reduce((sum, e) => sum + safeNumber(e.amount), 0))}</p>
+        </div>
+      )}
+      {supplierTab === "expenses" && (
+        <div className="mt-4 space-y-2">
+          {purchaseExpenseStatusMessage && <p className="text-sm text-foreground/80" role="status">{purchaseExpenseStatusMessage}</p>}
+          {supplierProfileExpenses.length === 0 ? <p className="text-sm text-foreground/80">No purchase-invoice expenses recorded yet. Transporter / third-party costs are shown here for landed cost; they are not goods-supplier payable unless billed by this supplier. Add transport/fuel on a purchase invoice, or record one from Expenses linked to the purchase.</p>
+          : supplierProfileExpenses.map((e) => {
+            const settleable = (e.payee_type === "employee_paid" && e.reimbursement_status === "pending")
+              || (e.payee_type === "transporter_invoiced" && !e.settled_at);
+            return (
+            <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card p-3 text-sm">
+              <span>{e.expense_type ?? "Expense"}{e.notes ? ` · ${e.notes}` : ""}{e.payee_type ? ` · ${String(e.payee_type).replace(/_/g, " ")}` : ""}{e.reimbursement_status ? ` · ${e.reimbursement_status}` : ""}</span>
+              <span className="flex items-center gap-2">
+                <span className="font-medium tabular-nums">{formatBooksMoney(safeNumber(e.amount))}</span>
+                {settleable && (
+                  <button type="button" disabled={settlingId === String(e.id)}
+                    onClick={() => void handleSettlePurchaseExpense(String(e.id))}
+                    className="min-h-11 rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5 disabled:opacity-60">
+                    {t('suppliers.markSettled')}
+                  </button>
+                )}
+              </span>
+            </div>); })}
+          <div className="pt-2 text-sm font-medium">{t('purchase.batch')} · {t('purchase.landedCost')}</div>
+          {purchaseItems.filter((item) => supplierProfilePurchases.some((tx) => String(tx.id) === String(item.purchase_transaction_id))).slice(0, 50).map((item) => (
+            <div key={item.id} className="flex flex-wrap justify-between gap-2 rounded border border-border bg-card p-3 text-sm">
+              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · {safeNumber(item.quantity)}</span>
+              <span className="font-medium tabular-nums">{item.landed_unit_cost != null ? formatBooksMoney(safeNumber(item.landed_unit_cost)) : item.purchase_price != null ? formatBooksMoney(safeNumber(item.purchase_price)) : t('purchase.costUnknown')}</span>
+            </div>))}
+        </div>
+      )}
+    </section>
+  ) : null;
 
   return (
     <DashboardLayout
@@ -23609,7 +23883,7 @@ export default function Home() {
               <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                 <h3 className="text-lg font-medium text-foreground">{t('bi.inventoryMovement')}</h3>
                 <div className="flex flex-col gap-0.5 sm:items-end">
-                  <span className="text-sm text-muted-foreground">{t('bi.estimatedStockValue')}: {formatBooksMoney(businessIntelligenceAnalytics.inventoryStockValue)}</span>
+                  <span className="text-sm text-muted-foreground">{t('bi.estimatedStockValue')} ({fifoBasisLabel}): {formatBooksMoney(businessIntelligenceAnalytics.inventoryStockValue)}</span>
                   {businessIntelligenceAnalytics.inventoryUnknownCost.productCount > 0 && (
                     <span className="text-xs text-warning-text">{t('stock.unknownCost')}: {t('stock.unknownCostDetail').replace('{count}', String(businessIntelligenceAnalytics.inventoryUnknownCost.productCount)).replace('{units}', String(businessIntelligenceAnalytics.inventoryUnknownCost.units)).replace('{amount}', formatBooksMoney(businessIntelligenceAnalytics.inventoryUnknownCost.sellingEstimate))}</span>
                   )}
@@ -25312,7 +25586,7 @@ export default function Home() {
 
         )}
         {isOwner() && salesTab === "history" && (
-<SaleHistoryViews transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
+<SaleHistoryViews returns={salesReturns} returnItems={salesReturnItems} transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
 )}
 {isOwner() && (!quickSaleMode || salesTab === "history") && (
 <RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
@@ -26082,18 +26356,29 @@ export default function Home() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
-                <span>Refund method (full refund)</span>
+                <span>Refund method ({srRefundIsFull ? "full refund" : "partial refund"})</span>
                 <select value={srRefundMethod} onChange={(e) => setSrRefundMethod(e.target.value as typeof srRefundMethod)} className="min-h-11 w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none">
-                  <option value="cash">Cash refund</option>
-                  <option value="card">Card refund</option>
-                  <option value="bank">Bank / account refund</option>
-                  <option value="credit_adjust">Adjust against credit balance</option>
+                  <option value="cash">Cash refund (excess only)</option>
+                  <option value="card">Card refund (excess only)</option>
+                  <option value="bank">Bank / account refund (excess only)</option>
+                  <option value="credit_adjust">Customer credit (excess only, after invoice balance)</option>
                 </select>
               </label>
               <div className="flex flex-col justify-end text-sm">
-                <span className="text-foreground/80">Refund amount (complete)</span>
-                <span className="text-lg font-semibold tabular-nums">{formatBooksMoney(Math.max(0, srLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0)))}</span>
+                <span className="text-foreground/80">Refund amount ({srRefundIsFull ? "full" : "partial"})</span>
+                <span className="text-lg font-semibold tabular-nums">{srRefundValid ? formatBooksMoney(srRefundAmount) : "—"}</span>
+                {!srRefundValid && chosenReturnLines.length > 0 ? <span className="text-xs text-warning">Fix the quantity above — no refund is payable yet.</span> : null}
               </div>
+              <p className="text-xs text-foreground/70 sm:col-span-2">{t('sell.refundExcessNote')}</p>
+              {srRefundMethod === "bank" || srRefundMethod === "card" ? (
+                <div className="sm:col-span-2">
+                  <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                    booksAmount={srRefundValid ? String(srRefundAmount) : ""}
+                    selectedId={srRefundAccountId ?? undefined}
+                    onUserSelect={(id) => setSrRefundAccountId(id)}
+                    onChange={() => undefined} />
+                </div>
+              ) : null}
             </div>
 
             <div className="border-t pt-4">
@@ -26211,6 +26496,22 @@ export default function Home() {
                             }}
                             className="rounded border border-border px-2 py-1 focus:border-ring focus:outline-none"
                           />
+                        </label>
+
+                        <label className="flex flex-col gap-1 text-xs text-foreground/80">
+                          <span>{t('sell.returnCondition')}</span>
+                          <select
+                            value={line.condition ?? "sellable"}
+                            onChange={(e) => {
+                              const newLines = [...srLines];
+                              newLines[index].condition = e.target.value === "damaged" ? "damaged" : "sellable";
+                              setSrLines(newLines);
+                            }}
+                            className="min-h-11 rounded border border-border px-2 py-1 focus:border-ring focus:outline-none"
+                          >
+                            <option value="sellable">{t('sell.conditionSellable')}</option>
+                            <option value="damaged">{t('sell.conditionDamaged')}</option>
+                          </select>
                         </label>
                       </div>
                       {/* Remove at the END of the line (Umair, 29 Dec 2026),
@@ -26345,10 +26646,24 @@ export default function Home() {
                             <div key={item.id}>
                               {product?.name ?? t('sell.unknownProduct')} × {formatQuantity(item.quantity)} {unitLabelFor(product, item.unit_mode ?? "main")}
                               {item.batch_number ? ` (${t('sell.batch')} ${item.batch_number})` : ""}
+                              {(item as { condition?: string }).condition === "damaged" ? ` · ${t('sell.conditionDamaged')}` : ""}
                             </div>
                           );
                         })}
                       </div>
+                    )}
+                    <div className="mt-1 text-xs font-medium text-foreground">
+                      {salesReturn.refund_method
+                        ? <>Refund: {formatBooksMoney(safeNumber(salesReturn.refund_amount))} · {refundMethodLabel(salesReturn.refund_method)}{salesReturn.refund_status === "reversed" ? " · reversed (return cancelled)" : ""}{salesReturn.refund_date ? ` · ${formatDate(salesReturn.refund_date)}` : ""}</>
+                        : <>Refund: {formatBooksMoney(items.reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0))} (from lines) · method not recorded</>}
+                    </div>
+                    {(() => { const dq = items.filter((i) => (i as { condition?: string }).condition === "damaged").reduce((s, i) => s + safeNumber(i.quantity), 0); return dq > 0 ? <div className="mt-1 text-xs font-medium text-warning">{t('sell.damagedQty').replace('{qty}', formatQuantity(dq))}</div> : null; })()}
+                    {(salesReturn as { refund_recovery_status?: string }).refund_recovery_status === "pending" && (
+                      <button type="button" disabled={settlingId === salesReturn.id}
+                        onClick={() => void handleMarkRefundRecovered(salesReturn.id)}
+                        className="mt-2 min-h-11 rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5 disabled:opacity-60">
+                        {t('sell.markRecovered')}
+                      </button>
                     )}
                     {salesReturn.reason && (
                       <div className="mt-1 text-xs text-muted-foreground/80">{t('sell.reasonLabel')}: {salesReturn.reason}</div>
@@ -27176,7 +27491,8 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "supplier-payments" && (
+        {activeSection === "suppliers" && profileSupplier && supplierTab === "payments" && supplierDetailHeader}
+        {((activeSectionAllowed && activeSection === "supplier-payments") || (activeSection === "suppliers" && supplierTab === "payments" && canAccessSection("supplier-payments"))) && (
         <section className="workspace-section trading-screen">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-2xl font-semibold text-foreground">{t('buy.supplierPayments')}</h2>
@@ -27578,7 +27894,7 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "supplier-ledger" && !selectedSupplierLedgerId && (
+        {((activeSectionAllowed && activeSection === "supplier-ledger") || (activeSection === "suppliers" && supplierTab === "ledger" && !profileSupplier && canAccessSection("supplier-ledger"))) && !selectedSupplierLedgerId && (
           <section className="workspace-section space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 className="text-3xl font-bold">{t('buy.supplierLedger')}</h1>
@@ -27601,7 +27917,7 @@ export default function Home() {
                 <LedgerCard key={p.supplierId} supplier name={p.supplierName} amount={p.remainingPayable}
                   open={() => {
                     applySupplierLedgerAllTime();
-                    setSelectedSupplierLedgerId(p.supplierId);
+                    openSupplierProfile(p.supplierId, "ledger");
                     handleSectionChange("supplier-ledger");
                   }}>
                   {p.overduePayable > 0 && <strong className="text-overdue">Overdue {formatBooksMoney(p.overduePayable)}</strong>}
@@ -27613,7 +27929,8 @@ export default function Home() {
             )}
           </section>
         )}
-        {activeSectionAllowed && activeSection === "supplier-ledger" && !!selectedSupplierLedgerId && (
+        {activeSection === "suppliers" && profileSupplier && supplierTab === "ledger" && supplierDetailHeader}
+        {((activeSectionAllowed && activeSection === "supplier-ledger") || (activeSection === "suppliers" && supplierTab === "ledger" && canAccessSection("supplier-ledger"))) && !!selectedSupplierLedgerId && (
         <section className="workspace-section trading-screen">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
@@ -27749,7 +28066,7 @@ export default function Home() {
                 <article className="workspace-panel rounded-xl border border-border bg-card p-4">
                   <div className="flex items-start justify-between gap-3">
                     <p className="font-medium text-foreground">{t('inventory.openingBalance')}</p>
-                    <p className="font-medium tabular-nums text-foreground">{formatBooksMoney(0)}</p>
+                    <p className="font-medium tabular-nums text-foreground">{formatBooksMoney(supplierLedgerOpeningBalance)}</p>
                   </div>
                   <p className="mt-1 text-sm text-muted-foreground">{t('buy.openingBalanceNote')}</p>
                   <dl className="mt-2 space-y-1 text-sm text-muted-foreground">
@@ -27791,7 +28108,7 @@ export default function Home() {
                       <td className="px-3 py-2">{t('buy.openingBalanceNote')}</td>
                       <td className="px-3 py-2">{formatBooksMoney(0)}</td>
                       <td className="px-3 py-2">{formatBooksMoney(0)}</td>
-                      <td className="px-3 py-2 font-medium text-foreground">{formatBooksMoney(0)}</td>
+                      <td className="px-3 py-2 font-medium text-foreground">{formatBooksMoney(supplierLedgerOpeningBalance)}</td>
                     </tr>
                     {supplierLedgerEntries.length === 0 ? (
                       <tr>
@@ -28048,7 +28365,7 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "supplier-ledger" && !!selectedSupplierLedgerId && (
+        {((activeSectionAllowed && activeSection === "supplier-ledger") || (activeSection === "suppliers" && supplierTab === "ledger" && !profileSupplier && canAccessSection("supplier-ledger"))) && !!selectedSupplierLedgerId && (
         <section className="workspace-section trading-screen">
           <h2 className="mb-4 text-2xl font-semibold text-foreground">{t('buy.payablesDashboard')}</h2>
           {suppliers.length === 0 ? (
@@ -29046,7 +29363,7 @@ export default function Home() {
                     {customerError}
                   </p>
                 )}
-                <div className="space-y-6" {...entryNavigationHandlers}>
+                <div className={`space-y-6 ${profileSupplier || (!addingSupplier && !supplierEditingId) ? "hidden" : ""}`} {...entryNavigationHandlers}>
                   {customerEditingId && (
                     <p className="rounded border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary/90">
                       {t("customers.editingNotice")}
@@ -29440,6 +29757,19 @@ export default function Home() {
                                 <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">{t("customers.overdueAllowed")}</span>
                               )}
                             </div>
+                            {salesReturns.filter((r) => String(r.customer_id) === String(customer.id)).length > 0 && (
+                              <div className="pt-1 text-xs text-muted-foreground/80">
+                                <div className="mb-1 font-medium text-foreground/90">{t('refund.returnsRefunds')}</div>
+                                <ul className="space-y-0.5">
+                                  {salesReturns.filter((r) => String(r.customer_id) === String(customer.id)).slice(0, 10).map((r) => {
+                                    const lineTotal = salesReturnItems.filter((i) => String(i.sales_return_id) === String(r.id))
+                                      .reduce((sum, i) => sum + Math.max(0, safeNumber(i.quantity) * safeNumber(i.unit_price) - safeNumber(i.discount)), 0);
+                                    const inv = salesTransactions.find((tx) => String(tx.id) === String(r.sales_transaction_id))?.invoice_number;
+                                    return <li key={r.id}>{r.return_number}{inv ? ` ↔ ${inv}` : ""}: {formatBooksMoney(r.refund_amount != null ? safeNumber(r.refund_amount) : lineTotal)} · {refundMethodLabel(r.refund_method)}{r.refund_status ? ` · ${r.refund_status}` : ""}{(r.refund_date ?? r.return_date) ? ` · ${formatDate(r.refund_date ?? r.return_date)}` : ""}{r.status === "cancelled" ? " · cancelled" : ""}</li>;
+                                  })}
+                                </ul>
+                              </div>
+                            )}
                             {customer.notes && (
                               <div className="text-xs text-muted-foreground/80">
                                 {t("customers.notesPrefix")} {customer.notes}
@@ -29583,11 +29913,33 @@ export default function Home() {
           </section>
         )}
 
-        {activeSectionAllowed && activeSection === "suppliers" && (
+        {activeSection === "suppliers" && (!profileSupplier || supplierTab === "overview" || supplierTab === "expenses") && (canAccessSection("suppliers") || canAccessSection("purchases") || canAccessSection("supplier-payments") || canAccessSection("supplier-ledger")) && (
         <section className="workspace-section">
-          <h2 className="mb-4 text-2xl font-semibold text-foreground">
-            {supplierEditingId ? t('suppliers.editSupplier') : t('suppliers.management')}
-          </h2>
+          {profileSupplier ? supplierDetailHeader : (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-2xl font-semibold text-foreground">{supplierEditingId ? t('suppliers.editSupplier') : t('suppliers.section')}</h2>
+            <button type="button" className="min-h-11 rounded bg-primary px-4 py-2 text-sm text-white" onClick={() => setAddingSupplier((v) => !v)}>{addingSupplier ? t('common.close') : t('suppliers.newSupplier')}</button>
+          </div>)}
+          {!profileSupplier && (
+          <div className="mb-5 grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            {([
+              [t('suppliers.totalPayable'), suppliersSummary.totalPayable],
+              [t('suppliers.overdue'), suppliersSummary.overdue],
+              [t('suppliers.dueIn7Days'), suppliersSummary.dueIn7Days],
+              [t('suppliers.advances'), suppliersSummary.advances],
+            ] as const).map(([label, value]) => (
+              <div key={label} className="workspace-panel rounded-xl border border-border bg-card p-4">
+                <div className="text-muted-foreground/80">{label}</div>
+                <div className="font-semibold tabular-nums text-foreground">{formatBooksMoney(value)}</div>
+              </div>
+            ))}
+          </div>)}
+          {!profileSupplier && (employeeReimbursementPending > 0 || transporterInvoicedPayable > 0) && (
+            <p className="mb-5 text-sm text-foreground/80">
+              {employeeReimbursementPending > 0 && <>Employee reimbursement pending: <strong>{formatBooksMoney(employeeReimbursementPending)}</strong>. </>}
+              {transporterInvoicedPayable > 0 && <>Transporter invoiced payable: <strong>{formatBooksMoney(transporterInvoicedPayable)}</strong>.</>}
+            </p>
+          )}
           <details className="mb-5 rounded-lg border border-border p-4"><summary className="cursor-pointer font-medium">{t('suppliers.viewImportedHistory')}</summary><div className="mt-3"><HistoricalRecords organizationId={currentOrganizationId} partyType="supplier" /></div></details>
           <div className="space-y-6" {...entryNavigationHandlers}>
             <label className="flex flex-col gap-2 text-sm text-foreground/80">
@@ -29776,7 +30128,7 @@ export default function Home() {
           {supplierMessage && <p className="mt-4 text-sm text-success">{supplierMessage}</p>}
           {supplierError && <p className="mt-4 text-sm text-destructive">{supplierError}</p>}
 
-          <div className="mt-6 space-y-4">
+          <div className={`mt-6 space-y-4 ${profileSupplier ? "hidden" : ""}`}>
             <div>
               <label className="mb-2 block text-sm font-medium text-foreground/80">{t('suppliers.searchLabel')}</label>
               <input
@@ -29874,11 +30226,12 @@ export default function Home() {
                   ) : filteredSuppliers.length === 0 ? (
                     <p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p>
                   ) : (
-                    <ul className="space-y-3">
+                    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                       {filteredSuppliers.map((supplier) => (
                         <li
                           key={supplier.id}
-                          className="flex flex-col gap-2 rounded border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
+                          onClick={() => openSupplierProfile(supplier.id)}
+                          className="flex cursor-pointer flex-col gap-2 rounded border border-border bg-card p-4 hover:border-primary"
                         >
                           <div className="space-y-1 text-sm text-foreground/80">
                             <div className="font-medium text-foreground">
@@ -29895,8 +30248,9 @@ export default function Home() {
                             <div>{t('suppliers.lastPurchasePrefix')} {supplier.last_purchase_date ? formatDate(supplier.last_purchase_date) : t('common.none')}</div>
                             <div>{t('suppliers.creditPrefix')} {supplierCreditSummary(supplier, t)}</div>
                             <div>{supplierOverLimitSummary(supplier, t)}</div>
+                            {(payablesRemainingBySupplierId[supplier.id] ?? 0) > 0 ? <div className="font-medium text-warning">⚠ {t('suppliers.payablePending')}: {formatBooksMoney(payablesRemainingBySupplierId[supplier.id] ?? 0)}</div> : <div className="text-success">{t('suppliers.noPayablePending')}</div>}
                           </div>
-                          <div className="flex shrink-0 flex-wrap gap-2">
+                          <div className="flex shrink-0 flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => handleEditSupplier(supplier)}
@@ -29943,7 +30297,8 @@ export default function Home() {
         </section>
         )}
 
-        {activeSectionAllowed && activeSection === "purchases" && (
+        {activeSection === "suppliers" && profileSupplier && supplierTab === "purchases" && supplierDetailHeader}
+        {((activeSectionAllowed && activeSection === "purchases") || (activeSection === "suppliers" && supplierTab === "purchases" && canAccessSection("purchases"))) && (
         <div className="workspace-flow trading-screen">
         <div className="workspace-tabs">
           <button
@@ -30206,6 +30561,50 @@ export default function Home() {
               </button>
             </div>
 
+            <div className="mb-4 rounded border border-border p-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">{t('purchase.invoiceExpenses')}</h3>
+                <button type="button" className="min-h-11 rounded border border-primary px-3 py-1 text-sm text-primary"
+                  onClick={() => setPurchaseExpenseLines((rows) => [...rows, { expense_type: "Purchase Transport", amount: "", notes: "", payee_type: "transporter_paid", payment_account_id: null }])}>{t('purchase.addExpense')}</button>
+              </div>
+              <p className="mb-2 text-xs text-foreground/70">{t('purchase.landedNote')}</p>
+              {purchaseExpenseLines.map((row, i) => (
+                <div key={i} className="mb-2 grid gap-2 sm:grid-cols-4">
+                  <select aria-label="Expense type" value={row.expense_type} className="min-h-11 rounded border border-input px-2 py-1"
+                    onChange={(e) => setPurchaseExpenseLines((rows) => rows.map((r, j) => j === i ? { ...r, expense_type: e.target.value } : r))}>
+                    {["Purchase Transport", "Fuel", "Loading/Unloading", "Vehicle Rent", "Other"].map((type) => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                  <input aria-label="Expense amount" type="number" min="0" step="any" placeholder="Amount" value={row.amount}
+                    className="min-h-11 rounded border border-input px-2 py-1"
+                    onChange={(e) => setPurchaseExpenseLines((rows) => rows.map((r, j) => j === i ? { ...r, amount: e.target.value } : r))} />
+                  <input aria-label="Expense notes" type="text" placeholder="Notes (optional)" value={row.notes}
+                    className="min-h-11 rounded border border-input px-2 py-1"
+                    onChange={(e) => setPurchaseExpenseLines((rows) => rows.map((r, j) => j === i ? { ...r, notes: e.target.value } : r))} />
+                  <button type="button" className="min-h-11 rounded border border-destructive px-3 py-1 text-sm text-destructive"
+                    onClick={() => setPurchaseExpenseLines((rows) => rows.filter((_, j) => j !== i))}>Remove</button>
+                  <select aria-label="Who is this expense payable to" value={row.payee_type} className="min-h-11 rounded border border-input px-2 py-1 sm:col-span-2"
+                    onChange={(e) => setPurchaseExpenseLines((rows) => rows.map((r, j) => j === i ? { ...r, payee_type: e.target.value } : r))}>
+                    <option value="transporter_paid">Transporter paid (cash / account)</option>
+                    <option value="supplier_billed">Supplier billed (add to supplier payable)</option>
+                    <option value="employee_paid">Employee paid (reimburse employee)</option>
+                    <option value="transporter_invoiced">Transporter invoiced separately (payable)</option>
+                  </select>
+                  {row.payee_type === "transporter_paid" && (
+                    <div className="sm:col-span-2">
+                      <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency}
+                        booksAmount={row.amount} selectedId={row.payment_account_id ?? undefined}
+                        onUserSelect={(id) => setPurchaseExpenseLines((rows) => rows.map((r, j) => j === i ? { ...r, payment_account_id: id || null } : r))}
+                        onChange={() => undefined} />
+                    </div>
+                  )}
+                </div>
+              ))}
+              {purchaseExpenseLines.some((e) => Number(e.amount) > 0) && (() => {
+                const expenseTotal = purchaseExpenseLines.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+                const supplierTotal = enteredInvoiceLines(purchaseLines).reduce((sum, l) => sum + (Number(l.quantity) || 0) * (Number(l.purchase_price) || 0), 0);
+                return <p className="text-sm">Supplier total: <strong>{formatBooksMoney(supplierTotal)}</strong> · Expenses: <strong>{formatBooksMoney(expenseTotal)}</strong> · Landed total: <strong>{formatBooksMoney(supplierTotal + expenseTotal)}</strong></p>;
+              })()}
+            </div>
             <button
               type="button"
               onClick={() => void handleCreatePurchaseInvoice()}

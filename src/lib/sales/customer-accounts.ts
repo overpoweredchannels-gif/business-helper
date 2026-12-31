@@ -84,6 +84,9 @@ type SalesReturnRow = {
   customer_id: string | null;
   sales_transaction_id: string | null;
   status?: string | null;
+  refund_method?: string | null;
+  refund_amount?: number | string | null;
+  refund_status?: string | null;
 };
 type SalesReturnItemRow = {
   sales_return_id: string;

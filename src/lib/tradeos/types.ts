@@ -198,6 +198,13 @@ export interface SalesReturn {
   updated_at: string;
   /** Slice S7 — client idempotency key (null on rows created before the S7 SQL ran). */
   request_key?: string | null;
+  refund_amount?: number | null;
+  refund_method?: "cash" | "card" | "bank" | "credit_adjust" | null;
+  refund_payment_account_id?: string | null;
+  refund_status?: "recorded" | "pending" | "not_applicable" | "reversed" | null;
+  refund_recorded_by_profile_id?: string | null;
+  refund_recorded_at?: string | null;
+  refund_date?: string | null;
 }
 
 export interface SalesReturnItem {

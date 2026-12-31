@@ -273,3 +273,19 @@ console.log(
   "Sales return offset tests passed: writer-shaped fixtures reproduce the S-100004 scenario (remaining 0), cancelled/unlinked returns offset nothing, per-return floor, accumulation, and legacy-pool netting order."
 );
 console.log("Customer credit summary tests passed: QA-M1 row foots (500 − 350 − 100 = 50), FIFO pool + return, over-return cap, cash-only all-zero.");
+
+// Refund accounting: cash refund must not also offset receivable;
+// credit_adjust offsets in full; legacy (no method) offsets in full.
+{
+  const items = [{ sales_return_id: "r1", quantity: 1, unit_price: 40, discount: 0 }];
+  const cash = computeReturnedValueBySalesTransaction(
+    [{ id: "r1", sales_transaction_id: "t1", status: "confirmed", refund_method: "cash", refund_amount: 40, refund_status: "recorded" }], items);
+  assert.equal(cash["t1"], 0);
+  const credit = computeReturnedValueBySalesTransaction(
+    [{ id: "r1", sales_transaction_id: "t1", status: "confirmed", refund_method: "credit_adjust", refund_amount: 40, refund_status: "recorded" }], items);
+  assert.equal(credit["t1"], 40);
+  const legacy = computeReturnedValueBySalesTransaction(
+    [{ id: "r1", sales_transaction_id: "t1", status: "confirmed" }], items);
+  assert.equal(legacy["t1"], 40);
+  console.log("Refund offset tests passed: cash no double benefit, credit_adjust full, legacy full.");
+}

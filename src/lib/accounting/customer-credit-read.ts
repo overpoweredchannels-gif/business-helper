@@ -18,7 +18,7 @@ export async function readCustomerCredit(db: SupabaseClient, organizationId: str
     readCustomerBatches(ids, (batch, from, to) => db.from("customers").select("id,customer_name,shop_name,is_active").eq("organization_id", organizationId).in("id", batch!).order("id").range(from, to)),
     readCustomerBatches(ids, (batch, from, to) => db.from("sales_transactions").select("id,customer_id,total_amount,payment_type,status,sale_date,created_at").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
     readCustomerBatches(ids, (batch, from, to) => db.from("customer_payments").select("id,customer_id,amount,voided_at").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
-    readCustomerBatches(ids, (batch, from, to) => db.from("sales_returns").select("id,customer_id,sales_transaction_id,status").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
+    readCustomerBatches(ids, (batch, from, to) => db.from("sales_returns").select("id,customer_id,sales_transaction_id,status,refund_method,refund_amount,refund_status").eq("organization_id", organizationId).in("customer_id", batch!).order("id").range(from, to)),
   ]);
   if (customers.error || sales.error || payments.error || returns.error) throw new Error("Could not load customer credit.");
   const [allocations, returnItems] = await Promise.all([
