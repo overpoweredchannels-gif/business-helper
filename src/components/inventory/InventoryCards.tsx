@@ -3,39 +3,183 @@ import { useMemo, useState } from "react";
 import type { Brand, Category, Product } from "@/lib/tradeos/types";
 import { brandSummaries, categorySummaries, stockState, type ProductDemand } from "@/lib/inventory/cards";
 
+/** One stock-ledger entry for a product. `date` is an ISO date/datetime string;
+ *  `quantityDelta` is signed (+ in, − out); `batchNumber` is null when untracked. */
+export type InventoryMovement = {
+  id: string; productId: string; quantityDelta: number;
+  reason: string | null; date: string; batchNumber: string | null;
+};
+
+/** Optional analytics mini-bars shown on the product profile. Two shapes:
+ *  1. Per-product points: { title?: string, byProductId: { [productId]: { label, value, displayValue? }[] } }
+ *     e.g. analytics={{ title: "Sales by month", byProductId: { [p.id]: [
+ *       { label: "Nov", value: 42 }, { label: "Dec", value: 57, displayValue: "57 units" } ] } }}
+ *  2. Summary (structurally matches inventoryAnalytics() in @/lib/inventory/analytics):
+ *     { period?, trend?: {label,amount}[], products?: {id,name,amount,quantity?,sharePercent?}[] }
+ *     Renders sales-trend bars (last 12 buckets) + top-5 products by amount,
+ *     with the open product highlighted and its share/amount/qty called out.
+ *  Bars scale to the largest absolute value in their list; negative values
+ *  render in the destructive colour. Omit the prop to hide the section. */
+export type InventoryAnalyticsPoint = { label: string; value: number; displayValue?: string };
+export type InventoryCardAnalytics = { title?: string; byProductId: Record<string, InventoryAnalyticsPoint[]> };
+export type InventoryAnalyticsSummary = {
+  period?: string; from?: string; to?: string;
+  totals?: { quantity: number; amount: number; lineCount: number; productCount: number; customerCount: number };
+  categories?: { id: string; name: string; amount: number; quantity?: number; sharePercent?: number }[];
+  brands?: { id: string; name: string; amount: number; quantity?: number; sharePercent?: number }[];
+  trend?: { label: string; amount: number; quantity?: number }[];
+  products?: { id: string; name: string; amount: number; quantity?: number; sharePercent?: number }[];
+};
+
 type Props = {
   categories: Category[]; brands: Brand[]; products: Product[];
   demand: Record<string, ProductDemand>; canManage: boolean; formatMoney: (n:number)=>string;
   onAddCategory:(name:string)=>Promise<void>|void; onRenameCategory:(id:string,name:string)=>Promise<void>|void; onDeleteCategory:(id:string)=>void;
   onAddBrand:(name:string)=>Promise<void>|void; onRenameBrand:(id:string,name:string)=>Promise<void>|void; onDeleteBrand:(id:string)=>void;
   onAddProduct:(categoryId:string|null,brandId:string|null)=>void; onEditProduct:(p:Product)=>void;
+  /** Optional: "Add more stock" on the product profile. qty is always > 0. */
+  onAddStock?:(product:Product,qty:number,reason:string)=>Promise<void>|void;
+  /** Optional: stock adjustment on the product profile. delta is signed (+ in, − out). */
+  onAdjustStock?:(product:Product,delta:number,reason:string)=>Promise<void>|void;
+  /** Optional: stock ledger entries; filtered to the open product on its profile. */
+  movements?: InventoryMovement[];
+  /** Optional: analytics mini-bars, see InventoryCardAnalytics / InventoryAnalyticsSummary above. */
+  analytics?: InventoryCardAnalytics | InventoryAnalyticsSummary;
 };
 const btn="min-h-11 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
 const primary="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring";
 const card="aankh-card rounded-xl border border-border bg-card p-5 text-left shadow-sm";
+/** Small side action (edit/delete): 44px touch target, small icon, sits top-right of a card. */
+const smallBtn="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+const inputCls="min-h-11 w-full rounded-lg border border-input bg-card px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring";
+/** Red stock-alert badge (destructive tokens only). */
+const alertBadge="inline-block rounded-full bg-destructive px-2 py-1 text-[11px] font-semibold text-destructive-foreground";
+
+/** Quantity with at most 2 decimals, e.g. 12, 12.5, 12.25. */
+const fmtQty=(n:number)=>Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:2}):"0";
+/** Unit price for valuation: selling price, falling back to purchase prices. */
+const priceOf=(p:Product)=>[p.default_selling_price,p.default_purchase_price,p.last_purchase_price]
+  .map(v=>Number(v)).find(v=>Number.isFinite(v)&&v>0)??0;
+
+function summarize(products:Product[],demand:Record<string,ProductDemand>){
+  const priced=products.filter(p=>priceOf(p)>0);
+  const top=[...products].sort((a,b)=>(demand[b.id]?.soldQty??0)-(demand[a.id]?.soldQty??0)
+    ||(demand[b.id]?.recentSalesQuantity??0)-(demand[a.id]?.recentSalesQuantity??0))[0];
+  return {
+    stockValue:products.reduce((s,p)=>s+Number(p.current_stock??0)*priceOf(p),0),
+    avgPrice:priced.length?priced.reduce((s,p)=>s+priceOf(p),0)/priced.length:null,
+    healthy:products.filter(p=>stockState(p)==="healthy").length,
+    low:products.filter(p=>["out","low"].includes(stockState(p))).length,
+    missing:products.filter(p=>stockState(p)==="missing").length,
+    top:top&&(demand[top.id]?.soldQty??0)>0?{product:top,soldQty:demand[top.id].soldQty}:null,
+  };
+}
+
+/** Minor details that fill a category/brand card: value, average price,
+ *  healthy vs low/out counts and the top product by demand. Spans only,
+ *  because this renders inside the card's main button. */
+function CardDetails({products,demand,formatMoney}:{products:Product[];demand:Record<string,ProductDemand>;formatMoney:(n:number)=>string}){
+  const s=summarize(products,demand);
+  const cell=(label:string,value:string,red=false)=><span className="block">
+    <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
+    <span className={`block truncate text-sm font-semibold tabular-nums ${red?"text-destructive":""}`}>{value}</span></span>;
+  return <span className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border pt-3">
+    {cell("Stock value",formatMoney(s.stockValue))}
+    {cell("Avg price",s.avgPrice==null?"—":formatMoney(s.avgPrice))}
+    {cell("Healthy",fmtQty(s.healthy))}
+    {cell("Low / out",fmtQty(s.low),s.low>0)}
+    <span className="col-span-2 block">
+      <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Top product by demand</span>
+      <span className="block truncate text-sm font-semibold">{s.top?`${s.top.product.name} · ${fmtQty(s.top.soldQty)} sold`:"No sales yet"}</span>
+    </span>
+    {s.missing>0&&<span className="col-span-2 block text-[11px] text-muted-foreground">{fmtQty(s.missing)} with no reorder level set</span>}
+  </span>;
+}
+
+const PencilIcon=()=><svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>;
+const TrashIcon=()=><svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>;
+
+function formatMovementDate(value:string){
+  const d=new Date(value);
+  if(Number.isNaN(d.getTime()))return value;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ?d.toLocaleDateString(undefined,{dateStyle:"medium"})
+    :d.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+}
+
+type BarPoint={label:string;value:number;display:string;highlight?:boolean};
+/** Analytics mini-bars: label, bar scaled to the list's largest absolute value, value. */
+function AnalyticsBars({title,points,note}:{title:string;points:BarPoint[];note?:string}){
+  const max=Math.max(0,...points.map(pt=>Math.abs(pt.value)));
+  return <section aria-label={title} className={card}>
+    <h4 className="font-semibold">{title}</h4>
+    {note&&<p className="mt-1 text-sm text-muted-foreground">{note}</p>}
+    <div className="mt-3 space-y-2">{points.map((pt,i)=>
+      <div key={`${pt.label}-${i}`} className="grid grid-cols-[7rem_1fr_auto] items-center gap-3 text-sm">
+        <span className={`truncate ${pt.highlight?"font-semibold":"text-muted-foreground"}`}>{pt.label}</span>
+        <div className="h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${pt.label}: ${pt.display}`}>
+          <div className={`h-full rounded-full ${pt.value<0?"bg-destructive":pt.highlight===false?"bg-primary/40":"bg-primary"}`}
+            style={{width:`${max>0?Math.round((Math.abs(pt.value)/max)*100):0}%`}}/></div>
+        <span className="tabular-nums font-medium">{pt.display}</span></div>)}
+    </div></section>;
+}
 
 export default function InventoryCards(props:Props){
   const [categoryId,setCategoryId]=useState<string|null>(null);
   const [brandId,setBrandId]=useState<string|null>(null);
+  const [productId,setProductId]=useState<string|null>(null);
   const [form,setForm]=useState<null|{kind:"category"|"brand";id?:string;name:string}>(null);
+  const [addQty,setAddQty]=useState(""); const [addReason,setAddReason]=useState("");
+  const [adjDirection,setAdjDirection]=useState<"in"|"out">("in");
+  const [adjQty,setAdjQty]=useState(""); const [adjReason,setAdjReason]=useState("");
+  const [busy,setBusy]=useState<null|"add"|"adjust">(null);
+  const [formMsg,setFormMsg]=useState<null|{kind:"add"|"adjust";ok:boolean;text:string}>(null);
   const cats=useMemo(()=>categorySummaries(props.categories,props.brands,props.products),[props.categories,props.brands,props.products]);
   const category=cats.find(c=>c.category.id===categoryId);
   const brandRows=useMemo(()=>categoryId?brandSummaries(categoryId,props.brands,props.products):[],[categoryId,props.brands,props.products]);
   const brand=brandRows.find(b=>b.brand.id===brandId);
+  const product=productId?props.products.find(p=>p.id===productId):undefined;
   const alerts=props.products.filter(p=>p.is_active!==false&&["out","low"].includes(stockState(p)));
   const submit=async()=>{ if(!form?.name.trim())return;
     if(form.kind==="category"){ if(form.id) await props.onRenameCategory(form.id,form.name.trim()); else await props.onAddCategory(form.name.trim()); }
     else if(form.id) await props.onRenameBrand(form.id,form.name.trim()); else await props.onAddBrand(form.name.trim());
     setForm(null); };
+  const openProduct=(p:Product)=>{ setProductId(p.id); setAddQty(""); setAddReason("");
+    setAdjDirection("in"); setAdjQty(""); setAdjReason(""); setFormMsg(null); };
+  const submitStock=async(kind:"add"|"adjust")=>{
+    if(!product)return;
+    const qty=Number(kind==="add"?addQty:adjQty);
+    if(!Number.isFinite(qty)||qty<=0){ setFormMsg({kind,ok:false,text:"Enter a quantity above 0."}); return; }
+    setBusy(kind); setFormMsg(null);
+    try{
+      if(kind==="add"){ await props.onAddStock?.(product,qty,addReason.trim()); setAddQty(""); setAddReason(""); }
+      else{ await props.onAdjustStock?.(product,adjDirection==="in"?qty:-qty,adjReason.trim()); setAdjQty(""); setAdjReason(""); }
+      setFormMsg({kind,ok:true,text:kind==="add"?"Stock added.":"Stock adjusted."});
+    }catch(e){ setFormMsg({kind,ok:false,text:e instanceof Error?e.message:"Could not save. Please try again."}); }
+    finally{ setBusy(null); } };
+  const stateBadge=(p:Product)=>{ const state=stockState(p);
+    return <span className={state==="healthy"?"inline-block rounded-full bg-success-light px-2 py-1 text-[11px] font-semibold text-success"
+      :state==="missing"?"inline-block rounded-full bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground":alertBadge}>
+      {state==="out"?"Out of stock":state==="low"?"Low stock":state==="missing"?"No reorder level":"Healthy"}</span>; };
+  const sideActions=(kind:"category"|"brand",id:string,name:string,onDelete:(id:string)=>void)=>
+    props.canManage&&id!=="__none"&&<div className="flex shrink-0 gap-1">
+      <button type="button" className={smallBtn} aria-label={`Edit ${kind} ${name}`} title={`Edit ${kind}`}
+        onClick={()=>setForm({kind,id,name})}><PencilIcon/></button>
+      <button type="button" className={`${smallBtn} text-destructive hover:bg-destructive-bg`} aria-label={`Delete ${kind} ${name}`} title={`Delete ${kind}`}
+        onClick={()=>{if(confirm(`Delete ${kind} ${name}?`))onDelete(id);}}><TrashIcon/></button></div>;
+
   return <div className="space-y-5">
-    {alerts.length>0&&<div role="alert" className="rounded-xl border border-border bg-warning-light p-4 text-sm text-foreground">
+    {alerts.length>0&&<div role="alert" className="rounded-xl border border-destructive bg-destructive-bg p-4 text-sm font-medium text-destructive">
       <strong>{alerts.length} low-stock alert{alerts.length===1?"":"s"}:</strong>{" "}
-      {alerts.slice(0,6).map(p=>`${p.name} (${Number(p.current_stock??0)} left)`).join(" · ")}
+      {alerts.slice(0,6).map(p=>`${p.name} (${fmtQty(Number(p.current_stock??0))} left)`).join(" · ")}
       {alerts.length>6?` · +${alerts.length-6} more`:""}</div>}
     <nav aria-label="Inventory breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
-      <button className={btn} onClick={()=>{setCategoryId(null);setBrandId(null);}}>Inventory</button>
-      {category&&<><span aria-hidden>›</span><button className={btn} onClick={()=>setBrandId(null)}>{category.category.name}</button></>}
-      {brand&&<><span aria-hidden>›</span><span className="font-semibold">{brand.brand.name}</span></>}
+      <button className={btn} onClick={()=>{setCategoryId(null);setBrandId(null);setProductId(null);}}>Inventory</button>
+      {category&&<><span aria-hidden>›</span><button className={btn} onClick={()=>{setBrandId(null);setProductId(null);}}>{category.category.name}</button></>}
+      {brand&&(product
+        ?<><span aria-hidden>›</span><button className={btn} onClick={()=>setProductId(null)}>{brand.brand.name}</button></>
+        :<><span aria-hidden>›</span><span className="font-semibold">{brand.brand.name}</span></>)}
+      {product&&<><span aria-hidden>›</span><span className="font-semibold">{product.name}</span></>}
     </nav>
     {form&&<div className="workspace-form grid gap-3 rounded-xl border border-border bg-card p-5 sm:grid-cols-[1fr_auto_auto] sm:items-end">
       <label className="flex flex-col gap-2 text-sm"><span>{form.id?"Edit":"New"} {form.kind} name</span>
@@ -44,53 +188,171 @@ export default function InventoryCards(props:Props){
         className="min-h-11 rounded-lg border border-input bg-card px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring"/></label>
       <button className={primary} onClick={()=>void submit()}>Save {form.kind}</button>
       <button className={btn} onClick={()=>setForm(null)}>Cancel</button></div>}
-    {!category&&<>
+
+    {product?(()=>{
+      const d=props.demand[product.id], state=stockState(product), stock=Number(product.current_stock??0);
+      const reorder=Number(product.reorder_level??product.minimum_stock_level??0);
+      const ledger=(props.movements??[]).filter(m=>m.productId===product.id)
+        .sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+      const analyticsSections:{title:string;points:BarPoint[];note?:string}[]=[];
+      if(props.analytics&&"byProductId" in props.analytics){
+        const points=props.analytics.byProductId?.[product.id]??[];
+        if(points.length)analyticsSections.push({title:props.analytics.title??"Analytics",
+          points:points.map(pt=>({label:pt.label,value:Number(pt.value)||0,display:pt.displayValue??fmtQty(Number(pt.value)||0)}))});
+      }else if(props.analytics){
+        const summary=props.analytics, mine=summary.products?.find(r=>r.id===product.id);
+        const trend=(summary.trend??[]).slice(-12);
+        if(trend.length)analyticsSections.push({title:`Sales trend${summary.period?` (${summary.period})`:""}`,
+          note:mine?`This product: ${props.formatMoney(mine.amount)}${mine.quantity!=null?` · ${fmtQty(mine.quantity)} sold`:""}${mine.sharePercent!=null?` · ${fmtQty(mine.sharePercent)}% of sales`:""}`:undefined,
+          points:trend.map(b=>({label:b.label,value:Number(b.amount)||0,display:props.formatMoney(Number(b.amount)||0)}))});
+        const top=[...(summary.products??[])].sort((a,b)=>b.amount-a.amount).slice(0,5);
+        if(top.length)analyticsSections.push({title:"Top products by sales",
+          points:top.map(r=>({label:r.name,value:Number(r.amount)||0,display:props.formatMoney(Number(r.amount)||0),highlight:r.id===product.id}))});
+      }
+      const stat=(label:string,value:string,red=false)=><div className="rounded-xl border border-border bg-card p-4">
+        <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
+        <dd className={`mt-1 text-lg font-semibold tabular-nums ${red?"text-destructive":""}`}>{value}</dd></div>;
+      const msg=(kind:"add"|"adjust")=>formMsg?.kind===kind&&<p role={formMsg.ok?"status":"alert"}
+        className={`text-sm font-medium ${formMsg.ok?"text-success":"text-destructive"}`}>{formMsg.text}</p>;
+      return <div className="space-y-5">
+        <button className={btn} onClick={()=>setProductId(null)}>← Back{brand?` to ${brand.brand.name} products`:""}</button>
+        <div className={card}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-xl font-semibold">{product.name}</h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {[product.sku?`SKU ${product.sku}`:null,product.barcode?`Barcode ${product.barcode}`:null,product.unit_type??"units",
+                  category?.category.name,brand?.brand.name].filter(Boolean).join(" · ")}</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {product.default_selling_price!=null?`Selling ${props.formatMoney(Number(product.default_selling_price))}`:"No selling price"}
+                {priceOf(product)>0&&product.default_selling_price==null?` · valued at purchase ${props.formatMoney(priceOf(product))}`:""}
+                {(product.default_purchase_price??product.last_purchase_price)!=null&&product.default_selling_price!=null
+                  ?` · Purchase ${props.formatMoney(Number(product.default_purchase_price??product.last_purchase_price))}`:""}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">{stateBadge(product)}
+              {props.canManage&&<button className={btn} onClick={()=>props.onEditProduct(product)}>Edit product</button>}</div>
+          </div>
+          {(state==="out"||state==="low")&&<div role="alert" className="mt-4 rounded-xl border border-destructive bg-destructive-bg p-4 text-sm font-medium text-destructive">
+            {state==="out"?"Out of stock — add stock to start selling again.":`Low stock — ${fmtQty(stock)} left, reorder level is ${fmtQty(reorder)}.`}</div>}
+          <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
+            {stat("In stock",`${fmtQty(stock)} ${product.unit_type??"units"}`,state==="out"||state==="low")}
+            {stat("Stock value",props.formatMoney(stock*priceOf(product)))}
+            {stat("Reorder at",reorder>0?fmtQty(reorder):"Not set")}
+            {stat("Demand — sold total",fmtQty(d?.soldQty??0))}
+            {stat("Sold last 30 days",fmtQty(d?.recentSalesQuantity??0))}
+            {stat("Estimated days left",d?.estimatedDaysLeft!=null?`~${fmtQty(Math.round(d.estimatedDaysLeft))}`:"—")}
+          </dl>
+          {d?.status&&<p className="mt-3 text-sm text-muted-foreground">Demand status: {d.status}</p>}
+        </div>
+
+        {props.canManage&&<div className="grid gap-3 lg:grid-cols-2">
+          <section aria-label="Add more stock" className={card}>
+            <h4 className="font-semibold">Add more stock</h4>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-2 text-sm"><span>Quantity</span>
+                <input type="number" min="0" step="any" inputMode="decimal" value={addQty} disabled={!props.onAddStock||busy!==null}
+                  onChange={e=>setAddQty(e.target.value)} placeholder="0" className={inputCls}/></label>
+              <label className="flex flex-col gap-2 text-sm"><span>Reason</span>
+                <input value={addReason} disabled={!props.onAddStock||busy!==null}
+                  onChange={e=>setAddReason(e.target.value)} placeholder="e.g. New purchase" className={inputCls}/></label>
+            </div>
+            {!props.onAddStock&&<p className="mt-3 text-sm text-muted-foreground">Stock entry isn&apos;t connected yet.</p>}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button className={primary} disabled={!props.onAddStock||busy!==null} onClick={()=>void submitStock("add")}>
+                {busy==="add"?"Adding…":"Add stock"}</button>{msg("add")}</div>
+          </section>
+          <section aria-label="Adjust stock" className={card}>
+            <h4 className="font-semibold">Adjust stock</h4>
+            <div className="mt-3 flex gap-2" role="group" aria-label="Adjustment direction">
+              {(["in","out"] as const).map(dir=><button key={dir} type="button" aria-pressed={adjDirection===dir}
+                disabled={!props.onAdjustStock||busy!==null} onClick={()=>setAdjDirection(dir)}
+                className={adjDirection===dir?primary:btn}>{dir==="in"?"Stock in (+)":"Stock out (−)"}</button>)}
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-2 text-sm"><span>Quantity</span>
+                <input type="number" min="0" step="any" inputMode="decimal" value={adjQty} disabled={!props.onAdjustStock||busy!==null}
+                  onChange={e=>setAdjQty(e.target.value)} placeholder="0" className={inputCls}/></label>
+              <label className="flex flex-col gap-2 text-sm"><span>Reason</span>
+                <input value={adjReason} disabled={!props.onAdjustStock||busy!==null}
+                  onChange={e=>setAdjReason(e.target.value)} placeholder="e.g. Damaged, recount" className={inputCls}/></label>
+            </div>
+            {!props.onAdjustStock&&<p className="mt-3 text-sm text-muted-foreground">Stock adjustment isn&apos;t connected yet.</p>}
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button className={primary} disabled={!props.onAdjustStock||busy!==null} onClick={()=>void submitStock("adjust")}>
+                {busy==="adjust"?"Saving…":"Save adjustment"}</button>{msg("adjust")}</div>
+          </section>
+        </div>}
+
+        {analyticsSections.map(sec=><AnalyticsBars key={sec.title} {...sec}/>)}
+
+        <section aria-label="Stock ledger" className={card}>
+          <h4 className="font-semibold">Stock ledger</h4>
+          {props.movements===undefined
+            ?<p className="mt-2 text-sm text-muted-foreground">Ledger isn&apos;t connected yet.</p>
+            :ledger.length===0
+            ?<p className="mt-2 text-sm text-muted-foreground">No stock movements for this product yet.</p>
+            :<ul className="mt-3 divide-y divide-border">{ledger.map(m=>
+              <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <span className="min-w-0">
+                  <span className="block font-medium">{m.reason?.trim()||"Stock movement"}</span>
+                  <span className="block text-muted-foreground">{formatMovementDate(m.date)}{m.batchNumber?` · Batch ${m.batchNumber}`:""}</span>
+                </span>
+                <span className={`tabular-nums font-semibold ${Number(m.quantityDelta)<0?"text-destructive":"text-success"}`}>
+                  {Number(m.quantityDelta)>0?"+":""}{fmtQty(Number(m.quantityDelta))}</span>
+              </li>)}</ul>}
+        </section>
+      </div>;})():null}
+
+    {!product&&!category&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">Categories</h3>
       {props.canManage&&<button className={primary} onClick={()=>setForm({kind:"category",name:""})}>+ New category</button>}</div>
       {cats.length===0?<p className="text-sm text-muted-foreground">No categories yet. Add your first category.</p>:
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{cats.map(row=>
-        <div key={row.category.id} className={card}>
-          <button className="w-full text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>setCategoryId(row.category.id)}>
-            <span className="text-lg font-semibold">{row.category.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {row.stock} in stock</span>
-            {row.alerts>0&&<span className="mt-2 inline-block rounded-full bg-warning-light px-2 py-1 text-[11px] font-semibold text-warning-text">{row.alerts} low-stock</span>}
+        <div key={row.category.id} className={`${card} flex items-start gap-2`}>
+          <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>{setCategoryId(row.category.id);setBrandId(null);setProductId(null);}}>
+            <span className="block truncate text-lg font-semibold">{row.category.name}</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {fmtQty(row.stock)} in stock</span>
+            {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
+            <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney}/>
           </button>
-          {props.canManage&&row.category.id!=="__none"&&<div className="mt-4 flex gap-2">
-            <button className={btn} onClick={()=>setForm({kind:"category",id:row.category.id,name:row.category.name})}>Edit</button>
-            <button className={`${btn} text-destructive`} onClick={()=>{if(confirm(`Delete category ${row.category.name}?`))props.onDeleteCategory(row.category.id);}}>Delete</button></div>}
+          {sideActions("category",row.category.id,row.category.name,props.onDeleteCategory)}
         </div>)}</div>}</>}
-    {category&&!brand&&<>
+    {!product&&category&&!brand&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{category.category.name} — Brands</h3>
       {props.canManage&&<button className={primary} onClick={()=>setForm({kind:"brand",name:""})}>+ New brand</button>}</div>
       <p className="text-sm text-muted-foreground">A new brand appears here once a product in {category.category.name} uses it — add the brand, then add its first product.</p>
       {brandRows.length===0?<p className="text-sm text-muted-foreground">No brands in this category yet.</p>:
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{brandRows.map(row=>
-        <div key={row.brand.id} className={card}>
-          <button className="w-full text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>setBrandId(row.brand.id)}>
-            <span className="text-lg font-semibold">{row.brand.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {row.stock} in stock</span>
-            {row.alerts>0&&<span className="mt-2 inline-block rounded-full bg-warning-light px-2 py-1 text-[11px] font-semibold text-warning-text">{row.alerts} low-stock</span>}
+        <div key={row.brand.id} className={`${card} flex items-start gap-2`}>
+          <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>{setBrandId(row.brand.id);setProductId(null);}}>
+            <span className="block truncate text-lg font-semibold">{row.brand.name}</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {fmtQty(row.stock)} in stock</span>
+            {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
+            <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney}/>
           </button>
-          {props.canManage&&row.brand.id!=="__none"&&<div className="mt-4 flex gap-2">
-            <button className={btn} onClick={()=>setForm({kind:"brand",id:row.brand.id,name:row.brand.name})}>Edit</button>
-            <button className={`${btn} text-destructive`} onClick={()=>{if(confirm(`Delete brand ${row.brand.name}?`))props.onDeleteBrand(row.brand.id);}}>Delete</button></div>}
+          {sideActions("brand",row.brand.id,row.brand.name,props.onDeleteBrand)}
         </div>)}</div>}</>}
-    {category&&brand&&<>
+    {!product&&category&&brand&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{brand.brand.name} — Products</h3>
       {props.canManage&&<button className={primary} onClick={()=>props.onAddProduct(category.category.id==="__none"?null:category.category.id,brand.brand.id==="__none"?null:brand.brand.id)}>+ New product</button>}</div>
-      {(()=>{const max=Math.max(1,...brand.products.map(p=>props.demand[p.id]?.soldQty??0));
+      {brand.products.length===0?<p className="text-sm text-muted-foreground">No products in this brand yet.</p>:
+      (()=>{const max=Math.max(1,...brand.products.map(p=>props.demand[p.id]?.soldQty??0));
       return <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{brand.products.map(p=>{
-        const d=props.demand[p.id], state=stockState(p), stock=Number(p.current_stock??0);
-        return <div key={p.id} className={card}>
-          <div className="flex items-start justify-between gap-2"><h4 className="font-semibold">{p.name}</h4>
-          <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${state==="healthy"?"bg-success-light text-success":state==="missing"?"bg-muted text-muted-foreground":"bg-warning-light text-warning-text"}`}>
-            {state==="out"?"Out of stock":state==="low"?"Low stock":state==="missing"?"No reorder level":"Healthy"}</span></div>
-          <p className="mt-2 text-sm text-muted-foreground">{p.sku?`SKU ${p.sku} · `:""}{p.unit_type??"units"}{p.default_selling_price!=null?` · ${props.formatMoney(Number(p.default_selling_price))}`:""}</p>
-          <p className="mt-3 text-2xl font-semibold tabular-nums">{stock} <span className="text-sm font-normal text-muted-foreground">in stock{Number(p.reorder_level??p.minimum_stock_level??0)>0?` · reorder at ${p.reorder_level??p.minimum_stock_level}`:""}</span></p>
-          <div className="mt-4"><div className="flex justify-between text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{d?.soldQty??0} total · {d?.recentSalesQuantity??0} last 30 days{d?.estimatedDaysLeft!=null?` · ~${Math.round(d.estimatedDaysLeft)} days left`:""}</span></div>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${d?.soldQty??0}`}>
-            <div className="h-full rounded-full bg-primary" style={{width:`${Math.round(((d?.soldQty??0)/max)*100)}%`}}/></div></div>
-          {props.canManage&&<button className={`${btn} mt-4`} onClick={()=>props.onEditProduct(p)}>Edit product</button>}
+        const d=props.demand[p.id], stock=Number(p.current_stock??0);
+        const reorder=Number(p.reorder_level??p.minimum_stock_level??0);
+        return <div key={p.id} className={`${card} flex items-start gap-2`}>
+          <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`Open ${p.name} profile`} onClick={()=>openProduct(p)}>
+            <span className="flex items-start justify-between gap-2">
+              <span className="min-w-0 truncate font-semibold">{p.name}</span>{stateBadge(p)}</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{p.sku?`SKU ${p.sku} · `:""}{p.unit_type??"units"}{p.default_selling_price!=null?` · ${props.formatMoney(Number(p.default_selling_price))}`:""}</span>
+            <span className={`mt-3 block text-2xl font-semibold tabular-nums ${stockState(p)==="out"||stockState(p)==="low"?"text-destructive":""}`}>{fmtQty(stock)} <span className="text-sm font-normal text-muted-foreground">in stock{reorder>0?` · reorder at ${fmtQty(reorder)}`:""}</span></span>
+            <span className="mt-4 block"><span className="flex justify-between gap-2 text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{fmtQty(d?.soldQty??0)} total · {fmtQty(d?.recentSalesQuantity??0)} last 30 days{d?.estimatedDaysLeft!=null?` · ~${fmtQty(Math.round(d.estimatedDaysLeft))} days left`:""}</span></span>
+            <span className="mt-1 block h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${fmtQty(d?.soldQty??0)}`}>
+              <span className="block h-full rounded-full bg-primary" style={{width:`${Math.round(((d?.soldQty??0)/max)*100)}%`}}/></span></span>
+          </button>
+          {props.canManage&&<button type="button" className={smallBtn} aria-label={`Edit product ${p.name}`} title="Edit product"
+            onClick={()=>props.onEditProduct(p)}><PencilIcon/></button>}
         </div>;})}</div>;})()}</>}
   </div>;
 }
