@@ -106,7 +106,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
           }}
           className={control}
         >
-          <option value="cash">{t('money.cash')}</option>
+          <option value={onMethodChange ? "cash" : ""}>{t('money.cash')}</option>
           {onMethodChange && <><option value="card">{t('money.card')}</option><option value="other">{t('money.cheque')}</option></>}
           {selectedId && !selected && (
             <option disabled value={selectedId}>{t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable')}</option>
