@@ -252,8 +252,8 @@ async function main(){
     await expect(side.locator('[data-shortcut-id="products"]')).toBeVisible();
     await expect(side.locator('[data-shortcut-id="inventory"]')).toHaveCount(0);
     await side.getByRole("button",{name:"Stock & products"}).click();
-    // Favourited pages are pinned instead of duplicated in the workspace list.
-    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","inventory");
+    // Favourited pages stay pinned and also remain in their workspace group.
+    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","brands");
     await trigger.click();
     await expect(dialog.locator('[data-customize-group="Stock & products"] [data-customize-id]').first()).toHaveAttribute("data-customize-id","brands");
     await dialog.getByRole("button",{name:"Done customizing"}).click();
