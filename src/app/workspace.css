@@ -647,3 +647,13 @@
 @media (max-width:1023px){
 .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{position:fixed;inset-inline:0;top:105px;width:100%;max-height:160px!important;background:var(--color-panel);z-index:50;box-shadow:0 8px 20px rgb(0 0 0 / .18)}
 }
+
+/* Mobile navigation dialog owns its own scroll viewport; never let a sidebar group overlay intercept its top-level links. */
+@media (max-width:1023px){
+  dialog.mobile-navigation .hybrid-group .hybrid-children,
+  .mobile-navigation .hybrid-group .hybrid-children{
+    position:static!important; inset:auto!important; display:block!important; width:auto!important;
+    max-height:none!important; overflow:visible!important; pointer-events:auto!important;
+    box-shadow:none!important; z-index:auto!important;
+  }
+}
