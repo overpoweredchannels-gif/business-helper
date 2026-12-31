@@ -58,6 +58,7 @@ export default function SalesInvoiceGenerator() {
   // the template hub — previously only the wholesale template was reachable
   // from this screen, and the retail template only from the POS screen.
   const [customizerDocType, setCustomizerDocType] = useState<"sales_invoice" | "retail_receipt">("sales_invoice");
+  const [saleFooterText, setSaleFooterText] = useState<string | null>(null);
   const [orgBranding, setOrgBranding] = useState<{ name?: string; address?: string; city?: string; phone?: string } | null>(null);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("default-sales-invoice");
@@ -69,14 +70,17 @@ export default function SalesInvoiceGenerator() {
       authorizedFetch("/api/sales/invoices/options"),
       authorizedFetch("/api/print-templates?doc_type=sales_invoice"),
       authorizedFetch("/api/org/branding"),
+      authorizedFetch("/api/identity/organization/settings"),
     ])
-      .then(async ([optionsRes, templatesRes, orgRes]) => {
+      .then(async ([optionsRes, templatesRes, orgRes, settingsRes]) => {
         if (cancelled) return;
-        const [optionsData, templatesData, orgData] = await Promise.all([
+        const [optionsData, templatesData, orgData, settingsData] = await Promise.all([
           optionsRes.json(),
           templatesRes.json(),
           orgRes.json(),
+          settingsRes.json().catch(() => null),
         ]);
+        setSaleFooterText(typeof settingsData?.saleFooterText === "string" ? settingsData.saleFooterText : null);
         if (cancelled) return;
         if (optionsData?.ok) {
           if (Array.isArray(optionsData.customers)) setCustomers(optionsData.customers);
@@ -498,7 +502,7 @@ export default function SalesInvoiceGenerator() {
             <div className="p-6 print:p-0">
               {printDocs.map((doc, i) => (
                 <div key={doc.transaction_id} style={{ pageBreakAfter: i < printDocs.length - 1 ? "always" : undefined }}>
-                  <SalesInvoiceDocument doc={doc} template={template} rangeLabel={rangeLabel()} />
+                  <SalesInvoiceDocument doc={doc} template={template} rangeLabel={rangeLabel()} saleFooterText={saleFooterText} />
                 </div>
               ))}
             </div>
@@ -543,6 +547,7 @@ export default function SalesInvoiceGenerator() {
                 doc={previewDoc}
                 template={t}
                 rangeLabel={rangeLabel()}
+                saleFooterText={saleFooterText}
               />
             )
           }

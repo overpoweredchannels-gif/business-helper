@@ -41,6 +41,8 @@ const profile = buildProfilePayload({
   longitude: "74.3587",
   ntn: "1234567-8",
   strn: "",
+  saleFooterText: " Thank you for shopping! ",
+  purchaseFooterText: "",
 });
 assert.deepEqual(profile, {
   name: "OP TRADERS",
@@ -55,12 +57,13 @@ assert.deepEqual(profile, {
   longitude: 74.3587,
   ntn: "1234567-8",
   strn: null,
+  invoice_footer_note: "Thank you for shopping!",
+  purchase_footer_note: null,
 });
 for (const forbidden of [
   "working_hours",
   "staff_sales_mode",
   "overselling_policy",
-  "invoice_footer_note",
   "default_payment_terms",
   "books_currency",
   "drawer_no_sale_staff_allowed",

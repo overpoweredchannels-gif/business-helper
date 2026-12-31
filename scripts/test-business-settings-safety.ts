@@ -8,6 +8,7 @@ import {
 const PROFILE_NULL_EXTRAS = {
   logo_url: null, whatsapp_number: null, email: null, google_maps_url: null,
   latitude: null, longitude: null, ntn: null, strn: null,
+  invoice_footer_note: null, purchase_footer_note: null,
 };
 const ok = validateSettingsSave({
   page: "profile",
@@ -96,7 +97,8 @@ for (const page of ["profile", "drawer"] as const) {
     "id",
     "settings",
     // Slice 05 legacy columns: rejected on every remaining page.
-    "invoice_footer_note",
+    // (invoice_footer_note/purchase_footer_note are profile-allowlisted
+    // since 31 Dec 2026 footer customization.)
     "default_payment_terms",
     "overselling_policy",
     "staff_sales_mode",
