@@ -35,8 +35,8 @@ export type InventoryAnalyticsSummary = {
 type Props = {
   categories: Category[]; brands: Brand[]; products: Product[];
   demand: Record<string, ProductDemand>; canManage: boolean; canAdjustInventory: boolean; formatMoney: (n:number)=>string;
-  onAddCategory:(name:string)=>Promise<void>|void; onRenameCategory:(id:string,name:string)=>Promise<void>|void; onDeleteCategory:(id:string)=>void;
-  onAddBrand:(name:string)=>Promise<void>|void; onRenameBrand:(id:string,name:string)=>Promise<void>|void; onDeleteBrand:(id:string)=>void;
+  onAddCategory:(name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameCategory:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteCategory:(id:string)=>void;
+  onAddBrand:(name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameBrand:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteBrand:(id:string)=>void;
   onAddProduct:(categoryId:string|null,brandId:string|null)=>void; onEditProduct:(p:Product)=>void;
   /** Optional: "Add more stock" on the product profile. qty is always > 0. */
   onAddStock?:(product:Product,qty:number,reason:string)=>Promise<void>|void;
@@ -138,6 +138,8 @@ export default function InventoryCards(props:Props){
   const [adjQty,setAdjQty]=useState(""); const [adjReason,setAdjReason]=useState("");
   const [busy,setBusy]=useState<null|"add"|"adjust">(null);
   const [formMsg,setFormMsg]=useState<null|{kind:"add"|"adjust";ok:boolean;text:string}>(null);
+  const [catalogBusy,setCatalogBusy]=useState(false);
+  const [catalogMsg,setCatalogMsg]=useState<null|{ok:boolean;text:string}>(null);
   const cats=useMemo(()=>categorySummaries(props.categories,props.brands,props.products),[props.categories,props.brands,props.products]);
   const valuationByProductId=useMemo(()=>new Map((props.stockValuation??[]).map(row=>[String(row.productId),row])),[props.stockValuation]);
   const category=cats.find(c=>c.category.id===categoryId);
@@ -145,10 +147,16 @@ export default function InventoryCards(props:Props){
   const brand=brandRows.find(b=>b.brand.id===brandId);
   const product=productId?props.products.find(p=>p.id===productId):undefined;
   const alerts=props.products.filter(p=>p.is_active!==false&&["out","low"].includes(stockState(p)));
-  const submit=async()=>{ if(!form?.name.trim())return;
-    if(form.kind==="category"){ if(form.id) await props.onRenameCategory(form.id,form.name.trim()); else await props.onAddCategory(form.name.trim()); }
-    else if(form.id) await props.onRenameBrand(form.id,form.name.trim()); else await props.onAddBrand(form.name.trim());
-    setForm(null); };
+  const submit=async()=>{ if(!form?.name.trim()||catalogBusy)return;
+    setCatalogBusy(true); setCatalogMsg(null);
+    try{
+      const result=form.kind==="category"
+        ?(form.id?await props.onRenameCategory(form.id,form.name.trim()):await props.onAddCategory(form.name.trim()))
+        :(form.id?await props.onRenameBrand(form.id,form.name.trim()):await props.onAddBrand(form.name.trim()));
+      setCatalogMsg({ok:result.ok,text:result.message});
+      if(result.ok)setForm(null); // keep form + typed name open on duplicate/error
+    }catch(e){ setCatalogMsg({ok:false,text:e instanceof Error?e.message:`Could not save ${form.kind}. Please try again.`}); }
+    finally{ setCatalogBusy(false); } };
   const openProduct=(p:Product)=>{ setProductId(p.id); setAddQty(""); setAddReason("");
     setAdjDirection("in"); setAdjQty(""); setAdjReason(""); setFormMsg(null); };
   const submitStock=async(kind:"add"|"adjust")=>{
@@ -191,8 +199,10 @@ export default function InventoryCards(props:Props){
       <input autoFocus value={form.name} onChange={e=>setForm({...form,name:e.target.value})}
         onKeyDown={e=>{if(e.key==="Enter")void submit();}}
         className="min-h-11 rounded-lg border border-input bg-card px-3 py-2 focus-visible:ring-2 focus-visible:ring-ring"/></label>
-      <button className={primary} onClick={()=>void submit()}>Save {form.kind}</button>
-      <button className={btn} onClick={()=>setForm(null)}>Cancel</button></div>}
+      <button className={primary} disabled={catalogBusy} onClick={()=>void submit()}>{catalogBusy?"Saving…":`Save ${form.kind}`}</button>
+      <button className={btn} disabled={catalogBusy} onClick={()=>setForm(null)}>Cancel</button>
+      {catalogMsg&&<p role={catalogMsg.ok?"status":"alert"} className={`text-sm font-medium sm:col-span-3 ${catalogMsg.ok?"text-success":"text-destructive"}`}>{catalogMsg.text}</p>}</div>}
+    {!form&&catalogMsg&&<p role={catalogMsg.ok?"status":"alert"} className={`rounded-xl border p-4 text-sm font-medium ${catalogMsg.ok?"border-success bg-success-light text-success":"border-destructive bg-destructive-bg text-destructive"}`}>{catalogMsg.text}</p>}
 
     {product?(()=>{
       const d=props.demand[product.id], state=stockState(product), stock=Number(product.current_stock??0);
@@ -326,7 +336,7 @@ export default function InventoryCards(props:Props){
     {!product&&category&&!brand&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{category.category.name} — Brands</h3>
       {props.canManage&&<button className={primary} onClick={()=>setForm({kind:"brand",name:""})}>+ New brand</button>}</div>
-      <p className="text-sm text-muted-foreground">A new brand appears here once a product in {category.category.name} uses it — add the brand, then add its first product.</p>
+      <p className="text-sm text-muted-foreground">Brands with no products yet are shown too — open a brand to add its first product in {category.category.name}.</p>
       {brandRows.length===0?<p className="text-sm text-muted-foreground">No brands in this category yet.</p>:
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{brandRows.map(row=>
         <div key={row.brand.id} className={`${card} flex items-start gap-2`}>
