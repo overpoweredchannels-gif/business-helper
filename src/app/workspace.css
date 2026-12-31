@@ -638,3 +638,8 @@
 @media (min-width:1024px) and (max-height:900px){
 .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{inset-inline-start:100%;inset-inline-end:auto;top:0;width:252px}
 }
+
+@media (max-width:1023px){
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{display:none!important}
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{display:block!important}
+}
