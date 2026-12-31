@@ -43,6 +43,10 @@ export type BusinessSettingsViewProps = {
   setBusinessSettingsNtn: (value: string) => void;
   businessSettingsStrn: string;
   setBusinessSettingsStrn: (value: string) => void;
+  businessSettingsSaleFooter: string;
+  setBusinessSettingsSaleFooter: (value: string) => void;
+  businessSettingsPurchaseFooter: string;
+  setBusinessSettingsPurchaseFooter: (value: string) => void;
   owner: boolean;
   activeOwner: boolean;
   desktop: boolean;
@@ -114,6 +118,10 @@ export function BusinessSettingsView({
   setBusinessSettingsNtn,
   businessSettingsStrn,
   setBusinessSettingsStrn,
+  businessSettingsSaleFooter,
+  setBusinessSettingsSaleFooter,
+  businessSettingsPurchaseFooter,
+  setBusinessSettingsPurchaseFooter,
   owner,
   activeOwner,
   desktop,
@@ -493,6 +501,19 @@ export function BusinessSettingsView({
                         </label>
                       </div>
                       <p className="text-xs text-muted-foreground">{t('settings.taxHint')}</p>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.saleFooterText')}</span>
+                          <input type="text" maxLength={300} value={businessSettingsSaleFooter} placeholder={t('settings.saleFooterPlaceholder')} disabled={!settingsReady || !owner} aria-invalid={Boolean(settingsFieldErrors.invoice_footer_note)} onChange={(e) => setBusinessSettingsSaleFooter(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.invoice_footer_note && (<span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.invoice_footer_note}</span>)}
+                        </label>
+                        <label className="flex min-w-0 flex-col gap-2 text-sm">
+                          <span className="font-medium text-foreground">{t('settings.purchaseFooterText')}</span>
+                          <input type="text" maxLength={300} value={businessSettingsPurchaseFooter} placeholder={t('settings.purchaseFooterPlaceholder')} disabled={!settingsReady || !owner} aria-invalid={Boolean(settingsFieldErrors.purchase_footer_note)} onChange={(e) => setBusinessSettingsPurchaseFooter(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60" />
+                          {settingsFieldErrors.purchase_footer_note && (<span role="alert" className="text-sm font-medium text-destructive">{settingsFieldErrors.purchase_footer_note}</span>)}
+                        </label>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{t('settings.invoiceFooterHint')}</p>
                     </div>
                   </div>
                 </div>

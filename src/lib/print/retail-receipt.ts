@@ -4,6 +4,7 @@ import { invoicePaymentText } from "@/lib/payments/invoice-payment-parts";
 import { formatDate, formatBooksMoney } from "@/lib/tradeos/formatters";
 import { calendarDateOf } from "@/lib/regional/dates";
 import { DEFAULT_PRINT_TEMPLATES } from "./default-templates";
+import { invoiceFooterHtml } from "./invoice-footer";
 import { THERMAL_PRINTABLE_WIDTH_MM, type PrintColumn, type PrintTemplate } from "./print-template-types";
 
 export type ReceiptLine = {
@@ -351,7 +352,7 @@ export function buildOfflineSaleReceipt(
  * mid-number, so their cells are marked `num` (white-space:nowrap). */
 const NUMERIC_COLUMN_KEYS = new Set(["quantity", "price", "discount", "total"]);
 
-export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTemplate, labels: ReceiptSummaryLabels = defaultReceiptSummaryLabels, chrome: ReceiptChromeLabels = defaultReceiptChromeLabels): string {
+export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTemplate, labels: ReceiptSummaryLabels = defaultReceiptSummaryLabels, chrome: ReceiptChromeLabels = defaultReceiptChromeLabels, saleFooterText?: string | null): string {
   const width = getReceiptWidthMm(template);
   const contentWidth = getReceiptPrintableWidthMm(template);
   const resolved = resolveReceiptChrome(template, chrome);
@@ -428,5 +429,5 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
     .grand-total{border-top:1px solid ${template.page.rule};padding-top:1mm;font-size:${template.footer.valueSizePx}px}
     .footer{border-top:1px solid ${template.page.rule};margin-top:2mm;padding-top:1mm;font-size:${template.footer.footnoteSizePx}px}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${template.footer.showFootnote ? `<p class="footer">${escapeHtml(resolved.footnoteText)}</p>` : ""}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
+  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${invoiceFooterHtml("sale", saleFooterText ?? resolved.footnoteText, template.footer.showFootnote)}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
 }

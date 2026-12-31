@@ -11,6 +11,7 @@ import { saveReceiptTemplate } from "@/lib/print/receipt-template-save";
 import { awaitPrintStage, dispatchNativePrint, PRINT_STAGE_ABORTED, PrintRunController, PrintRunUiLock, type PrintRunToken } from "@/lib/print/print-run";
 import { fillWhatsAppTemplate, firstWhatsAppLink, parseWhatsAppNumber } from "@/lib/share/whatsapp";
 import TemplateCustomizer from "@/components/print/TemplateCustomizer";
+import { InvoiceFooter } from "@/lib/print/invoice-footer";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 
@@ -59,7 +60,7 @@ function useReceiptChromeLabels(): ReceiptChromeLabels {
   };
 }
 
-export function POSReceiptPreview({ receipt, template }: { receipt: Receipt; template: PrintTemplate }) {
+export function POSReceiptPreview({ receipt, template, saleFooterText }: { receipt: Receipt; template: PrintTemplate; saleFooterText?: string | null }) {
   const labels = useReceiptSummaryLabels();
   const chromeLabels = useReceiptChromeLabels();
   const chrome = resolveReceiptChrome(template, chromeLabels);
@@ -135,7 +136,7 @@ export function POSReceiptPreview({ receipt, template }: { receipt: Receipt; tem
       </div>)}
     </div>
     {template.header.showOrgName && template.header.orgNamePosition === "bottom" && orgName}
-    {template.footer.showFootnote && <p className="mt-2 border-t pt-1" style={{ borderColor: template.page.rule, fontSize: template.footer.footnoteSizePx }}>{chrome.footnoteText}</p>}
+    <InvoiceFooter kind="sale" customText={saleFooterText ?? chrome.footnoteText} fontSizePx={template.footer.footnoteSizePx} showThankYou={template.footer.showFootnote} />
     </div>
   </div>;
 }
@@ -151,6 +152,15 @@ export function POSReceipt({ receipt, autoPrint = false, autoOpen = false, onDon
   const [printing, setPrinting] = useState(false);
   const [savingWidth, setSavingWidth] = useState(false);
   const [loadedScope, setLoadedScope] = useState("");
+  const [saleFooterText, setSaleFooterText] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    authorizedFetch("/api/identity/organization/settings")
+      .then((res) => res.json())
+      .then((data) => { if (!cancelled) setSaleFooterText(typeof data?.saleFooterText === "string" ? data.saleFooterText : null); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [receipt.scope]);
   const defaultTemplate = useMemo(() => cloneDefaultTemplate("retail_receipt"), []);
   const [template, setTemplate] = useState<PrintTemplate>(() => cloneDefaultTemplate("retail_receipt"));
   const templateReady = loadedScope === receipt.scope;
@@ -379,7 +389,7 @@ export function POSReceipt({ receipt, autoPrint = false, autoOpen = false, onDon
 
     try {
       frame.addEventListener("load", onLoad, { once: true });
-      frame.srcdoc = buildPrintableReceiptHtml(receipt, template, labels, chromeLabels);
+      frame.srcdoc = buildPrintableReceiptHtml(receipt, template, labels, chromeLabels, saleFooterText);
       document.body.appendChild(frame);
       watchdogTimer = window.setTimeout(() => {
         if (!settled && !runToken.isAborted()) {
@@ -479,7 +489,7 @@ export function POSReceipt({ receipt, autoPrint = false, autoOpen = false, onDon
     }
   }, [savingWidth, template, templateReady, t]);
 
-  const preview = useMemo(() => <POSReceiptPreview receipt={receipt} template={activeTemplate} />, [receipt, activeTemplate]);
+  const preview = useMemo(() => <POSReceiptPreview receipt={receipt} template={activeTemplate} saleFooterText={saleFooterText} />, [receipt, activeTemplate, saleFooterText]);
   const shareText = fillWhatsAppTemplate(t('share.invoiceText'), {
     customer: receipt.customer,
     number: receipt.number,
@@ -526,6 +536,6 @@ export function POSReceipt({ receipt, autoPrint = false, autoOpen = false, onDon
       </div>,
       document.body,
     )}
-    {customizing && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={receipt} template={next} />} onSaved={next => { setTemplate(next); setCustomizing(false); }} onClose={() => setCustomizing(false)} />}
+    {customizing && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={receipt} template={next} saleFooterText={saleFooterText} />} onSaved={next => { setTemplate(next); setCustomizing(false); }} onClose={() => setCustomizing(false)} />}
   </>;
 }

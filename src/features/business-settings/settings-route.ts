@@ -58,6 +58,8 @@ export interface ProfileFields {
   longitude: string;
   ntn: string;
   strn: string;
+  saleFooterText: string;
+  purchaseFooterText: string;
 }
 
 const optionalNumber = (value: string) => {
@@ -68,7 +70,8 @@ const optionalNumber = (value: string) => {
 };
 
 /** Profile page payload — identity fields ONLY. Must never carry
- * working_hours, staff_sales_mode, overselling, footer/terms or currency.
+ * working_hours, staff_sales_mode, overselling or currency. Invoice
+ * footer texts ride the profile save (Umair, 31 Dec 2026).
  * Slice 03 extras ride the same allowlisted save so stale-tab protection,
  * audit and Discard cover them exactly like name/phone. A non-numeric
  * latitude/longitude is passed through as text so the server returns a
@@ -87,6 +90,8 @@ export function buildProfilePayload(fields: ProfileFields) {
     longitude: optionalNumber(fields.longitude),
     ntn: optional(fields.ntn),
     strn: optional(fields.strn),
+    invoice_footer_note: optional(fields.saleFooterText),
+    purchase_footer_note: optional(fields.purchaseFooterText),
   };
 }
 

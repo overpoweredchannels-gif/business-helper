@@ -110,6 +110,7 @@ import { staffSaleOutcome } from "@/lib/sales/staff-sale-gate";
 import { noSaleOutcome, parseDrawerNoSaleStaffAllowed, type NoSaleReasonCode } from "@/lib/sales/drawer-gate";
 import { drawerEventTypeForReturn, drawerEventTypeForSale, kickDrawer, type DrawerEventType } from "@/lib/print/drawer";
 import { readDrawerSettings } from "@/lib/print/drawer-settings";
+import { invoiceFooterHtml, type InvoiceFooterKind } from "@/lib/print/invoice-footer";
 import { createDrawerEventRecorder, DRAWER_EVENTS_TABLE, readDrawerOutbox, type DrawerEventRow } from "@/lib/print/drawer-events";
 import { connectDrawerSerial, connectDrawerUsb, createBrowserDrawerTransports } from "@/lib/print/drawer-transport";
 import { readSellMode, writeSellMode } from "@/lib/sales/sell-mode";
@@ -947,6 +948,8 @@ export default function Home() {
   const mapsUrlLatestRef = useRef("");
   const [businessSettingsNtn, setBusinessSettingsNtn] = useState("");
   const [businessSettingsStrn, setBusinessSettingsStrn] = useState("");
+  const [businessSettingsSaleFooter, setBusinessSettingsSaleFooter] = useState("");
+  const [businessSettingsPurchaseFooter, setBusinessSettingsPurchaseFooter] = useState("");
   const [profileExtrasAvailable, setProfileExtrasAvailable] = useState(true);
   const [logoUploading, setLogoUploading] = useState(false);
   const [businessSettingsDrawerNoSaleStaffAllowed, setBusinessSettingsDrawerNoSaleStaffAllowed] = useState(false);
@@ -2344,6 +2347,8 @@ export default function Home() {
     setBusinessSettingsLongitude(organization?.longitude == null ? "" : String(organization.longitude));
     setBusinessSettingsNtn(organization?.ntn ?? "");
     setBusinessSettingsStrn(organization?.strn ?? "");
+    setBusinessSettingsSaleFooter(organization?.invoice_footer_note ?? "");
+    setBusinessSettingsPurchaseFooter(organization?.purchase_footer_note ?? "");
     setBusinessSettingsDrawerNoSaleStaffAllowed(parseDrawerNoSaleStaffAllowed(organization?.drawer_no_sale_staff_allowed));
     }
     // Books currency: the column when the migration has run, else the
@@ -2399,6 +2404,8 @@ export default function Home() {
         longitude: organization?.longitude == null ? "" : String(organization.longitude),
         ntn: organization?.ntn ?? "",
         strn: organization?.strn ?? "",
+        saleFooterText: organization?.invoice_footer_note ?? "",
+        purchaseFooterText: organization?.purchase_footer_note ?? "",
         drawerNoSaleStaffAllowed: parseDrawerNoSaleStaffAllowed(organization?.drawer_no_sale_staff_allowed),
       });
       setSettingsLoadState("ready");
@@ -2442,7 +2449,7 @@ export default function Home() {
         .maybeSingle(),
       supabase
         .from("organizations")
-        .select("logo_url, whatsapp_number, email, google_maps_url, latitude, longitude, ntn, strn")
+        .select("logo_url, whatsapp_number, email, google_maps_url, latitude, longitude, ntn, strn, invoice_footer_note, purchase_footer_note")
         .eq("id", orgId)
         .maybeSingle(),
     ]);
@@ -12508,7 +12515,7 @@ export default function Home() {
         <tbody>${lineRowsHtml}</tbody>
       </table>
       ${po.notes ? `<div class="summary"><p><strong>${t('buy.notesPrefix')}</strong> ${escapeHtml(po.notes)}</p></div>` : ""}
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("purchase")}`
     );
   };
 
@@ -12911,7 +12918,7 @@ export default function Home() {
         <tbody>${lineRowsHtml}</tbody>
       </table>
       ${purchaseReturn.reason ? `<div class="summary"><p><strong>${t('sell.reasonLabel')}:</strong> ${escapeHtml(purchaseReturn.reason)}</p></div>` : ""}
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("purchase")}`
     );
   };
 
@@ -13452,7 +13459,7 @@ export default function Home() {
         <tbody>${lineRowsHtml}</tbody>
       </table>
       ${order.notes ? `<div class="summary"><p><strong>${t('buy.notesPrefix')}</strong> ${escapeHtml(order.notes)}</p></div>` : ""}
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("sale")}`
     );
   };
 
@@ -13904,7 +13911,7 @@ export default function Home() {
         ${salesReturn.sales_transaction_id ? `<p><strong>Source invoice:</strong> ${escapeHtml(salesTransactions.find((tx) => tx.id === salesReturn.sales_transaction_id)?.invoice_number ?? "-")}</p>` : ""}
       </div>
       ${salesReturn.reason ? `<div class="summary"><p><strong>${t('sell.reasonLabel')}:</strong> ${escapeHtml(salesReturn.reason)}</p></div>` : ""}
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("sale")}`
     );
   };
 
@@ -17729,8 +17736,8 @@ export default function Home() {
     `<h1>${escapeHtml(organizationDisplayName)}</h1>
       ${businessPhone ? `<p class="muted">${t('customers.phonePrefix')} ${escapeHtml(businessPhone)}</p>` : ""}
       ${businessAddressLine ? `<p class="muted">${escapeHtml(businessAddressLine)}</p>` : ""}`;
-  const businessPrintFooterHtml = () =>
-    `<p class="footer">${t('print.generatedBy')}</p>`;
+  const businessPrintFooterHtml = (kind: InvoiceFooterKind = "sale") =>
+    invoiceFooterHtml(kind, kind === "sale" ? businessSettingsSaleFooter : businessSettingsPurchaseFooter);
 
   const renderRows = (rows: string[][]) =>
     rows
@@ -17842,7 +17849,7 @@ export default function Home() {
             : ""
         }
       </div>
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("sale")}`
     );
   };
 
@@ -17913,7 +17920,7 @@ export default function Home() {
         <p><strong>${t('buy.landedInvoiceCost')}:</strong> ${escapeHtml(formatBooksMoney(landedInvoiceCost))}</p>
         <p><strong>${t('buy.remainingPayable')}:</strong> ${escapeHtml(formatBooksMoney(remainingPayable))}</p>
       </div>
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("purchase")}`
     );
   };
 
@@ -20444,7 +20451,7 @@ export default function Home() {
         <thead>${renderHeaderRows([t('sell.invoiceLabel'), t('sell.saleDate'), t('sell.invoiceTotal'), t('money.paid'), t('payments.remaining'), t('sell.statusLabel')])}</thead>
         <tbody>${renderRows(invoiceRows)}</tbody>
       </table>
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("sale")}`
     );
   };
 
@@ -20481,7 +20488,7 @@ export default function Home() {
         <thead>${renderHeaderRows([t('money.date'), t('buy.reference'), t('sell.notesLabel'), t('buy.debit'), t('buy.credit'), t('buy.runningBalance')])}</thead>
         <tbody>${renderRows([["-", t('print.openingBalance'), t('buy.openingBalanceNote'), formatBooksMoney(0), formatBooksMoney(0), formatBooksMoney(supplierLedgerOpeningBalance)], ...ledgerRows])}</tbody>
       </table>
-      ${businessPrintFooterHtml()}`
+      ${businessPrintFooterHtml("purchase")}`
     );
   };
 
@@ -21825,11 +21832,13 @@ export default function Home() {
     longitude: businessSettingsLongitude,
     ntn: businessSettingsNtn,
     strn: businessSettingsStrn,
+    saleFooterText: businessSettingsSaleFooter,
+    purchaseFooterText: businessSettingsPurchaseFooter,
     drawerNoSaleStaffAllowed: businessSettingsDrawerNoSaleStaffAllowed,
   };
   const settingsPageDirty = (page: SettingsPage): boolean => {
     const keys: Record<string, string[]> = {
-      profile: ["name", "phone", "address", "city", "logoUrl", "whatsappNumber", "email", "googleMapsUrl", "latitude", "longitude", "ntn", "strn"],
+      profile: ["name", "phone", "address", "city", "logoUrl", "whatsappNumber", "email", "googleMapsUrl", "latitude", "longitude", "ntn", "strn", "saleFooterText", "purchaseFooterText"],
       drawer: ["drawerNoSaleStaffAllowed"],
     };
     const pick = (keys[page] ?? []).reduce<Record<string, unknown>>((acc, key) => {
@@ -21874,6 +21883,8 @@ export default function Home() {
       setBusinessSettingsLongitude(String(base.longitude ?? ""));
       setBusinessSettingsNtn(String(base.ntn ?? ""));
       setBusinessSettingsStrn(String(base.strn ?? ""));
+      setBusinessSettingsSaleFooter(String(base.saleFooterText ?? ""));
+      setBusinessSettingsPurchaseFooter(String(base.purchaseFooterText ?? ""));
     } else {
       setBusinessSettingsDrawerNoSaleStaffAllowed(Boolean(base.drawerNoSaleStaffAllowed));
     }
@@ -21970,6 +21981,8 @@ export default function Home() {
             longitude: profileExtrasAvailable ? businessSettingsLongitude : "",
             ntn: profileExtrasAvailable ? businessSettingsNtn : "",
             strn: profileExtrasAvailable ? businessSettingsStrn : "",
+            saleFooterText: businessSettingsSaleFooter,
+            purchaseFooterText: businessSettingsPurchaseFooter,
           })
         : buildDrawerPayload(businessSettingsDrawerNoSaleStaffAllowed);
     // Expected = the raw stored values this form loaded with. The server
@@ -34478,6 +34491,10 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
             setBusinessSettingsNtn={setBusinessSettingsNtn}
             businessSettingsStrn={businessSettingsStrn}
             setBusinessSettingsStrn={setBusinessSettingsStrn}
+            businessSettingsSaleFooter={businessSettingsSaleFooter}
+            setBusinessSettingsSaleFooter={setBusinessSettingsSaleFooter}
+            businessSettingsPurchaseFooter={businessSettingsPurchaseFooter}
+            setBusinessSettingsPurchaseFooter={setBusinessSettingsPurchaseFooter}
             owner={isOwner()}
             activeOwner={currentProfile?.role === 'owner' && currentProfile?.is_active === true}
             desktop={isDesktopApp()}

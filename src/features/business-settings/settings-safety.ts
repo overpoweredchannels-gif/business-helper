@@ -104,6 +104,10 @@ export const SETTINGS_PAGE_FIELDS: Record<SettingsSavePage, Record<string, Field
       validate: (value) =>
         TAX_ID_RE.test(value) ? null : "Enter a valid STRN/GST number (letters, digits, hyphens).",
     },
+    // Invoice footer customization (Umair, 31 Dec 2026): separate
+    // owner texts for sale invoices and purchase receipts.
+    invoice_footer_note: { kind: "string", maxLength: 300 },
+    purchase_footer_note: { kind: "string", maxLength: 300 },
   },
   drawer: {
     drawer_no_sale_staff_allowed: { kind: "boolean" },

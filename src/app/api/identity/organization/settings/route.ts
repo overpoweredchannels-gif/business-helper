@@ -12,7 +12,12 @@ export async function GET(request: Request) {
   const service = new OrganizationService();
   const organization = await service.getCurrentOrganization(context.actor);
 
-  return NextResponse.json({ settings: organization?.settings ?? {} });
+  const org = organization as unknown as Record<string, unknown> | null;
+  return NextResponse.json({
+    settings: organization?.settings ?? {},
+    saleFooterText: typeof org?.invoice_footer_note === "string" ? org.invoice_footer_note : null,
+    purchaseFooterText: typeof org?.purchase_footer_note === "string" ? org.purchase_footer_note : null,
+  });
 }
 
 export async function PATCH(request: Request) {
