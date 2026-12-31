@@ -1,7 +1,8 @@
 "use client";
 import { useState, type ReactNode } from "react";
+import { LedgerCard } from "@/components/LedgerCard";
 import { Archive, Plus } from "lucide-react";
-import { control, primary, input, ProfileCardBody, profileCard } from "@/components/employees/CardControls";
+import { control, primary, input } from "@/components/employees/CardControls";
 import { policies, type Book } from "@/components/sales/CustomerHistory";
 import type { Customer } from "@/lib/tradeos/types";
 import { WALK_IN_CUSTOMER_NAME } from "@/lib/offline/walk-in-customer";
@@ -9,6 +10,7 @@ import { customerAlert, present, totals } from "@/lib/sales/customer-accounts";
 import { formatBooksMoney as money } from "@/lib/tradeos/formatters";
 
 export function CustomerDirectory({
+  status, setStatus,
   title,
   book,
   busy,
@@ -23,6 +25,8 @@ export function CustomerDirectory({
   empty,
   notices,
 }: {
+  status: string;
+  setStatus: (status: string) => void;
   title: string;
   book: Book;
   busy: boolean;
@@ -37,7 +41,6 @@ export function CustomerDirectory({
   empty: ReactNode;
   notices: ReactNode;
 }) {
-  const [status, setStatus] = useState("");
   const [policy, setPolicy] = useState("");
   const active = book.data.customers.filter((c) => c.is_active !== false);
   const walk = active.find((c) => c.customer_name === WALK_IN_CUSTOMER_NAME);
@@ -57,6 +60,9 @@ export function CustomerDirectory({
     if (status === "flag") return b.outstanding > 0 && (c.credit_policy || "cash_only") === "cash_only";
     return b.outstanding > 0;
   });
+  if (status === "due") {
+    matches.sort((a, b) => (book.accounts.get(b.id)?.outstanding ?? 0) - (book.accounts.get(a.id)?.outstanding ?? 0));
+  }
   return (
     <div className="min-w-0 space-y-3 sm:space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
@@ -144,8 +150,8 @@ export function CustomerDirectory({
         <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium sm:max-w-48">
           Status
           <select className={input + " min-w-0"} value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All statuses</option>
-            <option value="due">Outstanding</option>
+            <option value="">All customers</option>
+            <option value="due">To collect</option>
             <option value="late">Overdue</option>
             <option value="clear">Settled</option>
             <option value="flag">Cash Only with balance</option>
@@ -166,41 +172,21 @@ export function CustomerDirectory({
       {!customers.length ? empty : !matches.length ? <p role="status">No customers match these filters.</p> : null}
       <ul id="customer-directory-results" className="grid items-stretch gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         {matches.map((c) => {
-          const b = busy ? undefined : book.accounts.get(c.id);
+          const b = busy || book.error ? undefined : book.accounts.get(c.id);
           const isWalk = c.customer_name === WALK_IN_CUSTOMER_NAME;
           const rule = c.credit_policy || "cash_only";
-          const flag = rule === "cash_only" && !!b?.outstanding;
-          const placeholder = busy ? "Loading…" : "—";
-          const label = b ? "Alerts · " + customerAlert(b, rule) : placeholder;
           return (
-            <li key={c.id} className="flex min-w-0">
-              <button type="button" data-customer-id={c.id} onClick={() => open(c.id)}
-                className={`${profileCard} h-auto! self-stretch whitespace-normal [overflow-wrap:anywhere] border-l-4 ${flag || b?.overdue ? "border-l-destructive" : b?.outstanding ? "border-l-warning" : "border-l-success"}`}>
-                <ProfileCardBody
-                  name={c.customer_name}
-                  subtitle={
-                    isWalk ? "Walk-in" : present(c.customer_type) === "—" ? "Customer" : present(c.customer_type)
-                  }
-                  status={archived ? "Archived" : "Active"}
-                  fields={[
-                    isWalk ? ["Invoices", b ? String(b.rows.length) : placeholder] : ["Phone", present(c.phone || c.whatsapp)],
-                    isWalk ? ["Total", b ? money(b.total) : placeholder] : ["Address", [c.address, c.area, c.city].map(present).filter(v => v !== "—").join(", ") || "—"],
-                    ["Outstanding", b ? money(b.outstanding) : placeholder],
-                    ["Overdue", b ? money(b.overdue) : placeholder],
-                  ]}
-                  footer={{
-                    label,
-                    tone: !b
-                      ? "text-body bg-muted"
-                      : flag || b.overdue
-                        ? "text-destructive bg-destructive-bg"
-                        : b.outstanding
-                          ? "text-warning-text bg-warning/10"
-                          : "text-success bg-success/10",
-                  }}
-                />
-              </button>
-            </li>
+            <LedgerCard key={c.id} customerId={c.id} name={c.customer_name}
+              amount={b?.outstanding} open={() => open(c.id)}>
+              {b && b.overdue > 0 && <strong className="text-overdue">Overdue {money(b.overdue)}</strong>}
+              {b && <span>Alerts · {customerAlert(b, rule)}</span>}
+              {isWalk ? <span>Walk-in · {b?.rows.length} invoices {b && money(b.total)}</span> : (
+                <>
+                  <span>{[c.customer_type, c.phone || c.whatsapp].filter(Boolean).join(" · ") || "Customer"}</span>
+                  <span>{[c.address, c.area, c.city].map(present).filter(v => v !== "—").join(", ")}</span>
+                </>
+              )}
+            </LedgerCard>
           );
         })}
       </ul>

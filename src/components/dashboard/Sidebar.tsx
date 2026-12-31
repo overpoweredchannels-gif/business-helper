@@ -166,8 +166,8 @@ export function Sidebar({
           );
   };
   const query = menuSearch.trim().toLocaleLowerCase();
-  const groups = groupNavigationItems(displayItems.filter(item =>
-    query || item.id !== "sales" || !shortcuts.favourites.includes(item.id)
+  const groups = groupNavigationItems(displayItems.filter(() =>
+    true
   ))
     .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query)) }))
     .filter(group => group.items.length > 0);
