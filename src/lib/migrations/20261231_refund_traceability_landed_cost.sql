@@ -609,7 +609,7 @@ begin
     'product_id', i.product_id, 'reference_id', i.sales_return_id,
     'signed_quantity', case when i.condition = 'damaged' then 0 else -i.quantity end,
     'unit_mode', coalesce(i.unit_mode, 'main'),
-    'batch_number', i.batch_number, 'expiry_date', i.expiry_date, 'created_at', i.created_at
+    'batch_number', i.batch_number, 'expiry_date', i.expiry_date, 'created_at', pg_catalog.now()
   )), '[]'::jsonb)
   into v_changes
   from old_rows o

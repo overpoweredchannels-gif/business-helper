@@ -409,3 +409,22 @@ export function computeCustomerRemainingByTransaction(input: {
   }
   return remaining;
 }
+
+// Gross returned value per invoice (display): full return line value,
+// before refund offset. Customer profile "Returns" must show this,
+// not the receivable offset (cash-refunded return offset is 0).
+export function computeGrossReturnedValueBySalesTransaction(
+  salesReturns: readonly SalesReturnOffsetRow[],
+  salesReturnItems: readonly SalesReturnItemOffsetRow[]
+): Record<string, number> {
+  return salesReturns
+    .filter((r) => r.status !== "cancelled" && r.sales_transaction_id)
+    .reduce<Record<string, number>>((totals, r) => {
+      const tx = String(r.sales_transaction_id);
+      const value = salesReturnItems
+        .filter((i) => i.sales_return_id === r.id)
+        .reduce((sum, i) => sum + safeNumber(i.quantity) * safeNumber(i.unit_price) - safeNumber(i.discount), 0);
+      totals[tx] = (totals[tx] ?? 0) + Math.max(0, value);
+      return totals;
+    }, {});
+}

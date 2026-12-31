@@ -70,6 +70,7 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
+import { computeRefundSettlement } from "@/lib/sales/refund-settlement";
 import type { CustomerCreditRow } from "@/lib/accounting/customer-credit-read";
 import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sales/visible-customers";
 import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
@@ -82,6 +83,7 @@ import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
 import { createScanSubmitter, hasExactBarcodeMatch, isBarcodeShaped, type ScanSubmitter } from "@/lib/invoices/scan-submit";
 import { applyRecentLinePrice } from "@/lib/invoices/recent-price";
 import { createPurchase, shouldParkPurchaseSaveError } from "@/lib/purchases/client";
+import { confirmDuplicatePurchaseExpense, resolveInlineDuplicateExpenseLines } from "@/lib/purchases/duplicate-expense";
 import type { PurchaseItemRecord } from "@/lib/purchases/repositories/purchase-repository";
 import { browserCreateAttempt, requestBrowserCreateApproval, type BrowserCreateAttempt } from "@/lib/identity/browser-create-approval";
 import { isCreateApprovalReceipt } from "@/lib/identity/create-approval-receipt";
@@ -6795,6 +6797,18 @@ export default function Home() {
       setExpenseMessage(expenseAccountError);
       return;
     }
+    // Umair 31 Dec: duplicate purchase expense is not hard-blocked —
+    // popup asks; OK adds again, Cancel does not create it.
+    if (selectedExpensePurchaseId && !confirmDuplicatePurchaseExpense(
+      expenses,
+      { expense_type: expenseType, amount, notes: expenseNotes.trim() || null },
+      selectedExpensePurchaseId,
+      formatBooksMoney(amount),
+      (message) => window.confirm(message),
+    )) {
+      setExpenseMessage("Duplicate expense not added.");
+      return;
+    }
 
     setExpenseLoading(true);
     setExpenseMessage(null);
@@ -8046,6 +8060,7 @@ export default function Home() {
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [customerPaymentSearch, setCustomerPaymentSearch] = useState("");
   const [salesHistorySearch, setSalesHistorySearch] = useState("");
+  const [saleHistoryInvoicePrefill, setSaleHistoryInvoicePrefill] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
   const [salesHistoryDateTo, setSalesHistoryDateTo] = useState("");
   const [salesHistoryProductSearch, setSalesHistoryProductSearch] = useState("");
@@ -11949,6 +11964,17 @@ export default function Home() {
       return;
     }
 
+    // Inline duplicate expense lines: same popup — OK keeps both,
+    // Cancel drops the duplicate copy and the purchase still saves.
+    const resolvedExpenseLines = resolveInlineDuplicateExpenseLines(
+      purchaseExpenseLines.filter((e) => Number(e.amount) > 0),
+      (line) => formatBooksMoney(Number(line.amount)),
+      (message) => window.confirm(message),
+    );
+    if (resolvedExpenseLines.length !== purchaseExpenseLines.filter((e) => Number(e.amount) > 0).length) {
+      setPurchaseExpenseLines(resolvedExpenseLines);
+    }
+
     setInvoiceError(null);
     setInvoiceMessage(null);
     setInvoiceLoading(true);
@@ -11977,7 +12003,7 @@ export default function Home() {
         payment_type: purchasePaymentType,
         ...(paymentParts ? { payment_parts: paymentParts.parts } : {}),
         lines: invoiceLines,
-        expense_lines: purchaseExpenseLines.filter((e) => Number(e.amount) > 0)
+        expense_lines: resolvedExpenseLines
           .map((e) => ({ expense_type: e.expense_type, amount: Number(e.amount), notes: e.notes.trim() || null, payee_type: e.payee_type, payment_account_id: e.payment_account_id })),
         // Slice 06E: account paid from (Cash = nulls). Travels with the
         // offline local row too, so a synced purchase keeps its account.
@@ -12090,11 +12116,17 @@ export default function Home() {
       // supplier's payable figures. (The offline path returns before
       // this line, so an unconfirmed purchase never invalidates.)
       refreshAiAlertsAfterSave({ kind: "purchase", supplierId: selectedSupplierId });
-      setNewPurchaseExpenseReminder({
-        id: transactionId,
-        invoiceNumber: systemInvoiceNumber,
-        supplierId: selectedSupplierId,
-      });
+      if (purchaseInput.expense_lines.length > 0) {
+        setNewPurchaseExpenseReminder(null);
+        void updatePurchaseExpenseReview(transactionId, { expense_review_status: "expenses_added" });
+        void fetchExpenses(currentOrganizationId);
+      } else {
+        setNewPurchaseExpenseReminder({
+          id: transactionId,
+          invoiceNumber: systemInvoiceNumber,
+          supplierId: selectedSupplierId,
+        });
+      }
       setPurchaseExpenseStatusMessage(null);
       setSelectedSupplierId(null);
       setSupplierInvoiceNumber("");
@@ -13510,8 +13542,26 @@ export default function Home() {
 
   const refundMethodLabel = (m?: string | null) => m === "cash" ? "Cash refund (excess only)" : m === "card" ? "Card refund (excess only)" : m === "bank" ? "Bank / account refund (excess only)" : m === "credit_adjust" ? "Customer credit (excess only, after invoice balance)" : "Refund not recorded";
   const srRefundValid = !returnHint && chosenReturnLines.length > 0;
+  const srReturnValue = Math.max(0, chosenReturnLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0));
+  const srInvoiceForRefund = salesTransactions.find((tx) => String(tx.id) === String(srSalesTransactionId));
+  const srPaidAllocated = customerPaymentAllocations
+    .filter((a) => String(a.sales_transaction_id) === String(srSalesTransactionId))
+    .reduce((sum, a) => sum + safeNumber(a.amount), 0);
+  const srPriorReturnOffset = salesReturns
+    .filter((r) => String(r.sales_transaction_id) === String(srSalesTransactionId) && r.status !== "cancelled")
+    .reduce((sum, r) => {
+      const lineTotal = salesReturnItems.filter((i) => String(i.sales_return_id) === String(r.id))
+        .reduce((a, i) => a + Math.max(0, safeNumber(i.quantity) * safeNumber(i.unit_price) - safeNumber(i.discount)), 0);
+      return sum + Math.max(0, lineTotal - safeNumber(r.refund_amount));
+    }, 0);
   const srRefundAmount = srRefundValid
-    ? Math.max(0, chosenReturnLines.reduce((sum, line) => sum + safeNumber(line.quantity) * safeNumber(line.selling_price) - safeNumber(line.discount), 0))
+    ? computeRefundSettlement({
+        invoiceTotal: safeNumber(srInvoiceForRefund?.total_amount),
+        paidAllocated: srPaidAllocated,
+        priorReturnOffset: srPriorReturnOffset,
+        returnValue: srReturnValue,
+        method: srRefundMethod,
+      }).refundPayable
     : 0;
   const srRefundIsFull = srLines.length > 0 && srLines.every(line =>
     line.available == null || Number(line.quantity || 0) >= Number(line.available));
@@ -14704,6 +14754,7 @@ export default function Home() {
     // is searchable and filterable the same way a synced one is. On
     // web the merge returns the live lists unchanged.
     const list = purchaseHistoryTransactions.filter((transaction) => {
+      if (activeSection === "suppliers" && supplierTab === "purchases" && profileSupplierId && transaction.supplier_id !== profileSupplierId) return false;
       const supplier = suppliers.find((s) => s.id === transaction.supplier_id);
       const lineItems = purchaseHistoryItems.filter(
         (item) => item.purchase_transaction_id === transaction.id
@@ -15134,6 +15185,7 @@ export default function Home() {
     unallocatedAmount: number;
     allocationExceedsPayment: boolean;
   }> = supplierPayments
+    .filter((payment) => !(activeSection === "suppliers" && supplierTab === "payments" && profileSupplierId) || payment.supplier_id === profileSupplierId)
     .map((payment) => {
       const paymentId = String(payment.id ?? "");
       const paymentAmount = safeNumber(payment.amount);
@@ -22579,12 +22631,43 @@ export default function Home() {
       // One explicit, deterministic cross-type ordering: an exact SKU/barcode
       // product match (tier 0) outranks even exact section matches; within a
       // tier, sections come before products, then label, then id.
+      const ql = q.toLowerCase();
+      const returnResults = salesReturns
+        .filter((r) => (r.return_number ?? "").toLowerCase().includes(ql))
+        .slice(0, 4)
+        .map((r) => ({
+          tier: (r.return_number ?? "").toLowerCase() === ql ? 0 : 2,
+          kind: "section" as const,
+          id: `return-${r.id}`,
+          label: `${r.return_number} — Sales Return`,
+          detail: salesTransactions.find((tx) => String(tx.id) === String(r.sales_transaction_id))?.invoice_number ?? undefined,
+          section: "sales",
+          type: "action" as const,
+          prefill: r.return_number ?? "",
+          recordId: String(r.id),
+        }));
+      const invoiceResults = salesTransactions
+        .filter((tx) => (tx.invoice_number ?? "").toLowerCase().includes(ql))
+        .slice(0, 4)
+        .map((tx) => ({
+          tier: (tx.invoice_number ?? "").toLowerCase() === ql ? 0 : 2,
+          kind: "section" as const,
+          id: `invoice-${tx.id}`,
+          label: `${tx.invoice_number} — Sale`,
+          detail: customers.find((c) => c.id === tx.customer_id)?.customer_name ?? undefined,
+          section: "sales",
+          type: "action" as const,
+          prefill: tx.invoice_number ?? "",
+          recordId: String(tx.id),
+        }));
       return orderCrossTypeSuggestions([
         ...sectionResults.map(({ item, rank }) => ({ ...item, tier: rank, kind: "section" as const })),
         ...productResults,
+        ...returnResults,
+        ...invoiceResults,
       ]).slice(0, 8);
     },
-    [visibleNavigationItems, products, productSuggestionData, canViewProducts, language],
+    [visibleNavigationItems, products, productSuggestionData, canViewProducts, language, salesReturns, salesTransactions, customers],
   );
 
   if (!currentUser) {
@@ -22877,6 +22960,11 @@ export default function Home() {
     });
     if (match) {
       handleSectionChange(match.id);
+      if (match.id === "sales" && prefill) {
+        setSalesTab("history");
+        setSaleHistoryInvoicePrefill(prefill);
+        setSalesHistorySearch(prefill);
+      }
       if (match.id === "products") {
         // A product suggestion carries its exact name and record ID: prefill
         // the filter and pin the chosen record first — no scrolling, and
@@ -22973,11 +23061,19 @@ export default function Home() {
               </span>
             </div>); })}
           <div className="pt-2 text-sm font-medium">{t('purchase.batch')} · {t('purchase.landedCost')}</div>
-          {purchaseItems.filter((item) => supplierProfilePurchases.some((tx) => String(tx.id) === String(item.purchase_transaction_id))).slice(0, 50).map((item) => (
+          {purchaseItems.filter((item) => supplierProfilePurchases.some((tx) => String(tx.id) === String(item.purchase_transaction_id))).slice(0, 50).map((item) => {
+            const batch = fifoBatches.find((fb) => fb.purchaseItemId === String(item.id));
+            const olderReceived = fifoBatches.filter((fb) => String(fb.productId) === String(item.product_id)
+              && (fb.receivedAt < (batch?.receivedAt ?? "") || (fb.receivedAt === batch?.receivedAt && fb.purchaseItemId < String(item.id))))
+              .reduce((sum, fb) => sum + fb.receivedQty, 0);
+            const consumedFromBatch = Math.min(batch?.receivedQty ?? safeNumber(item.quantity),
+              Math.max(0, (fifoNetSoldByProduct[String(item.product_id)] ?? 0) - olderReceived));
+            const remainingQty = Math.max(0, (batch?.receivedQty ?? safeNumber(item.quantity)) - consumedFromBatch);
+            return (
             <div key={item.id} className="flex flex-wrap justify-between gap-2 rounded border border-border bg-card p-3 text-sm">
-              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · {safeNumber(item.quantity)}</span>
+              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · received {safeNumber(item.quantity)} · remaining {remainingQty}</span>
               <span className="font-medium tabular-nums">{item.landed_unit_cost != null ? formatBooksMoney(safeNumber(item.landed_unit_cost)) : item.purchase_price != null ? formatBooksMoney(safeNumber(item.purchase_price)) : t('purchase.costUnknown')}</span>
-            </div>))}
+            </div>); })}
         </div>
       )}
     </section>
@@ -25586,7 +25682,7 @@ export default function Home() {
 
         )}
         {isOwner() && salesTab === "history" && (
-<SaleHistoryViews returns={salesReturns} returnItems={salesReturnItems} transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
+<SaleHistoryViews key={saleHistoryInvoicePrefill} initialInvoiceSearch={saleHistoryInvoicePrefill} returns={salesReturns} returnItems={salesReturnItems} transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
 )}
 {isOwner() && (!quickSaleMode || salesTab === "history") && (
 <RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
@@ -26259,7 +26355,7 @@ export default function Home() {
                   }).slice(0, 50);
                   const selectedCustomer = selectedTx ? customers.find((c) => c.id === selectedTx.customer_id) : undefined;
                   const isWalkIn = Boolean(selectedTx && (selectedTx.customer_id === walkInCustomerId.current || selectedCustomer?.customer_name === WALK_IN_CUSTOMER_NAME));
-                  const customerReturnCount = srCustomerId ? salesReturns.filter((r) => r.customer_id === srCustomerId && r.status === "confirmed").length : 0;
+                  const customerReturnCount = srSalesTransactionId ? salesReturns.filter((r) => String(r.sales_transaction_id) === String(srSalesTransactionId) && r.status === "confirmed").length : 0;
                   return (<>
                 <input
                   type="text"
@@ -29363,7 +29459,7 @@ export default function Home() {
                     {customerError}
                   </p>
                 )}
-                <div className={`space-y-6 ${profileSupplier || (!addingSupplier && !supplierEditingId) ? "hidden" : ""}`} {...entryNavigationHandlers}>
+                <div className="space-y-6" {...entryNavigationHandlers}>
                   {customerEditingId && (
                     <p className="rounded border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary/90">
                       {t("customers.editingNotice")}
@@ -29928,10 +30024,11 @@ export default function Home() {
               [t('suppliers.dueIn7Days'), suppliersSummary.dueIn7Days],
               [t('suppliers.advances'), suppliersSummary.advances],
             ] as const).map(([label, value]) => (
-              <div key={label} className="workspace-panel rounded-xl border border-border bg-card p-4">
+              <button key={label} type="button" onClick={() => { setProfileSupplierId(null); setSelectedSupplierLedgerId(""); setSupplierTab("ledger"); }}
+                className="workspace-panel min-h-11 rounded-xl border border-border bg-card p-4 text-left hover:border-primary">
                 <div className="text-muted-foreground/80">{label}</div>
                 <div className="font-semibold tabular-nums text-foreground">{formatBooksMoney(value)}</div>
-              </div>
+              </button>
             ))}
           </div>)}
           {!profileSupplier && (employeeReimbursementPending > 0 || transporterInvoicedPayable > 0) && (
@@ -29941,7 +30038,7 @@ export default function Home() {
             </p>
           )}
           <details className="mb-5 rounded-lg border border-border p-4"><summary className="cursor-pointer font-medium">{t('suppliers.viewImportedHistory')}</summary><div className="mt-3"><HistoricalRecords organizationId={currentOrganizationId} partyType="supplier" /></div></details>
-          <div className="space-y-6" {...entryNavigationHandlers}>
+          <div className={`space-y-6 ${profileSupplier || (!addingSupplier && !supplierEditingId) ? "hidden" : ""}`} {...entryNavigationHandlers}>
             <label className="flex flex-col gap-2 text-sm text-foreground/80">
               <span>{t('suppliers.supplierName')}</span>
               <input
@@ -30244,11 +30341,11 @@ export default function Home() {
                             <div>{t('customers.phonePrefix')} {supplier.phone ?? t('common.none')}</div>
                             <div>{t('customers.cityPrefix')} {supplier.city ?? t('common.none')}</div>
                             <div>{t('suppliers.areaLabel')}: {supplier.area ?? t('common.none')}</div>
-                            <div>{t('suppliers.outstandingPrefix')} {formatBooksMoney(payablesRemainingBySupplierId[supplier.id] ?? 0)}</div>
+                            <button type="button" className="min-h-11 text-left underline-offset-2 hover:underline" onClick={(e) => { e.stopPropagation(); openSupplierProfile(supplier.id, "ledger"); }}>{t('suppliers.outstandingPrefix')} {formatBooksMoney(payablesRemainingBySupplierId[supplier.id] ?? 0)}</button>
                             <div>{t('suppliers.lastPurchasePrefix')} {supplier.last_purchase_date ? formatDate(supplier.last_purchase_date) : t('common.none')}</div>
                             <div>{t('suppliers.creditPrefix')} {supplierCreditSummary(supplier, t)}</div>
                             <div>{supplierOverLimitSummary(supplier, t)}</div>
-                            {(payablesRemainingBySupplierId[supplier.id] ?? 0) > 0 ? <div className="font-medium text-warning">⚠ {t('suppliers.payablePending')}: {formatBooksMoney(payablesRemainingBySupplierId[supplier.id] ?? 0)}</div> : <div className="text-success">{t('suppliers.noPayablePending')}</div>}
+                            {(payablesRemainingBySupplierId[supplier.id] ?? 0) > 0 ? <button type="button" className="min-h-11 text-left font-medium text-warning underline-offset-2 hover:underline" onClick={(e) => { e.stopPropagation(); openSupplierProfile(supplier.id, "ledger"); }}>⚠ {t('suppliers.payablePending')}: {formatBooksMoney(payablesRemainingBySupplierId[supplier.id] ?? 0)}</button> : <div className="text-success">{t('suppliers.noPayablePending')}</div>}
                           </div>
                           <div className="flex shrink-0 flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
                             <button
@@ -30699,7 +30796,7 @@ export default function Home() {
               {filteredPurchaseTransactions.map((transaction) => {
                 const supplier = suppliers.find((s) => s.id === transaction.supplier_id);
                 const date = new Date(transaction.created_at).toLocaleDateString();
-                const expenseReviewStatus = transaction.expense_review_status ?? "pending";
+                const expenseReviewStatus = (transaction.expense_review_status ?? "pending") === "pending" && expenses.some((e) => e.purchase_transaction_id === transaction.id) ? "expenses_added" : (transaction.expense_review_status ?? "pending");
                 const expenseReviewLabel =
                   expenseReviewStatus === "expenses_added"
                     ? t('buy.expensesAdded')
