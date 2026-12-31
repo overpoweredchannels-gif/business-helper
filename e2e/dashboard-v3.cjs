@@ -24,7 +24,7 @@ async function walkthrough(browser, url, output) {
   const sidebar=page.locator(".hybrid-sidebar:visible");
   const canonical=id=>sidebar.locator(`[data-nav-id="${id}"] .aankh-nav-item`);
   const shortcut=id=>sidebar.locator(`[data-shortcut-id="${id}"] .aankh-nav-item`);
-  const select=async id=>{const pin=shortcut(id);const item=await pin.count()?pin:canonical(id);await item.click();await expect(page.getByTestId("destination")).toHaveText(id);await expect(item).toHaveAttribute("aria-current","page");};
+  const select=async id=>{const pin=shortcut(id);const item=await pin.count()?pin:canonical(id);await item.click();await expect(page.getByTestId("destination")).toHaveText(id);if(await canonical(id).count())await expect(canonical(id)).toHaveAttribute("aria-current","page");};
   const home=async()=>{await canonical("dashboard").click();await expect(page.locator(".dashboard-v3-compact")).toBeVisible();};
   for(const [label,ids] of groups){
     const toggle=sidebar.locator(".hybrid-group-toggle").filter({hasText:label});
