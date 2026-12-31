@@ -50,6 +50,7 @@ type Props = {
   products: HistoryProduct[];
   formatMoney: (n: number) => string;
   statusOf: (tx: HistoryTx) => string; // paid|partial|overdue|returned|unpaid
+  initialInvoiceSearch?: string;
 };
 
 type View = "overview" | "invoice" | "customer" | "product";
@@ -95,15 +96,16 @@ export default function SaleHistoryViews({
   products,
   formatMoney,
   statusOf,
+  initialInvoiceSearch = "",
 }: Props) {
   const { t } = useRegional();
-  const [view, setView] = useState<View>("overview");
-  const [preset, setPreset] = useState<Preset>("month");
+  const [view, setView] = useState<View>(initialInvoiceSearch ? "invoice" : "overview");
+  const [preset, setPreset] = useState<Preset>(initialInvoiceSearch ? "all" : "month");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("all");
   const [method, setMethod] = useState("all");
-  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [invoiceSearch, setInvoiceSearch] = useState(initialInvoiceSearch);
   const [customerSearch, setCustomerSearch] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
   const [productSearch, setProductSearch] = useState("");

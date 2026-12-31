@@ -1,5 +1,6 @@
 import {
   computeCustomerRemainingByTransaction,
+  computeGrossReturnedValueBySalesTransaction,
   computeReturnedValueBySalesTransaction,
 } from "./returns-offset";
 import { isVoidedPayment } from "../payments/voided-payments";
@@ -171,13 +172,15 @@ export function accountRows(data: Data) {
       data.payments.filter((row) => isVoidedPayment(row)).map((row) => row.id),
     ),
   });
+  const grossReturned = computeGrossReturnedValueBySalesTransaction(data.salesReturns, data.salesReturnItems);
   return transactions
     .filter((tx) => remaining[tx.id])
     .map((tx) => {
       const entry = remaining[tx.id];
       // Only credit invoices can be collected by record_payment_atomic.
       const balance = tx.payment_type === "credit" ? cents(entry.remaining) : 0;
-      const returned = cents(entry.returnedAmount);
+      // Display gross returns; entry.returnedAmount is receivable offset.
+      const returned = cents(grossReturned[tx.id] ?? entry.returnedAmount);
       const total = cents(tx.total_amount);
       const paid =
         tx.payment_type === "credit"
