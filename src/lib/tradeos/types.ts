@@ -1,6 +1,7 @@
 export interface Brand {
   id: string;
   name: string;
+  category_id?: string | null;
 }
 
 export interface Category {

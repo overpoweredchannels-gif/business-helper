@@ -1,11 +1,11 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { formatBooksMoney } from "../src/lib/tradeos/formatters";
-import { brandSummaries, categorySummaries, formatStockQty, stockState } from "../src/lib/inventory/cards";
+import { brandSummaries, brandsForCategory, categorySummaries, formatStockQty, stockState } from "../src/lib/inventory/cards";
 import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend } from "../src/lib/inventory/analytics";
 import { allPages } from "../src/lib/supabase/all-pages";
 const cats=[{id:"dairy",name:"Dairy",parent_category_id:null}];
-const brands=[{id:"nestle",name:"Nestle"},{id:"other",name:"Other"}];
+const brands=[{id:"nestle",name:"Nestle",category_id:"dairy"},{id:"other",name:"Other",category_id:"soap-cat"},{id:"empty",name:"EmptyOil",category_id:"dairy"}];
 const products=[
  {id:"1",name:"Milk",brand_id:"nestle",category_id:"dairy",unit_type:"pcs",current_stock:2,reorder_level:5},
  {id:"2",name:"Yogurt",brand_id:"nestle",category_id:"dairy",unit_type:"pcs",current_stock:20,reorder_level:5},
@@ -13,12 +13,14 @@ const products=[
 ] as never[];
 assert.equal(stockState(products[0] as never),"low");
 const c=categorySummaries(cats,brands,products as never);
-assert.equal(c[0].brandCount,2); // all brands, incl. empty setup brands assert.equal(c[0].alerts,1); assert.equal(c[1].category.name,"No category");
+assert.equal(c[0].brandCount,2); // only dairy brands, incl. empty setup brand assert.equal(c[0].alerts,1); assert.equal(c[1].category.name,"No category");
 const b=brandSummaries("dairy",brands,products as never);
 assert.equal(b.length,2); assert.equal(b[0].brand.name,"Nestle"); assert.equal(b[0].products.length,2);
-assert.equal(b[1].brand.name,"Other"); assert.equal(b[1].products.length,0); // empty brand visible during setup
+assert.equal(b[1].brand.name,"EmptyOil"); assert.equal(b[1].products.length,0); // empty category brand visible; other-category brand excluded
+assert.deepEqual(brandsForCategory(null,brands,products as never),[]); // no category = no brands
+assert.deepEqual(brandsForCategory("dairy",brands,products as never).map(x=>x.id),["nestle","empty"]);
 const orphaned = { id: "4", name: "Orphaned", brand_id: "nestle", category_id: "deleted-category", current_stock: 2, reorder_level: 5 };
-assert.equal(brandSummaries("__none",brands,[...products,orphaned] as never,cats).find(r=>r.brand.id==="nestle")?.products.length,1);
+assert.equal(brandSummaries("__none",brands,[...products,orphaned] as never,cats).find(r=>r.brand.id==="nestle"),undefined); // dairy brand not in No-category
 assert.equal(formatStockQty(228.44444444444446),"228.44");assert.equal(formatStockQty(0.555558),"0.56");assert.equal(formatStockQty(20),"20");
 for (const [input, expected] of [
   [0.123456, "0.12"], ["1.500000", "1.5"], ["2.000000", "2"], [0, "0"], [-0, "0"],
@@ -55,7 +57,8 @@ assert.ok(cards.includes("canAdjustInventory&&<div"));
 assert.ok(cards.includes("if(result.ok)setForm(null)")); // duplicate/error keeps form open
 assert.ok(cards.includes("catalogMsg")); // visible success/error in Inventory
 assert.ok(page.includes("return { ok: false, message }"));
-assert.ok(page.includes('select("id,name,organization_id,created_at")'));
+assert.ok(page.includes("Select category first"));
+assert.ok(page.indexOf("ref={productCategoryRef}") < page.indexOf("ref={productBrandRef}")); // Name -> Category -> Brand
 assert.ok(!cards.includes("stock*priceOf"));
 assert.ok(page.includes("stockValuation={inventoryValuation.products}"));
 assert.ok(page.includes("canAdjustInventory={canManageInventory}"));
