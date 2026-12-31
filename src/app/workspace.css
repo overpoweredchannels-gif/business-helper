@@ -667,4 +667,4 @@
 }
 
 /* Preserve Tailwind's hidden desktop rail when the mobile navigation dialog is open. */
-.hybrid-sidebar.hidden{display:none!important}
+.hybrid-sidebar.hidden.lg\\:flex{display:none!important}
