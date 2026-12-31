@@ -52,7 +52,7 @@ export default function InventoryCards(props:Props){
         <div key={row.category.id} className={card}>
           <button className="w-full text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>setCategoryId(row.category.id)}>
             <span className="text-lg font-semibold">{row.category.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} brands · {row.products.length} products · {row.stock} in stock</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {row.stock} in stock</span>
             {row.alerts>0&&<span className="mt-2 inline-block rounded-full bg-warning-light px-2 py-1 text-[11px] font-semibold text-warning-text">{row.alerts} low-stock</span>}
           </button>
           {props.canManage&&row.category.id!=="__none"&&<div className="mt-4 flex gap-2">
@@ -68,7 +68,7 @@ export default function InventoryCards(props:Props){
         <div key={row.brand.id} className={card}>
           <button className="w-full text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>setBrandId(row.brand.id)}>
             <span className="text-lg font-semibold">{row.brand.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} products · {row.stock} in stock</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {row.stock} in stock</span>
             {row.alerts>0&&<span className="mt-2 inline-block rounded-full bg-warning-light px-2 py-1 text-[11px] font-semibold text-warning-text">{row.alerts} low-stock</span>}
           </button>
           {props.canManage&&row.brand.id!=="__none"&&<div className="mt-4 flex gap-2">
