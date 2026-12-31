@@ -640,3 +640,12 @@
  .hybrid-sidebar[data-hybrid-normal="true"] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group-toggle,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-pin{min-height:44px;padding-block:4px}
  .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:10rem;overflow-y:auto}
 }
+
+/* Bounded group popovers keep sibling rows and the rail viewport stable while retaining scrollable children. */
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group{position:relative}
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{position:absolute;z-index:20;top:100%;inset-inline-start:100%;width:252px;max-height:12rem;overflow-y:auto;background:var(--color-panel);box-shadow:0 8px 20px rgb(0 0 0 / .18)}
+@media (max-width:1023px){
+ .hybrid-sidebar[data-hybrid-normal="true"]{min-height:0;overflow:hidden}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-nav{min-height:0;overflow-y:auto}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{inset-inline-start:0;inset-inline-end:0;top:100%;width:100%;max-height:10rem}
+}
