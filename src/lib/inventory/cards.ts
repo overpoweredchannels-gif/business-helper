@@ -1,5 +1,6 @@
 import type { Brand, Category, Product } from "@/lib/tradeos/types";
 export type ProductDemand = { soldQty: number; recentSalesQuantity: number; estimatedDaysLeft: number | null; status: string };
+export const formatStockQty=(n:number)=>{const v=Number(n??0);return Number.isFinite(v)?String(Math.round(v*100)/100):"0";};
 export const stockState = (p: Product) => {
   const stock = Number(p.current_stock ?? 0), level = Number(p.reorder_level ?? p.minimum_stock_level ?? 0);
   return stock <= 0 ? "out" : level > 0 && stock <= level ? "low" : level <= 0 ? "missing" : "healthy";

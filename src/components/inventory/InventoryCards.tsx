@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import type { Brand, Category, Product } from "@/lib/tradeos/types";
-import { brandSummaries, categorySummaries, stockState, type ProductDemand } from "@/lib/inventory/cards";
+import { brandSummaries, categorySummaries, formatStockQty, stockState, type ProductDemand } from "@/lib/inventory/cards";
 
 type Props = {
   categories: Category[]; brands: Brand[]; products: Product[];
@@ -30,7 +30,7 @@ export default function InventoryCards(props:Props){
   return <div className="space-y-5">
     {alerts.length>0&&<div role="alert" className="rounded-xl border border-border bg-warning-light p-4 text-sm text-foreground">
       <strong>{alerts.length} low-stock alert{alerts.length===1?"":"s"}:</strong>{" "}
-      {alerts.slice(0,6).map(p=>`${p.name} (${Number(p.current_stock??0)} left)`).join(" · ")}
+      {alerts.slice(0,6).map(p=>`${p.name} (${formatStockQty(Number(p.current_stock??0))} left)`).join(" · ")}
       {alerts.length>6?` · +${alerts.length-6} more`:""}</div>}
     <nav aria-label="Inventory breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
       <button className={btn} onClick={()=>{setCategoryId(null);setBrandId(null);}}>Inventory</button>
@@ -52,7 +52,7 @@ export default function InventoryCards(props:Props){
         <div key={row.category.id} className={card}>
           <button className="w-full text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>setCategoryId(row.category.id)}>
             <span className="text-lg font-semibold">{row.category.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {row.stock} in stock</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {formatStockQty(row.stock)} in stock</span>
             {row.alerts>0&&<span className="mt-2 inline-block rounded-full bg-warning-light px-2 py-1 text-[11px] font-semibold text-warning-text">{row.alerts} low-stock</span>}
           </button>
           {props.canManage&&row.category.id!=="__none"&&<div className="mt-4 flex gap-2">
@@ -68,7 +68,7 @@ export default function InventoryCards(props:Props){
         <div key={row.brand.id} className={card}>
           <button className="w-full text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>setBrandId(row.brand.id)}>
             <span className="text-lg font-semibold">{row.brand.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {row.stock} in stock</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {formatStockQty(row.stock)} in stock</span>
             {row.alerts>0&&<span className="mt-2 inline-block rounded-full bg-warning-light px-2 py-1 text-[11px] font-semibold text-warning-text">{row.alerts} low-stock</span>}
           </button>
           {props.canManage&&row.brand.id!=="__none"&&<div className="mt-4 flex gap-2">
@@ -86,8 +86,8 @@ export default function InventoryCards(props:Props){
           <span className={`rounded-full px-2 py-1 text-[11px] font-semibold ${state==="healthy"?"bg-success-light text-success":state==="missing"?"bg-muted text-muted-foreground":"bg-warning-light text-warning-text"}`}>
             {state==="out"?"Out of stock":state==="low"?"Low stock":state==="missing"?"No reorder level":"Healthy"}</span></div>
           <p className="mt-2 text-sm text-muted-foreground">{p.sku?`SKU ${p.sku} · `:""}{p.unit_type??"units"}{p.default_selling_price!=null?` · ${props.formatMoney(Number(p.default_selling_price))}`:""}</p>
-          <p className="mt-3 text-2xl font-semibold tabular-nums">{stock} <span className="text-sm font-normal text-muted-foreground">in stock{Number(p.reorder_level??p.minimum_stock_level??0)>0?` · reorder at ${p.reorder_level??p.minimum_stock_level}`:""}</span></p>
-          <div className="mt-4"><div className="flex justify-between text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{d?.soldQty??0} total · {d?.recentSalesQuantity??0} last 30 days{d?.estimatedDaysLeft!=null?` · ~${Math.round(d.estimatedDaysLeft)} days left`:""}</span></div>
+          <p className="mt-3 text-2xl font-semibold tabular-nums">{formatStockQty(stock)} <span className="text-sm font-normal text-muted-foreground">in stock{Number(p.reorder_level??p.minimum_stock_level??0)>0?` · reorder at ${formatStockQty(Number(p.reorder_level??p.minimum_stock_level))}`:""}</span></p>
+          <div className="mt-4"><div className="flex justify-between text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{formatStockQty(d?.soldQty??0)} total · {formatStockQty(d?.recentSalesQuantity??0)} last 30 days{d?.estimatedDaysLeft!=null?` · ~${Math.round(d.estimatedDaysLeft)} days left`:""}</span></div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${d?.soldQty??0}`}>
             <div className="h-full rounded-full bg-primary" style={{width:`${Math.round(((d?.soldQty??0)/max)*100)}%`}}/></div></div>
           {props.canManage&&<button className={`${btn} mt-4`} onClick={()=>props.onEditProduct(p)}>Edit product</button>}
