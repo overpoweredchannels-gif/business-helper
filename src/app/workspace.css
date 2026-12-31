@@ -634,3 +634,7 @@
 .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{pointer-events:none}
 .hybrid-sidebar[data-hybrid-normal=true] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{pointer-events:auto}
 }
+
+@media (min-width:1024px) and (max-height:900px){
+.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group .hybrid-children{inset-inline-start:100%;inset-inline-end:auto;top:0;width:252px}
+}
