@@ -618,3 +618,50 @@
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+
+/* Keep the compact dashboard content within the desktop viewport. */
+@media (min-width: 1024px) {
+  .aankh-owner-frame:has(.dashboard-v3-compact) #aankh-owner-content { padding-bottom: 0; }
+}
+
+/* Main navigation baseline: the rail owns its viewport; expanded groups scroll internally. */
+.hybrid-sidebar[data-hybrid-normal="true"]{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-nav{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden}
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:12rem;overflow-y:auto;overscroll-behavior:contain}
+@media (min-width:1024px) and (max-height:900px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group-toggle{min-height:26px;padding-block:2px;line-height:1.15}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-section-label{padding-block:1px;line-height:12px}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-pin{min-height:24px;padding-block:1px}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer button,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer a{min-height:26px;padding-block:2px}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:calc(100vh - 16rem);}
+}
+@media (max-width:1023px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-nav{overflow-y:auto}
+ .hybrid-sidebar[data-hybrid-normal="true"] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group-toggle,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-pin{min-height:44px;padding-block:4px}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:10rem;overflow-y:auto}
+}
+
+/* Bounded group popovers keep sibling rows and the rail viewport stable while retaining scrollable children. */
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group{position:relative}
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{position:absolute;z-index:20;top:100%;inset-inline-start:100%;width:252px;max-height:12rem;overflow-y:auto;background:var(--color-panel);box-shadow:0 8px 20px rgb(0 0 0 / .18)}
+@media (max-width:1023px){
+ .hybrid-sidebar[data-hybrid-normal="true"]{min-height:0;overflow:hidden}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-nav{min-height:0;overflow-y:auto}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{inset-inline-start:0;inset-inline-end:0;top:100%;width:100%;max-height:10rem}
+}
+
+@media (min-width:1024px) and (max-height:900px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{position:fixed!important;inset-inline-start:252px!important;inset-inline-end:auto!important;top:4rem!important;width:252px!important;max-height:calc(100vh - 5rem)!important;overflow-y:auto!important}
+}
+
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group .hybrid-children{display:none}
+.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group:has(.hybrid-group-toggle[aria-expanded="true"]) .hybrid-children{display:block}
+
+@media (min-width:1024px) and (max-height:700px){
+ .hybrid-sidebar[data-hybrid-normal="true"] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-group-toggle{min-height:22px!important;padding-block:0!important;font-size:12px;line-height:1.05}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-pin{min-height:20px!important;padding-block:0!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-section-label{display:none!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-search{padding-block:1px!important}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer button,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer a{min-height:22px!important;padding-block:0!important;font-size:11px}
+ .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:calc(100vh - 9rem)!important}
+}
