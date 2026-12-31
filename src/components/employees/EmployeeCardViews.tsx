@@ -7,7 +7,7 @@ import { useRegional } from "@/components/regional/RegionalProvider";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
 import { dayDutyStatus, employeeAccessGroups, employeePaymentActions, employeeSalesTotals, localCalendarDay } from "@/lib/identity/employee-card";
 import { configureSalesTools, salesTools } from "@/lib/sales/access";
-import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import { formatBooksMoney, formatStockQty } from "@/lib/tradeos/formatters";
 import { formatRecordedDate } from "@/lib/regional/dates";
 import { localeFor, type Currency } from "@/lib/regional/settings";
 import { CardDialog, CardError, control, input, primary } from "./CardControls";
@@ -24,12 +24,23 @@ import RouteMapBuilder, { type RouteMapStop } from "@/components/fsm/RouteMapBui
 
 export const cardPath = (id: string) => `/api/identity/employees/${encodeURIComponent(id)}/card`;
 
+function approvalPrice(value: unknown, currency?: Currency) {
+  return value != null && String(value).trim() && Number.isFinite(Number(value))
+    ? formatBooksMoney(value, currency) : "—";
+}
+
+function approvalField(key: string, value: unknown, currency?: Currency) {
+  if (/^(amount|.*_amount|.*_price|total|discount|tax|shipping_cost|opening_balance)$/.test(key)) return approvalPrice(value, currency);
+  if (/^(quantity|.*_quantity|.*_stock|reorder_level|minimum_stock_level|units_per_pack)$/.test(key)) return formatStockQty(value);
+  return String(value);
+}
+
 const createRequestLabels: Record<string, string> = {
   "purchases.create": "Purchase", "customers.create": "Customer", "suppliers.create": "Supplier",
   "territories.create": "Territory", "routes.create": "Route", "products.create": "Product", "expenses.create": "Expense",
 };
 
-export function EmployeeCreateApprovals({ id }: { id: string }) {
+export function EmployeeCreateApprovals({ id, currency }: { id: string; currency?: Currency }) {
   const { language } = useRegional();
   type CreateRequest = { id: string; action_id: string; input: Record<string, unknown>; created_at: string };
   const load = useCallback(() => cardRequest<{ available: boolean; requests: CreateRequest[] }>(`${cardPath(id)}?view=create-approvals`), [id]);
@@ -55,11 +66,11 @@ export function EmployeeCreateApprovals({ id }: { id: string }) {
       <dl className="mt-2 space-y-1 text-sm">
         {Object.entries(request.input).filter(([key]) => !["id", "organization_id", "request_key", "lines"].includes(key))
           .filter(([, value]) => value !== null).map(([key, value]) => <div key={key}>
-            <dt className="font-medium capitalize">{key.replaceAll("_", " ")}</dt><dd className="break-words text-body">{String(value)}</dd>
+            <dt className="font-medium capitalize">{key.replaceAll("_", " ")}</dt><dd className="break-words text-body">{approvalField(key, value, currency)}</dd>
           </div>)}
       </dl>
       {Array.isArray(request.input.lines) && <ul className="my-3 space-y-1 text-sm text-body">
-        {request.input.lines.map((line, index) => <li key={index}>{String(line.product_id)} · {String(line.quantity)} × {String(line.purchase_price)}</li>)}
+        {request.input.lines.map((line, index) => <li key={index}>{String(line.product_id)} · {formatStockQty(line.quantity)} × {approvalPrice(line.purchase_price ?? line.unit_price, currency)}</li>)}
       </ul>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className={primary} disabled={busy} onClick={() => setDecision({ id: request.id, approve: true })}>Approve</button>
@@ -273,8 +284,8 @@ export function EmployeeCalendar({ id, revision = 0 }: { id?: string; revision?:
         {statuses.map(({ day, date, leave, absent, hours, status, present }) => {
           const label = leave ? "Leave" : absent ? "Absent" : status === "complete" ? "Complete" : status === "short" ? "Short" : present ? "Present" : "";
           const tone = leave ? "bg-primary-light text-primary" : absent ? "bg-destructive/10 text-destructive" : status === "complete" ? "bg-success/10 text-success" : status === "short" ? "bg-warning/15 text-warning-text" : "bg-muted text-foreground";
-          return <div key={date} aria-label={[date, label, hours != null ? `${hours} hours` : ""].filter(Boolean).join(", ")} className={`grid min-h-11 place-content-center rounded-lg py-1 text-center text-sm tabular-nums ${tone} ${date === data.today ? "ring-2 ring-primary/50" : ""}`}>
-            <span>{day}</span>{label && <span className="text-[11px] leading-none">{label}</span>}{hours != null && <span className="text-[11px] leading-none">{hours}h</span>}
+          return <div key={date} aria-label={[date, label, hours != null ? `${formatStockQty(hours)} hours` : ""].filter(Boolean).join(", ")} className={`grid min-h-11 place-content-center rounded-lg py-1 text-center text-sm tabular-nums ${tone} ${date === data.today ? "ring-2 ring-primary/50" : ""}`}>
+            <span>{day}</span>{label && <span className="text-[11px] leading-none">{label}</span>}{hours != null && <span className="text-[11px] leading-none">{formatStockQty(hours)}h</span>}
           </div>;
         })}
       </div>

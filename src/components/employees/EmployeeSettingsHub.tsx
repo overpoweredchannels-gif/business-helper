@@ -205,7 +205,7 @@ function EmployeeApprovals({ employee, currency }: { employee: EmployeeCardRecor
         <h3 className="font-semibold text-foreground">Pending collections</h3>
         <EmployeeActivity id={employee.id} kind="collections" pendingOnly currency={currency} />
       </section>
-      <EmployeeCreateApprovals id={employee.id} />
+      <EmployeeCreateApprovals id={employee.id} currency={currency} />
     </div>
   );
 }
