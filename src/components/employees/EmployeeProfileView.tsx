@@ -4,7 +4,7 @@ import { Children, useCallback, useEffect, useState } from "react";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { useRegional } from "@/components/regional/RegionalProvider";
-import { formatBooksMoney, formatDate as formatSharedDate } from "@/lib/tradeos/formatters";
+import { formatBooksMoney, formatStockQty, formatDate as formatSharedDate } from "@/lib/tradeos/formatters";
 import { Loader2, AlertCircle, ArrowLeft, TrendingUp, Banknote, Calendar, Clock, Users, KeyRound, Route as RouteIcon, Store, Package } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -201,7 +201,7 @@ export default function EmployeeProfileView({ employeeId, onBack }: { employeeId
                     <td className="py-2 pr-3"><AttendanceStatusBadge status={row.status} /></td>
                     <td className="py-2 pr-3 text-foreground tabular-nums">{row.duty_start ? formatTime(row.duty_start) : "—"}</td>
                     <td className="py-2 pr-3 text-foreground tabular-nums">{row.duty_end ? formatTime(row.duty_end) : row.duty_start ? t('team.attendanceOnDuty') : "—"}</td>
-                    <td className="py-2 text-right text-foreground tabular-nums">{row.total_hours != null ? t('team.hoursValue').replace('{count}', String(row.total_hours)) : "—"}</td>
+                    <td className="py-2 text-right text-foreground tabular-nums">{row.total_hours != null ? t('team.hoursValue').replace('{count}', formatStockQty(row.total_hours)) : "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -254,7 +254,7 @@ export default function EmployeeProfileView({ employeeId, onBack }: { employeeId
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <AnalyticsPanel title={t('team.salesRanking')} icon={<Package className="size-4 text-primary" />} rows={analytics.byProduct.slice(0, 10).map((row) => ({ id: row.product_id, name: row.name, detail: t('team.unitsDetail').replace('{count}', String(row.quantity)), value: formatCurrency(row.total) }))} />
+        <AnalyticsPanel title={t('team.salesRanking')} icon={<Package className="size-4 text-primary" />} rows={analytics.byProduct.slice(0, 10).map((row) => ({ id: row.product_id, name: row.name, detail: t('team.unitsDetail').replace('{count}', formatStockQty(row.quantity)), value: formatCurrency(row.total) }))} />
         <AnalyticsPanel title={t('team.salesByCustomer')} icon={<Store className="size-4 text-primary" />} rows={analytics.byCustomer.slice(0, 10).map((row) => ({ id: row.customer_id, name: row.name, detail: t('team.invoicesDetail').replace('{count}', String(row.count)), value: formatCurrency(row.total) }))} />
       </div>
 

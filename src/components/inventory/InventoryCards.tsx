@@ -1,7 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
 import type { Brand, Category, Product } from "@/lib/tradeos/types";
-import { brandSummaries, categorySummaries, stockState, type ProductDemand } from "@/lib/inventory/cards";
+import { brandSummaries, categorySummaries, formatStockQty, stockState, type ProductDemand } from "@/lib/inventory/cards";
+import type { FifoValuationProductBreakdown } from "@/lib/inventory/valuation";
 
 /** One stock-ledger entry for a product. `date` is an ISO date/datetime string;
  *  `quantityDelta` is signed (+ in, − out); `batchNumber` is null when untracked. */
@@ -33,7 +34,7 @@ export type InventoryAnalyticsSummary = {
 
 type Props = {
   categories: Category[]; brands: Brand[]; products: Product[];
-  demand: Record<string, ProductDemand>; canManage: boolean; formatMoney: (n:number)=>string;
+  demand: Record<string, ProductDemand>; canManage: boolean; canAdjustInventory: boolean; formatMoney: (n:number)=>string;
   onAddCategory:(name:string)=>Promise<void>|void; onRenameCategory:(id:string,name:string)=>Promise<void>|void; onDeleteCategory:(id:string)=>void;
   onAddBrand:(name:string)=>Promise<void>|void; onRenameBrand:(id:string,name:string)=>Promise<void>|void; onDeleteBrand:(id:string)=>void;
   onAddProduct:(categoryId:string|null,brandId:string|null)=>void; onEditProduct:(p:Product)=>void;
@@ -45,7 +46,10 @@ type Props = {
   movements?: InventoryMovement[];
   /** Optional: analytics mini-bars, see InventoryCardAnalytics / InventoryAnalyticsSummary above. */
   analytics?: InventoryCardAnalytics | InventoryAnalyticsSummary;
+  /** Shared FIFO landed-cost valuation; selling-price estimates stay separate from stock value. */
+  stockValuation?: readonly ProductStockValuation[];
 };
+type ProductStockValuation = Pick<FifoValuationProductBreakdown, "productId" | "value" | "unknownCostUnits" | "sellingPriceEstimate">;
 const btn="min-h-11 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
 const primary="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:ring-2 focus-visible:ring-ring";
 const card="aankh-card rounded-xl border border-border bg-card p-5 text-left shadow-sm";
@@ -55,19 +59,17 @@ const inputCls="min-h-11 w-full rounded-lg border border-input bg-card px-3 py-2
 /** Red stock-alert badge (destructive tokens only). */
 const alertBadge="inline-block rounded-full bg-destructive px-2 py-1 text-[11px] font-semibold text-destructive-foreground";
 
-/** Quantity with at most 2 decimals, e.g. 12, 12.5, 12.25. */
-const fmtQty=(n:number)=>Number.isFinite(n)?n.toLocaleString(undefined,{maximumFractionDigits:2}):"0";
-/** Unit price for valuation: selling price, falling back to purchase prices. */
-const priceOf=(p:Product)=>[p.default_selling_price,p.default_purchase_price,p.last_purchase_price]
-  .map(v=>Number(v)).find(v=>Number.isFinite(v)&&v>0)??0;
-
-function summarize(products:Product[],demand:Record<string,ProductDemand>){
-  const priced=products.filter(p=>priceOf(p)>0);
+/** Keep displayed quantities consistent with the shared stock formatter. */
+const fmtQty=formatStockQty;
+function summarize(products:Product[],demand:Record<string,ProductDemand>,valuationByProductId:ReadonlyMap<string,ProductStockValuation>){
+  const priced=products.map(p=>Number(p.default_selling_price)).filter(v=>Number.isFinite(v)&&v>0);
   const top=[...products].sort((a,b)=>(demand[b.id]?.soldQty??0)-(demand[a.id]?.soldQty??0)
     ||(demand[b.id]?.recentSalesQuantity??0)-(demand[a.id]?.recentSalesQuantity??0))[0];
   return {
-    stockValue:products.reduce((s,p)=>s+Number(p.current_stock??0)*priceOf(p),0),
-    avgPrice:priced.length?priced.reduce((s,p)=>s+priceOf(p),0)/priced.length:null,
+    stockValue:products.reduce((sum,p)=>sum+(valuationByProductId.get(String(p.id))?.value??0),0),
+    unknownCostEstimate:products.reduce((sum,p)=>sum+(valuationByProductId.get(String(p.id))?.sellingPriceEstimate??0),0),
+    unknownCostUnits:products.reduce((sum,p)=>sum+(valuationByProductId.get(String(p.id))?.unknownCostUnits??0),0),
+    avgSellingPrice:priced.length?priced.reduce((sum,price)=>sum+price,0)/priced.length:null,
     healthy:products.filter(p=>stockState(p)==="healthy").length,
     low:products.filter(p=>["out","low"].includes(stockState(p))).length,
     missing:products.filter(p=>stockState(p)==="missing").length,
@@ -78,16 +80,18 @@ function summarize(products:Product[],demand:Record<string,ProductDemand>){
 /** Minor details that fill a category/brand card: value, average price,
  *  healthy vs low/out counts and the top product by demand. Spans only,
  *  because this renders inside the card's main button. */
-function CardDetails({products,demand,formatMoney}:{products:Product[];demand:Record<string,ProductDemand>;formatMoney:(n:number)=>string}){
-  const s=summarize(products,demand);
+function CardDetails({products,demand,formatMoney,valuationByProductId,valuationAvailable}:{products:Product[];demand:Record<string,ProductDemand>;formatMoney:(n:number)=>string;valuationByProductId:ReadonlyMap<string,ProductStockValuation>;valuationAvailable:boolean}){
+  const s=summarize(products,demand,valuationByProductId);
   const cell=(label:string,value:string,red=false)=><span className="block">
     <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</span>
     <span className={`block truncate text-sm font-semibold tabular-nums ${red?"text-destructive":""}`}>{value}</span></span>;
   return <span className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border pt-3">
-    {cell("Stock value",formatMoney(s.stockValue))}
-    {cell("Avg price",s.avgPrice==null?"—":formatMoney(s.avgPrice))}
+    {cell("Stock value (FIFO landed cost)",valuationAvailable?formatMoney(s.stockValue):"—")}
+    {cell("Unknown-cost estimate (selling price)",valuationAvailable?formatMoney(s.unknownCostEstimate):"—")}
+    {cell("Avg selling price",s.avgSellingPrice==null?"—":formatMoney(s.avgSellingPrice))}
     {cell("Healthy",fmtQty(s.healthy))}
     {cell("Low / out",fmtQty(s.low),s.low>0)}
+    {s.unknownCostUnits>0&&<span className="col-span-2 text-[11px] text-muted-foreground">{fmtQty(s.unknownCostUnits)} units have unknown landed cost; estimate only.</span>}
     <span className="col-span-2 block">
       <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Top product by demand</span>
       <span className="block truncate text-sm font-semibold">{s.top?`${s.top.product.name} · ${fmtQty(s.top.soldQty)} sold`:"No sales yet"}</span>
@@ -135,8 +139,9 @@ export default function InventoryCards(props:Props){
   const [busy,setBusy]=useState<null|"add"|"adjust">(null);
   const [formMsg,setFormMsg]=useState<null|{kind:"add"|"adjust";ok:boolean;text:string}>(null);
   const cats=useMemo(()=>categorySummaries(props.categories,props.brands,props.products),[props.categories,props.brands,props.products]);
+  const valuationByProductId=useMemo(()=>new Map((props.stockValuation??[]).map(row=>[String(row.productId),row])),[props.stockValuation]);
   const category=cats.find(c=>c.category.id===categoryId);
-  const brandRows=useMemo(()=>categoryId?brandSummaries(categoryId,props.brands,props.products):[],[categoryId,props.brands,props.products]);
+  const brandRows=useMemo(()=>categoryId?brandSummaries(categoryId,props.brands,props.products,props.categories):[],[categoryId,props.brands,props.products,props.categories]);
   const brand=brandRows.find(b=>b.brand.id===brandId);
   const product=productId?props.products.find(p=>p.id===productId):undefined;
   const alerts=props.products.filter(p=>p.is_active!==false&&["out","low"].includes(stockState(p)));
@@ -160,7 +165,7 @@ export default function InventoryCards(props:Props){
   const stateBadge=(p:Product)=>{ const state=stockState(p);
     return <span className={state==="healthy"?"inline-block rounded-full bg-success-light px-2 py-1 text-[11px] font-semibold text-success"
       :state==="missing"?"inline-block rounded-full bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground":alertBadge}>
-      {state==="out"?"Out of stock":state==="low"?"Low stock":state==="missing"?"No reorder level":"Healthy"}</span>; };
+      {state==="out"?"Out of stock":state==="low"?"Low stock":state==="invalid"?"Stock unavailable":state==="missing"?"No reorder level":"Healthy"}</span>; };
   const sideActions=(kind:"category"|"brand",id:string,name:string,onDelete:(id:string)=>void)=>
     props.canManage&&id!=="__none"&&<div className="flex shrink-0 gap-1">
       <button type="button" className={smallBtn} aria-label={`Edit ${kind} ${name}`} title={`Edit ${kind}`}
@@ -171,7 +176,7 @@ export default function InventoryCards(props:Props){
   return <div className="space-y-5">
     {alerts.length>0&&<div role="alert" className="rounded-xl border border-destructive bg-destructive-bg p-4 text-sm font-medium text-destructive">
       <strong>{alerts.length} low-stock alert{alerts.length===1?"":"s"}:</strong>{" "}
-      {alerts.slice(0,6).map(p=>`${p.name} (${fmtQty(Number(p.current_stock??0))} left)`).join(" · ")}
+      {alerts.slice(0,6).map(p=>`${p.name} (${formatStockQty(Number(p.current_stock??0))} left)`).join(" · ")}
       {alerts.length>6?` · +${alerts.length-6} more`:""}</div>}
     <nav aria-label="Inventory breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
       <button className={btn} onClick={()=>{setCategoryId(null);setBrandId(null);setProductId(null);}}>Inventory</button>
@@ -192,6 +197,7 @@ export default function InventoryCards(props:Props){
     {product?(()=>{
       const d=props.demand[product.id], state=stockState(product), stock=Number(product.current_stock??0);
       const reorder=Number(product.reorder_level??product.minimum_stock_level??0);
+      const valuation=valuationByProductId.get(String(product.id));
       const ledger=(props.movements??[]).filter(m=>m.productId===product.id)
         .sort((a,b)=>String(b.date).localeCompare(String(a.date)));
       const analyticsSections:{title:string;points:BarPoint[];note?:string}[]=[];
@@ -225,7 +231,6 @@ export default function InventoryCards(props:Props){
                   category?.category.name,brand?.brand.name].filter(Boolean).join(" · ")}</p>
               <p className="mt-1 text-sm text-muted-foreground">
                 {product.default_selling_price!=null?`Selling ${props.formatMoney(Number(product.default_selling_price))}`:"No selling price"}
-                {priceOf(product)>0&&product.default_selling_price==null?` · valued at purchase ${props.formatMoney(priceOf(product))}`:""}
                 {(product.default_purchase_price??product.last_purchase_price)!=null&&product.default_selling_price!=null
                   ?` · Purchase ${props.formatMoney(Number(product.default_purchase_price??product.last_purchase_price))}`:""}</p>
             </div>
@@ -236,7 +241,8 @@ export default function InventoryCards(props:Props){
             {state==="out"?"Out of stock — add stock to start selling again.":`Low stock — ${fmtQty(stock)} left, reorder level is ${fmtQty(reorder)}.`}</div>}
           <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
             {stat("In stock",`${fmtQty(stock)} ${product.unit_type??"units"}`,state==="out"||state==="low")}
-            {stat("Stock value",props.formatMoney(stock*priceOf(product)))}
+            {stat("Stock value (FIFO landed cost)",valuation?props.formatMoney(valuation.value):"—")}
+            {valuation?.unknownCostUnits?stat("Unknown-cost estimate (selling price)",props.formatMoney(valuation.sellingPriceEstimate)):null}
             {stat("Reorder at",reorder>0?fmtQty(reorder):"Not set")}
             {stat("Demand — sold total",fmtQty(d?.soldQty??0))}
             {stat("Sold last 30 days",fmtQty(d?.recentSalesQuantity??0))}
@@ -245,7 +251,7 @@ export default function InventoryCards(props:Props){
           {d?.status&&<p className="mt-3 text-sm text-muted-foreground">Demand status: {d.status}</p>}
         </div>
 
-        {props.canManage&&<div className="grid gap-3 lg:grid-cols-2">
+        {props.canAdjustInventory&&<div className="grid gap-3 lg:grid-cols-2">
           <section aria-label="Add more stock" className={card}>
             <h4 className="font-semibold">Add more stock</h4>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -311,9 +317,9 @@ export default function InventoryCards(props:Props){
         <div key={row.category.id} className={`${card} flex items-start gap-2`}>
           <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>{setCategoryId(row.category.id);setBrandId(null);setProductId(null);}}>
             <span className="block truncate text-lg font-semibold">{row.category.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {fmtQty(row.stock)} in stock</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {formatStockQty(row.stock)} in stock</span>
             {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
-            <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney}/>
+            <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney} valuationByProductId={valuationByProductId} valuationAvailable={props.stockValuation!==undefined}/>
           </button>
           {sideActions("category",row.category.id,row.category.name,props.onDeleteCategory)}
         </div>)}</div>}</>}
@@ -326,9 +332,9 @@ export default function InventoryCards(props:Props){
         <div key={row.brand.id} className={`${card} flex items-start gap-2`}>
           <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>{setBrandId(row.brand.id);setProductId(null);}}>
             <span className="block truncate text-lg font-semibold">{row.brand.name}</span>
-            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {fmtQty(row.stock)} in stock</span>
+            <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {formatStockQty(row.stock)} in stock</span>
             {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
-            <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney}/>
+            <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney} valuationByProductId={valuationByProductId} valuationAvailable={props.stockValuation!==undefined}/>
           </button>
           {sideActions("brand",row.brand.id,row.brand.name,props.onDeleteBrand)}
         </div>)}</div>}</>}
@@ -346,9 +352,9 @@ export default function InventoryCards(props:Props){
             <span className="flex items-start justify-between gap-2">
               <span className="min-w-0 truncate font-semibold">{p.name}</span>{stateBadge(p)}</span>
             <span className="mt-2 block text-sm text-muted-foreground">{p.sku?`SKU ${p.sku} · `:""}{p.unit_type??"units"}{p.default_selling_price!=null?` · ${props.formatMoney(Number(p.default_selling_price))}`:""}</span>
-            <span className={`mt-3 block text-2xl font-semibold tabular-nums ${stockState(p)==="out"||stockState(p)==="low"?"text-destructive":""}`}>{fmtQty(stock)} <span className="text-sm font-normal text-muted-foreground">in stock{reorder>0?` · reorder at ${fmtQty(reorder)}`:""}</span></span>
-            <span className="mt-4 block"><span className="flex justify-between gap-2 text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{fmtQty(d?.soldQty??0)} total · {fmtQty(d?.recentSalesQuantity??0)} last 30 days{d?.estimatedDaysLeft!=null?` · ~${fmtQty(Math.round(d.estimatedDaysLeft))} days left`:""}</span></span>
-            <span className="mt-1 block h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${fmtQty(d?.soldQty??0)}`}>
+            <span className={`mt-3 block text-2xl font-semibold tabular-nums ${stockState(p)==="out"||stockState(p)==="low"?"text-destructive":""}`}>{formatStockQty(stock)} <span className="text-sm font-normal text-muted-foreground">in stock{reorder>0?` · reorder at ${formatStockQty(reorder)}`:""}</span></span>
+            <span className="mt-4 block"><span className="flex justify-between gap-2 text-[11px] text-muted-foreground"><span>Demand (sold)</span><span className="tabular-nums">{formatStockQty(d?.soldQty??0)} total · {formatStockQty(d?.recentSalesQuantity??0)} last 30 days{d?.estimatedDaysLeft!=null?` · ~${formatStockQty(Math.round(d.estimatedDaysLeft))} days left`:""}</span></span>
+            <span className="mt-1 block h-2 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.name} sold ${formatStockQty(d?.soldQty??0)}`}>
               <span className="block h-full rounded-full bg-primary" style={{width:`${Math.round(((d?.soldQty??0)/max)*100)}%`}}/></span></span>
           </button>
           {props.canManage&&<button type="button" className={smallBtn} aria-label={`Edit product ${p.name}`} title="Edit product"

@@ -1,6 +1,8 @@
 import assert from "node:assert";
-import { brandSummaries, categorySummaries, stockState } from "../src/lib/inventory/cards";
-import { inventoryAnalytics, movementTrend } from "../src/lib/inventory/analytics";
+import { readFileSync } from "node:fs";
+import { formatBooksMoney } from "../src/lib/tradeos/formatters";
+import { brandSummaries, categorySummaries, formatStockQty, stockState } from "../src/lib/inventory/cards";
+import { inventoryAnalytics, inventoryAnalyticsLines, movementTrend } from "../src/lib/inventory/analytics";
 const cats=[{id:"dairy",name:"Dairy",parent_category_id:null}];
 const brands=[{id:"nestle",name:"Nestle"},{id:"other",name:"Other"}];
 const products=[
@@ -13,10 +15,94 @@ const c=categorySummaries(cats,brands,products as never);
 assert.equal(c[0].brandCount,1); assert.equal(c[0].alerts,1); assert.equal(c[1].category.name,"No category");
 const b=brandSummaries("dairy",brands,products as never);
 assert.equal(b.length,1); assert.equal(b[0].brand.name,"Nestle"); assert.equal(b[0].products.length,2);
+const orphaned = { id: "4", name: "Orphaned", brand_id: "nestle", category_id: "deleted-category", current_stock: 2, reorder_level: 5 };
+assert.equal(brandSummaries("__none",brands,[...products,orphaned] as never,cats)[0].products.length,1);
+assert.equal(formatStockQty(228.44444444444446),"228.44");assert.equal(formatStockQty(0.555558),"0.56");assert.equal(formatStockQty(20),"20");
+for (const [input, expected] of [
+  [0.123456, "0.12"], ["1.500000", "1.5"], ["2.000000", "2"], [0, "0"], [-0, "0"],
+  [0.004, "0.004"], [-0.004, "-0.004"], [0.000001, "0.000001"], [-0.123456, "-0.12"],
+  [1.005, "1.01"], [-1.125, "-1.13"], [NaN, "—"], [Infinity, "—"], ["bad", "—"], ["", "—"],
+] as const) assert.strictEqual(formatStockQty(input), expected, String(input));
+
+for (const [current_stock, expected] of [[NaN, "invalid"], ["bad", "invalid"], [0.004, "low"], [-0.004, "out"]] as const) {
+  assert.strictEqual(stockState({ current_stock, reorder_level: 1 } as never), expected);
+}
+const fractional = [0.123456, 0.004].map(current_stock => Object.freeze({
+  current_stock, category_id: "dairy", brand_id: "nestle",
+}));
+const summary = categorySummaries(cats, brands, fractional as never)[0];
+assert.strictEqual(summary.stock, 0.123456 + 0.004);
+assert.strictEqual(formatStockQty(summary.stock), "0.13");
+assert.match(formatBooksMoney(1.5, "USD"), /1\.50/);
+
+// Guard the JSX bindings too. The dashboard classifier tests only check counts.
+const source = (path: string) => readFileSync("src/" + path + ".tsx", "utf8");
+const page = source("app/page");
+assert.strictEqual(page.split("formatStockQty(item.currentStock)").length - 1, 3);
+for (const field of ["topOutOfStock.currentStock", "recommendation.currentStock", "recommendation.reorderLevel",
+  "product.currentStock", "product.reorderLevel", "product.suggestedReorderQuantity", "line.currentStock", "line.qty",
+  "r.stock", "r.sold30", "item.quantity_ordered"]) {
+  assert.ok(page.includes(`formatStockQty(${field})`), field);
+}
+const cards = source("components/inventory/InventoryCards");
+assert.ok(cards.includes('aria-label={`${p.name} sold ${formatStockQty(d?.soldQty??0)}`}'));
+assert.ok(cards.includes('state==="invalid"?"Stock unavailable"'));
+assert.ok(cards.includes('Stock value (FIFO landed cost)'));
+assert.ok(cards.includes('Unknown-cost estimate (selling price)'));
+assert.ok(cards.includes("canAdjustInventory&&<div"));
+assert.ok(!cards.includes("stock*priceOf"));
+assert.ok(page.includes("stockValuation={inventoryValuation.products}"));
+assert.ok(page.includes("canAdjustInventory={canManageInventory}"));
+assert.ok(page.includes("{editingProductId && canManageInventory && ("));
+assert.ok(page.includes("disabled={!canManageInventory}"));
+assert.ok(page.includes("Product details saved, but stock could not be added:"));
+assert.ok(page.includes("inventoryAnalyticsLines("));
+assert.ok(page.includes("sellingPrice: item.selling_price"));
+assert.ok(page.includes("discount: item.discount"));
+assert.ok(page.includes("discountAmount: tx.discount_amount"));
+assert.ok(page.includes("status: tx.status"));
+assert.ok(page.includes("status: salesReturn.status"));
+assert.ok(!page.includes("item.line_total ?? item.total_amount"));
+const partialSaveFailure = page.indexOf("Product details saved, but stock could not be added:");
+assert.ok(page.slice(partialSaveFailure, page.indexOf("setInventoryProductEditor(null);", partialSaveFailure)).includes("return;"));
+const approvals = source("components/employees/EmployeeCardViews");
+assert.ok(approvals.includes("formatStockQty(line.quantity)"));
+assert.ok(approvals.includes("approvalPrice(line.purchase_price ?? line.unit_price, currency)"));
+assert.ok(approvals.includes("formatBooksMoney(value, currency)"));
+assert.ok(source("components/employees/DraftApprovalsView").includes("formatStockQty(item.quantity_ordered)"));
+const profile = source("components/employees/EmployeeProfileView");
+assert.ok(profile.includes("formatStockQty(row.quantity)"));
+assert.ok(profile.includes("formatStockQty(row.total_hours)"));
 console.log("inventory-cards PASS");
 
 // --- analytics ---
 const now = new Date(2026, 11, 31, 12); // Thu 31 Dec 2026, local noon
+const netLines = inventoryAnalyticsLines(
+  [
+    { id: "sale", status: "confirmed", customerId: "c1", customerName: "Ali", saleDate: "2026-12-31", discountAmount: 10 },
+    { id: "void-sale", status: "void", saleDate: "2026-12-31", discountAmount: 0 },
+  ],
+  [
+    { salesTransactionId: "sale", productId: "1", quantity: 2, sellingPrice: 100, discount: 10 },
+    { salesTransactionId: "sale", productId: "2", quantity: 1, sellingPrice: 50, discount: 0 },
+    { salesTransactionId: "void-sale", productId: "1", quantity: 1, sellingPrice: 500, discount: 0 },
+  ],
+  [
+    { id: "return", salesTransactionId: "sale", status: "confirmed", returnDate: "2026-12-31" },
+    { id: "cancelled-return", salesTransactionId: "sale", status: "cancelled", returnDate: "2026-12-31" },
+    { id: "void-sale-return", salesTransactionId: "void-sale", status: "confirmed", returnDate: "2026-12-31" },
+  ],
+  [
+    { salesReturnId: "return", productId: "1", quantity: 1, unitPrice: 100, discount: 5 },
+    { salesReturnId: "cancelled-return", productId: "2", quantity: 1, unitPrice: 50, discount: 0 },
+    { salesReturnId: "void-sale-return", productId: "1", quantity: 1, unitPrice: 500, discount: 0 },
+  ],
+);
+assert.deepEqual(netLines.map(line => [line.productId, line.quantity, line.amount]), [
+  ["1", 2, 182.08], ["2", 1, 47.92], ["1", -1, -91.04],
+]);
+assert.equal(inventoryAnalytics(netLines, products as never, cats, brands, "day", now).totals.amount, 138.96);
+
 const lines = [
   { productId: "1", quantity: 2, amount: 200, date: "2026-12-31", customerId: "c1", customerName: "Ali" },
   { productId: "1", quantity: 1, amount: 100, date: "2026-12-30", customerId: "c1", customerName: "Ali" },

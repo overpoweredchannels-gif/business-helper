@@ -202,7 +202,7 @@ import { BusinessRecordsExport } from "@/components/dashboard/BusinessRecordsExp
 import { DashboardQuickSaleWidget } from "@/components/dashboard/DashboardQuickSaleWidget";
 import ImportWizard from "@/components/inventory/ImportWizard";
 import InventoryCards from "@/components/inventory/InventoryCards";
-import { inventoryAnalytics, movementTrend, type AnalyticsPeriod } from "@/lib/inventory/analytics";
+import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend, type AnalyticsPeriod } from "@/lib/inventory/analytics";
 function fmtQty(n:number){return String(Math.round(n*100)/100);}
 function catsNameFor(id:string|null,cats:{id:string;name:string}[]){const c=cats.find(x=>x.id===id);return c?` › ${c.name}`:"";}
 function brandNameFor(id:string|null,brs:{id:string;name:string}[]){const b=brs.find(x=>String(x.id)===String(id));return b?` › ${b.name}`:"";}
@@ -275,8 +275,8 @@ import {
   formatBooksMoney,
   formatDate,
   formatDateTime,
-  formatNumber,
   formatQuantity,
+  formatStockQty,
   getActiveBooksCurrency,
   getActiveTimeZone,
   getDateOnly,
@@ -1206,7 +1206,7 @@ export default function Home() {
   });
   const [inventoryTransactions, setInventoryTransactions] = useState<InventoryTransaction[]>([]);
   const [inventoryTransactionsLoading, setInventoryTransactionsLoading] = useState(false);
-  const [inventoryTab, setInventoryTab] = useState<"dashboard" | "import">("dashboard");
+  const [inventoryTab, setInventoryTab] = useState<"dashboard" | "adjustments" | "ledger" | "import">("dashboard");
   const [inventoryPeriod, setInventoryPeriod] = useState<AnalyticsPeriod>("month");
   const [inventoryMovementsOpen, setInventoryMovementsOpen] = useState(false);
   const [inventoryAnalyticsOpen, setInventoryAnalyticsOpen] = useState(false);
@@ -15245,15 +15245,22 @@ export default function Home() {
   // not go back into stock, so they stay consumed); sales items are
   // loaded in page state, so no received-minus-stock approximation.
   const fifoProductsById = new Map(products.map((product) => [String(product.id), product]));
+  const eligibleFifoSalesIds = new Set(salesTransactions
+    .filter(tx => isInventorySaleIncluded(tx.status))
+    .map(tx => String(tx.id)));
   const fifoNetSoldByProduct: Record<string, number> = {};
   for (const item of salesItems) {
+    if (!eligibleFifoSalesIds.has(String(item.sales_transaction_id))) continue;
     const key = String(item.product_id);
     fifoNetSoldByProduct[key] = (fifoNetSoldByProduct[key] ?? 0)
       + quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack);
   }
+  const salesReturnsById = new Map(salesReturns.map(salesReturn => [String(salesReturn.id), salesReturn]));
   for (const item of salesReturnItems) {
     if ((item as { condition?: string }).condition === "damaged") continue;
-    if (salesReturns.find((r) => r.id === item.sales_return_id)?.status === "cancelled") continue;
+    const salesReturn = salesReturnsById.get(String(item.sales_return_id));
+    if (!salesReturn || salesReturn.status !== "confirmed") continue;
+    if (salesReturn.sales_transaction_id && !eligibleFifoSalesIds.has(String(salesReturn.sales_transaction_id))) continue;
     const key = String(item.product_id);
     fifoNetSoldByProduct[key] = Math.max(0, (fifoNetSoldByProduct[key] ?? 0)
       - quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack));
@@ -15455,19 +15462,45 @@ export default function Home() {
     [inventoryTransactions, ledgerMovementFilter, ledgerProductFilter, ledgerSearch, productNameById]
   );
   const inventoryAnalyticsData = useMemo(() => {
-    const txById = new Map(salesTransactions.map(tx => [String(tx.id), tx]));
     const customerById = new Map(customers.map(c => [String(c.id), c]));
-    const lines = salesItems.flatMap(item => {
-      const tx = txById.get(String(item.sales_transaction_id));
-      if (!tx) return [];
-      const customer = tx.customer_id ? customerById.get(String(tx.customer_id)) : undefined;
-      return [{ productId: item.product_id, quantity: safeNumber(item.quantity),
-        amount: safeNumber(item.line_total ?? item.total_amount ?? (safeNumber(item.quantity) * safeNumber(item.unit_price ?? item.selling_price))),
-        date: String(tx.sale_date ?? tx.created_at ?? ""), customerId: tx.customer_id ?? null,
-        customerName: customer?.shop_name || customer?.customer_name || null }];
-    });
+    const lines = inventoryAnalyticsLines(
+      salesTransactions.map(tx => ({
+        id: tx.id,
+        customerId: tx.customer_id,
+        customerName: tx.customer_id ? customerById.get(String(tx.customer_id))?.shop_name
+          || customerById.get(String(tx.customer_id))?.customer_name || null : null,
+        saleDate: tx.sale_date,
+        createdAt: tx.created_at,
+        status: tx.status,
+        discountAmount: tx.discount_amount,
+      })),
+      salesItems.map(item => ({
+        salesTransactionId: item.sales_transaction_id,
+        productId: item.product_id,
+        quantity: item.quantity,
+        sellingPrice: item.selling_price,
+        discount: item.discount,
+      })),
+      salesReturns.map(salesReturn => ({
+        id: salesReturn.id,
+        salesTransactionId: salesReturn.sales_transaction_id,
+        customerId: salesReturn.customer_id,
+        customerName: salesReturn.customer_id ? customerById.get(String(salesReturn.customer_id))?.shop_name
+          || customerById.get(String(salesReturn.customer_id))?.customer_name || null : null,
+        returnDate: salesReturn.return_date,
+        createdAt: salesReturn.created_at,
+        status: salesReturn.status,
+      })),
+      salesReturnItems.map(item => ({
+        salesReturnId: item.sales_return_id,
+        productId: item.product_id,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        discount: item.discount,
+      })),
+    );
     return inventoryAnalytics(lines, products, categories, brands, inventoryPeriod);
-  }, [salesItems, salesTransactions, customers, products, categories, brands, inventoryPeriod]);
+  }, [salesItems, salesTransactions, salesReturns, salesReturnItems, customers, products, categories, brands, inventoryPeriod]);
   const inventoryMovementTrend = useMemo(() => movementTrend(
     inventoryTransactions.map(tx => ({ productId: tx.product_id, quantityDelta: Number(tx.quantity_delta), date: String(tx.created_at), movementType: String(tx.movement_type) })),
     inventoryPeriod), [inventoryTransactions, inventoryPeriod]);
@@ -16822,7 +16855,7 @@ export default function Home() {
     const topOutstanding = businessIntelligenceAnalytics.customersWithHighOutstanding[0];
     if (topOutstanding) priorities.push(t('page.collectOverdue').replace('{customer}', topOutstanding.customerName).replace('{amount}', formatBooksMoney(topOutstanding.outstandingBalance)));
     const topOutOfStock = businessIntelligenceAnalytics.outOfStockProducts[0];
-    if (topOutOfStock) priorities.push(t('page.reorderCurrentStock').replace('{product}', topOutOfStock.productName).replace('{stock}', String(topOutOfStock.currentStock)));
+    if (topOutOfStock) priorities.push(t('page.reorderCurrentStock').replace('{product}', topOutOfStock.productName).replace('{stock}', formatStockQty(topOutOfStock.currentStock)));
     const topLowStock = businessIntelligenceAnalytics.lowStockProducts[0];
     if (!topOutOfStock && topLowStock) priorities.push(t('page.prepareReorderNearLevel').replace('{product}', topLowStock.productName));
     const topExpense = businessIntelligenceAnalytics.expensesByType[0];
@@ -18699,7 +18732,7 @@ export default function Home() {
         candidates.push({
           alert_type: "inventory",
           title: t('page.statusName').replace('{status}', recommendation.status).replace('{name}', recommendation.productName),
-          summary: t('page.productStockSummary').replace('{product}', recommendation.productName).replace('{stock}', String(recommendation.currentStock)).replace('{unit}', recommendation.unitType).replace('{reorder}', String(recommendation.reorderLevel)),
+          summary: t('page.productStockSummary').replace('{product}', recommendation.productName).replace('{stock}', formatStockQty(recommendation.currentStock)).replace('{unit}', recommendation.unitType).replace('{reorder}', formatStockQty(recommendation.reorderLevel)),
           severity: recommendation.status === "Out of Stock" ? "critical" : "high",
           source_type: "inventory",
           source_entity_type: "product",
@@ -20716,7 +20749,7 @@ export default function Home() {
     // It is applied after insert via the atomic adjustment endpoint, so
     // the ledger and the product's stock figure always agree.
     const openingStock = productCurrentStock.trim() === "" ? 0 : Number(productCurrentStock);
-    if (!editingProductId && workspaceAccess?.mode === "wizard" && openingStock > 0 && !canManageInventory) {
+    if (!editingProductId && openingStock > 0 && !canManageInventory) {
       setError("Stock adjustment access is required to enter opening stock.");
       return;
     }
@@ -20863,8 +20896,14 @@ export default function Home() {
       });
       const addQty = productAddStock.trim() === "" ? 0 : Number(productAddStock);
       if (addQty > 0) {
-        try { await adjustInventoryStock(String(editingProductId), addQty, "Add more stock (new batch)"); }
-        catch (e) { setError(e instanceof Error ? e.message : "Add stock failed."); }
+        try {
+          await adjustInventoryStock(String(editingProductId), addQty, "Add more stock (new batch)");
+        } catch (e) {
+          setMessage(null);
+          setError(`Product details saved, but stock could not be added: ${e instanceof Error ? e.message : "Please retry."}`);
+          fetchProducts();
+          return;
+        }
       }
       setInventoryProductEditor(null);
       setMessage(t('page.productUpdated'));
@@ -22048,7 +22087,7 @@ export default function Home() {
                 min={0}
                 step="0.01"
                 value={productCurrentStock}
-                disabled={workspaceAccess?.mode === "wizard" && !canManageInventory}
+                disabled={!canManageInventory}
                 onChange={(e) => setProductCurrentStock(e.target.value)}
                 className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
               />
@@ -23104,7 +23143,7 @@ export default function Home() {
             { label: t('summary.lowStock'), value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warning" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
           ],
           rowsLabel: t('summary.needsReorder'),
-          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', String(item.currentStock)) })),
+          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', formatStockQty(item.currentStock)) })),
           emptyText: t('summary.noStockAttention'),
           rowsReadStatus: dashboardReadStatusFor("products"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("products"),
@@ -23148,7 +23187,7 @@ export default function Home() {
             { label: t('summary.lowStock'), value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warning" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
             { label: t('summary.outOfStock'), value: String(reorderRecommendationSummary.outOfStockCount), tone: reorderRecommendationSummary.outOfStockCount > 0 ? "danger" : "success", readStatus: dashboardReadStatusFor("products"), lastSuccessfulAt: dashboardLastSuccessFor("products") },
           ],
-          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', String(item.currentStock)) })),
+          rows: lowStockProducts.slice(0, 4).map((item) => ({ label: item.productName, value: t('dashboard.inStockCount').replace('{count}', formatStockQty(item.currentStock)) })),
           emptyText: t('summary.stockHealthy'),
           rowsReadStatus: dashboardReadStatusFor("products"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("products"),
@@ -23717,7 +23756,7 @@ export default function Home() {
                           "shrink-0 font-medium",
                           item.currentStock === 0 ? "text-destructive" : "text-warning-text",
                         )}>
-                          {t('dashboard.inStockCount').replace('{count}', String(item.currentStock))}
+                          {t('dashboard.inStockCount').replace('{count}', formatStockQty(item.currentStock))}
                         </span>
                       </div>
                     ))}
@@ -24028,7 +24067,7 @@ export default function Home() {
                         <div key={product.productId}>
                           <div className="mb-1 flex items-center justify-between gap-3 text-sm">
                             <span className="truncate text-foreground">{product.productName}</span>
-                            <span className="font-medium text-foreground">{formatNumber(product.quantitySold)}</span>
+                            <span className="font-medium text-foreground">{formatStockQty(product.quantitySold)}</span>
                           </div>
                           <div className="h-2 rounded bg-muted">
                             <div className="h-2 rounded bg-primary" style={{ width: getBiBarWidth(product.quantitySold, maxValue) }} />
@@ -24074,13 +24113,13 @@ export default function Home() {
                   {businessIntelligenceAnalytics.outOfStockProducts.slice(0, 5).map((product) => (
                     <div key={product.productId} className="rounded border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm">
                       <div className="font-medium text-destructive/90">{product.productName}</div>
-                      <div className="text-destructive">{t('bi.outOfStockReorder').replace('{count}', String(product.suggestedReorderQuantity))}</div>
+                      <div className="text-destructive">{t('bi.outOfStockReorder').replace('{count}', formatStockQty(product.suggestedReorderQuantity))}</div>
                     </div>
                   ))}
                   {businessIntelligenceAnalytics.lowStockProducts.slice(0, 5).map((product) => (
                     <div key={product.productId} className="rounded border border-warning/20 bg-warning/5 px-3 py-2 text-sm">
                       <div className="font-medium text-warning-text/80">{product.productName}</div>
-                      <div className="text-warning-text">{t('bi.stockReorderLevel').replace('{stock}', String(product.currentStock)).replace('{level}', String(product.reorderLevel))}</div>
+                      <div className="text-warning-text">{t('bi.stockReorderLevel').replace('{stock}', formatStockQty(product.currentStock)).replace('{level}', formatStockQty(product.reorderLevel))}</div>
                     </div>
                   ))}
                   {businessIntelligenceAnalytics.outOfStockProducts.length === 0 && businessIntelligenceAnalytics.lowStockProducts.length === 0 && (
@@ -24267,10 +24306,10 @@ export default function Home() {
                       .map((product) => (
                         <tr key={product.productId}>
                           <td className="py-2 pr-3">{product.productName}</td>
-                          <td className="py-2 pr-3">{formatNumber(product.quantitySold)}</td>
-                          <td className="py-2 pr-3">{formatNumber(product.currentStock)}</td>
+                          <td className="py-2 pr-3">{formatStockQty(product.quantitySold)}</td>
+                          <td className="py-2 pr-3">{formatStockQty(product.currentStock)}</td>
                           <td className="py-2 pr-3">{product.estimatedDaysLeft === null ? t('bi.noRecentSales') : product.estimatedDaysLeft.toFixed(1)}</td>
-                          <td className="py-2 pr-3">{product.reorderLevel > 0 ? formatNumber(product.suggestedReorderQuantity) : t('bi.setReorderLevelFirst')}</td>
+                          <td className="py-2 pr-3">{product.reorderLevel > 0 ? formatStockQty(product.suggestedReorderQuantity) : t('bi.setReorderLevelFirst')}</td>
                           <td className="py-2 pr-3">{product.stockStatus}</td>
                         </tr>
                       ))}
@@ -24604,7 +24643,7 @@ export default function Home() {
                               <div className="text-xs text-warning-text">{t('profit.partialCostData')}</div>
                             )}
                           </td>
-                          <td className="py-2 pr-3 text-foreground/80">{formatQuantity(product.quantitySold)}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{formatStockQty(product.quantitySold)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.revenue)}</td>
                           <td className="py-2 pr-3 text-foreground/80">{formatBooksMoney(product.cost)}</td>
                           <td className="py-2 pr-3 font-medium text-foreground">
@@ -24728,6 +24767,30 @@ export default function Home() {
             </button>
             <button
               type="button"
+              aria-pressed={inventoryTab === "adjustments"}
+              onClick={() => setInventoryTab("adjustments")}
+              className={`min-h-11 rounded px-4 py-2 text-sm font-medium ${
+                inventoryTab === "adjustments"
+                  ? "bg-primary text-white"
+                  : "border border-border bg-card text-foreground/80 hover:bg-muted/30"
+              }`}
+            >
+              {t('inventory.adjustmentTab')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={inventoryTab === "ledger"}
+              onClick={() => setInventoryTab("ledger")}
+              className={`min-h-11 rounded px-4 py-2 text-sm font-medium ${
+                inventoryTab === "ledger"
+                  ? "bg-primary text-white"
+                  : "border border-border bg-card text-foreground/80 hover:bg-muted/30"
+              }`}
+            >
+              {t('inventory.ledgerTab')}
+            </button>
+            <button
+              type="button"
               aria-pressed={inventoryTab === "import"}
               onClick={() => setInventoryTab("import")}
               className={`min-h-11 rounded px-4 py-2 text-sm font-medium ${
@@ -24744,7 +24807,8 @@ export default function Home() {
           <div className="space-y-6">
             <InventoryCards categories={categories} brands={brands} products={products}
               demand={Object.fromEntries(reorderRecommendations.map(r=>[r.productId,{soldQty:r.soldQty,recentSalesQuantity:r.recentSalesQuantity,estimatedDaysLeft:r.estimatedDaysLeft,status:r.status}]))}
-              canManage={isOwner() || canAccessSection("products")} formatMoney={formatBooksMoney}
+              canManage={isOwner() || canAccessSection("products")} canAdjustInventory={canManageInventory} formatMoney={formatBooksMoney}
+              stockValuation={inventoryValuation.products}
               onAddCategory={(name)=>handleAddCategory(name)} onRenameCategory={handleRenameCategory} onDeleteCategory={handleDeleteCategory}
               onAddBrand={(name)=>handleAddBrand(name)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
               movements={inventoryTransactions.map(tx=>({id:String(tx.id),productId:String(tx.product_id),quantityDelta:Number(tx.quantity_delta),reason:tx.reason??null,date:String(tx.created_at),batchNumber:tx.batch_number??null}))}
@@ -24812,6 +24876,466 @@ export default function Home() {
 
           </div>
         )}
+          {inventoryTab === "adjustments" && (
+          <div className="space-y-6">
+            {!canManageInventory && (
+              <div className="rounded border border-warning/20 bg-warning/5 p-5 text-sm text-warning-text/90">
+                {t('inventory.viewAccessWarning')}
+              </div>
+            )}
+
+            <div className="rounded border border-border bg-card p-5">
+              <h3 className="mb-1 text-lg font-semibold text-foreground">{t('inventory.bulkTitle')}</h3>
+              <p className="mb-3 text-sm text-muted-foreground">
+                {t('inventory.bulkHintStart')} <code className="rounded bg-muted px-1">{t('page.jsxBulkNameTabQty')}</code> {t('inventory.bulkHintOr')}
+                <code className="rounded bg-muted px-1">{t('page.jsxBulkNameQty')}</code>{t('inventory.bulkHintEnd')}
+              </p>
+              {bulkStockMessage && <p className="mb-3 whitespace-pre-wrap text-sm text-success">{bulkStockMessage}</p>}
+              {bulkStockError && <p className="mb-3 whitespace-pre-wrap text-sm text-destructive">{bulkStockError}</p>}
+
+              <textarea
+                value={bulkStockText}
+                onChange={(e) => setBulkStockText(e.target.value)}
+                rows={6}
+                placeholder={"Pepsi 500ml\t200\nColgate Toothpaste 100g, 50\nMineral Water 1.5L 120"}
+                className="w-full min-h-11 rounded border border-input px-3 py-2 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                disabled={bulkStockSubmitting}
+              />
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleBulkStockParse}
+                  disabled={bulkStockSubmitting}
+                  className="min-h-11 rounded border border-primary px-4 py-2 text-sm text-primary transition hover:bg-primary/5 disabled:opacity-40"
+                >
+                  {t('inventory.previewLines')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkAddStock}
+                  disabled={bulkStockSubmitting || bulkStockLines.filter((line) => line.matched && safeNumber(line.qty) > 0).length === 0}
+                  className="min-h-11 rounded bg-primary px-4 py-2 text-sm text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
+                >
+                  {bulkStockSubmitting ? t('inventory.adding') : `${t('inventory.addStock')} (${bulkStockLines.filter((line) => line.matched && safeNumber(line.qty) > 0).length} ${t('inventory.linesWord')})`}
+                </button>
+              </div>
+
+              {bulkStockLines.length > 0 && (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-sm tabular-nums">
+                    <thead>
+                      <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground/80">
+                        <th className="py-2 pr-3 font-medium">{t('sell.product')}</th>
+                        <th className="py-2 pr-3 font-medium">{t('inventory.currentStock')}</th>
+                        <th className="py-2 pr-3 font-medium">{t('inventory.qtyToAdd')}</th>
+                        <th className="py-2 font-medium">{t('sell.statusLabel')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bulkStockLines.map((line, index) => (
+                        <tr key={index} className="border-b border-border/60">
+                          <td className="py-2 pr-3 text-foreground">{line.name}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{line.matched ? formatStockQty(line.currentStock) : "—"}</td>
+                          <td className="py-2 pr-3 text-foreground/80">{line.matched ? formatStockQty(line.qty) : "—"}</td>
+                          <td className="py-2">
+                            {line.matched ? (
+                              <span className="text-success">{t('inventory.matched')}</span>
+                            ) : (
+                              <span className="text-destructive">{t('inventory.unmatched')}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="mt-2 text-xs text-muted-foreground/80">
+                    {t('inventory.unmatchedNote')}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded border border-border bg-card p-5">
+              <h3 className="mb-1 text-lg font-semibold text-foreground">{t('inventory.recordAdjustmentTitle')}</h3>
+              <p className="mb-4 text-sm text-muted-foreground">
+                {t('inventory.adjustmentHint')}
+              </p>
+
+              {adjustmentMessage && <p className="mb-4 text-sm text-success">{adjustmentMessage}</p>}
+              {adjustmentError && <p className="mb-4 whitespace-pre-wrap text-sm text-destructive">{adjustmentError}</p>}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleAdjustStock();
+                }}
+                className="grid gap-4 lg:grid-cols-2"
+                {...entryNavigationHandlers}
+              >
+                <div className="flex flex-col gap-1">
+                  <label className="text-sm text-foreground/80">{t('sell.product')} *</label>
+                  <select
+                    value={adjustmentProductId}
+                    onChange={(e) => setAdjustmentProductId(e.target.value)}
+                    className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    disabled={adjustmentSubmitting}
+                  >
+                    <option value="">{t('inventory.selectProduct')}</option>
+                    {activeProducts.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {product.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-sm text-foreground/80">{t('inventory.direction')} *</label>
+                    <select
+                      value={adjustmentDirection}
+                      onChange={(e) => setAdjustmentDirection(e.target.value as "in" | "out")}
+                      className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      disabled={adjustmentSubmitting}
+                    >
+                      <option value="in">{t('inventory.increaseStock')}</option>
+                      <option value="out">{t('inventory.decreaseStock')}</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-sm text-foreground/80">{t('stock.quantity')} *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={adjustmentQuantity}
+                      onChange={(e) => setAdjustmentQuantity(e.target.value)}
+                      className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      disabled={adjustmentSubmitting}
+                      placeholder="0"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-sm text-foreground/80">{t('inventory.reason')} *</label>
+                  <input
+                    type="text"
+                    value={adjustmentReason}
+                    onChange={(e) => setAdjustmentReason(e.target.value)}
+                    className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    disabled={adjustmentSubmitting}
+                    placeholder={t('inventory.reasonPlaceholder')}
+                    maxLength={500}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-sm text-foreground/80">{t('inventory.batchOptional')}</label>
+                    <input
+                      type="text"
+                      value={adjustmentBatchNumber}
+                      onChange={(e) => setAdjustmentBatchNumber(e.target.value)}
+                      className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      disabled={adjustmentSubmitting}
+                      placeholder="e.g. LOT-2401"
+                      maxLength={100}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-sm text-foreground/80">{t('inventory.expiryOptional')}</label>
+                    <input
+                      type="date"
+                      value={adjustmentExpiryDate}
+                      onChange={(e) => setAdjustmentExpiryDate(e.target.value)}
+                      className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      disabled={adjustmentSubmitting}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 lg:col-span-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdjustmentProductId("");
+                      setAdjustmentDirection("in");
+                      setAdjustmentQuantity("");
+                      setAdjustmentReason("");
+                      setAdjustmentBatchNumber("");
+                      setAdjustmentExpiryDate("");
+                      setAdjustmentMessage(null);
+                      setAdjustmentError(null);
+                    }}
+                    className="min-h-11 rounded border border-border px-4 py-2 text-sm text-foreground/80 hover:bg-muted/30"
+                  >
+                    {t('inventory.reset')}
+                  </button>
+                  <button
+                    type="submit"
+                    data-entry-add
+                    disabled={adjustmentSubmitting || !canManageInventory}
+                    className="min-h-11 rounded bg-primary px-4 py-2 text-white hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {adjustmentSubmitting ? t('inventory.adjusting') : t('inventory.recordAdjustment')}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div className="rounded border border-border bg-card p-5">
+              <h3 className="mb-3 text-lg font-semibold text-foreground">{t('inventory.recentAdjustments')}</h3>
+              {recentAdjustments.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('inventory.noAdjustments')}</p>
+              ) : (
+                <>
+                              <div className="space-y-3 lg:hidden">
+                {recentAdjustments.map((transaction) => (
+                  <article key={transaction.id} className="workspace-panel rounded-xl border border-border bg-card p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-medium text-foreground">{productNameById.get(String(transaction.product_id)) ?? `${t('sell.product')} ${transaction.product_id}`}</p>
+                      <p className={`font-medium tabular-nums ${Number(transaction.quantity_delta) > 0 ? "text-success" : "text-destructive"}`}>{formatMovementChange(Number(transaction.quantity_delta))}</p>
+                    </div>
+                    <dl className="mt-2 space-y-1 text-sm text-muted-foreground">
+                      <div className="flex justify-between gap-3"><dt>{t('money.date')}</dt><dd className="text-foreground/80">{formatDateTime(transaction.created_at)}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.reason')}</dt><dd className="text-foreground/80">{transaction.reason ?? "-"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.batch')}</dt><dd className="text-foreground/80">{transaction.batch_number ?? "-"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.expiry')}</dt><dd className="text-foreground/80">{transaction.expiry_date ?? "-"}</dd></div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
+                  <div className="hidden overflow-x-auto lg:block">
+                  <table className="min-w-full divide-y divide-border text-sm tabular-nums">
+                    <thead className="bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground/80">
+                      <tr>
+                        <th className="px-3 py-2">{t('money.date')}</th>
+                        <th className="px-3 py-2">{t('sell.product')}</th>
+                        <th className="px-3 py-2">{t('inventory.change')}</th>
+                        <th className="px-3 py-2">{t('inventory.reason')}</th>
+                        <th className="px-3 py-2">{t('inventory.batch')}</th>
+                        <th className="px-3 py-2">{t('inventory.expiry')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {recentAdjustments.map((transaction) => (
+                        <tr key={transaction.id}>
+                          <td className="px-3 py-3">{formatDateTime(transaction.created_at)}</td>
+                          <td className="px-3 py-3">
+                            {productNameById.get(String(transaction.product_id)) ?? `${t('sell.product')} ${transaction.product_id}`}
+                          </td>
+                          <td
+                            className={`px-3 py-3 font-medium ${
+                              Number(transaction.quantity_delta) > 0 ? "text-success" : "text-destructive"
+                            }`}
+                          >
+                            {formatMovementChange(Number(transaction.quantity_delta))}
+                          </td>
+                          <td className="px-3 py-3">{transaction.reason ?? "-"}</td>
+                          <td className="px-3 py-3">{transaction.batch_number ?? "-"}</td>
+                          <td className="px-3 py-3">{transaction.expiry_date ?? "-"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                </>
+              )}
+            </div>
+          </div>
+          )}
+
+          {inventoryTab === "ledger" && (
+          <div className="space-y-6">
+            <div className="rounded border border-border bg-card p-5">
+              <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <h3 className="text-lg font-semibold text-foreground">{t('inventory.ledgerTab')}</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {t('inventory.ledgerSubtitle')}
+                  </p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-3 lg:w-[640px]">
+                  <select
+                    value={ledgerMovementFilter}
+                    onChange={(e) => setLedgerMovementFilter(e.target.value)}
+                    className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <option value="all">{t('inventory.allMovements')}</option>
+                    <option value="purchase_in">{t('inventory.purchaseReceipts')}</option>
+                    <option value="sale_out">{t('inventory.salesIssues')}</option>
+                    <option value="return_out">{t('inventory.purchaseReturns')}</option>
+                    <option value="return_in">{t('inventory.salesReturns')}</option>
+                    <option value="adjustment_in">{t('inventory.adjustmentsIn')}</option>
+                    <option value="adjustment_out">{t('inventory.adjustmentsOut')}</option>
+                  </select>
+                  <select
+                    value={ledgerProductFilter}
+                    onChange={(e) => setLedgerProductFilter(e.target.value)}
+                    className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <option value="all">{t('inventory.allProducts')}</option>
+                    {products.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {product.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="search"
+                    value={ledgerSearch}
+                    onChange={(e) => setLedgerSearch(e.target.value)}
+                    placeholder={t('inventory.ledgerSearchPlaceholder')}
+                    className="min-h-11 rounded border border-input px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                </div>
+              </div>
+
+              {inventoryTransactionsLoading && (
+                <p className="mb-3 text-sm text-muted-foreground">{t('inventory.loadingLedger')}</p>
+              )}
+
+              {ledgerQuery.rows.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('inventory.noLedgerMovements')}</p>
+              ) : (
+                <>
+                  {ledgerProductFilter !== "all" && (
+                    <p className="mb-3 text-sm text-muted-foreground">
+                      {t('inventory.openingBalance')}:{" "}
+                      {formatMovementChange(ledgerQuery.openingBalances.get(String(ledgerProductFilter)) ?? 0)}
+                    </p>
+                  )}
+                                <div className="space-y-3 lg:hidden">
+                {ledgerQuery.rows.map((transaction) => (
+                  <article key={transaction.id} className="workspace-panel rounded-xl border border-border bg-card p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-medium text-foreground">{productNameById.get(String(transaction.product_id)) ?? `${t('sell.product')} ${transaction.product_id}`}</p>
+                      <p className={`font-medium tabular-nums ${Number(transaction.quantity_delta) > 0 ? "text-success" : "text-destructive"}`}>{formatMovementChange(Number(transaction.quantity_delta))}</p>
+                    </div>
+                    <dl className="mt-2 space-y-1 text-sm text-muted-foreground">
+                      <div className="flex justify-between gap-3"><dt>{t('money.date')}</dt><dd className="text-foreground/80">{formatDateTime(transaction.created_at)}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.movement')}</dt><dd className="text-foreground/80">{movementLabel(transaction.movement_type)}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.batch')}</dt><dd className="text-foreground/80">{transaction.batch_number ?? "-"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.expiry')}</dt><dd className="text-foreground/80">{transaction.expiry_date ?? "-"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.reasonReference')}</dt><dd className="text-foreground/80">{(() => {if (transaction.reference_type === "purchase_transaction") {
+                                  const label = invoiceNumbersByReferenceId.get(transaction.reference_id ?? "");
+                                  return label || t('inventory.purchaseFallback');
+                                }
+                                if (transaction.reference_type === "sales_transaction") {
+                                  const label = invoiceNumbersByReferenceId.get(transaction.reference_id ?? "");
+                                  return label || t('inventory.saleFallback');
+                                }
+                                return transaction.reason ?? "-";
+                              })()}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.balance')}</dt><dd className="font-medium tabular-nums text-foreground">{formatMovementChange(transaction.runningBalance)}</dd></div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
+                  <div className="hidden overflow-x-auto lg:block">
+                    <table className="min-w-full divide-y divide-border text-sm tabular-nums">
+                      <thead className="bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground/80">
+                        <tr>
+                          <th className="px-3 py-2">{t('money.date')}</th>
+                          <th className="px-3 py-2">{t('sell.product')}</th>
+                          <th className="px-3 py-2">{t('inventory.movement')}</th>
+                          <th className="px-3 py-2">{t('inventory.change')}</th>
+                          <th className="px-3 py-2">{t('inventory.batch')}</th>
+                          <th className="px-3 py-2">{t('inventory.expiry')}</th>
+                          <th className="px-3 py-2">{t('inventory.reasonReference')}</th>
+                          <th className="px-3 py-2">{t('inventory.balance')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {ledgerQuery.rows.map((transaction) => (
+                          <tr key={transaction.id}>
+                            <td className="px-3 py-3">{formatDateTime(transaction.created_at)}</td>
+                            <td className="px-3 py-3">
+                              {productNameById.get(String(transaction.product_id)) ?? `${t('sell.product')} ${transaction.product_id}`}
+                            </td>
+                            <td className="px-3 py-3">{movementLabel(transaction.movement_type)}</td>
+                            <td
+                              className={`px-3 py-3 font-medium ${
+                                Number(transaction.quantity_delta) > 0 ? "text-success" : "text-destructive"
+                              }`}
+                            >
+                              {formatMovementChange(Number(transaction.quantity_delta))}
+                            </td>
+                            <td className="px-3 py-3">{transaction.batch_number ?? "-"}</td>
+                            <td className="px-3 py-3">{transaction.expiry_date ?? "-"}</td>
+                            <td className="px-3 py-3">
+                              {(() => {
+                                if (transaction.reference_type === "purchase_transaction") {
+                                  const label = invoiceNumbersByReferenceId.get(transaction.reference_id ?? "");
+                                  return label || t('inventory.purchaseFallback');
+                                }
+                                if (transaction.reference_type === "sales_transaction") {
+                                  const label = invoiceNumbersByReferenceId.get(transaction.reference_id ?? "");
+                                  return label || t('inventory.saleFallback');
+                                }
+                                return transaction.reason ?? "-";
+                              })()}
+                            </td>
+                            <td className="px-3 py-3 font-medium">{formatMovementChange(transaction.runningBalance)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {selectedLedgerProductBatches.length > 0 && (
+              <div className="rounded border border-border bg-card p-5">
+                <h3 className="mb-1 text-lg font-semibold text-foreground">{t('inventory.batchAvailability')}</h3>
+                <p className="mb-3 text-sm text-muted-foreground">
+                  {t('inventory.batchAvailabilityHint')}
+                </p>
+                              <div className="space-y-3 lg:hidden">
+                {selectedLedgerProductBatches.map((batch) => (
+                  <article key={batch.batchNumber} className="workspace-panel rounded-xl border border-border bg-card p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-medium text-foreground">{batch.batchNumber}</p>
+                      <p className="font-medium tabular-nums text-foreground">{formatMovementChange(batch.balance)}</p>
+                    </div>
+                    <dl className="mt-2 space-y-1 text-sm text-muted-foreground">
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.expiry')}</dt><dd className="text-foreground/80">{batch.expiryDate ?? "-"}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.received')}</dt><dd className="tabular-nums text-foreground/80">{formatMovementChange(batch.received)}</dd></div>
+                      <div className="flex justify-between gap-3"><dt>{t('inventory.issued')}</dt><dd className="tabular-nums text-foreground/80">{formatMovementChange(-batch.issued)}</dd></div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
+<div className="hidden overflow-x-auto lg:block">
+                  <table className="min-w-full divide-y divide-border text-sm tabular-nums">
+                    <thead className="bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground/80">
+                      <tr>
+                        <th className="px-3 py-2">{t('inventory.batch')}</th>
+                        <th className="px-3 py-2">{t('inventory.expiry')}</th>
+                        <th className="px-3 py-2">{t('inventory.received')}</th>
+                        <th className="px-3 py-2">{t('inventory.issued')}</th>
+                        <th className="px-3 py-2">{t('inventory.balance')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {selectedLedgerProductBatches.map((batch) => (
+                        <tr key={batch.batchNumber}>
+                          <td className="px-3 py-3">{batch.batchNumber}</td>
+                          <td className="px-3 py-3">{batch.expiryDate ?? "-"}</td>
+                          <td className="px-3 py-3">{formatMovementChange(batch.received)}</td>
+                          <td className="px-3 py-3">{formatMovementChange(-batch.issued)}</td>
+                          <td className="px-3 py-3 font-medium">{formatMovementChange(batch.balance)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+          )}
           {inventoryTab === "import" && (
           <div className="space-y-6">
             {!canManageInventory && (
@@ -28436,7 +28960,7 @@ export default function Home() {
                 onImported={() => { fetchProducts(); fetchInventoryTransactions(); fetchCategories(); fetchBrands(); }}
               />
             )}
-            {editingProductId && (
+            {editingProductId && canManageInventory && (
               <button
                 type="button"
                 onClick={resetProductForm}
@@ -28702,8 +29226,8 @@ export default function Home() {
                                   {r.status === "Out of Stock" ? t('stock.outOfStock') : r.status === "Reorder Needed" ? t('products.statusReorderNeeded') : r.status === "No Reorder Level" ? t('inventory.missingReorderLevel') : t('stock.healthy')}
                                 </span>
                               </td>
-                              <td className="py-2 pr-3 text-foreground/80">{formatQuantity(r.stock)}</td>
-                              <td className="py-2 pr-3 text-foreground/80">{r.sold30}</td>
+                              <td className="py-2 pr-3 text-foreground/80">{formatStockQty(r.stock)}</td>
+                              <td className="py-2 pr-3 text-foreground/80">{formatStockQty(r.sold30)}</td>
                               <td className="py-2 text-foreground/80">
                                 {r.daysLeft === null ? "—" : Math.max(0, Math.round(r.daysLeft))}
                               </td>
@@ -34177,7 +34701,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY`}</pre>
                         <li key={item.sales_order_id + String(item.product_id)} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                           <span className="min-w-0 truncate text-foreground/90">{product?.name ?? t('draft.unknownProduct')}</span>
                           <span className="shrink-0 text-muted-foreground">
-                            {formatQuantity(item.quantity_ordered)} × {formatBooksMoney(Number(item.unit_price ?? 0))}
+                            {formatStockQty(item.quantity_ordered)} × {formatBooksMoney(Number(item.unit_price ?? 0))}
                             {Number(item.discount ?? 0) > 0 && <span className="ml-1 text-destructive">-{formatBooksMoney(Number(item.discount))}</span>}
                           </span>
                         </li>

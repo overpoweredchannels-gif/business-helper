@@ -47,6 +47,42 @@ export interface MovementInput {
   movementType: string;
 }
 
+export interface InventorySalesTransactionInput {
+  id: string | number;
+  customerId?: string | number | null;
+  customerName?: string | null;
+  saleDate?: string | null;
+  createdAt?: string | null;
+  status?: string | null;
+  discountAmount?: number | string | null;
+}
+
+export interface InventorySalesItemInput {
+  salesTransactionId: string | number;
+  productId: string | number;
+  quantity: number | string;
+  sellingPrice: number | string | null;
+  discount?: number | string | null;
+}
+
+export interface InventorySalesReturnInput {
+  id: string | number;
+  salesTransactionId?: string | number | null;
+  customerId?: string | number | null;
+  customerName?: string | null;
+  returnDate?: string | null;
+  createdAt?: string | null;
+  status?: string | null;
+}
+
+export interface InventorySalesReturnItemInput {
+  salesReturnId: string | number;
+  productId: string | number;
+  quantity: number | string;
+  unitPrice: number | string | null;
+  discount?: number | string | null;
+}
+
 export interface RankedTotal {
   id: string;
   name: string;
@@ -139,6 +175,90 @@ const round = (value: number, dp: number) => {
 };
 const money = (value: number) => round(value, 2);
 const qty = (value: number) => round(value, 3);
+const finiteNumber = (value: unknown) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+};
+
+export function isInventorySaleIncluded(status?: string | null): boolean {
+  const normalized = String(status ?? "").trim().toLowerCase();
+  return !["cancelled", "canceled", "void", "voided"].includes(normalized);
+}
+
+/** Build net sales lines using persisted sale discounts and confirmed returns. */
+export function inventoryAnalyticsLines(
+  transactions: readonly InventorySalesTransactionInput[],
+  saleItems: readonly InventorySalesItemInput[],
+  returns: readonly InventorySalesReturnInput[],
+  returnItems: readonly InventorySalesReturnItemInput[],
+): SaleLineInput[] {
+  const allTransactionsById = new Map(transactions.map((tx) => [String(tx.id), tx]));
+  const includedTransactions = new Map(
+    transactions.filter((tx) => isInventorySaleIncluded(tx.status)).map((tx) => [String(tx.id), tx]),
+  );
+  const itemsByTransaction = new Map<string, InventorySalesItemInput[]>();
+  for (const item of saleItems) {
+    const transactionId = String(item.salesTransactionId);
+    if (!includedTransactions.has(transactionId)) continue;
+    const list = itemsByTransaction.get(transactionId);
+    if (list) list.push(item);
+    else itemsByTransaction.set(transactionId, [item]);
+  }
+
+  const lines: SaleLineInput[] = [];
+  const invoiceNetFactors = new Map<string, number>();
+  for (const [transactionId, transaction] of includedTransactions) {
+    const items = itemsByTransaction.get(transactionId) ?? [];
+    const lineAmounts = items.map((item) => Math.max(
+      0,
+      finiteNumber(item.quantity) * finiteNumber(item.sellingPrice) - finiteNumber(item.discount),
+    ));
+    const subtotal = lineAmounts.reduce((sum, amount) => sum + amount, 0);
+    const invoiceDiscount = Math.min(subtotal, Math.max(0, finiteNumber(transaction.discountAmount)));
+    invoiceNetFactors.set(transactionId, subtotal > 0 ? (subtotal - invoiceDiscount) / subtotal : 1);
+    const netInvoiceAmount = money(subtotal - invoiceDiscount);
+    let allocatedAmount = 0;
+
+    items.forEach((item, index) => {
+      const amount = index === items.length - 1
+        ? money(netInvoiceAmount - allocatedAmount)
+        : money(lineAmounts[index] * (subtotal > 0 ? (subtotal - invoiceDiscount) / subtotal : 1));
+      allocatedAmount += amount;
+      lines.push({
+        productId: item.productId,
+        quantity: finiteNumber(item.quantity),
+        amount,
+        date: transaction.saleDate || transaction.createdAt || "",
+        customerId: transaction.customerId ?? null,
+        customerName: transaction.customerName ?? null,
+      });
+    });
+  }
+
+  const returnsById = new Map(returns.map((salesReturn) => [String(salesReturn.id), salesReturn]));
+  for (const item of returnItems) {
+    const salesReturn = returnsById.get(String(item.salesReturnId));
+    if (!salesReturn || salesReturn.status !== "confirmed") continue;
+    const transactionId = salesReturn.salesTransactionId == null ? null : String(salesReturn.salesTransactionId);
+    if (transactionId && allTransactionsById.has(transactionId) && !includedTransactions.has(transactionId)) continue;
+    const transaction = transactionId ? includedTransactions.get(transactionId) : undefined;
+    const returnAmount = Math.max(
+      0,
+      finiteNumber(item.quantity) * finiteNumber(item.unitPrice) - finiteNumber(item.discount),
+    );
+    const netFactor = transactionId ? invoiceNetFactors.get(transactionId) ?? 1 : 1;
+    lines.push({
+      productId: item.productId,
+      quantity: -Math.abs(finiteNumber(item.quantity)),
+      amount: -money(returnAmount * netFactor),
+      date: salesReturn.returnDate || salesReturn.createdAt || transaction?.saleDate || transaction?.createdAt || "",
+      customerId: salesReturn.customerId ?? transaction?.customerId ?? null,
+      customerName: salesReturn.customerName ?? transaction?.customerName ?? null,
+    });
+  }
+
+  return lines;
+}
 
 function parseDate(value: string | Date): Date | null {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : new Date(value);
