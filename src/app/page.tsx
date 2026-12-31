@@ -20900,7 +20900,7 @@ export default function Home() {
           is_active: payload.is_active,
         },
       });
-      const addQty = productAddStock.trim() === "" ? 0 : Number(productAddStock);
+      const addQty = canManageInventory && productAddStock.trim() !== "" ? Number(productAddStock) : 0;
       if (addQty > 0) {
         try {
           await adjustInventoryStock(String(editingProductId), addQty, "Add more stock (new batch)");
@@ -22103,7 +22103,7 @@ export default function Home() {
             </div>
           )}
 
-          {editingProductId && (
+          {editingProductId && canManageInventory && (
             <div>
               <label className="mb-1 block text-sm font-medium text-foreground/80">Add more stock</label>
               <input type="number" min={0} step="0.01" value={productAddStock}
