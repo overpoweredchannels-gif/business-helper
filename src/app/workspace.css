@@ -665,3 +665,6 @@
  .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer button,.hybrid-sidebar[data-hybrid-normal="true"] .hybrid-footer a{min-height:22px!important;padding-block:0!important;font-size:11px}
  .hybrid-sidebar[data-hybrid-normal="true"] .hybrid-children{max-height:calc(100vh - 9rem)!important}
 }
+
+/* Preserve Tailwind's hidden desktop rail when the mobile navigation dialog is open. */
+.hybrid-sidebar.hidden{display:none!important}
