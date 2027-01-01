@@ -45,7 +45,7 @@ async function runPost(req: NextRequest) {
     }
 
     const body = await req.json();
-    const businessContext: string = String(body.businessContext ?? "").trim();
+    const businessContext: string = String(body.businessContext ?? "").trim().slice(0, 14000);
     const conversationHistory: Array<{ role: "user" | "assistant"; text: string }> = body.conversationHistory ?? [];
     // Books currency drives money formatting in the answer (the org's
     // header-selected currency, e.g. EUR — never a hardcoded PKR).
@@ -73,7 +73,7 @@ async function runPost(req: NextRequest) {
       .join("\n");
 
     const prompt = [
-      `You are the AI assistant for the business "${body.organizationName || "Aankh"}" running inside Aankh — a Pakistani retail/wholesale ERP system.`,
+      `You are AANKH AI for the business "${body.organizationName || "Aankh"}" running inside Aankh — a Pakistani retail/wholesale ERP system.`,
       ``,
       `Answer business questions using the live entity search results and Business Memory context below.`,
       `Use the current KPI block for the totals it covers, even when older memory or conversation history differs.`,

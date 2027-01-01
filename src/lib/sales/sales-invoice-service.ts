@@ -153,6 +153,31 @@ export function isMissingPrintedMarkColumn(message: string): boolean {
   return /invoice_print(ed_at|_count|_last_printed)/.test(message);
 }
 
+/**
+ * Historical invoice lines are read-only documents, not new sale entry.
+ * A legacy/imported zero-quantity line must not make the whole Invoice
+ * Generator fail with the sale-entry validation error; it prints with a
+ * zero line total while every valid invoice in the period still loads.
+ */
+export function historicalSalesInvoiceLineTotal(input: {
+  quantity: number;
+  sellingPrice: number;
+  discount: number;
+}): number {
+  if (!Number.isFinite(input.quantity) || input.quantity <= 0) return 0;
+  const sellingPrice = Number.isFinite(input.sellingPrice) && input.sellingPrice > 0
+    ? input.sellingPrice
+    : 0;
+  const discount = Number.isFinite(input.discount) && input.discount > 0
+    ? Math.min(input.discount, input.quantity * sellingPrice)
+    : 0;
+  return calculateSaleLineTotal({
+    quantity: input.quantity,
+    sellingPrice,
+    discount,
+  });
+}
+
 export async function buildSalesInvoices(
   supabase: SupabaseClient,
   filters: SalesInvoiceFilters,
@@ -301,7 +326,7 @@ export async function buildSalesInvoices(
         quantity_text: `${formatSalesInvoiceQuantity(quantity)} ${unitMode === "subunit" ? subLabel : mainLabel}`,
         selling_price: price,
         discount,
-        line_total: calculateSaleLineTotal({ quantity, sellingPrice: price, discount }),
+        line_total: historicalSalesInvoiceLineTotal({ quantity, sellingPrice: price, discount }),
       };
       const list = itemsByTx.get(txId);
       if (list) list.push(line);

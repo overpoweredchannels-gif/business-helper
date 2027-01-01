@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 
 import { cn } from "@/lib/utils";
 import { Search, Bell, Sparkles, Menu, X, LogOut, User, AlertCircle, Package, Home } from "lucide-react";
@@ -418,7 +419,7 @@ export function Header({
             {searchOpen ? <X className="size-4" /> : <Search className="size-4" />}
           </button>
 
-          {/* AI Assistant */}
+          {/* AANKH AI */}
           <button
             onClick={onOpenAiAssistant}
             data-help-id="header-ai"
@@ -426,7 +427,7 @@ export function Header({
             title={ui('header.aiAssistant')}
             aria-label={ui('header.aiAssistant')}
           >
-            <Sparkles className="size-4.5" />
+            <Image src="/aankh-app-eye.png" alt="" width={24} height={24} unoptimized className="rounded-full" />
           </button>
 
           {/* Language Switcher */}

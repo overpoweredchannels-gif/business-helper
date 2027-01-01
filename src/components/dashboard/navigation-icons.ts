@@ -3,7 +3,7 @@ import {
   House, Tag, FolderTree, ContactRound, Truck, ShoppingCart, ReceiptText, Boxes,
   HandCoins, ArrowLeftRight, WalletCards, TrendingUp, ChartColumnIncreasing,
   FileSpreadsheet, ChartPie, NotebookPen, NotebookTabs, Settings, ListChecks,
-  History, ShieldCheck, LockKeyhole, Clock, Bot, MessageSquareText, Mic,
+  History, ShieldCheck, LockKeyhole, Clock, Eye, MessageSquareText, Mic,
   Globe, Smartphone, MapPin, Bell, Package, Rocket, ClipboardList, IdCard,
   LayoutGrid, Sparkles, Route,
 } from "lucide-react";
@@ -36,7 +36,7 @@ export const navIconMap: Record<string, LucideIcon> = {
   "security-check": LockKeyhole,
   deployment: Rocket,
   "staff-duty": Clock,
-  "ai-assistant": Bot,
+  "ai-assistant": Eye,
   "ai-business-query": MessageSquareText,
   "ai-voice-operator": Mic,
   "market-intelligence": Globe,
@@ -55,6 +55,6 @@ export const navGroupIcons: Record<string, LucideIcon> = {
   Purchasing: ShoppingCart,
   Analytics: ChartColumnIncreasing,
   "AI tools": Sparkles,
-  AI: Sparkles,
+  "AANKH AI": Eye,
   More: LayoutGrid,
 };

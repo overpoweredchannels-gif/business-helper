@@ -75,7 +75,6 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
-import { filterSaleHistory, getSaleHistoryRange } from "@/lib/sales/sale-history-period";
 import { computeRefundSettlement, paidAllocatedForRefund } from "@/lib/sales/refund-settlement";
 import type { CustomerCreditRow } from "@/lib/accounting/customer-credit-read";
 import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sales/visible-customers";
@@ -153,6 +152,7 @@ import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-review-outcome";
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
+import SaleHistoryViews from "@/components/sales/SaleHistoryViews";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
 import { cn } from "@/lib/utils";
 import { useSetupCompletion } from "@/lib/setup/use-setup-completion";
@@ -194,7 +194,7 @@ import type { ChatResponse } from "@/lib/conversation";
 import type { ChatContext } from "@/hooks/useAIChat";
 import { version as appVersion } from "../../package.json";
 import { AIAssistant } from "@/components/ai/AIAssistant";
-import { AiPage, AiQueryPanel, AiTabs, aiConsolidatedSections, type AiQueryMetric } from "@/components/ai/AiPage";
+import { AiPage, AiQueryPanel, aiConsolidatedSections, type AiQueryMetric } from "@/components/ai/AiPage";
 import { AiVoiceOperator } from "@/components/ai/AiVoiceOperator";
 import {
   buildAssignableRoles,
@@ -1140,8 +1140,6 @@ export default function Home() {
   // one, and failures are distinguishable from an empty catalog.
   const productsReadStatus = dashboardSourceStates.products.status;
   const customersReadStatus = dashboardSourceStates.customers.status;
-  const suppliersReadStatus = dashboardSourceStates.suppliers.status;
-  const salesHistoryReadStatus = dashboardSourceStates["sales-transactions"].status;
   const productsLoading = productsReadStatus === "loading" || productsReadStatus === "not-loaded";
   const profileLoadRequestRef = useRef(0);
   const authCheckRequestRef = useRef(0);
@@ -1233,8 +1231,7 @@ export default function Home() {
     can_void_supplier_payments: false,
   });
   const [inventoryTransactions, setInventoryTransactions] = useState<InventoryTransaction[]>([]);
-  const [inventoryTransactionsLoading, setInventoryTransactionsLoading] = useState(true);
-  const [inventoryTransactionsError, setInventoryTransactionsError] = useState(false);
+  const [inventoryTransactionsLoading, setInventoryTransactionsLoading] = useState(false);
   const [inventoryTab, setInventoryTab] = useState<"dashboard" | "adjustments" | "ledger" | "import">("dashboard");
   const [inventoryPeriod, setInventoryPeriod] = useState<AnalyticsPeriod>("month");
   const [inventoryMovementsOpen, setInventoryMovementsOpen] = useState(false);
@@ -8019,18 +8016,6 @@ export default function Home() {
 
   const [salesTransactions, setSalesTransactions] = useState<SalesTransaction[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
-  const salesHistoryReadStatuses = [
-    salesHistoryReadStatus,
-    dashboardSourceStates["sales-items"].status,
-    dashboardSourceStates["sales-returns"].status,
-    dashboardSourceStates["sales-return-items"].status,
-    customersReadStatus,
-    productsReadStatus,
-  ];
-  const salesHistoryFailed = salesHistoryReadStatuses.includes("failed");
-  const salesHistoryLoading = !salesHistoryFailed && (
-    salesLoading || salesHistoryReadStatuses.some((status) => status === "loading" || status === "not-loaded")
-  );
 
   // Payments
   const [customerPayments, setCustomerPayments] = useState<any[]>([]);
@@ -8225,7 +8210,6 @@ export default function Home() {
   const [saleHistoryProductId, setSaleHistoryProductId] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
   const [salesHistoryDateTo, setSalesHistoryDateTo] = useState("");
-  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "week" | "month" | "all" | "custom">("month");
   const [salesHistoryProductSearch, setSalesHistoryProductSearch] = useState("");
   const [salesHistoryPaymentFilter, setSalesHistoryPaymentFilter] = useState("all");
   const [creditWarning, setCreditWarning] = useState<string | null>(null);
@@ -10658,13 +10642,10 @@ export default function Home() {
     const orgId = organizationId ?? currentOrganizationId;
     if (!orgId) {
       setInventoryTransactions([]);
-      setInventoryTransactionsLoading(false);
-      setInventoryTransactionsError(false);
       return;
     }
 
     setInventoryTransactionsLoading(true);
-    setInventoryTransactionsError(false);
     const { data, error } = await allPages((from, to) => supabase
       .from("inventory_transactions")
       .select("id, organization_id, product_id, movement_type, quantity_delta, reason, batch_number, expiry_date, reference_type, reference_id, created_by, created_at")
@@ -10674,12 +10655,10 @@ export default function Home() {
     setInventoryTransactionsLoading(false);
 
     if (error) {
-      setInventoryTransactionsError(true);
       console.error("Supabase fetch inventory transactions error:", error);
       return;
     }
 
-    setInventoryTransactionsError(false);
     setInventoryTransactions(data ?? []);
   };
 
@@ -14519,51 +14498,63 @@ export default function Home() {
     overdue: t('sell.statusOverdue'),
     returned: t('buy.returnedLabel'),
   };
-  const saleHistoryTimeZone = getActiveTimeZone() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  const saleHistoryRange = getSaleHistoryRange(
-    salesHistoryPeriod,
-    salesHistoryDateFrom,
-    salesHistoryDateTo,
-    new Date(),
-    saleHistoryTimeZone,
-  );
-  const filteredSalesTransactions = filterSaleHistory(historyTransactions, {
-    range: saleHistoryRange,
-    timeZone: saleHistoryTimeZone,
-    statusFilter: salesHistoryPaymentFilter,
-    statusOf: getSalesTransactionPaymentStatus,
-    matchesSearch: (tx) => {
+  const filteredSalesTransactions = (() => {
     const searchTerm = salesHistorySearch.trim().toLowerCase();
-      if (searchTerm) {
-        const customer = customers.find((c) => c.id === tx.customer_id);
-        const customerName = (customer?.customer_name ?? "").toLowerCase();
-        const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
-        const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
-        const returnNumbers = salesReturns
-          .filter((r) => String(r.sales_transaction_id) === String(tx.id))
-          .map((r) => (r.return_number ?? "").toLowerCase());
+    // Slice S4: the history display list (live/mirrored rows + pending
+    // queue sales on desktop). The filter and sort are the same as
+    // before — only the source list changed.
+    return historyTransactions
+      .filter((tx) => {
+        if (searchTerm) {
+          const customer = customers.find((c) => c.id === tx.customer_id);
+          const customerName = (customer?.customer_name ?? "").toLowerCase();
+          const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
+          // Slice S4: the search also matches a synced row's linked
+          // provisional number, so a bill is findable by its L-number
+          // after sync (decision 2).
+          const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
+          const returnNumbers = salesReturns
+            .filter((r) => String(r.sales_transaction_id) === String(tx.id))
+            .map((r) => (r.return_number ?? "").toLowerCase());
+          if (
+            !customerName.includes(searchTerm) &&
+            !invoiceNumber.includes(searchTerm) &&
+            !provisionalNumber.includes(searchTerm) &&
+            !returnNumbers.some((n) => n.includes(searchTerm))
+          ) {
+            return false;
+          }
+        }
+        const saleDate = getDateOnly(tx.sale_date) ?? getDateOnly(tx.created_at) ?? "";
+        if (salesHistoryDateFrom && saleDate && saleDate < salesHistoryDateFrom) return false;
+        if (salesHistoryDateTo && saleDate && saleDate > salesHistoryDateTo) return false;
+        if (salesHistoryProductSearch.trim()) {
+          const productName = (salesHistoryProductSearch.trim().toLowerCase());
+          const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
+          const matches = txItems.some((item) => {
+            const product = products.find((p) => String(p.id) === String(item.product_id));
+            return (product?.name ?? "").toLowerCase().includes(productName);
+          });
+          if (!matches) return false;
+        }
+        // Payment status uses the same single source of truth as the row
+        // badge (getSalesTransactionPaymentStatus), so a fully returned
+        // sale matches "returned" and never "paid" here.
         if (
-          !customerName.includes(searchTerm) &&
-          !invoiceNumber.includes(searchTerm) &&
-          !provisionalNumber.includes(searchTerm) &&
-          !returnNumbers.some((n) => n.includes(searchTerm))
-        ) return false;
-      }
-      const productSearch = salesHistoryProductSearch.trim().toLowerCase();
-      if (productSearch) {
-        const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
-        if (!txItems.some((item) => {
-          const product = products.find((p) => String(p.id) === String(item.product_id));
-          return (product?.name ?? "").toLowerCase().includes(productSearch);
-        })) return false;
-      }
-      return true;
-    },
-  });
-  const filteredSalesTotal = filteredSalesTransactions.reduce(
-    (total, transaction) => total + safeNumber(transaction.total_amount),
-    0,
-  );
+          salesHistoryPaymentFilter !== "all" &&
+          getSalesTransactionPaymentStatus(tx) !== salesHistoryPaymentFilter
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        // Match the timestamp displayed on the history card.
+        const time = (value: string) => Date.parse(value) || 0;
+        return time(b.created_at) - time(a.created_at) ||
+          b.invoice_number.localeCompare(a.invoice_number, undefined, { numeric: true });
+      });
+  })();
   // Credit balance timeline (2026-11-16): per customer, what they owed
   // before each credit invoice and what they owe after it. The
   // remainder per invoice is the same figure the history badge shows
@@ -15230,7 +15221,7 @@ export default function Home() {
             <option value="all">{t('buy.allSuppliers')}</option>
             {suppliers.map((supplier) => (
               <option key={supplier.id} value={supplier.id}>
-                {supplier.supplier_name} <span aria-hidden="true">›</span><span className="ml-2 text-xs font-medium text-primary">View supplier profile ›</span>
+                {supplier.supplier_name}
               </option>
             ))}
           </select>
@@ -16988,7 +16979,7 @@ export default function Home() {
     const result = await chatWithBusinessBrain({
       message,
       organizationName: brain.getMemorySnapshot().organizationName,
-      businessContext: [brain.getBusinessContext(buildCurrentAssistantKpiBlock()), formatVisibleAiAlertsContext(visibleAiAlerts)].join("\n\n"),
+      businessContext: [brain.getBusinessContext(buildCurrentAssistantKpiBlock()), formatVisibleAiAlertsContext(visibleAiAlerts), "BUSINESS INTELLIGENCE + MARKET CONTEXT (exact records of this organization; use for BI/marketing/security advice in this same chat, never invent figures):\n"+JSON.stringify(buildAnalyticsContext())].join("\n\n"),
       conversationHistory: context?.history,
       booksCurrency: assistantBooksCurrency,
     });
@@ -21277,7 +21268,7 @@ export default function Home() {
     if (sectionIdIn === "purchases" || sectionIdIn === "supplier-payments" || sectionIdIn === "supplier-ledger") {
       setSupplierTab(sectionIdIn === "purchases" ? "purchases" : sectionIdIn === "supplier-payments" ? "payments" : "ledger");
     }
-    const sectionId: SectionId = sectionIdIn === "purchases" || sectionIdIn === "supplier-payments" || sectionIdIn === "supplier-ledger" ? "suppliers" : sectionIdIn;
+    const sectionId: SectionId = sectionIdIn === "purchases" || sectionIdIn === "supplier-payments" || sectionIdIn === "supplier-ledger" ? "suppliers" : (aiConsolidatedSections as readonly string[]).includes(sectionIdIn) || sectionIdIn === "ai-business-query" ? "ai-assistant" : sectionIdIn;
     // Slice 02: leaving Business Settings (or switching its subpage via
     // hash/back-forward) with unsaved edits asks first. Cancelling
     // restores the settings hash so URL and screen stay in sync.
@@ -21292,9 +21283,7 @@ export default function Home() {
       guardSettingsLeave(() => handleSectionChange(sectionId, settingsTarget));
       return;
     }
-    if (sectionId !== "ai-business-query") {
-      stopAiBusinessVoice();
-    }
+    stopAiBusinessVoice();
     if (voiceOperatorCleanupOnLeave(sectionId)) {
       stopAiVoiceListening();
       stopAiVoiceOperatorReply();
@@ -22439,7 +22428,7 @@ export default function Home() {
           <button
             ref={productSaveRef}
             type="submit"
-            disabled={loading || name.trim().length === 0}
+            disabled={loading}
             className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
           >
             {loading ? t('products.saving') : editingProductId ? t('products.updateProduct') : t('products.saveProduct')}
@@ -23147,16 +23136,6 @@ export default function Home() {
 
   const dashboardMetricReadStates = deriveDashboardMetricStates(dashboardSourceStates);
   const dashboardMetricLastSuccessfulAt = deriveDashboardMetricLastSuccessAt(dashboardSourceStates);
-  const supplierBalancesReadStatus = dashboardMetricReadStates.payables;
-  const supplierExpensesReadStatus = dashboardSourceStates.expenses.status;
-  const supplierListFailed = suppliersReadStatus === "failed" || supplierBalancesReadStatus === "failed"
-    || supplierExpensesReadStatus === "failed";
-  const supplierListLoading = !supplierListFailed && (
-    suppliersLoading
-    || suppliersReadStatus === "loading" || suppliersReadStatus === "not-loaded"
-    || supplierBalancesReadStatus === "loading" || supplierBalancesReadStatus === "not-loaded"
-    || supplierExpensesReadStatus === "loading" || supplierExpensesReadStatus === "not-loaded"
-  );
   const dashboardReadStatusFor = (source: DashboardReadSource) => dashboardSourceStates[source].status;
   const dashboardActivityReady = (["sales-transactions", "purchase-transactions"] as const).every(source =>
     ["successful-populated", "successful-empty"].includes(dashboardReadStatusFor(source))
@@ -23652,7 +23631,7 @@ export default function Home() {
       <button type="button" className="mb-2 min-h-11 rounded border border-border px-3 py-2 text-sm" onClick={() => { setProfileSupplierId(null); setSupplierTab("overview"); }}>{t('buy.allSuppliers')}</button>
       <h2 className="text-2xl font-semibold text-foreground">{profileSupplier.supplier_name}</h2>
       <p className="text-sm text-foreground/80">{[profileSupplier.contact_person, profileSupplier.phone, profileSupplier.city, profileSupplier.area].filter(Boolean).join(" · ") || t('suppliers.noContactDetails')}</p>
-      <p className="mt-1 text-sm font-medium">{t('suppliers.payable')}: {supplierListLoading ? <span role="status" aria-label="Loading supplier balance" className="inline-block h-5 w-24 animate-pulse rounded bg-muted align-middle" /> : supplierListFailed ? <><span>{t('dashboard.unavailable')}</span> <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></> : formatBooksMoney(payablesRemainingBySupplierId[profileSupplier.id] ?? 0)}</p>
+      <p className="mt-1 text-sm font-medium">{t('suppliers.payable')}: {formatBooksMoney(payablesRemainingBySupplierId[profileSupplier.id] ?? 0)}</p>
       <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={t('suppliers.sectionsAria')}>
         {([["overview", t('suppliers.overview')], ["purchases", t('suppliers.purchases')], ["payments", t('suppliers.payments')], ["ledger", t('suppliers.ledger')], ["expenses", t('suppliers.purchaseExpenses')]] as const).map(([tab, label]) => (
           <button key={tab} type="button" role="tab" aria-selected={supplierTab === tab}
@@ -23669,36 +23648,29 @@ export default function Home() {
               [t('suppliers.thisYear'), supplierPurchaseTotalIn(`${new Date().getFullYear()}-01-01`, `${new Date().getFullYear()}-12-31`)]].map(([label, value]) => (
               <div key={label as string} className="rounded border border-border bg-card p-4">
                 <div className="text-xs text-foreground/70">{label}</div>
-                <div className="text-lg font-semibold tabular-nums">{supplierListLoading ? <span role="status" aria-label="Loading supplier totals" className="inline-block h-6 w-28 animate-pulse rounded bg-muted align-middle" /> : supplierListFailed ? t('dashboard.unavailable') : formatBooksMoney(value as number)}</div>
+                <div className="text-lg font-semibold tabular-nums">{formatBooksMoney(value as number)}</div>
               </div>))}
           </div>
           <div className="rounded border border-border bg-card p-4">
             <div className="mb-2 text-sm font-medium">{t('suppliers.purchaseTrend')}</div>
-            {supplierListLoading ? <div role="status" aria-label="Loading purchase trend" className="h-24 animate-pulse rounded bg-muted/50" /> : supplierListFailed ? <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p> : <div className="flex items-end gap-2" aria-label="Monthly purchase totals">
+            <div className="flex items-end gap-2" aria-label="Monthly purchase totals">
               {supplierMonthlyTrend.map((m) => { const max = Math.max(1, ...supplierMonthlyTrend.map((x) => x.total)); return (
                 <div key={m.key} className="flex flex-1 flex-col items-center gap-1">
                   <div className="w-full rounded bg-primary/70" style={{ height: `${Math.max(4, (m.total / max) * 80)}px` }} title={`${m.key}: ${formatBooksMoney(m.total)}`} />
                   <span className="text-[11px] text-foreground/70">{m.key.slice(5)}</span>
                 </div>); })}
-            </div>}
+            </div>
           </div>
           {unresolvedCostProductIds.size > 0 && (
             <p className="rounded border border-warning bg-warning/10 px-3 py-2 text-sm text-warning" role="status">
               {t('stock.costUnconfirmed').replace('{count}', String(unresolvedCostProductIds.size))}
             </p>
           )}
-          {supplierListLoading ? <div role="status" aria-label="Loading supplier activity" className="h-5 w-56 animate-pulse rounded bg-muted/50" /> : supplierListFailed ? <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p> : <p className="text-sm text-foreground/80">Transactions: {supplierProfilePurchases.length} purchase(s) · Payments recorded: {supplierPayments.filter((pay) => pay.supplier_id === profileSupplier.id).length} · Purchase expenses: {formatBooksMoney(supplierProfileExpenses.reduce((sum, e) => sum + safeNumber(e.amount), 0))}</p>}
+          <p className="text-sm text-foreground/80">Transactions: {supplierProfilePurchases.length} purchase(s) · Payments recorded: {supplierPayments.filter((pay) => pay.supplier_id === profileSupplier.id).length} · Purchase expenses: {formatBooksMoney(supplierProfileExpenses.reduce((sum, e) => sum + safeNumber(e.amount), 0))}</p>
         </div>
       )}
       {supplierTab === "expenses" && (
         <div className="mt-4 space-y-2">
-          {supplierListLoading ? (
-            <div role="status" aria-label="Loading supplier expenses" className="space-y-3">
-              {[0, 1, 2].map((row) => <div key={row} className="h-16 animate-pulse rounded border border-border bg-muted/50" />)}
-            </div>
-          ) : supplierListFailed ? (
-            <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
-          ) : <>
           {purchaseExpenseStatusMessage && <p className="text-sm text-foreground/80" role="status">{purchaseExpenseStatusMessage}</p>}
           {supplierProfileExpenses.length === 0 ? <p className="text-sm text-foreground/80">No purchase-invoice expenses recorded yet. Transporter / third-party costs are shown here for landed cost; they are not goods-supplier payable unless billed by this supplier. Add transport/fuel on a purchase invoice, or record one from Expenses linked to the purchase.</p>
           : supplierProfileExpenses.map((e) => {
@@ -23729,10 +23701,9 @@ export default function Home() {
             const remainingQty = Math.max(0, (batch?.receivedQty ?? safeNumber(item.quantity)) - consumedFromBatch);
             return (
             <div key={item.id} className="flex flex-wrap justify-between gap-2 rounded border border-border bg-card p-3 text-sm">
-              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · received {formatStockQty(item.quantity)} · remaining {formatStockQty(remainingQty)}</span>
+              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · received {safeNumber(item.quantity)} · remaining {remainingQty}</span>
               <span className="font-medium tabular-nums">{item.landed_unit_cost != null ? formatBooksMoney(safeNumber(item.landed_unit_cost)) : item.purchase_price != null ? formatBooksMoney(safeNumber(item.purchase_price)) : t('purchase.costUnknown')}</span>
             </div>); })}
-          </>}
         </div>
       )}
     </section>
@@ -23931,7 +23902,6 @@ export default function Home() {
         )}
 
         {activeSection === "setup-import" && isOwner() && currentOrganizationId && <SetupImportHub key={currentOrganizationId} supabase={supabase} organizationId={currentOrganizationId} userId={currentUser.id} actorProfileId={currentProfile?.id ?? null} createAuditLog={createAuditLog} onNavigate={handleSectionChange} onImported={() => { void fetchProducts(); void fetchCustomers(); }} />}
-        {activeSectionAllowed && (aiConsolidatedSections.includes(activeSection as typeof aiConsolidatedSections[number]) || activeSection === "ai-business-query") && <AiTabs active={activeSection === "ai-business-query" ? "ai-assistant" : activeSection} onChange={handleSectionChange} />}
         {activeSection === "dashboard" && homeWidgets.customizing && (
           <div className="mx-auto w-full max-w-7xl space-y-3 px-4 pt-4 sm:px-6 lg:px-8">
             <DashboardCustomizePanel
@@ -25189,13 +25159,7 @@ export default function Home() {
 
           {inventoryTab === "dashboard" && (
           <div className="space-y-6">
-            {productsLoading ? (
-              <div role="status" aria-label="Loading inventory" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {[0, 1, 2, 3, 4, 5].map((row) => <div key={row} className="h-52 animate-pulse rounded-xl border border-border bg-muted/50" />)}
-              </div>
-            ) : productsReadStatus === "failed" ? (
-              <ProductCatalogErrorBanner onRetry={retryProductsLoad} hasStaleData={products.length > 0} />
-            ) : <InventoryCards categories={categories} brands={brands} products={products}
+            <InventoryCards categories={categories} brands={brands} products={products}
               demand={Object.fromEntries(reorderRecommendations.map(r=>[r.productId,{soldQty:r.soldQty,recentSalesQuantity:r.recentSalesQuantity,estimatedDaysLeft:r.estimatedDaysLeft,status:r.status}]))}
               canManage={isOwner() || canAccessSection("products")} canAdjustInventory={canManageInventory} formatMoney={formatBooksMoney}
               stockValuation={inventoryValuation.products}
@@ -25209,7 +25173,7 @@ export default function Home() {
               onAddStock={async(product,qty,reason)=>{await adjustInventoryStock(product.id,qty,reason||"Add more stock (new batch)");}}
               onAdjustStock={async(product,delta,reason)=>{await adjustInventoryStock(product.id,delta,reason||"Stock adjustment");}}
               onAddProduct={(categoryId,brandId)=>{setEditingProductId(null);resetProductForm();setSelectedCategoryId(categoryId);setSelectedBrandId(brandId);setInventoryProductEditor({categoryId,brandId,productId:null});}}
-              onEditProduct={(product)=>{startEditProduct(product);setInventoryProductEditor({categoryId:product.category_id??null,brandId:product.brand_id??null,productId:String(product.id)});}} />}
+              onEditProduct={(product)=>{startEditProduct(product);setInventoryProductEditor({categoryId:product.category_id??null,brandId:product.brand_id??null,productId:String(product.id)});}} />
             {inventoryProductEditor && (
               <div className="rounded-xl border border-border bg-card p-5">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -25590,16 +25554,11 @@ export default function Home() {
                 </div>
               </div>
 
-              {inventoryTransactionsLoading ? (
-                <div role="status" aria-label={t('inventory.loadingLedger')} className="space-y-3">
-                  {[0, 1, 2].map((row) => <div key={row} className="h-16 animate-pulse rounded-lg border border-border bg-muted/50" />)}
-                </div>
-              ) : inventoryTransactionsError ? (
-                <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
-                  <span>{t('dashboard.unavailable')}</span>
-                  <button type="button" className="workspace-button-secondary" onClick={() => void fetchInventoryTransactions()}>{t('dashboard.retry')}</button>
-                </p>
-              ) : ledgerQuery.rows.length === 0 ? (
+              {inventoryTransactionsLoading && (
+                <p className="mb-3 text-sm text-muted-foreground">{t('inventory.loadingLedger')}</p>
+              )}
+
+              {ledgerQuery.rows.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{t('inventory.noLedgerMovements')}</p>
               ) : (
                 <>
@@ -26423,38 +26382,13 @@ export default function Home() {
         </section>
 
         )}
-        {isOwner() && (!quickSaleMode || salesTab === "history") && (
-          salesHistoryLoading ? (
-            <section aria-label={t('sell.loadingHistory')} role="status" className="workspace-section space-y-3">
-              <span className="sr-only">{t('sell.loadingHistory')}</span>
-              <div className="h-7 w-48 animate-pulse rounded bg-muted" />
-              <div className="grid gap-3 sm:grid-cols-3">
-                {[0, 1, 2].map((item) => <div key={item} className="h-20 animate-pulse rounded-lg border border-border bg-muted/50" />)}
-              </div>
-              {[0, 1, 2].map((item) => <div key={item} className="h-16 animate-pulse rounded-lg border border-border bg-muted/50" />)}
-            </section>
-          ) : salesHistoryFailed && historyTransactions.length === 0 ? (
-            <div role="alert" className="workspace-section flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
-              <span>{t('dashboard.unavailable')}</span>
-              <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
-            </div>
-          ) : (
-            <>
-              <div className="mb-4 grid gap-3 sm:grid-cols-3">
-                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.length}</p></div>
-                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('history.totalSales')}</p><p className="text-lg font-semibold tabular-nums">{formatBooksMoney(filteredSalesTotal)}</p></div>
-                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('saleHistory.paidInvoices')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === "paid").length}</p></div>
-              </div>
-<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
+        {isOwner() && salesTab === "history" && (
+<SaleHistoryViews key={`${saleHistoryInvoicePrefill}:${saleHistoryProductId}`} initialInvoiceSearch={saleHistoryInvoicePrefill} initialProductId={saleHistoryProductId} returns={salesReturns} returnItems={salesReturnItems} transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
+)}
+{isOwner() && (!quickSaleMode || salesTab === "history") && (
+<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
-<div className="mb-4 flex flex-wrap items-end gap-2">
-            {(["today", "week", "month", "all", "custom"] as const).map((period) => (
-              <button key={period} type="button" aria-pressed={salesHistoryPeriod === period}
-                onClick={() => setSalesHistoryPeriod(period)}
-                className={`min-h-11 rounded border px-3 text-sm ${salesHistoryPeriod === period ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
-                {period === "today" ? t('sell.rangeToday') : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
-              </button>
-            ))}
+<div className="mb-4 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <input
               type="text"
               value={salesHistorySearch}
@@ -26471,7 +26405,6 @@ export default function Home() {
               aria-label={t('sell.searchByProduct')}
               className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
-            {salesHistoryPeriod === "custom" && <>
             <label className="grid min-w-0 gap-1">
               <span className="text-sm">{t('records.from')}</span>
             <input
@@ -26492,7 +26425,6 @@ export default function Home() {
               aria-label={t('sell.dateTo')}
             />
             </label>
-            </>}
             <select
               value={salesHistoryPaymentFilter}
               onChange={(e) => setSalesHistoryPaymentFilter(e.target.value)}
@@ -26510,13 +26442,9 @@ export default function Home() {
 </>
 }>
 {(start, end) => <>
-{salesHistoryFailed && historyTransactions.length > 0 && (
-  <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
-    <span>{t('dashboard.unavailable')}</span>
-    <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
-  </div>
-)}
-{historyTransactions.length === 0 ? (
+{salesLoading ? (
+            <p className="text-sm text-muted-foreground">{t('sell.loadingHistory')}</p>
+          ) : historyTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesFound')}</p>
           ) : filteredSalesTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesMatch')}</p>
@@ -26528,7 +26456,8 @@ export default function Home() {
             <ul className="space-y-2">
               {filteredSalesTransactions.slice(start, end).map((tx) => {
                 const customer = customers.find((c) => c.id === tx.customer_id);
-                const date = formatDateTime(tx.created_at);
+                const date = new Date(tx.created_at).toLocaleDateString();
+                const time = new Date(tx.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
                 const paymentType = tx.payment_type ?? "cash";
                 // Slice S4: the row is pending when its id is synthetic
                 // (`pending:<requestId>`) — it shows a Pending chip
@@ -26570,7 +26499,7 @@ export default function Home() {
                   }))
                 );
                 return (
-                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
+                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="font-medium text-foreground">{t('sell.invoiceLabel')}: {tx.invoice_number}</div>
                       {!isPendingHistory && (
@@ -26584,7 +26513,7 @@ export default function Home() {
                       )}
                     </div>
                     <div>{t('sell.customer')}: {customer?.customer_name ?? t('sell.unknown')}</div>
-                    <div className="text-xs text-muted-foreground/80">{t('sell.dateLabel')}: {date}</div>
+                    <div className="text-xs text-muted-foreground/80">{t('sell.dateLabel')}: {date} · {time}</div>
                     <div>{t('sell.paymentType')}: {paymentType === "credit" ? t('sell.paymentCredit') : paymentType === "card" ? t('sell.paymentCard') : t('sell.paymentCash')}</div>
                     {tx.notes && tx.notes.trim() !== "" && (
                       <div>{t('sell.notesLabel')}: {tx.notes}</div>
@@ -26622,9 +26551,9 @@ export default function Home() {
                               return (
                                 <tr key={item.id ?? itemIndex} className="border-t border-border/60">
                                   <td className="py-1 pr-2">{product?.name ?? t('sell.unknownProduct')}</td>
-                                  <td className="py-1 pr-2 tabular-nums">{formatQuantity(item.quantity)}</td>
+                                  <td className="py-1 pr-2 tabular-nums">{safeNumber(item.quantity)}</td>
                                   <td className="py-1 pr-2 tabular-nums">{formatBooksMoney(safeNumber(item.selling_price))}</td>
-                                  {txItems.some((row) => safeNumber(row.bonus) > 0) && <td className="py-1 pr-2 tabular-nums">{safeNumber(item.bonus) > 0 ? formatQuantity(item.bonus) : "-"}</td>}
+                                  {txItems.some((row) => safeNumber(row.bonus) > 0) && <td className="py-1 pr-2 tabular-nums">{safeNumber(item.bonus) > 0 ? safeNumber(item.bonus) : "-"}</td>}
                                   <td className="py-1 tabular-nums">{formatBooksMoney(lineTotal)}{safeNumber(item.discount) > 0 ? ` (${t('print.disc')}: ${formatBooksMoney(safeNumber(item.discount))})` : ""}</td>
                                 </tr>
                               );
@@ -26657,8 +26586,6 @@ export default function Home() {
           )}
 </>}
 </RecordHistoryPanel>
-            </>
-          )
         )}
         </>
         )}
@@ -28557,13 +28484,7 @@ export default function Home() {
                 </div>
               </div>
 
-              {supplierListLoading ? (
-                <div role="status" aria-label="Loading unpaid purchase invoices" className="space-y-3">
-                  {[0, 1, 2].map((row) => <div key={row} className="h-20 animate-pulse rounded border border-border bg-muted/50" />)}
-                </div>
-              ) : supplierListFailed ? (
-                <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
-              ) : unpaidPurchaseInvoicesForSelectedPaymentSupplier.length === 0 ? (
+              {unpaidPurchaseInvoicesForSelectedPaymentSupplier.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{t('buy.noUnpaidInvoices')}</p>
               ) : (
                 <div className="space-y-3">
@@ -28649,13 +28570,7 @@ export default function Home() {
 
           <div className="mt-6 border-t border-border pt-4">
             <h3 className="mb-3 text-lg font-semibold text-foreground">{t('buy.supplierPaymentHistory')}</h3>
-            {supplierListLoading ? (
-              <div role="status" aria-label="Loading supplier payment history" className="space-y-3">
-                {[0, 1, 2].map((row) => <div key={row} className="h-24 animate-pulse rounded-xl border border-border bg-muted/50" />)}
-              </div>
-            ) : supplierListFailed ? (
-              <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
-            ) : supplierPaymentHistory.length === 0 ? (
+            {supplierPaymentHistory.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('buy.noSupplierPayments')}</p>
             ) : (
               <ul className="space-y-3">
@@ -28820,9 +28735,7 @@ export default function Home() {
             {dashboardMetricReadStates.payables === "failed" ? (
               <p role="alert">Could not load supplier balances. <button className={profileControl} onClick={retryFailedDashboardReads}>Retry</button></p>
             ) : !dashboardMetricReadStates.payables.startsWith("successful") ? (
-              <div role="status" aria-label="Loading supplier balances" className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
-                {[0, 1, 2].map((row) => <div key={row} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/50" />)}
-              </div>
+              <p role="status">Loading supplier balances…</p>
             ) : !supplierCards.length ? <p role="status">{owingSuppliersOnly ? "No outstanding suppliers." : t('buy.noSuppliers')}</p> : (
             <ul className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
               {supplierCards.map(p => (
@@ -28944,15 +28857,6 @@ export default function Home() {
 
           {!selectedSupplierLedgerId ? (
             <p className="mt-4 text-sm text-muted-foreground">{t('buy.selectSupplierToView')}</p>
-          ) : supplierListLoading ? (
-            <div role="status" aria-label="Loading supplier ledger" className="mt-4 space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                {[0, 1, 2, 3, 4].map((row) => <div key={row} className="h-20 animate-pulse rounded-xl border border-border bg-muted/50" />)}
-              </div>
-              {[0, 1, 2].map((row) => <div key={row} className="h-16 animate-pulse rounded-xl border border-border bg-muted/50" />)}
-            </div>
-          ) : supplierListFailed ? (
-            <p role="alert" className="mt-4 text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
           ) : (
             <div className="mt-4 space-y-4">
               <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
@@ -29948,7 +29852,7 @@ export default function Home() {
               key={searchScopeKey}
               title={t("customers.title")}
               book={book}
-              busy={bookBusy || customersReadStatus === "loading" || customersReadStatus === "not-loaded"}
+              busy={bookBusy}
               currency={booksCurrency}
               customers={filteredCustomers}
               archived={showArchived}
@@ -30318,7 +30222,7 @@ export default function Home() {
                     type="button"
                     data-entry-add
                     onClick={handleAddCustomer}
-                    disabled={customersLoading || customerName.trim().length === 0}
+                    disabled={customersLoading}
                     className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
                   >
                     {customersLoading ? t("sell.saving") : customerEditingId ? t("customers.updateCustomer") : t("customers.saveCustomer")}
@@ -30476,19 +30380,6 @@ export default function Home() {
                           canCollect && !archived ? (cancel) => (
                             <fieldset
                               disabled={customerPaymentLoading || customer.id !== selectedCustomerPaymentId || bookBusy}
-                              onKeyDown={(event) => {
-                                const target = event.target as HTMLElement;
-                                const fields = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-payment-field]'));
-                                const index = fields.indexOf(target);
-                                if (index < 0) return;
-                                if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-                                  event.preventDefault();
-                                  fields[(index + (event.key === 'ArrowRight' ? 1 : fields.length - 1)) % fields.length]?.focus();
-                                } else if (event.key === 'Enter' && (target.dataset.paymentField === 'reference' || target.dataset.paymentField === 'note')) {
-                                  event.preventDefault();
-                                  (event.currentTarget.querySelector<HTMLButtonElement>('[data-payment-action="save"]') ?? event.currentTarget.querySelector<HTMLButtonElement>('[data-payment-action="cancel"]'))?.focus();
-                                }
-                              }}
                               className="grid min-w-0 gap-4 [&_input]:min-w-0 [&_input]:max-w-full [&_select]:max-w-full rounded border border-border bg-card p-4 sm:grid-cols-2"
                             >
                               <legend className="font-semibold">Record payment · {booksCurrency}</legend>
@@ -30576,7 +30467,6 @@ export default function Home() {
                               <label className="grid min-w-0 gap-1">
                                 Reference
                                 <input
-                                  data-payment-field="reference"
                                   className="min-h-11 rounded border border-input px-2"
                                   value={customerPaymentReference}
                                   onChange={(e) => setCustomerPaymentReference(e.target.value)}
@@ -30585,7 +30475,6 @@ export default function Home() {
                               <label className="grid min-w-0 gap-1">
                                 Note
                                 <input
-                                  data-payment-field="note"
                                   className="min-h-11 rounded border border-input px-2"
                                   value={customerPaymentNotes}
                                   onChange={(e) => setCustomerPaymentNotes(e.target.value)}
@@ -30597,7 +30486,6 @@ export default function Home() {
                                 Cancel
                               </button>
                               <button
-                                data-payment-action="save"
                                 className="min-h-11 rounded bg-primary text-primary-foreground disabled:opacity-50"
                                 type="button"
                                 onClick={handleSaveCustomerPayment}
@@ -30830,7 +30718,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleSaveSupplier}
-                disabled={suppliersLoading || supplierName.trim().length === 0}
+                disabled={suppliersLoading}
                 data-entry-add
                 className="min-h-11 flex-1 rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
               >
@@ -30945,17 +30833,10 @@ export default function Home() {
                       {t('suppliers.exportCsv')}
                     </button>
                   </div>
-                  {supplierListLoading ? (
-                    <ul role="status" aria-label={t('suppliers.loadingSuppliers')} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                      {[0, 1, 2].map((row) => <li key={row} className="h-52 animate-pulse rounded border border-border bg-muted/50" />)}
-                    </ul>
-                  ) : supplierListFailed ? (
-                    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
-                      <span>{t('dashboard.unavailable')}</span>
-                      <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
-                    </div>
+                  {suppliersLoading ? (
+                    <p className="text-sm text-muted-foreground">{t('suppliers.loadingSuppliers')}</p>
                   ) : filteredSuppliers.length === 0 ? (
-                    <div className="space-y-3"><p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p><div className="flex flex-wrap gap-2"><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={() => { setSupplierSearch(''); setSupplierCity(''); }}>Clear search</button><button type="button" className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" onClick={() => setAddingSupplier(true)}>+ New supplier</button></div></div>
+                    <p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p>
                   ) : (
                     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                       {filteredSuppliers.map((supplier) => (
@@ -30966,7 +30847,7 @@ export default function Home() {
                         >
                           <div className="space-y-1 text-sm text-foreground/80">
                             <div className="font-medium text-foreground">
-                              {supplier.supplier_name} <span aria-hidden="true">›</span><span className="ml-2 text-xs font-medium text-primary">View supplier profile ›</span>
+                              {supplier.supplier_name}
                               {supplier.is_active === false && (
                                 <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t('common.archived')}</span>
                               )}
@@ -33769,82 +33650,10 @@ export default function Home() {
         </section>
         )}
 
-{activeSectionAllowed && (activeSection === "ai-voice-operator" || activeSection === "ai-analytics" || activeSection === "ai-business-query" || activeSection === "ai-assistant") && (
-        <>
-        {activeSection === "ai-analytics" && isOwner() && (
-          <section className="workspace-section report-screen">
-            <h2>{t('ai.suggested.alertsLabel')}</h2>
-            {activeAiAlerts.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t('page.noActiveAlerts')}</p>
-            ) : (
-              <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {activeAiAlerts.map((alert) => (
-                  <li key={alert.id} className="report-card rounded-xl border border-border bg-card p-4">
-                    <h3 className="font-semibold text-foreground [overflow-wrap:anywhere]">{alert.title}</h3>
-                    <p className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{alert.summary}</p>
-                    {alert.recommended_action && <p className="mt-2 text-sm text-foreground [overflow-wrap:anywhere]">{alert.recommended_action}</p>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
-        <AiPage kind={activeSection === "ai-analytics" ? null : activeSection === "ai-voice-operator" ? "voice" : activeSection === "ai-business-query" ? "query" : "assistant"}>
-        <section className={`flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm ${activeSection === "ai-analytics" ? "report-screen h-full" : "ai-panel"}`}>
-          {aiSectionKind(activeSection) === "voice" ? (
-            <AiVoiceOperator
-              isListening={isAiVoiceListening}
-              isSpeaking={isAiVoiceSpeaking}
-              isLoading={aiVoiceOperatorLoading}
-              transcriptPreview={aiVoiceTranscriptPreview}
-              input={aiVoiceInput}
-              onInputChange={setAiVoiceInput}
-              inputRef={aiVoiceInputRef}
-              operatorMessage={aiVoiceOperatorMessage}
-              operatorError={aiVoiceOperatorError}
-              handsFreeMessage={aiVoiceHandsFreeMessage}
-              handsFreeError={aiVoiceHandsFreeError}
-              autoSpeak={aiVoiceAutoSpeak}
-              onAutoSpeakChange={setAiVoiceAutoSpeak}
-              autoSendEnabled={false}
-              onAutoSendEnabledChange={() => { setAiVoiceAutoSendEnabled(false); cancelAiVoiceAutoSend(t('page.autoSendCancelledEdit')); }}
-              autoSendTimerActive={aiVoiceAutoSendTimerActive}
-              pendingAutoSendText={aiVoicePendingAutoSendText}
-              language={aiVoiceLanguage}
-              onLanguageChange={setAiVoiceLanguage}
-              sessions={aiVoiceSessions}
-              selectedSessionId={selectedAiVoiceSessionId}
-              onSelectSession={handleSelectAiVoiceSession}
-              messages={aiVoiceMessages}
-              actionMessage={aiVoiceActionConversationMessage}
-              actionError={aiVoiceActionConversationError}
-              awaitingConfirmation={aiVoiceAwaitingConfirmation}
-              onStartListening={startAiVoiceListening}
-              onStopListening={stopAiVoiceListening}
-              onSend={sendToAiVoiceOperator}
-              onStopReply={stopAiVoiceOperatorReply}
-              onCancelAutoSend={() => cancelAiVoiceAutoSend(t('page.autoSendCancelled'))}
-              onEditBeforeSend={editAiVoiceBeforeSending}
-              onRefreshHistory={handleRefreshAiVoiceHistory}
-            />
-          ) : activeSection === "ai-business-query" && isOwner() ? (
-            <AiQueryPanel
-              question={aiBusinessQuestion}
-              onQuestion={setAiBusinessQuestion}
-              onAsk={() => void askAiBusinessQuestion()}
-              busy={aiBusinessQueryLoading}
-              result={aiQueryScope === `${currentOrganizationId}:${currentProfile?.id}` ? aiBusinessQueryResult : null}
-              metrics={aiQueryMetrics}
-              period={aiBusinessDateRange?.label}
-              error={aiBusinessQueryError}
-              notice={aiBusinessQueryMessage}
-            />
-          ) : (
-            <AIAssistant key={`${currentOrganizationId}:${currentProfile?.id}:${activeSection}`} historyScope={`${currentOrganizationId}:${currentProfile?.id}:${activeSection}`} onChat={onBrainChat} brainAvailable={brainReady} workspaceLayout={activeSection !== "ai-analytics"} />
-          )}
+{activeSectionAllowed && activeSection === "ai-assistant" && (
+        <section className="ai-panel flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <AIAssistant key={`${currentOrganizationId}:${currentProfile?.id}:aankh-ai`} historyScope={`${currentOrganizationId}:${currentProfile?.id}:aankh-ai`} onChat={onBrainChat} brainAvailable={brainReady} workspaceLayout />
         </section>
-        </AiPage>
-        </>
         )}
 
 

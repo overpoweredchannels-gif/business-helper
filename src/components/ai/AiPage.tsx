@@ -14,8 +14,7 @@ export function AiPage({ kind, children }: {
   children: ReactNode;
 }) {
   const { t, language } = useRegional();
-  const title = kind === "voice" ? t("ai.voiceOperator.title")
-    : kind === "query" ? navigationLabel("ai-business-query", "AI Business Query", language) : t("ai.assistant.title");
+  const title = "AANKH AI";
   return (
     <div className={kind ? "ai-workspace workspace-flow" : "contents"}>
       {kind && (
@@ -125,4 +124,3 @@ export function AiQueryPanel({ question, onQuestion, onAsk, busy, error, result,
 }
 
 export const aiConsolidatedSections = ["ai-assistant","ai-analytics","business-intelligence","market-intelligence","security-check","ai-voice-operator"] as const;
-export function AiTabs({active: _active,onChange: _onChange}:{active:string;onChange:(id:typeof aiConsolidatedSections[number])=>void}){ return <div className="workspace-flow mb-4"><h1 className="flex items-center gap-2 text-2xl font-semibold"><span aria-hidden="true">👁</span> AANKH AI</h1><p className="mt-1 text-sm text-muted-foreground">Type or use voice, then send.</p></div>; }
