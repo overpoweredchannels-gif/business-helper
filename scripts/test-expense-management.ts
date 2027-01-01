@@ -1,0 +1,10 @@
+import assert from "node:assert";
+import {filterExpenses,expenseTotals,findDuplicateExpense,isIncomeExpenseType} from "../src/lib/expenses/expense-management";
+const rows=[{id:"1",expense_type:"Fuel",amount:100,expense_date:"2027-01-02",notes:"diesel"},{id:"2",expense_type:"Rent",amount:500,expense_date:"2026-12-01"},{id:"3",expense_type:"Fuel",amount:50,expense_date:"2027-01-03",voided_at:"2027-01-04"}];
+assert.equal(filterExpenses(rows,{search:"diesel"}).length,1);
+assert.equal(filterExpenses(rows,{from:"2027-01-01",category:"Fuel"}).length,2);
+assert.deepEqual(expenseTotals(rows,"2027-01"),{filteredTotal:600,monthTotal:100,byCategory:{Fuel:100,Rent:500}});
+assert.equal(findDuplicateExpense(rows,{expense_type:"Fuel",amount:100,expense_date:"2027-01-02",notes:"diesel"})?.id,"1");
+assert.equal(findDuplicateExpense(rows,{expense_type:"Fuel",amount:100,expense_date:"2027-01-02",notes:"diesel"},"1"),null);
+assert.equal(isIncomeExpenseType("Other Income"),true);
+console.log("expense-management PASS");

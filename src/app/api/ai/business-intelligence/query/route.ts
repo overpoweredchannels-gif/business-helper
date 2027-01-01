@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveActor, buildOrganizationContext } from "@/lib/identity/api-context";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
@@ -19,12 +20,8 @@ const VALID_QUERY_TYPES: BusinessIntelligenceQueryKind[] = [
 
 export async function POST(req: NextRequest) {
   try {
-    const { actor, error, status } = await resolveActor(req);
-    if (error || !actor) {
-      return NextResponse.json({ error }, { status: status ?? 401 });
-    }
-
-    const organizationContext = buildOrganizationContext(actor);
+    const guard=await requireAiOwner(req,"src/app/api/ai/business-intelligence/query/route.ts",false); if(guard.response) return guard.response; const actor=guard.actor;
+const organizationContext = buildOrganizationContext(actor);
     const organization_id = organizationContext.actor.organizationId;
     const body = await req.json();
     const { query_type, message } = body as {

@@ -541,7 +541,7 @@ export default function SalesInvoiceGenerator() {
           docType={customizerDocType}
           previewRenderer={(t) =>
             customizerDocType === "retail_receipt" ? (
-              <POSReceiptPreview receipt={sampleReceipt} template={t} />
+              <POSReceiptPreview receipt={sampleReceipt} template={t} saleFooterText={saleFooterText} />
             ) : (
               <SalesInvoiceDocument
                 doc={previewDoc}

@@ -53,3 +53,27 @@ const tooLong = validateSettingsSave({
 assert.equal(tooLong.ok, false);
 
 console.log("PASS invoice footer defaults/custom/branding/settings");
+
+// POS customize preview + thermal precedence (live fix 31 Dec 2026)
+import { buildPrintableReceiptHtml, resolveReceiptFooterText } from "../src/lib/print/retail-receipt";
+import { cloneDefaultTemplate } from "../src/lib/print/default-templates";
+assert.equal(resolveReceiptFooterText("ZZ owner thanks", "Template Footer Note"), "ZZ owner thanks");
+assert.equal(resolveReceiptFooterText("  ", "Template Footer Note"), "Template Footer Note");
+assert.equal(resolveReceiptFooterText(null, "  "), null);
+const receipt = {
+  scope: "test", number: "S-1", date: "2026-12-31", business: "Shop",
+  customer: "Walk-in customer", total: 10, tendered: 10, changeDue: 0,
+  lines: [{ name: "Item", quantity: "1", price: 10, discount: 0, amount: 10 }],
+} as never;
+const tpl = cloneDefaultTemplate("retail_receipt");
+tpl.footer.footnoteText = "Template Footer Note";
+const thermalOwner = buildPrintableReceiptHtml(receipt, tpl, undefined, undefined, "ZZ owner thanks");
+assert.ok(thermalOwner.includes("ZZ owner thanks") && !thermalOwner.includes("Template Footer Note"));
+assert.ok(thermalOwner.includes(AANKH_FOOTER_LINE) && thermalOwner.includes(OPPRESSO_FOOTER_LINE));
+const thermalEmpty = buildPrintableReceiptHtml(receipt, tpl, undefined, undefined, "  ");
+assert.ok(thermalEmpty.includes("Template Footer Note"));
+tpl.footer.showFootnote = false;
+const thermalOff = buildPrintableReceiptHtml(receipt, tpl, undefined, undefined, "ZZ owner thanks");
+assert.ok(!thermalOff.includes("ZZ owner thanks"));
+assert.ok(thermalOff.includes(AANKH_FOOTER_LINE) && thermalOff.includes(OPPRESSO_FOOTER_LINE));
+console.log("PASS POS footer precedence preview/thermal/branding");

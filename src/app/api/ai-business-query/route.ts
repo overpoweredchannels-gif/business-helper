@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { callAiProviderRouter } from "@/lib/ai/provider-router";
 import { requirePermission } from "@/lib/identity/authorization";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
@@ -114,10 +115,7 @@ export async function POST(request: NextRequest) {
 
 async function runPost(request: NextRequest) {
   try {
-    const permission = await requirePermission(request, "ai_assistant");
-    if (!permission.allowed) {
-      return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
-    }
+    const guard=await requireAiOwner(request,"src/app/api/ai-business-query/route.ts",false); if(guard.response) return guard.response; const permission={allowed:true,actor:guard.actor};
     const body = await request.json();
     const question = safeText(body?.question, 1000);
     const language = safeText(body?.language, 50) || "auto";

@@ -82,7 +82,7 @@ async function handleGet(request: NextRequest) {
       .order("payment_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
     allRows((from, to) => supabase.from("expenses")
-      .select("id,payment_account_id,account_amount,amount,expense_date,payee_type")
+      .select("id,payment_account_id,account_amount,amount,expense_date,payee_type,voided_at")
       .eq("organization_id", org)
       .order("expense_date", { ascending: false }).order("id", { ascending: false })
       .range(from, to) as PromiseLike<PageResult>),
@@ -187,6 +187,7 @@ async function handleGet(request: NextRequest) {
   for (const r of supplierQ.data ?? [])
     post(r.payment_account_id, r.account_amount, r.amount, r.payment_date, "supplier_payment", "out");
   for (const r of expensesRows.data ?? []) {
+    if ((r as any).voided_at) continue;
     // Unpaid landed payees (supplier-billed / employee reimbursement /
     // transporter invoiced) are payables, not cash out — posting them
     // would drain Cash that never left. Legacy null = paid as before.

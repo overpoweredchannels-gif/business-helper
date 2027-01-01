@@ -38,6 +38,9 @@ type Props = {
   onAddCategory:(name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameCategory:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteCategory:(id:string)=>void;
   onAddBrand:(name:string,categoryId?:string|null)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onRenameBrand:(id:string,name:string)=>Promise<{ok:boolean;message:string}>|{ok:boolean;message:string}; onDeleteBrand:(id:string)=>void;
   onAddProduct:(categoryId:string|null,brandId:string|null)=>void; onEditProduct:(p:Product)=>void;
+  onCategoryPolicyChange?:(id:string,allow:boolean)=>void;
+  onBrandPolicyChange?:(id:string,allow:boolean)=>void;
+  onOpenSaleHistory?:(p:Product)=>void;
   /** Optional: "Add more stock" on the product profile. qty is always > 0. */
   onAddStock?:(product:Product,qty:number,reason:string)=>Promise<void>|void;
   /** Optional: stock adjustment on the product profile. delta is signed (+ in, − out). */
@@ -245,6 +248,7 @@ export default function InventoryCards(props:Props){
                   ?` · Purchase ${props.formatMoney(Number(product.default_purchase_price??product.last_purchase_price))}`:""}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2">{stateBadge(product)}
+              {props.onOpenSaleHistory&&<button className={btn} onClick={()=>props.onOpenSaleHistory?.(product)}>View sale history</button>}
               {props.canManage&&<button className={btn} onClick={()=>props.onEditProduct(product)}>Edit product</button>}</div>
           </div>
           {(state==="out"||state==="low")&&<div role="alert" className="mt-4 rounded-xl border border-destructive bg-destructive-bg p-4 text-sm font-medium text-destructive">
@@ -331,7 +335,11 @@ export default function InventoryCards(props:Props){
             {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
             <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney} valuationByProductId={valuationByProductId} valuationAvailable={props.stockValuation!==undefined}/>
           </button>
-          {sideActions("category",row.category.id,row.category.name,props.onDeleteCategory)}
+          <div className="flex shrink-0 flex-col items-end gap-1">{sideActions("category",row.category.id,row.category.name,props.onDeleteCategory)}
+          {props.canManage&&props.onCategoryPolicyChange&&row.category.id!=="__none"&&<label className="flex min-h-11 items-center gap-2 text-xs">
+            <input type="checkbox" className="size-5" checked={row.category.overselling_policy==="allow"}
+              aria-label={`Allow overselling for category ${row.category.name}`}
+              onChange={e=>props.onCategoryPolicyChange?.(row.category.id,e.target.checked)}/>Allow overselling</label>}</div>
         </div>)}</div>}</>}
     {!product&&category&&!brand&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{category.category.name} — Brands</h3>
@@ -346,7 +354,11 @@ export default function InventoryCards(props:Props){
             {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
             <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney} valuationByProductId={valuationByProductId} valuationAvailable={props.stockValuation!==undefined}/>
           </button>
-          {sideActions("brand",row.brand.id,row.brand.name,props.onDeleteBrand)}
+          <div className="flex shrink-0 flex-col items-end gap-1">{sideActions("brand",row.brand.id,row.brand.name,props.onDeleteBrand)}
+          {props.canManage&&props.onBrandPolicyChange&&row.brand.id!=="__none"&&<label className="flex min-h-11 items-center gap-2 text-xs">
+            <input type="checkbox" className="size-5" checked={row.brand.overselling_policy==="allow"}
+              aria-label={`Allow overselling for brand ${row.brand.name}`}
+              onChange={e=>props.onBrandPolicyChange?.(row.brand.id,e.target.checked)}/>Allow overselling</label>}</div>
         </div>)}</div>}</>}
     {!product&&category&&brand&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{brand.brand.name} — Products</h3>

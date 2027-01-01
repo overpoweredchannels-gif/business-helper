@@ -30,12 +30,12 @@ export interface UseAIChatReturn {
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
 }
 
-const STORAGE_KEY = "tradeos_ai_chat_v1";
+const storageKey=(scope:string)=>`tradeos_ai_chat_v2:${encodeURIComponent(scope)}`;
 const MAX_MESSAGES = 100;
 
-function loadMessages(): ChatMessage[] {
+function loadMessages(scope:string): ChatMessage[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(scope));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -45,10 +45,10 @@ function loadMessages(): ChatMessage[] {
   }
 }
 
-function saveMessages(messages: ChatMessage[]): void {
+function saveMessages(scope:string,messages: ChatMessage[]): void {
   try {
     const trimmed = messages.slice(-MAX_MESSAGES);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+    localStorage.setItem(storageKey(scope), JSON.stringify(trimmed));
   } catch {
     // localStorage full or unavailable — silently ignore
   }
@@ -58,14 +58,14 @@ function generateSessionId(): string {
   return `sess_web_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function loadSessionId(): string {
+function loadSessionId(scope:string): string {
   try {
-    const stored = localStorage.getItem("tradeos_ai_session_id");
+    const stored = localStorage.getItem(`tradeos_ai_session_id:${encodeURIComponent(scope)}`);
     if (stored) return stored;
   } catch {}
   const id = generateSessionId();
   try {
-    localStorage.setItem("tradeos_ai_session_id", id);
+    localStorage.setItem(`tradeos_ai_session_id:${encodeURIComponent(scope)}`, id);
   } catch {}
   return id;
 }
@@ -88,12 +88,13 @@ export function buildAIChatHistory(messages: readonly ChatMessage[]): NonNullabl
 
 export function useAIChat(
   onChat: (message: string, context?: ChatContext) => Promise<ChatResponse>,
+  historyScope = "unscoped",
 ): UseAIChatReturn {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadMessages());
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadMessages(historyScope));
   const [isWaiting, setIsWaiting] = useState(false);
   const pendingRef = useRef(false);
   const conversationIdRef = useRef<string | undefined>(undefined);
-  const sessionIdRef = useRef<string>(loadSessionId());
+  const sessionIdRef = useRef<string>(loadSessionId(historyScope));
   // Mirrors `messages` after each commit, so buildContext() inside a send
   // handler sees the turns already on screen — not the message that was
   // just appended (that one travels as the request message itself).
@@ -101,9 +102,9 @@ export function useAIChat(
 
   // Persist messages whenever they change
   useEffect(() => {
-    saveMessages(messages);
+    saveMessages(historyScope,messages);
     messagesRef.current = messages;
-  }, [messages]);
+  }, [messages, historyScope]);
 
   const buildContext = useCallback((messagesOverride?: ChatMessage[]): ChatContext => {
     // By default the history comes from messagesRef, which mirrors the
@@ -225,9 +226,9 @@ export function useAIChat(
 
   const clearHistory = useCallback(() => {
     setMessages([]);
-    saveMessages([]);
+    saveMessages(historyScope,[]);
     conversationIdRef.current = undefined;
-  }, []);
+  }, [historyScope]);
 
   return { messages, isWaiting, sendMessage, retry, clearHistory, setMessages };
 }
