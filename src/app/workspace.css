@@ -708,3 +708,4 @@ main[data-active-section="customers"] [class*="bg-card"],main[data-active-sectio
 main[data-active-section="customers"] label,{color:#334155\041important}
 main[data-active-section="customers"] [class*="bg-card"] :is(.text-foreground,.text-body,.text-muted-foreground,.text-muted),main[data-active-section="sales"] [class*="bg-card"] :is(.text-foreground,.text-body,.text-muted-foreground,.text-muted),main[data-active-section="employees"] [class*="bg-card"] :is(.text-foreground,.text-body,.text-muted-foreground,.text-muted),main[data-active-section="suppliers"] [class*="bg-card"] :is(.text-foreground,.text-body,.text-muted-foreground,.text-muted){color:#e2e8f0\041important}
 main[data-active-section="employees"] label,main[data-active-section="suppliers"] label{color:#334155\041important}
+main[data-active-section="customers"] :is(h1,h2){color:#0f172a\041important} main[data-active-section="customers"] dt{color:#e2e8f0\041important}
