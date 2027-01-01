@@ -8,8 +8,10 @@ const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolea
   { label: "Employees", ids: ["employees"], standalone: true },
   { label: "Inventory", ids: ["inventory"], standalone: true },
   { label: "Suppliers", ids: ["suppliers", "purchases", "supplier-payments", "supplier-ledger"], standalone: true },
-  { label: "Money", ids: ["expenses"] },
-  { label: "Reports & insights", ids: ["profit-loss", "business-intelligence", "business-records", "market-intelligence"] },
+  // UMAIR 2027-01-01: no "Money" group — Expenses stands alone, and
+  // "Reports & insights" is renamed "Analytics".
+  { label: "Expenses", ids: ["expenses"], standalone: true },
+  { label: "Analytics", ids: ["profit-loss", "business-intelligence", "business-records", "market-intelligence"] },
   { label: "AI tools", ids: ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"] },
   { label: "Setup & Data Import", ids: ["setup-import"], standalone: true },
   { label: "Settings", ids: ["business-settings"], standalone: true },

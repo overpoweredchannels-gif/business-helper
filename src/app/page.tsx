@@ -206,6 +206,7 @@ import { BusinessRecordsExport } from "@/components/dashboard/BusinessRecordsExp
 import { DashboardQuickSaleWidget } from "@/components/dashboard/DashboardQuickSaleWidget";
 import ImportWizard from "@/components/inventory/ImportWizard";
 import InventoryCards from "@/components/inventory/InventoryCards";
+import { AnalyticsDashboard } from "@/components/analytics/AnalyticsDashboard";
 import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend, type AnalyticsPeriod } from "@/lib/inventory/analytics";
 function fmtQty(n:number){return String(Math.round(n*100)/100);}
 function catsNameFor(id:string|null,cats:{id:string;name:string}[]){const c=cats.find(x=>x.id===id);return c?` › ${c.name}`:"";}
@@ -23587,7 +23588,7 @@ export default function Home() {
         navigationBadges={isOwner() ? {
           Home: { count: dashboardMetricReadStates["pending-approvals"] === "successful-populated" ? salesOrders.filter(order => order.status === "pending_approval").length : 0, label: t("task.pendingApprovals") },
           "Stock & products": { count: dashboardMetricReadStates["urgent-reorders"] === "successful-populated" ? reorderRecommendationSummary.urgentReorderCount : 0, label: t("task.urgentReorders") },
-          Money: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
+          Expenses: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
         } : undefined}
         // Restricted users get no productStatus: they must not see
         // product-source status, names, or the Products destination.
@@ -24195,6 +24196,20 @@ export default function Home() {
             </p>
           </div>
 
+          <AnalyticsDashboard
+            variant="full"
+            rangeLabel={businessIntelligenceAnalytics.range.label}
+            salesItems={businessIntelligenceAnalytics.selectedSalesItems as unknown as Array<Record<string, unknown>>}
+            salesTransactions={businessIntelligenceAnalytics.selectedSalesTransactions as unknown as Array<Record<string, unknown>>}
+            expenses={businessIntelligenceAnalytics.selectedExpenses as unknown as Array<Record<string, unknown>>}
+            products={products as unknown as Array<Record<string, unknown>>}
+            productAnalytics={businessIntelligenceAnalytics.productAnalytics as unknown as Array<Record<string, unknown>>}
+            customerAnalytics={businessIntelligenceAnalytics.customerAnalytics as unknown as Array<Record<string, unknown>>}
+            staffAnalytics={businessIntelligenceAnalytics.staffAnalytics as unknown as Array<Record<string, unknown>>}
+            customers={customers as unknown as Array<Record<string, unknown>>}
+            marketIntelligence={marketIntelligenceSummary}
+          />
+
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               [t('bi.totalSales'), formatBooksMoney(businessIntelligenceAnalytics.overview.totalSalesAmount)],
@@ -24676,6 +24691,17 @@ export default function Home() {
           {profitLossDateError && (
             <p className="mt-3 text-sm text-destructive">{profitLossDateError}</p>
           )}
+
+          <div className="mt-5">
+            <AnalyticsDashboard
+              variant="profit-loss"
+              rangeLabel={`${profitLossStartDate || t('bi.rangeAllTime')} to ${profitLossEndDate || t('bi.rangeToday')}`}
+              salesItems={salesItemsInPeriod as unknown as Array<Record<string, unknown>>}
+              salesTransactions={salesTransactionsInPeriod as unknown as Array<Record<string, unknown>>}
+              expenses={expensesInPeriod as unknown as Array<Record<string, unknown>>}
+              products={products as unknown as Array<Record<string, unknown>>}
+            />
+          </div>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="workspace-panel rounded-xl border border-border bg-card p-4 shadow-sm">
