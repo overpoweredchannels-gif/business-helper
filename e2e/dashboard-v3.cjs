@@ -21,7 +21,7 @@ async function walkthrough(browser, url, output) {
   const sidebar=page.locator(".hybrid-sidebar:visible");
   const canonical=id=>sidebar.locator(`[data-nav-id="${id}"] .aankh-nav-item`);
   const shortcut=id=>sidebar.locator(`[data-shortcut-id="${id}"] .aankh-nav-item`);
-  const select=async id=>{const pin=shortcut(id);const item=await pin.count()?pin:canonical(id);await item.click();await expect(page.getByTestId("destination")).toHaveText(id);if(await canonical(id).count())await expect(canonical(id)).toHaveAttribute("aria-current","page");};
+  const select=async id=>{const pin=shortcut(id);const item=await pin.count()?pin:canonical(id);await item.click();await expect(page.getByTestId("destination")).toHaveText(id);await expect(sidebar.locator(`[data-nav-id="${id}"],[data-shortcut-id="${id}"]`)).toHaveCount(1);await expect(item).toHaveAttribute("aria-current","page");await expect(sidebar.locator('[aria-current="page"]')).toHaveCount(1);};
   const home=async()=>{await canonical("dashboard").click();await expect(page.locator(".dashboard-v3-compact")).toBeVisible();};
   for(const [label,ids] of groups){
     const toggle=sidebar.locator(".hybrid-group-toggle").filter({hasText:label});
@@ -154,7 +154,8 @@ async function walkthrough(browser, url, output) {
           const fit = await sidebar.evaluate(el=>({h:el.scrollHeight,client:el.clientHeight,navH:el.querySelector("nav").scrollHeight,navClient:el.querySelector("nav").clientHeight}));
           assert.ok(fit.h<=fit.client+1&&fit.navH<=fit.navClient+1,`group sidebar scroll ${width} ${lang} ${theme}: ${JSON.stringify(fit)}`);
         }
-        await sidebar.locator(".hybrid-group-toggle").nth(1).click();
+        const group=sidebar.locator(".hybrid-group-toggle").first();
+        if(await group.getAttribute("aria-expanded")!=="true")await group.click();
         const fit=await sidebar.evaluate(el=>({h:el.scrollHeight,client:el.clientHeight,navH:el.querySelector("nav").scrollHeight,navClient:el.querySelector("nav").clientHeight}));
         assert.ok(fit.h<=fit.client+1&&fit.navH<=fit.navClient+1,`expanded sidebar scroll ${width} ${lang} ${theme}: ${JSON.stringify(fit)}`);
         await page.screenshot({path:path.join(output,`${width}x${height}-${lang}-${theme}-expanded.png`),animations:"disabled"});
