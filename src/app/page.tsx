@@ -1105,8 +1105,7 @@ export default function Home() {
       }
       return;
     }
-    const organizationNameForBrain = currentOrganization?.name ?? businessSettingsName;
-    if (!organizationNameForBrain) return;
+    const organizationNameForBrain = currentOrganization?.name || businessSettingsName || "Business";
     if (brainBootstrapOrgRef.current === currentOrganizationId) return;
     brainBootstrapOrgRef.current = currentOrganizationId;
     let cancelled = false;
@@ -16961,6 +16960,25 @@ export default function Home() {
     assistantBooksCurrency,
     currentOrganization?.regional_preferences?.timeZone,
   );
+  const buildExactAiFacts = () => {
+    const timeZone = currentOrganization?.regional_preferences?.timeZone || "Asia/Karachi";
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const valid = salesTransactions.filter((sale: any) => !["cancelled", "voided"].includes(String(sale.status ?? "").toLowerCase()));
+    const todays = valid.filter((sale: any) => String(sale.sale_date ?? sale.created_at ?? "").slice(0, 10) === today);
+    const byCustomer = new Map<string, { customer: string; sales: number; invoices: number }>();
+    for (const sale of valid as any[]) {
+      const customer = sale.customer_name || customers.find((c: any) => c.id === sale.customer_id)?.customer_name || "Walk-in";
+      const row = byCustomer.get(customer) ?? { customer, sales: 0, invoices: 0 };
+      row.sales += safeNumber(sale.total_amount); row.invoices += 1; byCustomer.set(customer, row);
+    }
+    const topCustomers = [...byCustomer.values()].sort((a, b) => b.sales - a.sales).slice(0, 10);
+    return "EXACT FACTS (use these first; today means " + today + " in " + timeZone + "; never substitute another date or period):\n" + JSON.stringify({
+      today_date: today, time_zone: timeZone,
+      today_sales: { date: today, total: todays.reduce((sum: number, sale: any) => sum + safeNumber(sale.total_amount), 0), invoice_count: todays.length },
+      top_customers_all_time_ranking: topCustomers,
+      top_customer_all_time: topCustomers[0] ?? null,
+    });
+  };
   const onBrainChat = async (message: string, context?: ChatContext): Promise<ChatResponse> => {
     const conversationId =
       context?.conversationId ?? `conv_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -16979,7 +16997,7 @@ export default function Home() {
     const result = await chatWithBusinessBrain({
       message,
       organizationName: brain.getMemorySnapshot().organizationName,
-      businessContext: [brain.getBusinessContext(buildCurrentAssistantKpiBlock()), formatVisibleAiAlertsContext(visibleAiAlerts), "BUSINESS INTELLIGENCE + MARKET CONTEXT (exact records of this organization; use for BI/marketing/security advice in this same chat, never invent figures):\n"+JSON.stringify(buildAnalyticsContext())].join("\n\n"),
+      businessContext: [buildExactAiFacts(), brain.getBusinessContext(buildCurrentAssistantKpiBlock()), formatVisibleAiAlertsContext(visibleAiAlerts), "BUSINESS INTELLIGENCE + MARKET CONTEXT (exact records of this organization; use for BI/marketing/security advice in this same chat, never invent figures):\n"+JSON.stringify(buildAnalyticsContext())].join("\n\n"),
       conversationHistory: context?.history,
       booksCurrency: assistantBooksCurrency,
     });
