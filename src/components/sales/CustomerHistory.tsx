@@ -336,11 +336,11 @@ function Statement({ book, id }: { book: Book; id: string }) {
   return (
     <section className="space-y-4 rounded-xl border border-border bg-card p-4 tabular-nums">
       <h3 className="font-semibold">Credit statement</h3>
-      <dl className="grid gap-3 sm:grid-cols-3">
+      <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {[
-          ["Total credit", summary.total, "bg-primary-light"],
-          ["Paid", summary.paid, "bg-success-light"],
-          ["Remaining", summary.outstanding, "bg-warning-light"],
+          ["Total credit", summary.total, "bg-blue-900 text-white"],
+          ["Paid", summary.paid, "bg-emerald-900 text-white"],
+          ["Remaining", summary.outstanding, "bg-amber-900 text-white"],
         ].map(([label, value, tone]) => (
           <div key={label} className={`rounded-xl p-4 text-foreground ${tone}`}>
             <dt>{label}</dt><dd className="text-lg font-semibold">{money(Number(value))}</dd>
@@ -364,6 +364,7 @@ export default function CustomerHistory({
   pending,
   actions,
   overview,
+  returnsRefunds,
   recordPayment,
   onBack,
 }: {
@@ -376,6 +377,7 @@ export default function CustomerHistory({
   pending: boolean;
   actions?: React.ReactNode;
   overview?: React.ReactNode;
+  returnsRefunds?: React.ReactNode;
   recordPayment?: (cancel: () => void) => React.ReactNode;
 }) {
   const { t } = useRegional();
@@ -500,9 +502,21 @@ export default function CustomerHistory({
             : "Customers"
           : section === "Payment history" ? "Payments" : name}
       </button>
-      <h1 className="font-heading text-3xl font-semibold">
+      <div className="flex flex-wrap items-start justify-between gap-3"><h1 className="font-heading text-3xl font-semibold">
         {home ? name : section + " · " + name}
-      </h1>
+      </h1>{home && <div className="ml-auto flex flex-wrap items-center justify-end gap-2">              <div className="flex flex-wrap items-center gap-2">
+                {actions}
+                {customer.is_active === false && restore && (
+                  <button
+                    disabled={pending}
+                    className={button}
+                    onClick={() => restore(customer.id)}
+                  >
+                    Archived · Restore
+                  </button>
+                )}
+              </div>
+</div>}</div>
       {loading && <p role="status">{t("history.loading")}</p>}
       {error && (
         <p role="alert">
@@ -517,36 +531,25 @@ export default function CustomerHistory({
                 aria-label="Customer detail sections"
                 className="grid gap-3 sm:grid-cols-3"
               >
-                {["Overview", "Purchases & history", "Payments", "Credit"].map((next, index) => (
+                {["Overview", "Purchases & history", "Returns & refunds", "Payments", "Credit"].map((next, index) => (
                   <button
                     key={next}
                     type="button"
                     disabled={pending}
-                    className={`min-h-11 rounded-xl p-4 text-left font-semibold text-white ${["bg-blue-700", "bg-emerald-700", "bg-amber-600", "bg-violet-700"][index]}`}
+                    className={`min-h-11 rounded-xl p-4 text-left font-semibold text-white ${["bg-blue-900", "bg-emerald-900", "bg-amber-900", "bg-rose-900", "bg-amber-900", "bg-violet-900"][index]}`}
                     onClick={() => navigate(next)}
                   >
                     {next} <span aria-hidden>→</span>
                   </button>
                 ))}
               </nav>
-              <div className="flex flex-wrap items-center gap-2">
-                {actions}
-                {customer.is_active === false && restore && (
-                  <button
-                    disabled={pending}
-                    className={button}
-                    onClick={() => restore(customer.id)}
-                  >
-                    Archived · Restore
-                  </button>
-                )}
-              </div>
             </>
           )}
-          {section === "Payments" && (
+          {section === "Returns & refunds" && <div className="rounded-2xl border border-rose-900/30 bg-rose-950 p-4 text-white shadow-sm sm:p-5">{returnsRefunds ?? <p className="text-sm text-rose-100">No returns or refunds for this customer.</p>}</div>}
+      {section === "Payments" && (
             <>
               <nav aria-label="Payment pages" className="flex flex-wrap gap-3">
-                <span aria-current="page" className="rounded-lg bg-success-light p-3 font-semibold">Record payment</span>
+                <span aria-current="page" className="rounded-lg bg-emerald-900 text-white p-3 font-semibold">Record payment</span>
                 <button className={button} onClick={() => navigate("Payment history")}>Payment history →</button>
               </nav>
               {recordPayment?.(() => navigate("Overview")) || <p>Recording payments is unavailable for this account.</p>}
@@ -647,11 +650,10 @@ export default function CustomerHistory({
               <section className="space-y-3 rounded border border-border bg-card p-4 tabular-nums">
                 <p className="text-sm text-body">{balance.rows.length} {balance.rows.length === 1 ? "invoice" : "invoices"} · {balance.due.length} unpaid. Open Purchases &amp; history for the invoice ledger.</p>
                 <dl className="grid grid-cols-2 gap-3 text-sm [overflow-wrap:anywhere] lg:grid-cols-3">
-                  {Object.entries({ Total: balance.total, Paid: balance.paid, Returns: balance.returned,
-                    Adjustments: balance.adjustment, Outstanding: balance.outstanding, Overdue: balance.overdue })
+                  {Object.entries({ "Total sale": balance.total, Paid: balance.paid, "Credit remaining": balance.outstanding })
                     .map(([label, value]) => <div key={label}><dt className="text-body">{label}</dt><dd className="font-semibold">{money(value)}</dd></div>)}
                 </dl>
-                <p className="rounded-lg border-l-4 border-warning bg-warning-light p-4 text-sm text-warning-text">
+                <p className="rounded-lg border-l-4 border-amber-300 bg-amber-900 p-4 text-sm text-white">
                   Totals include discounts. Paid includes net cash and card
                   sales at checkout and payments applied to credit invoices.
                   Adjustments offset excess payments or returns and rounding.
@@ -718,9 +720,9 @@ export default function CustomerHistory({
                     customer.allow_overdue_sales ? "Yes" : "No",
                   ],
                   ["Notes", present(customer.notes)],
-                ].map(([key, value], index) => (
-                  <div key={key} className={`rounded-xl p-4 text-foreground ${["bg-primary-light", "bg-success-light", "bg-warning-light"][index] ?? "bg-muted"}`}>
-                    <dt className="text-sm">{key}</dt>
+                 ].filter(([, value]) => { const text = String(value ?? "").trim(); return text && text !== "—" && text !== "-" && text !== "No" && text !== "0" && !/^[^0-9]*0[.,]00$/.test(text); }).map(([key, value], index) => (
+                  <div key={key} className={`rounded-xl p-4 shadow-sm ${["bg-blue-900 text-white", "bg-emerald-900 text-white", "bg-amber-900 text-white"][index] ?? "bg-muted"}`}>
+                    <dt className="text-sm text-white/80">{key}</dt>
                     <dd className="font-medium">{value}</dd>
                   </div>
                 ))}

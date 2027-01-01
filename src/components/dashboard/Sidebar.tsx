@@ -225,18 +225,18 @@ export function Sidebar({
           }} placeholder={navigationText('Find a page',language)} className="min-h-11 w-full rounded-lg border border-nav-input bg-nav-surface ps-9 pe-3 text-base lg:text-sm text-panel-foreground placeholder:text-nav-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark" />
         </label>
       </div>}
-      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" data-nav-searching={Boolean(query) || (searchFocused && recent.length > 0)} style={{ "--hybrid-group-count": groups.reduce((count, group) => count + (group.standalone ? group.items.length : 1), 0), "--hybrid-pin-count": favourites.length, "--hybrid-personal-count": showPersonalEmployeeLinks ? 2 : 0 } as CSSProperties} className="hybrid-nav min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-1">
+      <nav ref={list} aria-label={navigationText('Main navigation',language)} data-context-help-skip="" data-nav-searching={Boolean(query) || (searchFocused && recent.length > 0)} style={{ "--hybrid-group-count": groups.reduce((count, group) => count + (group.standalone ? group.items.length : 1), 0), "--hybrid-pin-count": favourites.length, "--hybrid-personal-count": showPersonalEmployeeLinks ? 2 : 0 } as CSSProperties} className="hybrid-nav flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-1">
         {!collapsed && !dragToDashboard && !query && <>
-          <div className="hybrid-section-label flex items-center justify-between px-2 text-xs font-semibold text-nav-muted">
+          <div className="hybrid-section-label order-2 flex items-center justify-between px-2 text-xs font-semibold text-nav-muted">
             <span className="hybrid-section-text">{navigationText('Favourites',language)}</span>
             
           </div>
-          <div className="hybrid-pins">{favourites.map(item => renderItem(item, "pin"))}<button type="button" onClick={() => setWorkspaceTab("favourites")} aria-haspopup="dialog" aria-label={navigationText('Edit favourites',language)} className="hybrid-edit-favourites inline-flex items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-primary-on-dark"><SquarePen aria-hidden="true" className="size-3.5" /><span>{navigationText("Edit",language)}</span></button></div>
+          <div className="hybrid-pins order-2">{favourites.map(item => <span key={item.id} data-shortcut-id={item.id} className="block">{renderItem(item, "pin")}</span>)}<button type="button" onClick={() => setWorkspaceTab("favourites")} aria-haspopup="dialog" aria-label={navigationText('Edit favourites',language)} className="hybrid-edit-favourites inline-flex items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-primary-on-dark"><SquarePen aria-hidden="true" className="size-3.5" /><span>{navigationText("Edit",language)}</span></button></div>
           {searchFocused && recent.length > 0 && <div data-recent-shortcuts className="rounded-lg border border-nav-border bg-nav-surface">
             <p className="hybrid-section-label px-2 text-xs text-nav-muted">{navigationText('Recent',language)}</p>
             {recent.map(item => renderItem(item,"recent"))}
           </div>}
-          <p className="hybrid-section-label px-2 text-xs font-semibold text-nav-muted">{navigationText('Workspace',language)}</p>
+          <p className="hybrid-section-label order-3 px-2 text-xs font-semibold text-nav-muted">{navigationText('Workspace',language)}</p>
         </>}
         {showPersonalEmployeeLinks && [
           { href: "/salesman/attendance", label: ui('salesman.nav.attendance'), Icon: Clock },
@@ -257,11 +257,11 @@ export function Sidebar({
           </a>
         ))}
         {(collapsed || dragToDashboard ? groupNavigationItems(displayItems).flatMap(group => group.items.map(item => renderItem(item))) : groupNavigationItems(workspaceItems).map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn"].some(a => a.includes(query) || query.includes(a)))) })).filter(group => group.items.length > 0).map(group => {
-          if (group.standalone) return <div key={group.label} data-standalone-group={group.label} className={(!isPhone || ["Sales","Customers","Customer Credit","Employees"].includes(group.label)) ? "hybrid-standalone" : "hybrid-direct"}>{group.items.map(item => renderItem(item))}</div>;
+          if (group.standalone) return <div key={group.label} data-standalone-group={group.label} data-dashboard-pinned={group.items[0]?.id === "dashboard"} className={(!isPhone || ["Sales","Customers","Customer Credit","Employees"].includes(group.label)) ? "hybrid-standalone" : "hybrid-direct"}>{group.items.map(item => renderItem(item))}</div>;
           const isOpen = Boolean(query) || openGroup === group.label;
           const GroupIcon = navGroupIcons[group.label] ?? LayoutGrid;
           const badge = badges?.[group.label as keyof NonNullable<SidebarProps["badges"]>];
-          return <div key={group.label} className="aankh-nav-group hybrid-group">
+          return <div key={group.label} className="aankh-nav-group hybrid-group order-3">
             {query ? <div className="hybrid-search-heading flex min-h-11 items-center gap-3 px-3 py-2 text-sm font-medium text-nav-muted">
               <GroupIcon className="size-4 shrink-0" /><span className="hybrid-nav-label min-w-0 flex-1" title={navigationText(group.label,language)}>{navigationText(group.label, language)}</span>
             </div> : <button type="button" className={cn("hybrid-group-toggle relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm font-medium text-nav-muted hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", isOpen && "bg-nav-surface")} aria-expanded={isOpen} onClick={() => setOpenGroup(isOpen ? null : group.label)}>
