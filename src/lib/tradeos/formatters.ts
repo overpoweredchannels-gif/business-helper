@@ -128,7 +128,7 @@ function formatQuantityNumber(value: number): string {
   if (value !== 0 && Math.abs(value) < 0.005) {
     return new Intl.NumberFormat(activeNumberLocale, { maximumSignificantDigits: 2 }).format(value);
   }
-  return new Intl.NumberFormat(activeNumberLocale, { maximumFractionDigits: 6 }).format(value);
+  return new Intl.NumberFormat(activeNumberLocale, { maximumFractionDigits: 2 }).format(value);
 }
 
 export const formatQuantity = (value: unknown) => formatQuantityNumber(safeNumber(value));

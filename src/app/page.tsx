@@ -15230,7 +15230,7 @@ export default function Home() {
             <option value="all">{t('buy.allSuppliers')}</option>
             {suppliers.map((supplier) => (
               <option key={supplier.id} value={supplier.id}>
-                {supplier.supplier_name}
+                {supplier.supplier_name} <span aria-hidden="true">›</span><span className="ml-2 text-xs font-medium text-primary">View supplier profile ›</span>
               </option>
             ))}
           </select>
@@ -22439,7 +22439,7 @@ export default function Home() {
           <button
             ref={productSaveRef}
             type="submit"
-            disabled={loading}
+            disabled={loading || name.trim().length === 0}
             className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
           >
             {loading ? t('products.saving') : editingProductId ? t('products.updateProduct') : t('products.saveProduct')}
@@ -30814,7 +30814,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleSaveSupplier}
-                disabled={suppliersLoading}
+                disabled={suppliersLoading || supplierName.trim().length === 0}
                 data-entry-add
                 className="min-h-11 flex-1 rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
               >
@@ -30939,7 +30939,7 @@ export default function Home() {
                       <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
                     </div>
                   ) : filteredSuppliers.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p>
+                    <div className="space-y-3"><p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p><div className="flex flex-wrap gap-2"><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={() => { setSupplierSearch(''); setSupplierCity(''); }}>Clear search</button><button type="button" className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" onClick={() => setAddingSupplier(true)}>+ New supplier</button></div></div>
                   ) : (
                     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                       {filteredSuppliers.map((supplier) => (

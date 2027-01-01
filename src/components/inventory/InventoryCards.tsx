@@ -326,11 +326,11 @@ export default function InventoryCards(props:Props){
     {!product&&!category&&<>
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">Categories</h3>
       {props.canManage&&<button className={primary} onClick={()=>setForm({kind:"category",name:""})}>+ New category</button>}</div>
-      {cats.length===0?<p className="text-sm text-muted-foreground">No categories yet. Add your first category.</p>:
+      {cats.length===0?<div className="space-y-3"><p className="text-sm text-muted-foreground">No categories yet. Add your first category.</p>{props.canManage&&<button className={primary} onClick={()=>setForm({kind:"category",name:""})}>+ New category</button>}</div>:
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{cats.map(row=>
         <div key={row.category.id} className={`${card} flex items-start gap-2`}>
           <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>{setCategoryId(row.category.id);setBrandId(null);setProductId(null);}}>
-            <span className="block truncate text-lg font-semibold">{row.category.name}</span>
+            <span className="block truncate text-lg font-semibold">{row.category.name} ›</span><span className="mt-1 block text-xs font-medium text-primary">View brands ›</span>
             <span className="mt-2 block text-sm text-muted-foreground">{row.brandCount} {row.brandCount === 1 ? 'brand' : 'brands'} · {row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {formatStockQty(row.stock)} in stock</span>
             {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
             <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney} valuationByProductId={valuationByProductId} valuationAvailable={props.stockValuation!==undefined}/>
@@ -342,14 +342,14 @@ export default function InventoryCards(props:Props){
               onChange={e=>props.onCategoryPolicyChange?.(row.category.id,e.target.checked)}/>Allow overselling</label>}</div>
         </div>)}</div>}</>}
     {!product&&category&&!brand&&<>
-      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{category.category.name} — Brands</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3"><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={()=>{setCategoryId(null);setBrandId(null);setProductId(null);}}>← Back to categories</button><h3 className="text-lg font-semibold">{category.category.name} — Brands</h3>
       {props.canManage&&<button className={primary} onClick={()=>setForm({kind:"brand",name:""})}>+ New brand</button>}</div>
       <p className="text-sm text-muted-foreground">Brands with no products yet are shown too — open a brand to add its first product in {category.category.name}.</p>
-      {brandRows.length===0?<p className="text-sm text-muted-foreground">No brands in this category yet.</p>:
+      {brandRows.length===0?<div className="space-y-3"><p className="text-sm text-muted-foreground">No brands in this category yet.</p>{props.canManage&&<button className={primary} onClick={()=>setForm({kind:"brand",name:""})}>+ New brand</button>}</div>:
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{brandRows.map(row=>
         <div key={row.brand.id} className={`${card} flex items-start gap-2`}>
           <button className="min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>{setBrandId(row.brand.id);setProductId(null);}}>
-            <span className="block truncate text-lg font-semibold">{row.brand.name}</span>
+            <span className="block truncate text-lg font-semibold">{row.brand.name} ›</span><span className="mt-1 block text-xs font-medium text-primary">View products ›</span>
             <span className="mt-2 block text-sm text-muted-foreground">{row.products.length} {row.products.length === 1 ? 'product' : 'products'} · {formatStockQty(row.stock)} in stock</span>
             {row.alerts>0&&<span className={`${alertBadge} mt-2`}>{row.alerts} low-stock</span>}
             <CardDetails products={row.products} demand={props.demand} formatMoney={props.formatMoney} valuationByProductId={valuationByProductId} valuationAvailable={props.stockValuation!==undefined}/>
@@ -361,9 +361,9 @@ export default function InventoryCards(props:Props){
               onChange={e=>props.onBrandPolicyChange?.(row.brand.id,e.target.checked)}/>Allow overselling</label>}</div>
         </div>)}</div>}</>}
     {!product&&category&&brand&&<>
-      <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold">{brand.brand.name} — Products</h3>
+      <div className="flex flex-wrap items-center justify-between gap-3"><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={()=>{setBrandId(null);setProductId(null);}}>← Back to brands</button><h3 className="text-lg font-semibold">{brand.brand.name} — Products</h3>
       {props.canManage&&<button className={primary} onClick={()=>props.onAddProduct(category.category.id==="__none"?null:category.category.id,brand.brand.id==="__none"?null:brand.brand.id)}>+ New product</button>}</div>
-      {brand.products.length===0?<p className="text-sm text-muted-foreground">No products in this brand yet.</p>:
+      {brand.products.length===0?<div className="space-y-3"><p className="text-sm text-muted-foreground">No products in this brand yet.</p>{props.canManage&&props.onAddProduct&&<button className={primary} onClick={()=>props.onAddProduct(category.category.id==="__none"?null:category.category.id,brand.brand.id==="__none"?null:brand.brand.id)}>+ New product</button>}</div>:
       (()=>{const max=Math.max(1,...brand.products.map(p=>props.demand[p.id]?.soldQty??0));
       return <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{brand.products.map(p=>{
         const d=props.demand[p.id], stock=Number(p.current_stock??0);
