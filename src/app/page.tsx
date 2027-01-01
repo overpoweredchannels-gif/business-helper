@@ -30393,7 +30393,7 @@ export default function Home() {
                                 </ul>
                               </div>
                             )}
-{salesReturns.filter((r: any) => r.customer_id === selectedCustomerId).length === 0 && <p className="text-sm text-rose-100">No returns or refunds for this customer.</p>}</div>}
+{salesReturns.filter((r: any) => String(r.customer_id) === String(customer.id)).length === 0 && <p className="text-sm text-rose-100">No returns or refunds for this customer.</p>}</div>}
 recordPayment={
                           canCollect && !archived ? (cancel) => (
                             <fieldset
