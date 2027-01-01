@@ -12,7 +12,8 @@ const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolea
   // "Reports & insights" is renamed "Analytics", and AI is a single
   // standalone "AI" entry (BI/Market/Voice/Analytics are tabs inside AI).
   { label: "Expenses", ids: ["expenses"], standalone: true },
-  { label: "Analytics", ids: ["profit-loss", "business-records"] },
+  { label: "Analytics", ids: ["profit-loss"], standalone: true },
+  { label: "Export Business Records", ids: ["business-records"], standalone: true },
   { label: "AANKH AI", ids: ["ai-assistant"], standalone: true },
   { label: "Setup & Data Import", ids: ["setup-import"], standalone: true },
   { label: "Settings", ids: ["business-settings"], standalone: true },

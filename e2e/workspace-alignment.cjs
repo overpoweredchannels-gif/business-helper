@@ -239,7 +239,7 @@ async function main(){
     await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","business-records");
     await dialog.getByRole("button",{name:"Favourites",exact:true}).click();
     await expect(dialog.getByRole("checkbox",{name:"Export Business Records",exact:true})).toBeChecked();
-    await dialog.getByRole("checkbox",{name:"Profit & Loss",exact:true}).uncheck();
+    await dialog.getByRole("checkbox",{name:"Analytics",exact:true}).uncheck();
     await dialog.getByRole("checkbox",{name:"Inventory",exact:true}).check();
     await page.screenshot({path:path.join(out,"1366-en-light-favourites-saved.png")});
     await dialog.getByRole("button",{name:"Display",exact:true}).click();

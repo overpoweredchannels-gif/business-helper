@@ -24379,6 +24379,8 @@ export default function Home() {
             customerAnalytics={businessIntelligenceAnalytics.customerAnalytics as unknown as Array<Record<string, unknown>>}
             staffAnalytics={businessIntelligenceAnalytics.staffAnalytics as unknown as Array<Record<string, unknown>>}
             customers={customers as unknown as Array<Record<string, unknown>>}
+            purchases={purchaseTransactions as unknown as Array<Record<string, unknown>>}
+            suppliers={suppliers as unknown as Array<Record<string, unknown>>}
             marketIntelligence={marketIntelligenceSummary}
           />
 
@@ -24866,12 +24868,19 @@ export default function Home() {
 
           <div className="mt-5">
             <AnalyticsDashboard
-              variant="profit-loss"
+              variant="full"
               rangeLabel={`${profitLossStartDate || t('bi.rangeAllTime')} to ${profitLossEndDate || t('bi.rangeToday')}`}
               salesItems={salesItemsInPeriod as unknown as Array<Record<string, unknown>>}
               salesTransactions={salesTransactionsInPeriod as unknown as Array<Record<string, unknown>>}
               expenses={expensesInPeriod as unknown as Array<Record<string, unknown>>}
               products={products as unknown as Array<Record<string, unknown>>}
+              productAnalytics={businessIntelligenceAnalytics.productAnalytics as unknown as Array<Record<string, unknown>>}
+              customerAnalytics={businessIntelligenceAnalytics.customerAnalytics as unknown as Array<Record<string, unknown>>}
+              staffAnalytics={businessIntelligenceAnalytics.staffAnalytics as unknown as Array<Record<string, unknown>>}
+              customers={customers as unknown as Array<Record<string, unknown>>}
+              purchases={purchaseTransactions as unknown as Array<Record<string, unknown>>}
+              suppliers={suppliers as unknown as Array<Record<string, unknown>>}
+              marketIntelligence={marketIntelligenceSummary}
             />
           </div>
 
