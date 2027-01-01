@@ -17,6 +17,7 @@ import { useMemo, useState } from "react";
 import { formatBooksMoney } from "@/lib/tradeos/formatters";
 import { salesLineCogsInMainUnits } from "@/lib/ai/assistant-kpi-block";
 import {
+  analyticsBucketKey,
   analyticsMetricValue,
   analyticsReportLines,
   analyticsTotals,
@@ -29,6 +30,13 @@ import {
   type AnalyticsGranularity,
   type AnalyticsMetric,
 } from "@/lib/analytics/analytics";
+import {
+  buildDeepGraphs,
+  deepGraphReportLines,
+  formatCompactScale,
+  niceAxisMax,
+  type DeepGraph,
+} from "@/lib/analytics/deep-analytics";
 
 type Row = Record<string, unknown>;
 
@@ -45,6 +53,8 @@ export interface AnalyticsDashboardProps {
   customerAnalytics?: Row[];
   staffAnalytics?: Row[];
   customers?: Row[];
+  purchases?: Row[];
+  suppliers?: Row[];
   marketIntelligence?: { active: number; highCritical: number; priceUp: number; supplyShortage: number; addedThisWeek: number } | null;
 }
 
@@ -164,6 +174,83 @@ function AnalyticsTable({ head, rows, empty }: { head: string[]; rows: string[][
   );
 }
 
+function DeepGraphCard({ graph, rangeLabel, onError }: { graph: DeepGraph; rangeLabel: string; onError: (message: string) => void }) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const format = (value: number) => (graph.unit === "percent" ? `${value.toFixed(1)}%` : money(value));
+  const axisMax = niceAxisMax(graph.points.flatMap((point) => [point.value, point.secondary ?? 0]));
+  const exportGraphPdf = async () => {
+    try {
+      await downloadAnalyticsPdf(`${graph.title} — ${rangeLabel}`, deepGraphReportLines(graph, rangeLabel, (value) => money(value)));
+    } catch {
+      onError(`PDF export failed for ${graph.title}. Try again in this browser.`);
+    }
+  };
+  return (
+    <section className="workspace-panel rounded-xl border border-border bg-card p-4 shadow-sm" data-deep-graph={graph.id} aria-label={graph.title}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h4 className="text-base font-semibold text-foreground">{graph.title}</h4>
+          <p className="mt-1 text-sm text-muted-foreground">{graph.subtitle}</p>
+        </div>
+        <button type="button" onClick={() => void exportGraphPdf()} className="min-h-11 shrink-0 rounded border border-primary px-3 py-2 text-sm font-medium text-primary hover:bg-primary/5">
+          Export PDF
+        </button>
+      </div>
+      {graph.points.length === 0 ? (
+        <p className="mt-4 text-sm text-muted-foreground">{graph.empty}</p>
+      ) : (
+        <>
+          <p className="mt-3 text-xs text-muted-foreground">
+            {graph.primaryLabel}{graph.secondaryLabel ? ` / ${graph.secondaryLabel}` : ""} · scale to {graph.unit === "percent" ? `${axisMax}%` : formatCompactScale(axisMax)} · click a bar for exact records
+          </p>
+          <div className="mt-2 space-y-2">
+            {graph.points.map((point, index) => (
+              <button
+                key={`${point.label}-${index}`}
+                type="button"
+                aria-pressed={selected === index}
+                onClick={() => setSelected(selected === index ? null : index)}
+                className={`grid min-h-11 w-full grid-cols-[7rem_1fr_auto] items-center gap-3 rounded px-2 text-left text-sm hover:bg-muted ${selected === index ? "bg-muted" : ""}`}
+              >
+                <span className="truncate text-muted-foreground">{point.label}</span>
+                <span className="space-y-1">
+                  <span className="block h-3 overflow-hidden rounded bg-muted">
+                    <span className={`block h-full rounded ${point.value < 0 ? "bg-destructive" : "bg-primary"}`} style={{ width: `${Math.max(point.value === 0 ? 0 : 2, (Math.abs(point.value) / axisMax) * 100)}%` }} />
+                  </span>
+                  {point.secondary !== undefined ? (
+                    <span className="block h-3 overflow-hidden rounded bg-muted">
+                      <span className={`block h-full rounded ${point.secondary < 0 ? "bg-destructive" : "bg-success"}`} style={{ width: `${Math.max(point.secondary === 0 ? 0 : 2, (Math.abs(point.secondary) / axisMax) * 100)}%` }} />
+                    </span>
+                  ) : null}
+                </span>
+                <span className="font-medium tabular-nums text-foreground">
+                  {format(point.value)}{point.secondary !== undefined ? ` / ${format(point.secondary)}` : ""}
+                </span>
+              </button>
+            ))}
+          </div>
+          {selected !== null && graph.points[selected] ? (
+            <div className="mt-3 rounded border border-border bg-muted/40 p-3 text-sm" data-graph-drilldown={graph.id}>
+              <p className="font-medium text-foreground">{graph.points[selected].label} — exact records</p>
+              {graph.points[selected].drill.length === 0 ? (
+                <p className="mt-1 text-muted-foreground">No records behind this bar in the loaded period.</p>
+              ) : (
+                <ul className="mt-1 space-y-1 text-foreground/80">
+                  {graph.points[selected].drill.slice(0, 50).map((line, index) => <li key={index} className="tabular-nums">{line}</li>)}
+                </ul>
+              )}
+              {graph.points[selected].drill.length > 50 ? <p className="mt-1 text-muted-foreground">Showing first 50 of {graph.points[selected].drill.length} records — export the PDF or Export Business Records for the full list.</p> : null}
+            </div>
+          ) : null}
+          <div className="mt-3">
+            <AnalyticsTable head={graph.columns} rows={graph.rows} empty={graph.empty} />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
   const [granularity, setGranularity] = useState<AnalyticsGranularity>("month");
   const [metric, setMetric] = useState<AnalyticsMetric>("revenue");
@@ -200,6 +287,26 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
     }
     return invoiceAnalytics(props.salesTransactions, nameById);
   }, [props.salesTransactions, props.customers]);
+  const deepGraphs = useMemo(() => {
+    const nameById: Record<string, string> = {};
+    for (const customer of props.customers ?? []) {
+      nameById[String(customer.id)] = String(customer.customer_name ?? customer.shop_name ?? "");
+    }
+    return buildDeepGraphs({
+      trends,
+      bucketKeyForDate: (date) => analyticsBucketKey(date, granularity),
+      salesTransactions: props.salesTransactions,
+      salesItems: props.salesItems,
+      expenses: props.expenses,
+      productAnalytics: props.productAnalytics ?? [],
+      customerAnalytics: props.customerAnalytics ?? [],
+      staffAnalytics: props.staffAnalytics ?? [],
+      purchases: props.purchases ?? [],
+      suppliers: props.suppliers ?? [],
+      customerNameById: nameById,
+      money: (value) => money(value),
+    });
+  }, [trends, granularity, props.salesTransactions, props.salesItems, props.expenses, props.productAnalytics, props.customerAnalytics, props.staffAnalytics, props.purchases, props.suppliers, props.customers]);
   const warnings = useMemo(
     () => [
       ...(assessment.warning ? [assessment.warning] : []),
@@ -390,6 +497,12 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
           </div>
         </>
       )}
+
+      <div className="mt-5 grid gap-4 xl:grid-cols-2" aria-label="Deep analytics graphs">
+        {deepGraphs.map((graph) => (
+          <DeepGraphCard key={graph.id} graph={graph} rangeLabel={props.rangeLabel} onError={setError} />
+        ))}
+      </div>
 
       {props.variant === "full" ? (
         <>

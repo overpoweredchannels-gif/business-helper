@@ -152,7 +152,7 @@ import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-review-outcome";
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
-import SaleHistoryViews from "@/components/sales/SaleHistoryViews";
+import { filterSaleHistory, getSaleHistoryRange } from "@/lib/sales/sale-history-period";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
 import { cn } from "@/lib/utils";
 import { useSetupCompletion } from "@/lib/setup/use-setup-completion";
@@ -8015,6 +8015,18 @@ export default function Home() {
 
   const [salesTransactions, setSalesTransactions] = useState<SalesTransaction[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
+  const salesHistoryReadStatuses = [
+    dashboardSourceStates["sales-transactions"].status,
+    dashboardSourceStates["sales-items"].status,
+    dashboardSourceStates["sales-returns"].status,
+    dashboardSourceStates["sales-return-items"].status,
+    customersReadStatus,
+    productsReadStatus,
+  ];
+  const salesHistoryFailed = salesHistoryReadStatuses.includes("failed");
+  const salesHistoryLoading = salesLoading || salesHistoryReadStatuses.includes("loading") || (
+    !salesHistoryFailed && salesHistoryReadStatuses.includes("not-loaded")
+  );
 
   // Payments
   const [customerPayments, setCustomerPayments] = useState<any[]>([]);
@@ -8205,7 +8217,7 @@ export default function Home() {
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [customerPaymentSearch, setCustomerPaymentSearch] = useState("");
   const [salesHistorySearch, setSalesHistorySearch] = useState("");
-  const [saleHistoryInvoicePrefill, setSaleHistoryInvoicePrefill] = useState("");
+  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "week" | "month" | "all" | "custom">("month");
   const [saleHistoryProductId, setSaleHistoryProductId] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
   const [salesHistoryDateTo, setSalesHistoryDateTo] = useState("");
@@ -14497,63 +14509,52 @@ export default function Home() {
     overdue: t('sell.statusOverdue'),
     returned: t('buy.returnedLabel'),
   };
-  const filteredSalesTransactions = (() => {
-    const searchTerm = salesHistorySearch.trim().toLowerCase();
-    // Slice S4: the history display list (live/mirrored rows + pending
-    // queue sales on desktop). The filter and sort are the same as
-    // before — only the source list changed.
-    return historyTransactions
-      .filter((tx) => {
-        if (searchTerm) {
-          const customer = customers.find((c) => c.id === tx.customer_id);
-          const customerName = (customer?.customer_name ?? "").toLowerCase();
-          const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
-          // Slice S4: the search also matches a synced row's linked
-          // provisional number, so a bill is findable by its L-number
-          // after sync (decision 2).
-          const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
-          const returnNumbers = salesReturns
-            .filter((r) => String(r.sales_transaction_id) === String(tx.id))
-            .map((r) => (r.return_number ?? "").toLowerCase());
-          if (
-            !customerName.includes(searchTerm) &&
-            !invoiceNumber.includes(searchTerm) &&
-            !provisionalNumber.includes(searchTerm) &&
-            !returnNumbers.some((n) => n.includes(searchTerm))
-          ) {
-            return false;
-          }
-        }
-        const saleDate = getDateOnly(tx.sale_date) ?? getDateOnly(tx.created_at) ?? "";
-        if (salesHistoryDateFrom && saleDate && saleDate < salesHistoryDateFrom) return false;
-        if (salesHistoryDateTo && saleDate && saleDate > salesHistoryDateTo) return false;
-        if (salesHistoryProductSearch.trim()) {
-          const productName = (salesHistoryProductSearch.trim().toLowerCase());
-          const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
-          const matches = txItems.some((item) => {
-            const product = products.find((p) => String(p.id) === String(item.product_id));
-            return (product?.name ?? "").toLowerCase().includes(productName);
-          });
-          if (!matches) return false;
-        }
-        // Payment status uses the same single source of truth as the row
-        // badge (getSalesTransactionPaymentStatus), so a fully returned
-        // sale matches "returned" and never "paid" here.
+  const saleHistoryTimeZone = getActiveTimeZone() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const saleHistoryRange = getSaleHistoryRange(
+    salesHistoryPeriod,
+    salesHistoryDateFrom,
+    salesHistoryDateTo,
+    new Date(),
+    saleHistoryTimeZone,
+  );
+  const filteredSalesTransactions = filterSaleHistory(historyTransactions, {
+    range: saleHistoryRange,
+    timeZone: saleHistoryTimeZone,
+    statusFilter: salesHistoryPaymentFilter,
+    statusOf: getSalesTransactionPaymentStatus,
+    matchesSearch: (tx) => {
+      const searchTerm = salesHistorySearch.trim().toLowerCase();
+      if (searchTerm) {
+        const customer = customers.find((c) => c.id === tx.customer_id);
+        const customerName = (customer?.customer_name ?? "").toLowerCase();
+        const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
+        const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
+        const returnNumbers = salesReturns
+          .filter((r) => String(r.sales_transaction_id) === String(tx.id))
+          .map((r) => (r.return_number ?? "").toLowerCase());
         if (
-          salesHistoryPaymentFilter !== "all" &&
-          getSalesTransactionPaymentStatus(tx) !== salesHistoryPaymentFilter
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        // Match the timestamp displayed on the history card.
-        const time = (value: string) => Date.parse(value) || 0;
-        return time(b.created_at) - time(a.created_at) ||
-          b.invoice_number.localeCompare(a.invoice_number, undefined, { numeric: true });
-      });
-  })();
+          !customerName.includes(searchTerm) &&
+          !invoiceNumber.includes(searchTerm) &&
+          !provisionalNumber.includes(searchTerm) &&
+          !returnNumbers.some((n) => n.includes(searchTerm))
+        ) return false;
+      }
+      const productSearch = salesHistoryProductSearch.trim().toLowerCase();
+      if (saleHistoryProductId || productSearch) {
+        const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
+        if (!txItems.some((item) => {
+          if (saleHistoryProductId) return String(item.product_id) === saleHistoryProductId;
+          const product = products.find((p) => String(p.id) === String(item.product_id));
+          return (product?.name ?? "").toLowerCase().includes(productSearch);
+        })) return false;
+      }
+      return true;
+    },
+  });
+  const filteredSalesTotal = filteredSalesTransactions.reduce(
+    (total, transaction) => total + safeNumber(transaction.total_amount),
+    0,
+  );
   // Credit balance timeline (2026-11-16): per customer, what they owed
   // before each credit invoice and what they owe after it. The
   // remainder per invoice is the same figure the history badge shows
@@ -23610,7 +23611,10 @@ export default function Home() {
       handleSectionChange(match.id);
       if (match.id === "sales" && prefill) {
         setSalesTab("history");
-        setSaleHistoryInvoicePrefill(prefill);
+        setSaleHistoryProductId("");
+        setSalesHistoryProductSearch("");
+        setSalesHistoryPeriod("all");
+        setSalesHistoryPaymentFilter("all");
         setSalesHistorySearch(prefill);
       }
       if (match.id === "products") {
@@ -24379,6 +24383,8 @@ export default function Home() {
             customerAnalytics={businessIntelligenceAnalytics.customerAnalytics as unknown as Array<Record<string, unknown>>}
             staffAnalytics={businessIntelligenceAnalytics.staffAnalytics as unknown as Array<Record<string, unknown>>}
             customers={customers as unknown as Array<Record<string, unknown>>}
+            purchases={purchaseTransactions as unknown as Array<Record<string, unknown>>}
+            suppliers={suppliers as unknown as Array<Record<string, unknown>>}
             marketIntelligence={marketIntelligenceSummary}
           />
 
@@ -24866,12 +24872,19 @@ export default function Home() {
 
           <div className="mt-5">
             <AnalyticsDashboard
-              variant="profit-loss"
+              variant="full"
               rangeLabel={`${profitLossStartDate || t('bi.rangeAllTime')} to ${profitLossEndDate || t('bi.rangeToday')}`}
               salesItems={salesItemsInPeriod as unknown as Array<Record<string, unknown>>}
               salesTransactions={salesTransactionsInPeriod as unknown as Array<Record<string, unknown>>}
               expenses={expensesInPeriod as unknown as Array<Record<string, unknown>>}
               products={products as unknown as Array<Record<string, unknown>>}
+              productAnalytics={businessIntelligenceAnalytics.productAnalytics as unknown as Array<Record<string, unknown>>}
+              customerAnalytics={businessIntelligenceAnalytics.customerAnalytics as unknown as Array<Record<string, unknown>>}
+              staffAnalytics={businessIntelligenceAnalytics.staffAnalytics as unknown as Array<Record<string, unknown>>}
+              customers={customers as unknown as Array<Record<string, unknown>>}
+              purchases={purchaseTransactions as unknown as Array<Record<string, unknown>>}
+              suppliers={suppliers as unknown as Array<Record<string, unknown>>}
+              marketIntelligence={marketIntelligenceSummary}
             />
           </div>
 
@@ -25185,7 +25198,15 @@ export default function Home() {
               onAddBrand={(name,categoryId)=>handleAddBrand(name,categoryId)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
               onCategoryPolicyChange={(id,allow)=>handleCategoryPolicyChange(id,allow?"allow":"block")}
               onBrandPolicyChange={handleBrandPolicyChange}
-              onOpenSaleHistory={(product) => { setSaleHistoryProductId(String(product.id)); setSaleHistoryInvoicePrefill(""); setSalesTab("history"); handleSectionChange("sales"); }}
+              onOpenSaleHistory={(product) => {
+                setSaleHistoryProductId(String(product.id));
+                setSalesHistoryProductSearch(product.name);
+                setSalesHistorySearch("");
+                setSalesHistoryPeriod("all");
+                setSalesHistoryPaymentFilter("all");
+                setSalesTab("history");
+                handleSectionChange("sales");
+              }}
               movements={inventoryTransactions.map(tx=>({id:String(tx.id),productId:String(tx.product_id),quantityDelta:Number(tx.quantity_delta),reason:tx.reason??null,date:String(tx.created_at),batchNumber:tx.batch_number??null}))}
               analytics={inventoryAnalyticsData}
               onAddStock={async(product,qty,reason)=>{await adjustInventoryStock(product.id,qty,reason||"Add more stock (new batch)");}}
@@ -26400,13 +26421,38 @@ export default function Home() {
         </section>
 
         )}
-        {isOwner() && salesTab === "history" && (
-<SaleHistoryViews key={`${saleHistoryInvoicePrefill}:${saleHistoryProductId}`} initialInvoiceSearch={saleHistoryInvoicePrefill} initialProductId={saleHistoryProductId} returns={salesReturns} returnItems={salesReturnItems} transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx: SalesTransaction) => getSalesTransactionPaymentStatus(tx)} />
-)}
-{isOwner() && (!quickSaleMode || salesTab === "history") && (
-<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
+        {isOwner() && (!quickSaleMode || salesTab === "history") && (
+          salesHistoryLoading ? (
+            <section aria-label={t('sell.loadingHistory')} role="status" className="workspace-section space-y-3">
+              <span className="sr-only">{t('sell.loadingHistory')}</span>
+              <div className="h-7 w-48 animate-pulse rounded bg-muted" />
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[0, 1, 2].map((item) => <div key={item} className="h-20 animate-pulse rounded-lg border border-border bg-muted/50" />)}
+              </div>
+              {[0, 1, 2].map((item) => <div key={item} className="h-16 animate-pulse rounded-lg border border-border bg-muted/50" />)}
+            </section>
+          ) : salesHistoryFailed && historyTransactions.length === 0 ? (
+            <div role="alert" className="workspace-section flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
+              <span>{t('dashboard.unavailable')}</span>
+              <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
+            </div>
+          ) : (
+            <>
+              <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.length}</p></div>
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('history.totalSales')}</p><p className="text-lg font-semibold tabular-nums">{formatBooksMoney(filteredSalesTotal)}</p></div>
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('saleHistory.paidInvoices')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === "paid").length}</p></div>
+              </div>
+<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${saleHistoryProductId}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
-<div className="mb-4 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+<div className="mb-4 flex flex-wrap items-end gap-2">
+            {(["today", "week", "month", "all", "custom"] as const).map((period) => (
+              <button key={period} type="button" aria-pressed={salesHistoryPeriod === period}
+                onClick={() => setSalesHistoryPeriod(period)}
+                className={`min-h-11 rounded border px-3 text-sm ${salesHistoryPeriod === period ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
+                {period === "today" ? t('sell.rangeToday') : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
+              </button>
+            ))}
             <input
               type="text"
               value={salesHistorySearch}
@@ -26418,11 +26464,15 @@ export default function Home() {
             <input
               type="text"
               value={salesHistoryProductSearch}
-              onChange={(e) => setSalesHistoryProductSearch(e.target.value)}
+              onChange={(e) => {
+                setSaleHistoryProductId("");
+                setSalesHistoryProductSearch(e.target.value);
+              }}
               placeholder={t('sell.searchByProduct')}
               aria-label={t('sell.searchByProduct')}
               className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
+            {salesHistoryPeriod === "custom" && <>
             <label className="grid min-w-0 gap-1">
               <span className="text-sm">{t('records.from')}</span>
             <input
@@ -26443,6 +26493,7 @@ export default function Home() {
               aria-label={t('sell.dateTo')}
             />
             </label>
+            </>}
             <select
               value={salesHistoryPaymentFilter}
               onChange={(e) => setSalesHistoryPaymentFilter(e.target.value)}
@@ -26460,9 +26511,13 @@ export default function Home() {
 </>
 }>
 {(start, end) => <>
-{salesLoading ? (
-            <p className="text-sm text-muted-foreground">{t('sell.loadingHistory')}</p>
-          ) : historyTransactions.length === 0 ? (
+{salesHistoryFailed && historyTransactions.length > 0 && (
+  <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
+    <span>{t('dashboard.unavailable')}</span>
+    <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
+  </div>
+)}
+{historyTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesFound')}</p>
           ) : filteredSalesTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesMatch')}</p>
@@ -26474,8 +26529,7 @@ export default function Home() {
             <ul className="space-y-2">
               {filteredSalesTransactions.slice(start, end).map((tx) => {
                 const customer = customers.find((c) => c.id === tx.customer_id);
-                const date = new Date(tx.created_at).toLocaleDateString();
-                const time = new Date(tx.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                const date = formatDateTime(tx.created_at);
                 const paymentType = tx.payment_type ?? "cash";
                 // Slice S4: the row is pending when its id is synthetic
                 // (`pending:<requestId>`) — it shows a Pending chip
@@ -26517,7 +26571,7 @@ export default function Home() {
                   }))
                 );
                 return (
-                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
+                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="font-medium text-foreground">{t('sell.invoiceLabel')}: {tx.invoice_number}</div>
                       {!isPendingHistory && (
@@ -26531,7 +26585,7 @@ export default function Home() {
                       )}
                     </div>
                     <div>{t('sell.customer')}: {customer?.customer_name ?? t('sell.unknown')}</div>
-                    <div className="text-xs text-muted-foreground/80">{t('sell.dateLabel')}: {date} · {time}</div>
+                    <div className="text-xs text-muted-foreground/80">{t('sell.dateLabel')}: {date}</div>
                     <div>{t('sell.paymentType')}: {paymentType === "credit" ? t('sell.paymentCredit') : paymentType === "card" ? t('sell.paymentCard') : t('sell.paymentCash')}</div>
                     {tx.notes && tx.notes.trim() !== "" && (
                       <div>{t('sell.notesLabel')}: {tx.notes}</div>
@@ -26604,6 +26658,8 @@ export default function Home() {
           )}
 </>}
 </RecordHistoryPanel>
+            </>
+          )
         )}
         </>
         )}

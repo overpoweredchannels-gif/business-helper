@@ -19,17 +19,24 @@ import { navigationItems } from "../src/lib/tradeos/constants";
 const groups = groupNavigationItems(navigationItems);
 assert.deepEqual(
   groups.map((group) => group.label),
-  ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Expenses", "Analytics", "AI", "Setup & Data Import", "Settings"],
+  ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Expenses", "Analytics", "Export Business Records", "AANKH AI", "Setup & Data Import", "Settings"],
   "sidebar has Expenses + Analytics, no Money / Reports & insights",
 );
 const expensesGroup = groups.find((group) => group.label === "Expenses");
 assert.equal(expensesGroup?.standalone, true, "Expenses is a standalone destination");
 assert.deepEqual(expensesGroup?.items.map((item) => item.id), ["expenses"], "Expenses group holds Expenses only");
 assert.deepEqual(
-  groups.find((group) => group.label === "Analytics")?.items.map((item) => item.id).sort(),
-  ["business-records", "profit-loss"],
-  "Analytics holds P&L and records; BI/Market are tabs inside the single AI entry (1 Jan AI consolidation)",
+  groups.find((group) => group.label === "Analytics")?.items.map((item) => item.id),
+  ["profit-loss"],
+  "Analytics is its own sidebar destination (UMAIR 2027-01-02)",
 );
+assert.equal(groups.find((group) => group.label === "Analytics")?.standalone, true);
+assert.deepEqual(
+  groups.find((group) => group.label === "Export Business Records")?.items.map((item) => item.id),
+  ["business-records"],
+  "Export Business Records is a separate sidebar destination, not inside Analytics",
+);
+assert.equal(groups.find((group) => group.label === "Export Business Records")?.standalone, true);
 
 // --- Daily P&L points: operating vs purchase-linked, unknown cost ---
 const points = buildDailyProfitLossPoints({
@@ -161,7 +168,7 @@ assert.ok(lines.some((line) => line.includes("Shampoo")), "category breakdown in
 // --- Wiring: dashboard mounted in BI (full) and P&L (trends), PDF export ---
 const page = readFileSync("src/app/page.tsx", "utf8");
 assert.match(page, /<AnalyticsDashboard\s+variant="full"/, "full Analytics dashboard in Business Intelligence");
-assert.match(page, /<AnalyticsDashboard\s+variant="profit-loss"/, "P&L trends dashboard in Profit & Loss");
+assert.equal((page.match(/<AnalyticsDashboard\s+variant="full"/g) ?? []).length, 2, "deep Analytics in BI and in the Analytics sidebar section");
 const component = readFileSync("src/components/analytics/AnalyticsDashboard.tsx", "utf8");
 assert.match(component, /Export PDF/, "PDF export button");
 assert.match(component, /import\("jspdf"\)/, "real PDF generation, not print-only");
@@ -170,5 +177,61 @@ for (const label of ["Profit & Sales", "Categories", "Products", "Invoices", "Cu
   assert.ok(component.includes(`label: "${label}"`), `${label} dashboard tab`);
 }
 assert.doesNotMatch(component, /fetch\(|authorizedFetch|cloudFetch/, "AI prep makes no network call");
+
+// --- Deep Analytics: 10 graphs, drill-down, scaling, per-graph PDF ---
+import {
+  buildDeepGraphs, deepGraphReportLines, formatCompactScale, niceAxisMax, topWithOther,
+} from "../src/lib/analytics/deep-analytics";
+import { analyticsBucketKey } from "../src/lib/analytics/analytics";
+assert.equal(formatCompactScale(950), "950");
+assert.equal(formatCompactScale(12_500), "12.5K");
+assert.equal(formatCompactScale(250_000), "2.5 Lakh");
+assert.equal(formatCompactScale(30_000_000), "3 Cr");
+assert.equal(formatCompactScale(-150_000), "-1.5 Lakh");
+assert.equal(niceAxisMax([0]), 1);
+assert.equal(niceAxisMax([340]), 500);
+assert.equal(niceAxisMax([1000]), 1000);
+const topped = topWithOther(Array.from({ length: 12 }, (_, i) => ({ label: `P${i}`, value: 12 - i, drill: [] })), 10);
+assert.equal(topped.length, 11);
+assert.match(topped[10].label, /Other \(2\)/, "tail grouped as Other, never dropped");
+const graphs = buildDeepGraphs({
+  trends: bucketAnalyticsTrends(points, "month"),
+  bucketKeyForDate: (date) => analyticsBucketKey(date, "month"),
+  salesTransactions: [
+    { id: "s1", sale_date: "2026-12-15", invoice_number: "INV-1", customer_id: "c1", total_amount: 1000, payment_type: "cash" },
+    { id: "s2", sale_date: "2027-01-10", invoice_number: "INV-2", customer_id: "c1", total_amount: 2000, payment_type: "credit" },
+  ],
+  salesItems: [
+    { sales_transaction_id: "s1", discount: 50 },
+    { sales_transaction_id: "s2", discount: 100 },
+  ],
+  expenses: [
+    { expense_date: "2027-01-10", amount: 100, expense_type: "Rent" },
+    { expense_date: "2027-01-10", amount: 999, expense_type: "Transport", purchase_transaction_id: "buy1" },
+  ],
+  productAnalytics: [{ productName: "Shampoo", categoryName: "Care", netRevenue: 3000, grossProfit: 1200, quantitySold: 10, invoiceCount: 2, currentStock: 5 }],
+  customerAnalytics: [{ customerName: "Ali Traders", totalSales: 3000, invoiceCount: 2, averageInvoiceValue: 1500, paymentsReceived: 2500, outstandingBalance: 500, overdueAmount: 0 }],
+  staffAnalytics: [{ staffName: "Hamza", salesAmount: 3000, salesCount: 2, paymentsCollected: 1000, dutyHours: 16 }],
+  purchases: [{ id: "b1", supplier_id: "sup1", invoice_number: "PUR-1", purchase_date: "2027-01-05", total_amount: 1800 }],
+  suppliers: [{ id: "sup1", supplier_name: "Nestle Distributor" }],
+  customerNameById: { c1: "Ali Traders" },
+  money: (value) => `Rs ${value}`,
+});
+assert.deepEqual(graphs.map((g) => g.id),
+  ["sales-time", "profit-time", "sales-vs-profit", "margin-trend", "discounts-returns", "products", "customers", "employees", "suppliers", "expenses"],
+  "exactly the 10 essential graphs");
+const salesGraph = graphs[0];
+assert.ok(salesGraph.points.some((point) => point.drill.some((line) => line.includes("INV-2") && line.includes("Ali Traders"))), "bar drill-down lists exact invoices");
+const discountGraph = graphs.find((g) => g.id === "discounts-returns")!;
+assert.equal(discountGraph.points.reduce((sum, point) => sum + point.value, 0), 150, "discounts summed from sale lines");
+const expenseGraph = graphs.find((g) => g.id === "expenses")!;
+assert.deepEqual(expenseGraph.points.map((point) => point.label), ["Rent"], "purchase-linked landed cost excluded from expense graph");
+assert.equal(graphs.find((g) => g.id === "suppliers")?.points[0].label, "Nestle Distributor");
+for (const graph of graphs) {
+  const pdfLines = deepGraphReportLines(graph, "Jan 2027", (value) => `Rs ${value}`);
+  assert.ok(pdfLines.length > 3 && pdfLines[0].includes("Jan 2027"), `${graph.id} per-graph PDF lines`);
+}
+assert.match(component, /data-deep-graph/, "graph cards rendered");
+assert.match(component, /data-graph-drilldown/, "click drill-down rendered");
 
 console.log("Analytics passed: Expenses-only sidebar, Analytics rename, day/month/year/season P&L trends, revenue/profit/sales metrics, missing-expenses gross warning, category/product/invoice/customer/staff dashboards, PDF rows, AI prep context (not connected).");

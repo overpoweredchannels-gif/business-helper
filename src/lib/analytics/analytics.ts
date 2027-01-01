@@ -66,6 +66,12 @@ export function seasonBucketFor(date: string): { key: string; label: string; sor
   return { key: `${year}-autumn`, label: `Autumn ${year}`, sort: `${year}-3` };
 }
 
+/** Bucket key a date falls into at a granularity — shared so drill-down
+ *  records always land in the same bucket as their trend bar. */
+export function analyticsBucketKey(date: string, granularity: AnalyticsGranularity): string {
+  return bucketFor(date, granularity).key;
+}
+
 function bucketFor(date: string, granularity: AnalyticsGranularity): { key: string; label: string; sort: string } {
   if (granularity === "day") return { key: date, label: date, sort: date };
   if (granularity === "month") {
