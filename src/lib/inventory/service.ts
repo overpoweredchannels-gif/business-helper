@@ -15,6 +15,7 @@ import type {
   InventoryTransaction,
   LedgerRow,
 } from "./types";
+import { formatStockQty } from "@/lib/tradeos/formatters";
 
 export const MOVEMENT_LABELS: Record<InventoryMovementType, string> = {
   purchase_in: "Purchase Receipt",
@@ -299,4 +300,4 @@ export const getBatchBreakdown = (
 };
 
 export const formatMovementChange = (delta: number): string =>
-  `${delta > 0 ? "+" : ""}${Number(delta.toFixed(2))}`;
+  `${delta > 0 ? "+" : ""}${formatStockQty(delta)}`;

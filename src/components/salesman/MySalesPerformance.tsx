@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { MyPendingSales } from "./MyPendingSales";
 import { cloudFetch } from "@/lib/desktop/cloud-endpoint";
 import { readApiResponse } from "@/lib/tradeos/safe-json";
-import { formatBooksMoney } from "@/lib/tradeos/formatters";
+import { formatBooksMoney, formatQuantity } from "@/lib/tradeos/formatters";
 import { filterPerformance, performanceAmount, type PerformanceSale } from "@/lib/sales/performance";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { renderDeferred, type DeferredMessage } from "@/lib/regional/deferred";
@@ -53,7 +53,7 @@ export function MySalesPerformance() {
       <ul className="grid gap-2">{rows.map(sale => <li key={sale.id} className="rounded border border-border p-3 text-sm">
         <div className="flex flex-wrap justify-between gap-2 font-medium"><span><bdi>{sale.invoice_number}</bdi></span><span><bdi>{money(performanceAmount(sale, filters.brand))}</bdi></span></div>
         <p><bdi>{sale.customers?.shop_name || sale.customers?.customer_name || t('salesman.perf.customerFallback')}</bdi> · {formatRecordedDate([sale.sale_date, sale.created_at], localeFor(language))}</p>
-        <p className="text-muted-foreground"><bdi>{sale.sales_items.filter(item => !filters.brand || item.products?.brand_id === filters.brand).map(item => `${item.products?.name || t('salesman.perf.productFallback')} × ${item.quantity}`).join(", ")}</bdi></p>
+        <p className="text-muted-foreground"><bdi>{sale.sales_items.filter(item => !filters.brand || item.products?.brand_id === filters.brand).map(item => `${item.products?.name || t('salesman.perf.productFallback')} × ${formatQuantity(item.quantity)}`).join(", ")}</bdi></p>
         <InvoicePaymentBreakdown value={sale.split_tender} />
       </li>)}</ul>
     </>}

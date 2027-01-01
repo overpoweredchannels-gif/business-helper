@@ -169,18 +169,22 @@ export function CustomerDirectory({
           </select>
         </label>
       </div>
-      {!customers.length ? empty : !matches.length ? <p role="status">No customers match these filters.</p> : null}
-      <ul id="customer-directory-results" className="grid items-stretch gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+      {busy && customers.length === 0 ? (
+        <div role="status" aria-label="Loading customers" className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+          {[0, 1, 2].map((row) => <div key={row} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/50" />)}
+        </div>
+      ) : !customers.length ? empty : !matches.length ? <p role="status">No customers match these filters.</p> : null}
+      {(!busy || customers.length > 0) && <ul id="customer-directory-results" className="grid items-stretch gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         {matches.map((c) => {
           const b = busy || book.error ? undefined : book.accounts.get(c.id);
           const isWalk = c.customer_name === WALK_IN_CUSTOMER_NAME;
           const rule = c.credit_policy || "cash_only";
           return (
             <LedgerCard key={c.id} customerId={c.id} name={c.customer_name}
-              amount={b?.outstanding} open={() => open(c.id)}>
+              amount={b?.outstanding} loading={busy} open={() => open(c.id)}>
               {b && b.overdue > 0 && <strong className="text-overdue">Overdue {money(b.overdue)}</strong>}
               {b && <span>Alerts · {customerAlert(b, rule)}</span>}
-              {isWalk ? <span>Walk-in · {b?.rows.length} invoices {b && money(b.total)}</span> : (
+              {isWalk ? busy ? <span className="h-4 w-40 animate-pulse rounded bg-muted" aria-label="Loading walk-in invoices" /> : <span>Walk-in · {b?.rows.length ?? "—"} invoices {b && money(b.total)}</span> : (
                 <>
                   <span>{[c.customer_type, c.phone || c.whatsapp].filter(Boolean).join(" · ") || "Customer"}</span>
                   <span>{[c.address, c.area, c.city].map(present).filter(v => v !== "—").join(", ")}</span>
@@ -189,7 +193,7 @@ export function CustomerDirectory({
             </LedgerCard>
           );
         })}
-      </ul>
+      </ul>}
     </div>
   );
 }

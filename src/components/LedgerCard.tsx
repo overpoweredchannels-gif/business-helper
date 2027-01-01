@@ -2,15 +2,16 @@ import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { formatBooksMoney as money } from "@/lib/tradeos/formatters";
 
-export function LedgerCard({ name, amount, supplier, customerId, open, children }: {
+export function LedgerCard({ name, amount, supplier, customerId, open, loading = false, children }: {
   name: string;
   amount?: number;
   supplier?: boolean;
   customerId?: string;
+  loading?: boolean;
   open: () => void;
   children: ReactNode;
 }) {
-  const [label, tone] = amount === undefined ? ["Balance unavailable", "text-body"]
+  const [label, tone] = amount === undefined ? [loading ? "Loading balance" : "Balance unavailable", "text-body"]
     : amount < 0 ? ["Advance", "text-advance"]
     : amount === 0 ? ["Settled", "text-settled"]
     : supplier ? ["To pay", "text-payable"] : ["To collect", "text-collect"];
@@ -22,8 +23,10 @@ export function LedgerCard({ name, amount, supplier, customerId, open, children 
           <strong className="text-2xl font-extrabold leading-tight text-foreground group-hover:underline">{name}</strong>
           <ChevronRight aria-hidden className="size-6 shrink-0" />
         </span>
-        <span className="text-sm font-bold">{label}
-          {amount !== undefined && <span className="block text-2xl tabular-nums">{money(Math.abs(amount))}</span>}
+        <span className="text-sm font-bold">
+          {loading && amount === undefined ? (
+            <span aria-label="Loading balance" className="mt-1 block h-8 w-28 animate-pulse rounded bg-muted" />
+          ) : <>{label}{amount !== undefined && <span className="block text-2xl tabular-nums">{money(Math.abs(amount))}</span>}</>}
         </span>
         <span className="mt-auto grid w-full gap-1 border-t border-border pt-3 text-sm text-body tabular-nums">{children}</span>
       </button>

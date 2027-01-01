@@ -123,7 +123,15 @@ export const getUsableTimestamp = (...dateValues: Array<unknown>) => {
  * formatBooksMoney NEVER divides by an FX rate and NEVER relabels.
  * Defaults to PKR, the legacy denomination, until the org loads. */
 let activeBooksCurrency: Currency = (() => { try { const raw = typeof localStorage !== "undefined" ? localStorage.getItem("aankh:identity-cache:v1") : null; const c = raw ? JSON.parse(raw)?.booksCurrency : null; return isCurrency(c) ? c : "PKR"; } catch { return "PKR"; } })();
-export const formatQuantity = (value: unknown) => { const n = safeNumber(value); return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000); };
+function formatQuantityNumber(value: number): string {
+  if (Number.isInteger(value)) return new Intl.NumberFormat(activeNumberLocale, { maximumFractionDigits: 0 }).format(value);
+  if (value !== 0 && Math.abs(value) < 0.005) {
+    return new Intl.NumberFormat(activeNumberLocale, { maximumSignificantDigits: 2 }).format(value);
+  }
+  return new Intl.NumberFormat(activeNumberLocale, { maximumFractionDigits: 6 }).format(value);
+}
+
+export const formatQuantity = (value: unknown) => formatQuantityNumber(safeNumber(value));
 
 export function setActiveBooksCurrency(currency: Currency) {
   if (!isCurrency(currency) || currency === activeBooksCurrency) return;
@@ -211,10 +219,7 @@ export function formatStockQty(value: unknown): string {
   if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return "—";
   const n = Number(value);
   if (!Number.isFinite(n)) return "—";
-  if (n !== 0 && Math.abs(n) < 0.005) {
-    return new Intl.NumberFormat(activeNumberLocale, { maximumSignificantDigits: 2 }).format(n);
-  }
-  return formatNumber(n === 0 ? 0 : n);
+  return formatQuantityNumber(n === 0 ? 0 : n);
 }
 
 export const formatPercent = (value: unknown) => `${formatNumber(value)}%`;
