@@ -34,7 +34,7 @@ async function walkthrough(browser, url, output) {
   await home();
   await shortcut("sales").click();
   await expect(page.getByTestId("destination")).toHaveText("sales");
-  await sidebar.locator(".hybrid-group-toggle").filter({hasText:"Analytics"}).click();
+  await select("profit-loss");
   await shortcut("sales").click();
   await expect(shortcut("sales")).toHaveAttribute("aria-current","page");
   await sidebar.getByRole("button",{name:"Edit favourites"}).click();
@@ -50,8 +50,8 @@ async function walkthrough(browser, url, output) {
   const search=sidebar.getByRole("searchbox");
   await search.focus();
   await expect(sidebar.locator("[data-recent-shortcuts]")).toBeVisible();
-  await search.fill("Profit");
-  await expect(sidebar.locator(".hybrid-search-heading")).toBeVisible();
+  await search.fill("Analytics");
+  await expect(canonical("profit-loss")).toBeVisible();
   await expect(sidebar.locator(".hybrid-group-toggle")).toHaveCount(0);
   await page.screenshot({path:path.join(output,"1366x768-en-light-search.png")});
   await search.press("Enter");
@@ -154,8 +154,8 @@ async function walkthrough(browser, url, output) {
           const fit = await sidebar.evaluate(el=>({h:el.scrollHeight,client:el.clientHeight,navH:el.querySelector("nav").scrollHeight,navClient:el.querySelector("nav").clientHeight}));
           assert.ok(fit.h<=fit.client+1&&fit.navH<=fit.navClient+1,`group sidebar scroll ${width} ${lang} ${theme}: ${JSON.stringify(fit)}`);
         }
-        const group=sidebar.locator(".hybrid-group-toggle").first();
-        if(await group.getAttribute("aria-expanded")!=="true")await group.click();
+        await expect(sidebar.locator('[data-nav-id="profit-loss"]')).toBeVisible();
+        await expect(sidebar.locator('[data-nav-id="business-records"]')).toBeVisible();
         const fit=await sidebar.evaluate(el=>({h:el.scrollHeight,client:el.clientHeight,navH:el.querySelector("nav").scrollHeight,navClient:el.querySelector("nav").clientHeight}));
         assert.ok(fit.h<=fit.client+1&&fit.navH<=fit.navClient+1,`expanded sidebar scroll ${width} ${lang} ${theme}: ${JSON.stringify(fit)}`);
         await page.screenshot({path:path.join(output,`${width}x${height}-${lang}-${theme}-expanded.png`),animations:"disabled"});

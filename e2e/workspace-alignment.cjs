@@ -233,10 +233,11 @@ async function main(){
     await trigger.click();
     const stock=dialog.locator('[data-customize-group="Analytics"]');
     await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","profit-loss");
-    await expect(stock.locator('[data-customize-id="business-records"]')).toContainText("Hidden");
-    await stock.getByRole("button",{name:"Unhide section: Export Business Records"}).click();
-    await stock.getByRole("button",{name:"Move up: Export Business Records"}).click();
-    await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","business-records");
+    const records=dialog.locator('[data-customize-group="Export Business Records"]');
+    await expect(records.locator('[data-customize-id="business-records"]')).toContainText("Hidden");
+    await records.getByRole("button",{name:"Unhide section: Export Business Records"}).click();
+    await expect(records.locator('[data-customize-id="business-records"]')).not.toContainText("Hidden");
+    await expect(records.locator(".workspace-reorder-handle")).toHaveCount(0);
     await dialog.getByRole("button",{name:"Favourites",exact:true}).click();
     await expect(dialog.getByRole("checkbox",{name:"Export Business Records",exact:true})).toBeChecked();
     await dialog.getByRole("checkbox",{name:"Analytics",exact:true}).uncheck();
@@ -256,10 +257,10 @@ async function main(){
     await expect(side.locator('[data-shortcut-id="inventory"]')).toBeVisible();
     await expect(side.locator('[data-shortcut-id="profit-loss"]')).toHaveCount(0);
     await side.getByRole("button",{name:"Analytics"}).click();
-    // Favourited pages stay pinned and also remain in their workspace group.
-    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","profit-loss");
+    // Both destinations remain independently accessible after saving favourites.
+    await expect(side.locator('[data-nav-id="profit-loss"] button.aankh-nav-item')).toHaveAttribute("aria-current","page");
     await trigger.click();
-    await expect(dialog.locator('[data-customize-group="Analytics"] [data-customize-id]').first()).toHaveAttribute("data-customize-id","business-records");
+    await expect(dialog.locator('[data-customize-group="Export Business Records"] [data-customize-id="business-records"]')).toBeVisible();
     await dialog.getByRole("button",{name:"Done customizing"}).click();
     assert.equal(await page.evaluate(()=>localStorage.getItem("tradeos_display_zoom")),"1.25");
     assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize),"20px");
@@ -282,11 +283,11 @@ async function main(){
       const side=mobile.locator(".hybrid-sidebar:visible");
       await side.locator('[data-help-id="sidebar-customize"]').tap();
       const editor=mobile.locator("dialog[data-workspace-customize][open]");
-      const stockGroup=editor.locator('[data-customize-group="Analytics"]');
+      const stockGroup=editor.locator('[data-customize-group="Suppliers"]');
       const sales=editor.locator('[data-customize-group="Sales"]');
       const first=stockGroup.locator("[data-customize-id]").first();
-      const source=stockGroup.locator('[data-customize-id="business-records"] .workspace-reorder-handle');
-      await expect(first).toHaveAttribute("data-customize-id","profit-loss");
+      const source=stockGroup.locator('[data-customize-id="purchases"] .workspace-reorder-handle');
+      await expect(first).toHaveAttribute("data-customize-id","suppliers");
       assert.equal(await editor.locator(".workspace-reorder-arrow:visible").count(),0,"mobile arrows not visible");
       await stockGroup.scrollIntoViewIfNeeded();
       const a=await source.boundingBox(), b=await first.boundingBox();
@@ -296,12 +297,12 @@ async function main(){
       await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
       for(let i=1;i<=8;i++) await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x,y:y+(toY-y)*i/8}]});
       await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-      await expect(first).toHaveAttribute("data-customize-id","business-records");
+      await expect(first).toHaveAttribute("data-customize-id","purchases");
       await source.focus();
       await mobile.keyboard.press("ArrowDown");
-      await expect(first).toHaveAttribute("data-customize-id","profit-loss");
+      await expect(first).toHaveAttribute("data-customize-id","suppliers");
       await mobile.keyboard.press("ArrowUp");
-      await expect(first).toHaveAttribute("data-customize-id","business-records");
+      await expect(first).toHaveAttribute("data-customize-id","purchases");
       const eye=sales.locator('[data-customize-id="sales"] .workspace-visibility-toggle');
       await expect(eye).toHaveAttribute("aria-pressed","true");
       await eye.tap();
@@ -315,7 +316,7 @@ async function main(){
       await openMenu();
       await expect(side.locator('[data-shortcut-id="sales"]')).toHaveCount(0);
       await side.locator('[data-help-id="sidebar-customize"]').tap();
-      await expect(first).toHaveAttribute("data-customize-id","business-records");
+      await expect(first).toHaveAttribute("data-customize-id","purchases");
       await eye.tap();
       await expect(eye).toHaveAttribute("aria-pressed","true");
       await expect(eye.locator(".lucide-eye")).toHaveCount(1);
