@@ -165,7 +165,7 @@ export function CustomerDirectory({
         <div role="status" aria-label="Loading customers" className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
           {[0, 1, 2].map((row) => <div key={row} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/50" />)}
         </div>
-      ) : !customers.length ? empty : !matches.length ? <p role="status">No customers match these filters.</p> : null}
+      ) : !customers.length ? empty : !matches.length ? <div className="space-y-3"><p role="status">No customers match these filters.</p><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={() => { setPolicy(""); setStatus("all"); }}>Clear filters</button></div> : null}
       {(!busy || customers.length > 0) && <ul id="customer-directory-results" className="grid items-stretch gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         {matches.map((c) => {
           const b = busy || book.error ? undefined : book.accounts.get(c.id);

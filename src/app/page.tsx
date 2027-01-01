@@ -30318,7 +30318,7 @@ export default function Home() {
                     type="button"
                     data-entry-add
                     onClick={handleAddCustomer}
-                    disabled={customersLoading}
+                    disabled={customersLoading || customerName.trim().length === 0}
                     className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
                   >
                     {customersLoading ? t("sell.saving") : customerEditingId ? t("customers.updateCustomer") : t("customers.saveCustomer")}
@@ -30966,7 +30966,7 @@ export default function Home() {
                         >
                           <div className="space-y-1 text-sm text-foreground/80">
                             <div className="font-medium text-foreground">
-                              {supplier.supplier_name}
+                              {supplier.supplier_name} <span aria-hidden="true">›</span><span className="ml-2 text-xs font-medium text-primary">View supplier profile ›</span>
                               {supplier.is_active === false && (
                                 <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t('common.archived')}</span>
                               )}
