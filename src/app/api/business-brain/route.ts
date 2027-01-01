@@ -8,6 +8,7 @@ import { sanitizeMessage, sanitizeHistory } from "@/lib/brain/sanitize";
 import { checkRateLimit } from "@/lib/brain/rate-limit";
 import { logPiiSafe, filterResponse } from "@/lib/brain/pii-filter";
 import { requireAiOwner } from "@/lib/ai/owner-guard";
+import { deterministicFactReply } from "@/lib/ai/deterministic-facts";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -57,6 +58,11 @@ async function runPost(req: NextRequest) {
     }
     const message = sanitized.cleaned;
     const sanitizedHistory = sanitizeHistory(conversationHistory);
+    // Exact-record questions are answered deterministically from org rows.
+    // EXACT FACTS in the prompt were not reliable: the model could still
+    // substitute a KPI/current-period figure or omit the top customer.
+    const factReply = await deterministicFactReply(message, auth.actor.organizationId, body.booksCurrency);
+    if (factReply) return NextResponse.json({ ok: true, message: filterResponse(factReply), provider: "deterministic_records" });
     const live = await liveEntityContext(message, auth.actor.organizationId, String(body.booksCurrency ?? ""), true, sanitizedHistory);
     if (live.reply) return NextResponse.json({ ok: true, message: filterResponse(live.reply), provider: "live_catalogue" });
     // History hygiene (2026-11-16): stored history can contain the legacy
