@@ -57,7 +57,7 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
   const rowAt = (active: DragItem) => {
     const row = document.elementFromPoint(active.x, active.y)?.closest<HTMLElement>("[data-customize-id]");
     const holder=row?.closest("[data-customize-group]"); return holder?.getAttribute("data-customize-group") === active.group || (active.group === "__standalone" && holder?.getAttribute("data-customize-standalone") === "true")
-      ? row.getAttribute("data-customize-id") as SectionId : null;
+      ? row?.getAttribute("data-customize-id") as SectionId : null;
   };
   const finishDrag = (commit: boolean) => {
     const active = drag.current;
