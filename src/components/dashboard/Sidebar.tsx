@@ -231,7 +231,7 @@ export function Sidebar({
             <span className="hybrid-section-text">{navigationText('Favourites',language)}</span>
             
           </div>
-          <div className="hybrid-pins order-2">{favourites.map(item => <span key={item.id} data-shortcut-id={item.id} className="block">{renderItem(item, "pin")}</span>)}<button type="button" onClick={() => setWorkspaceTab("favourites")} aria-haspopup="dialog" aria-label={navigationText('Edit favourites',language)} className="hybrid-edit-favourites inline-flex items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-primary-on-dark"><SquarePen aria-hidden="true" className="size-3.5" /><span>{navigationText("Edit",language)}</span></button></div>
+          <div className="hybrid-pins order-2">{favourites.map(item => renderItem(item, "pin"))}<button type="button" onClick={() => setWorkspaceTab("favourites")} aria-haspopup="dialog" aria-label={navigationText('Edit favourites',language)} className="hybrid-edit-favourites inline-flex items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-primary-on-dark"><SquarePen aria-hidden="true" className="size-3.5" /><span>{navigationText("Edit",language)}</span></button></div>
           {searchFocused && recent.length > 0 && <div data-recent-shortcuts className="rounded-lg border border-nav-border bg-nav-surface">
             <p className="hybrid-section-label px-2 text-xs text-nav-muted">{navigationText('Recent',language)}</p>
             {recent.map(item => renderItem(item,"recent"))}
