@@ -721,7 +721,7 @@ export default function CustomerHistory({
                   ],
                   ["Notes", present(customer.notes)],
                  ].filter(([, value]) => { const text = String(value ?? "").trim(); return text && text !== "—" && text !== "-" && text !== "No" && text !== "0" && !/^[^0-9]*0[.,]00$/.test(text); }).map(([key, value], index) => (
-                  <div key={key} className={`rounded-xl p-4 shadow-sm ${["bg-blue-900 text-white", "bg-emerald-900 text-white", "bg-amber-900 text-white"][index] ?? "bg-muted"}`}>
+                  <div key={key} className={`rounded-xl p-4 shadow-sm ${["bg-blue-900 text-white", "bg-emerald-900 text-white", "bg-amber-900 text-white"][index % 3] ?? "bg-muted"}`}>
                     <dt className="text-sm text-white/80">{key}</dt>
                     <dd className="font-medium">{value}</dd>
                   </div>
