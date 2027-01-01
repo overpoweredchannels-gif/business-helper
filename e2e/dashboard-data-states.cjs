@@ -39,7 +39,7 @@ const waitForText = async (page, selector, text) => page.waitForFunction(
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       const salesCard = page.locator('[data-dashboard-widget="kpi-today-sales"]');
-    assert.ok(await salesCard.locator('.animate-pulse').count() > 0, ), width + 'px begins with a loading skeleton');
+    assert.ok(await salesCard.locator('.animate-pulse').count() > 0, ), width + 'px begins with a loading skeleton);
       assert.ok(!(await salesCard.textContent()).includes('PKR 0'), 'unread dashboard data is not presented as zero');
       const overview = page.locator('[data-dashboard-widget="smart-modules"]');
       assert.ok((await overview.textContent()).includes('Not loaded'), 'unread module sources have an explicit state');
