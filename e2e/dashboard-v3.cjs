@@ -9,10 +9,7 @@ const tailwind = require("@tailwindcss/postcss");
 const { chromium, expect } = require("@playwright/test");const { attachDiagnostics, waitForFixture } = require("./fixture-wait.cjs");
 
 const groups = [
-  ["Stock & products", ["products", "inventory", "brands", "categories"]],
-  ["Purchasing", ["purchases", "suppliers"]],
-  ["Money", ["supplier-payments", "expenses", "supplier-ledger"]],
-  ["Reports & insights", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
+  ["Analytics", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
   ["AI tools", ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"]],
 ];
 
@@ -32,33 +29,33 @@ async function walkthrough(browser, url, output) {
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
-  for (const id of ["sales", "customers", "employees", "setup-import", "business-settings"]) await select(id);
+  for (const id of ["sales", "customers", "employees", "inventory", "suppliers", "purchases", "supplier-payments", "supplier-ledger", "expenses", "setup-import", "business-settings"]) await select(id);
   for (const id of ["customer-credit", "customer-payments"]) await expect(canonical(id)).toHaveCount(0);
   await home();
   await shortcut("sales").click();
   await expect(page.getByTestId("destination")).toHaveText("sales");
-  await sidebar.locator(".hybrid-group-toggle").filter({hasText:"Stock & products"}).click();
+  await sidebar.locator(".hybrid-group-toggle").filter({hasText:"Analytics"}).click();
   await shortcut("sales").click();
   await expect(shortcut("sales")).toHaveAttribute("aria-current","page");
   await sidebar.getByRole("button",{name:"Edit favourites"}).click();
   const customize=page.locator("dialog[data-workspace-customize][open]");
   await customize.getByRole("checkbox",{name:"Inventory",exact:true}).uncheck();
-  await customize.getByRole("checkbox",{name:"Brands",exact:true}).check();
+  await customize.getByRole("checkbox",{name:"Expenses",exact:true}).check();
   await page.screenshot({path:path.join(output,"1366x768-en-light-favourites.png")});
   await customize.getByRole("button",{name:"Done customizing",exact:true}).click();
-  await expect(shortcut("brands")).toBeVisible();
+  await expect(shortcut("expenses")).toBeVisible();
   await expect(shortcut("inventory")).toHaveCount(0);
   await page.reload();
-  await expect(shortcut("brands")).toBeVisible();
+  await expect(shortcut("expenses")).toBeVisible();
   const search=sidebar.getByRole("searchbox");
   await search.focus();
   await expect(sidebar.locator("[data-recent-shortcuts]")).toBeVisible();
-  await search.fill("Products");
+  await search.fill("Profit");
   await expect(sidebar.locator(".hybrid-search-heading")).toBeVisible();
   await expect(sidebar.locator(".hybrid-group-toggle")).toHaveCount(0);
   await page.screenshot({path:path.join(output,"1366x768-en-light-search.png")});
   await search.press("Enter");
-  await expect(page.getByTestId("destination")).toHaveText("products");
+  await expect(page.getByTestId("destination")).toHaveText("profit-loss");
   await search.fill("no matching page 123");
   await expect(sidebar.getByRole("status")).toContainText("No matching pages");
   await search.press("Escape");
@@ -105,14 +102,14 @@ async function walkthrough(browser, url, output) {
   await expect(page.locator("html")).toHaveAttribute("dir","rtl");
   const sideBox=await sidebar.boundingBox();
   assert.ok(sideBox.x>1000,"RTL sidebar must be on the right");
-  await sidebar.getByRole("searchbox").fill("برانڈز");
+  await sidebar.getByRole("searchbox").fill("inventory");
   await sidebar.getByRole("searchbox").press("Enter");
-  await expect(page.getByTestId("destination")).toHaveText("brands");
+  await expect(page.getByTestId("destination")).toHaveText("inventory");
   await home();
   await page.screenshot({path:path.join(output,"1366x768-ur-dark-switched.png")});
   await page.goto(url+"/?restricted=1");
-  await expect(shortcut("brands")).toHaveCount(0);
-  await sidebar.getByRole("searchbox").fill("brands");
+  await expect(shortcut("expenses")).toHaveCount(0);
+  await sidebar.getByRole("searchbox").fill("expenses");
   await expect(sidebar.getByRole("status")).toBeVisible();
   assert.deepEqual(errors,[]);
   await page.close();
@@ -232,8 +229,8 @@ async function walkthrough(browser, url, output) {
           for(const child of await children.all()) assert.ok((await child.boundingBox()).height>=44);
         }
         const menuSearch=menu.getByRole("searchbox");
-        await menuSearch.fill("brands");
-        await expect(menu.locator('[data-nav-id="brands"]')).toBeVisible();
+        await menuSearch.fill("expenses");
+        await expect(menu.locator('[data-nav-id="expenses"]')).toBeVisible();
         await menuSearch.press("Escape");
         await expect(menuSearch).toHaveValue("");
         await expect(menu).toBeVisible();
