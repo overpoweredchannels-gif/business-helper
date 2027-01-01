@@ -27,16 +27,16 @@ declare
   remaining numeric;
   take_qty numeric;
 begin
-  if new.original_sale_id is null then
+  if new.sales_transaction_id is null then
     return new;
   end if;
 
   for item in
     select product_id, quantity
     from public.sales_return_items
-    where return_id = new.id
+    where sales_return_id = new.id
       and condition = 'sellable'
-    order by created_at, id
+    order by id
   loop
     remaining := item.quantity;
 
@@ -44,7 +44,7 @@ begin
       select id, quantity_restored
       from public.inventory_batch_allocations
       where organization_id = new.organization_id
-        and sales_transaction_id = new.original_sale_id
+        and sales_transaction_id = new.sales_transaction_id
         and product_id = item.product_id
         and quantity_restored > 0
       order by created_at asc, id asc
