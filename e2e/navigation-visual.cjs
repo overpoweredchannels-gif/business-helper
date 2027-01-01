@@ -170,7 +170,7 @@ const { chromium, expect } = require('@playwright/test');
     const desktopSidebar = compact.locator('.aankh-sidebar:visible');
     assert.equal(Math.round((await desktopSidebar.boundingBox()).width), 252);
     assert.deepEqual(await desktopSidebar.locator('[data-nav-id]').evaluateAll(rows => rows.map(row => row.dataset.navId)),
-['dashboard','customers','employees','suppliers','purchases','supplier-payments','supplier-ledger','expenses','profit-loss','business-records','ai-assistant','setup-import','business-settings']);
+['dashboard','setup-import','customers','suppliers','purchases','supplier-payments','supplier-ledger','expenses','profit-loss','business-records','business-settings','ai-assistant','employees']);
     const analytics = desktopSidebar.getByRole('button', {name:'Analytics', exact:true});
     assert.ok(await desktopSidebar.getByRole('button', {name:'Export Business Records', exact:true}).isVisible());
     await analytics.click();

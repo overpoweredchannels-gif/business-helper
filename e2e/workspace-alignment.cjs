@@ -237,7 +237,8 @@ async function main(){
     await expect(records.locator('[data-customize-id="business-records"]')).toContainText("Hidden");
     await records.getByRole("button",{name:"Unhide section: Export Business Records"}).click();
     await expect(records.locator('[data-customize-id="business-records"]')).not.toContainText("Hidden");
-    await expect(records.locator(".workspace-reorder-handle")).toHaveCount(0);
+    await records.getByRole("button",{name:"Move up: Export Business Records"}).click();
+    await expect(dialog.locator('[data-customize-id="business-records"], [data-customize-id="profit-loss"]').first()).toHaveAttribute("data-customize-id","business-records");
     await dialog.getByRole("button",{name:"Favourites",exact:true}).click();
     await expect(dialog.getByRole("checkbox",{name:"Export Business Records",exact:true})).toBeChecked();
     await dialog.getByRole("checkbox",{name:"Analytics",exact:true}).uncheck();

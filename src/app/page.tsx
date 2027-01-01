@@ -30373,66 +30373,16 @@ export default function Home() {
                         }
                         overview={
                           <div className="space-y-3 rounded-xl border border-border p-4 text-sm">
-                            {(() => {
-                              const customerTxIds = new Set(
-                                salesTransactions.filter((tx) => String(tx.customer_id) === String(customer.id)).map((tx) => String(tx.id)),
-                              );
-                              const byProduct = new Map<string, { qty: number; last: string | null; dateNum: number }>();
-                              for (const item of salesItems) {
-                                if (!customerTxIds.has(String(item.sales_transaction_id))) continue;
-                                const tx = salesTransactions.find((t) => String(t.id) === String(item.sales_transaction_id));
-                                if (tx?.status === "cancelled") continue;
-                                const px = String(item.product_id ?? "");
-                                if (!px) continue;
-                                const entry = byProduct.get(px) ?? { qty: 0, last: null, dateNum: 0 };
-                                entry.qty += Number(item.quantity || 0);
-                                const itemDate = tx?.sale_date ?? tx?.created_at ?? "";
-                                if (itemDate) {
-                                  const num = new Date(itemDate).getTime();
-                                  if (num > entry.dateNum) {
-                                    entry.dateNum = num;
-                                    entry.last = itemDate;
-                                  }
-                                }
-                                byProduct.set(px, entry);
-                              }
-                              const top = [...byProduct.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 4);
-                              if (top.length === 0) return null;
-                              return (
-                                <div className="pt-1 text-xs text-muted-foreground/80">
-                                  <div className="mb-1 font-medium text-foreground/90">{t("customers.reorderPattern")}</div>
-                                  <ul className="space-y-0.5">
-                                    {top.map(([productId, info]) => {
-                                      const product = products.find((p) => String(p.id) === String(productId));
-                                      return (
-                                        <li key={productId} className="flex flex-wrap gap-1">
-                                          <span className="w-44 truncate">
-                                            {product?.name ?? t("customers.productFallback").replace("{id}", String(productId))}
-                                          </span>
-                                          <span>{t("customers.qtyTotal").replace("{qty}", String(info.qty))}</span>
-                                          {info.last && (
-                                            <span className="text-muted-foreground/60">
-                                              {t("customers.lastPrefix")} {info.last.slice(0, 10)}
-                                            </span>
-                                          )}
-                                        </li>
-                                      );
-                                    })}
-                                  </ul>
-                                </div>
-                              );
-                            })()}
-                            <div className="flex flex-wrap gap-2 text-xs">
-                              {customer.allow_over_limit && (
-                                <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">{t("customers.aboveLimitAllowed")}</span>
-                              )}
-                              {customer.allow_overdue_sales && (
-                                <span className="rounded bg-warning/10 px-2 py-1 text-warning-text">{t("customers.overdueAllowed")}</span>
-                              )}
-                            </div>
-                            {salesReturns.filter((r) => String(r.customer_id) === String(customer.id)).length > 0 && (
+                            {customer.notes && (
+                              <div className="text-xs text-muted-foreground/80">
+                                {t("customers.notesPrefix")} {customer.notes}
+                              </div>
+                            )}
+                          </div>
+                        }
+                        returnsRefunds={<div className="space-y-3">                            {salesReturns.filter((r) => String(r.customer_id) === String(customer.id)).length > 0 && (
                               <div className="pt-1 text-xs text-muted-foreground/80">
-                                <div className="mb-1 font-medium text-foreground/90">{t('refund.returnsRefunds')}</div>
+                                <div className="mb-1 font-medium text-white">{t('refund.returnsRefunds')}</div>
                                 <ul className="space-y-0.5">
                                   {salesReturns.filter((r) => String(r.customer_id) === String(customer.id)).slice(0, 10).map((r) => {
                                     const lineTotal = salesReturnItems.filter((i) => String(i.sales_return_id) === String(r.id))
@@ -30443,14 +30393,8 @@ export default function Home() {
                                 </ul>
                               </div>
                             )}
-                            {customer.notes && (
-                              <div className="text-xs text-muted-foreground/80">
-                                {t("customers.notesPrefix")} {customer.notes}
-                              </div>
-                            )}
-                          </div>
-                        }
-                        recordPayment={
+{salesReturns.filter((r: any) => r.customer_id === selectedCustomerId).length === 0 && <p className="text-sm text-rose-100">No returns or refunds for this customer.</p>}</div>}
+recordPayment={
                           canCollect && !archived ? (cancel) => (
                             <fieldset
                               disabled={customerPaymentLoading || customer.id !== selectedCustomerPaymentId || bookBusy}
