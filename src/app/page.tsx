@@ -30318,7 +30318,7 @@ export default function Home() {
                     type="button"
                     data-entry-add
                     onClick={handleAddCustomer}
-                    disabled={customersLoading}
+                    disabled={customersLoading || customerName.trim().length === 0}
                     className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
                   >
                     {customersLoading ? t("sell.saving") : customerEditingId ? t("customers.updateCustomer") : t("customers.saveCustomer")}
@@ -30476,6 +30476,19 @@ export default function Home() {
                           canCollect && !archived ? (cancel) => (
                             <fieldset
                               disabled={customerPaymentLoading || customer.id !== selectedCustomerPaymentId || bookBusy}
+                              onKeyDown={(event) => {
+                                const target = event.target as HTMLElement;
+                                const fields = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-payment-field]'));
+                                const index = fields.indexOf(target);
+                                if (index < 0) return;
+                                if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+                                  event.preventDefault();
+                                  fields[(index + (event.key === 'ArrowRight' ? 1 : fields.length - 1)) % fields.length]?.focus();
+                                } else if (event.key === 'Enter' && (target.dataset.paymentField === 'reference' || target.dataset.paymentField === 'note')) {
+                                  event.preventDefault();
+                                  (event.currentTarget.querySelector<HTMLButtonElement>('[data-payment-action="save"]') ?? event.currentTarget.querySelector<HTMLButtonElement>('[data-payment-action="cancel"]'))?.focus();
+                                }
+                              }}
                               className="grid min-w-0 gap-4 [&_input]:min-w-0 [&_input]:max-w-full [&_select]:max-w-full rounded border border-border bg-card p-4 sm:grid-cols-2"
                             >
                               <legend className="font-semibold">Record payment · {booksCurrency}</legend>
@@ -30563,6 +30576,7 @@ export default function Home() {
                               <label className="grid min-w-0 gap-1">
                                 Reference
                                 <input
+                                  data-payment-field="reference"
                                   className="min-h-11 rounded border border-input px-2"
                                   value={customerPaymentReference}
                                   onChange={(e) => setCustomerPaymentReference(e.target.value)}
@@ -30571,6 +30585,7 @@ export default function Home() {
                               <label className="grid min-w-0 gap-1">
                                 Note
                                 <input
+                                  data-payment-field="note"
                                   className="min-h-11 rounded border border-input px-2"
                                   value={customerPaymentNotes}
                                   onChange={(e) => setCustomerPaymentNotes(e.target.value)}
@@ -30582,6 +30597,7 @@ export default function Home() {
                                 Cancel
                               </button>
                               <button
+                                data-payment-action="save"
                                 className="min-h-11 rounded bg-primary text-primary-foreground disabled:opacity-50"
                                 type="button"
                                 onClick={handleSaveCustomerPayment}
@@ -30950,7 +30966,7 @@ export default function Home() {
                         >
                           <div className="space-y-1 text-sm text-foreground/80">
                             <div className="font-medium text-foreground">
-                              {supplier.supplier_name}
+                              {supplier.supplier_name} <span aria-hidden="true">›</span><span className="ml-2 text-xs font-medium text-primary">View supplier profile ›</span>
                               {supplier.is_active === false && (
                                 <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{t('common.archived')}</span>
                               )}

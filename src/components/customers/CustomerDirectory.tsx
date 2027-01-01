@@ -124,22 +124,14 @@ export function CustomerDirectory({
             className="grid grid-cols-3 gap-2 rounded-2xl border border-border bg-card p-3 text-sm sm:gap-3 sm:p-4 xl:grid-cols-6"
           >
             {[
-              ["Active named", active.length - Number(!!walk)],
-              [
-                "Walk-in invoices / total",
-                walkBalance ? walkBalance.rows.length + " / " + money(walkBalance.total) : "—",
-              ],
-              ["Outstanding", money(overall.outstanding)],
-              ["Unpaid invoices", overall.due.length],
-              ["Overdue", money(overall.overdue)],
-              [
-                "Credit customers",
-                active.filter((c) => c.credit_policy && c.credit_policy !== "cash_only").length,
-              ],
+              ["Total customers", active.length - Number(!!walk)],
+              ["With balance", active.filter((c) => (book.accounts.get(c.id)?.outstanding ?? 0) > 0).length],
+              ["Total receivable", money(overall.outstanding)],
+              ["Collected this period", money(overall.paid)],
             ].map(([label, value], index) => (
-              <div key={label} className={`min-w-0 rounded-xl p-3 text-foreground ${["bg-primary-light", "bg-muted", "bg-warning-light", "bg-sidebar-active", "bg-destructive-bg", "bg-success-light"][index]}`}>
+              <div key={label} className={`min-w-0 rounded-xl p-4 text-white shadow-sm ${["bg-blue-700", "bg-amber-600", "bg-rose-700", "bg-emerald-700"][index]}`}>
                 <dt className="text-xs font-medium">{label}</dt>
-                <dd className="font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+                <dd className="mt-1 text-xl font-bold tabular-nums [overflow-wrap:anywhere]">{value}</dd>
               </div>
             ))}
           </dl>
@@ -173,7 +165,7 @@ export function CustomerDirectory({
         <div role="status" aria-label="Loading customers" className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
           {[0, 1, 2].map((row) => <div key={row} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/50" />)}
         </div>
-      ) : !customers.length ? empty : !matches.length ? <p role="status">No customers match these filters.</p> : null}
+      ) : !customers.length ? empty : !matches.length ? <div className="space-y-3"><p role="status">No customers match these filters.</p><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={() => { setPolicy(""); setStatus("all"); }}>Clear filters</button></div> : null}
       {(!busy || customers.length > 0) && <ul id="customer-directory-results" className="grid items-stretch gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         {matches.map((c) => {
           const b = busy || book.error ? undefined : book.accounts.get(c.id);

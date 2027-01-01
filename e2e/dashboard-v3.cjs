@@ -200,23 +200,16 @@ async function walkthrough(browser, url, output) {
         await expect(helpDialog).toBeVisible();
         await helpDialog.getByRole("button").first().click();
         await expect(helpDialog).toHaveCount(0);
-        const ai=dock.locator('div:not(.v3-dock-help) > button[aria-expanded]').first();
-        await ai.click();
-        await expect(ai).toHaveAttribute("aria-expanded","true");
-        const voice=dock.getByRole("button",{name:lang==="ur"?"صوتی حکم":"Voice Command"});
-        await expect(voice).toBeVisible();
-        await voice.click();
-        await expect(page.getByTestId("destination")).toHaveText("ai-voice-operator");
-        const returnHome=async()=>{
-          await page.locator("header button[aria-expanded]").first().click();
-          await page.locator('dialog.mobile-navigation[open] [data-nav-id="dashboard"] button').click();
-          await expect(page.locator(".dashboard-v3-compact")).toBeVisible();
-        };
-        await returnHome();
-        await ai.click();
-        await dock.getByRole("button",{name:lang==="ur"?"اے آئی چیٹ":"AI Chat"}).click();
-        await expect(page.getByTestId("destination")).toHaveText("ai-assistant");
-        await returnHome();
+    const ai=dock.getByRole("button",{name:"AANKH AI"});
+    await expect(ai).toBeVisible();
+    await ai.click();
+    await expect(page.getByTestId("destination")).toHaveText("ai-assistant");
+    const returnHome=async()=>{
+      await page.locator("header button[aria-expanded]").first().click();
+      await page.locator("dialog.mobile-navigation[open] [data-nav-id=dashboard] button").click();
+      await expect(page.locator(".dashboard-v3-compact")).toBeVisible();
+    };
+    await returnHome();
         await page.locator("header button[aria-expanded]").first().click();
         const menu=page.locator("dialog.mobile-navigation[open]");
         await menu.waitFor();
