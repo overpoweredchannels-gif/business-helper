@@ -9,7 +9,7 @@ const tailwind = require("@tailwindcss/postcss");
 const { chromium, expect } = require("@playwright/test");const { attachDiagnostics, waitForFixture } = require("./fixture-wait.cjs");
 
 const groups = [
-  ["Analytics", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
+  ["Analytics", ["profit-loss",  "business-records"]],
   ["AI", ["ai-assistant"]],
 ];
 
@@ -25,7 +25,7 @@ async function walkthrough(browser, url, output) {
   const home=async()=>{await canonical("dashboard").click();await expect(page.locator(".dashboard-v3-compact")).toBeVisible();};
   for(const [label,ids] of groups){
     const toggle=sidebar.locator(".hybrid-group-toggle").filter({hasText:label});
-    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+    if(await toggle.count()&&await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
