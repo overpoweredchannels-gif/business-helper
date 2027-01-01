@@ -9,6 +9,13 @@
 
 import { SupabaseClient } from "@supabase/supabase-js";
 import { calculateSaleLineTotal, centsToMoney, moneyToCents } from "./sale-amounts";
+import {
+  deliveryStatusMatches,
+  isMissingDeliveryColumnError,
+  normalizeDeliveryStatus,
+  type DeliveryStatus,
+  type DeliveryStatusFilter,
+} from "./delivery-status";
 
 export interface SalesInvoiceFilters {
   organizationId: string;
@@ -28,6 +35,9 @@ export interface SalesInvoiceFilters {
   dateTo?: string | null;
   /** Organization branding (name/address/city/phone) for the printed header. */
   org?: { name?: string; address?: string; city?: string; phone?: string } | null;
+  /** Load-form delivery flag filter. Defaults to "all" here; the load-form
+   * caller passes "undelivered" so already-loaded goods are not re-loaded. */
+  deliveryStatus?: DeliveryStatusFilter;
 }
 
 export interface SalesInvoiceLine {
@@ -41,6 +51,8 @@ export interface SalesInvoiceLine {
   subunit_unit_label: string;
   unit_mode: "main" | "subunit" | null;
   quantity: number;
+  /** Free/bonus quantity in the same unit mode; the load summary needs it. */
+  bonus?: number;
   /** Quantity with the unit label it was sold in, e.g. "5 Cotton" or "10 Boxes". */
   quantity_text: string;
   selling_price: number;
@@ -66,11 +78,22 @@ export interface SalesInvoiceDoc {
   customer_phone: string | null;
   salesman_id: string | null;
   salesman_name: string;
+  /** undelivered (incl. pre-migration NULL) -> loaded -> delivered. */
+  delivery_status: DeliveryStatus;
+  loaded_at: string | null;
+  delivered_at: string | null;
+  load_vehicle_number: string | null;
+  load_driver_name: string | null;
   /** Organization branding for the printed header. */
   org_name: string;
   org_address: string;
   org_phone: string;
   lines: SalesInvoiceLine[];
+  /** Already-printed mark (20270101_invoice_printed_mark.sql). Null/0 when
+   * never printed, or when that migration has not been applied yet — the
+   * client then falls back to device-local marks. */
+  printed_at?: string | null;
+  print_count?: number;
   /** Grand total (after invoice-level discount + tax). */
   grand_total: number;
   /** Discount amount (used by the renderer's secondary footer total). */
@@ -83,14 +106,52 @@ export interface SalesInvoiceResult {
   ok: boolean;
   error?: string;
   docs?: SalesInvoiceDoc[];
+  /** false when the printed-mark columns do not exist yet (migration not
+   * applied): docs carry no persisted mark and the client keeps marks on
+   * the device instead. */
+  printed_marks_persisted?: boolean;
 }
 
+// customer_id must be selected: without it every doc carried
+// customer_id=null, so the load form merged different customers who share
+// a name into one group (the duplicate/merged customer bug).
 const SALES_TRANSACTION_SELECT = `
   id, invoice_number, sale_date, created_at, payment_type, credit_due_date,
   total_amount, discount_amount, tax_rate, tax_amount,
-  created_by_profile_id,
+  customer_id, created_by_profile_id,
+  delivery_status, loaded_at, delivered_at, load_vehicle_number, load_driver_name,
   customers(customer_name, shop_name, city, area, phone)
 `;
+// Pre-migration floor: same list minus the delivery columns.
+const SALES_TRANSACTION_SELECT_FLOOR = `
+  id, invoice_number, sale_date, created_at, payment_type, credit_due_date,
+  total_amount, discount_amount, tax_rate, tax_amount,
+  customer_id, created_by_profile_id,
+  customers(customer_name, shop_name, city, area, phone)
+`;
+
+// Same selects plus the already-printed columns. The full select (delivery +
+// printed) is tried first; each additive migration may lag independently, so
+// buildSalesInvoices cascades to whichever subset the database actually has
+// and generating invoices never breaks waiting on a migration.
+const SALES_TRANSACTION_SELECT_PRINTED = `
+  id, invoice_number, sale_date, created_at, payment_type, credit_due_date,
+  total_amount, discount_amount, tax_rate, tax_amount,
+  customer_id, created_by_profile_id, invoice_printed_at, invoice_print_count,
+  customers(customer_name, shop_name, city, area, phone)
+`;
+const SALES_TRANSACTION_SELECT_FULL = `
+  id, invoice_number, sale_date, created_at, payment_type, credit_due_date,
+  total_amount, discount_amount, tax_rate, tax_amount,
+  customer_id, created_by_profile_id,
+  delivery_status, loaded_at, delivered_at, load_vehicle_number, load_driver_name,
+  invoice_printed_at, invoice_print_count,
+  customers(customer_name, shop_name, city, area, phone)
+`;
+
+export function isMissingPrintedMarkColumn(message: string): boolean {
+  return /invoice_print(ed_at|_count|_last_printed)/.test(message);
+}
 
 export async function buildSalesInvoices(
   supabase: SupabaseClient,
@@ -114,43 +175,77 @@ export async function buildSalesInvoices(
       ];
     }
 
-    let query = supabase
-      .from("sales_transactions")
-      .select(SALES_TRANSACTION_SELECT)
-      .eq("organization_id", filters.organizationId)
-      .in("status", ["confirmed", "paid", "partially_paid"]);
+    const runQuery = (select: string) => {
+      let query = supabase
+        .from("sales_transactions")
+        .select(select)
+        .eq("organization_id", filters.organizationId)
+        .in("status", ["confirmed", "paid", "partially_paid"]);
+      if (filters.customerIds && filters.customerIds.length > 0) {
+        query = query.in("customer_id", filters.customerIds);
+      }
+      if (routeCustomerIds && routeCustomerIds.length > 0) {
+        query = query.in("customer_id", routeCustomerIds);
+      }
+      if (filters.salesmanIds && filters.salesmanIds.length > 0) {
+        query = query.in("created_by_profile_id", filters.salesmanIds);
+      }
+      if (filters.areas && filters.areas.length > 0) {
+        query = query.in("customers.area", filters.areas);
+      }
+      if (filters.cities && filters.cities.length > 0) {
+        query = query.in("customers.city", filters.cities);
+      }
+      if (filters.dateFrom) {
+        query = query.gte("sale_date", filters.dateFrom);
+      }
+      if (filters.dateTo) {
+        query = query.lte("sale_date", filters.dateTo);
+      }
+      return query;
+    };
 
-    if (filters.customerIds && filters.customerIds.length > 0) {
-      query = query.in("customer_id", filters.customerIds);
+    let printedMarksPersisted = true;
+    let deliveryColumnsPresent = true;
+    let { data: transactions, error } = await runQuery(SALES_TRANSACTION_SELECT_FULL);
+    if (error && isMissingPrintedMarkColumn(error.message) && isMissingDeliveryColumnError(error)) {
+      printedMarksPersisted = false;
+      deliveryColumnsPresent = false;
+      ({ data: transactions, error } = await runQuery(SALES_TRANSACTION_SELECT_FLOOR));
+    } else if (error && isMissingPrintedMarkColumn(error.message)) {
+      printedMarksPersisted = false;
+      ({ data: transactions, error } = await runQuery(SALES_TRANSACTION_SELECT));
+      if (error && isMissingDeliveryColumnError(error)) {
+        deliveryColumnsPresent = false;
+        ({ data: transactions, error } = await runQuery(SALES_TRANSACTION_SELECT_FLOOR));
+      }
+    } else if (error && isMissingDeliveryColumnError(error)) {
+      deliveryColumnsPresent = false;
+      ({ data: transactions, error } = await runQuery(SALES_TRANSACTION_SELECT_PRINTED));
+      if (error && isMissingPrintedMarkColumn(error.message)) {
+        printedMarksPersisted = false;
+        ({ data: transactions, error } = await runQuery(SALES_TRANSACTION_SELECT_FLOOR));
+      }
     }
-    if (routeCustomerIds && routeCustomerIds.length > 0) {
-      query = query.in("customer_id", routeCustomerIds);
+    if (!deliveryColumnsPresent) {
+      // Pre-migration database: every sale is undelivered by definition.
+      // Loaded/delivered filters honestly return nothing.
+      const wanted = filters.deliveryStatus ?? "all";
+      if (wanted === "loaded" || wanted === "delivered") {
+        return { ok: true, docs: [], printed_marks_persisted: printedMarksPersisted };
+      }
     }
-    if (filters.salesmanIds && filters.salesmanIds.length > 0) {
-      query = query.in("created_by_profile_id", filters.salesmanIds);
-    }
-    if (filters.areas && filters.areas.length > 0) {
-      query = query.in("customers.area", filters.areas);
-    }
-    if (filters.cities && filters.cities.length > 0) {
-      query = query.in("customers.city", filters.cities);
-    }
-    if (filters.dateFrom) {
-      query = query.gte("sale_date", filters.dateFrom);
-    }
-    if (filters.dateTo) {
-      query = query.lte("sale_date", filters.dateTo);
-    }
-
-    const { data: transactions, error } = await query;
     if (error) {
       throw new Error(error.message);
     }
 
-    const txs = (transactions ?? []) as Array<Record<string, unknown>>;
+    const deliveryFilter = filters.deliveryStatus ?? "all";
+    const txs = ((transactions ?? []) as unknown as Array<Record<string, unknown>>).filter((t) =>
+      deliveryStatusMatches(t.delivery_status, deliveryFilter),
+    );
 
     if (txs.length === 0) {
-      return { ok: true, docs: [] };
+      return { ok: true, docs: [], printed_marks_persisted: printedMarksPersisted };
     }
 
     const txIds = txs.map((t) => t.id as string);
@@ -159,7 +254,7 @@ export async function buildSalesInvoices(
       supabase
         .from("sales_items")
         .select(
-          `sales_transaction_id, quantity, selling_price, discount, unit_mode, product_id,
+          `sales_transaction_id, quantity, bonus, selling_price, discount, unit_mode, product_id,
            products!inner(name, unit_type, subunit_type)`,
         )
         .in("sales_transaction_id", txIds),
@@ -202,6 +297,7 @@ export async function buildSalesInvoices(
         subunit_unit_label: subLabel,
         unit_mode: unitMode,
         quantity,
+        bonus: Number(item.bonus) || 0,
         quantity_text: `${formatSalesInvoiceQuantity(quantity)} ${unitMode === "subunit" ? subLabel : mainLabel}`,
         selling_price: price,
         discount,
@@ -232,7 +328,9 @@ export async function buildSalesInvoices(
       return {
         transaction_id: t.id as string,
         invoice_number: (t.invoice_number as string) ?? "-",
-        sale_date: (t.sale_date as string) ?? null,
+        // Blank sale_date rows fall back to the day the sale was recorded,
+        // so invoice lists/prints never show a blank date.
+        sale_date: (t.sale_date as string) || String(t.created_at ?? "").slice(0, 10) || null,
         payment_type: (t.payment_type as string) ?? "cash",
         total_amount: invoiceTotal,
         discount_amount: discountAmount,
@@ -247,10 +345,17 @@ export async function buildSalesInvoices(
         customer_phone: customer?.phone ?? null,
         salesman_id: salesmanId,
         salesman_name: salesmanId ? (salesmanName.get(salesmanId) ?? "Salesman") : "Salesman",
+        delivery_status: normalizeDeliveryStatus(t.delivery_status),
+        loaded_at: (t.loaded_at as string) ?? null,
+        delivered_at: (t.delivered_at as string) ?? null,
+        load_vehicle_number: (t.load_vehicle_number as string) ?? null,
+        load_driver_name: (t.load_driver_name as string) ?? null,
         org_name: filters.org?.name?.trim() ?? "",
         org_address: [filters.org?.address?.trim(), filters.org?.city?.trim()].filter(Boolean).join(", ") || "",
         org_phone: filters.org?.phone?.trim() ?? "",
         lines,
+        printed_at: (t.invoice_printed_at as string) ?? null,
+        print_count: Number(t.invoice_print_count) || 0,
         grand_total: invoiceTotal,
         discount_total: discountAmount,
         tax_total: taxAmount,
@@ -262,7 +367,7 @@ export async function buildSalesInvoices(
       return d !== 0 ? d : String(a.invoice_number).localeCompare(String(b.invoice_number));
     });
 
-    return { ok: true, docs };
+    return { ok: true, docs, printed_marks_persisted: printedMarksPersisted };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Failed to load sales invoices" };
   }

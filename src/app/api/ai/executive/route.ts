@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { detectQueryLanguage } from "@/lib/ai/business-intelligence";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
@@ -12,10 +13,7 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const permission = await requirePermission(req, "reports_view");
-    if (!permission.allowed || !permission.actor?.organizationId) {
-      return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
-    }
+    const guard=await requireAiOwner(req,"src/app/api/ai/executive/route.ts",false); if(guard.response) return guard.response; const permission={allowed:true,actor:guard.actor};
     const body = await req.json();
     const { query_type, message, executive_name, language, report_type } = body as {
       query_type?: string;
@@ -59,10 +57,7 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
-    const permission = await requirePermission(req, "reports_view");
-    if (!permission.allowed || !permission.actor?.organizationId) {
-      return NextResponse.json({ error: permission.reason ?? "Forbidden" }, { status: 403 });
-    }
+    const guard=await requireAiOwner(req,"src/app/api/ai/executive/route.ts",false); if(guard.response) return guard.response; const permission={allowed:true,actor:guard.actor};
     const { searchParams } = new URL(req.url);
     const organization_id = permission.actor.organizationId;
     const executive_name = searchParams.get("executive_name");

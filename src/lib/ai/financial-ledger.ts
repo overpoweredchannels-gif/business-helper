@@ -23,9 +23,10 @@ import { buildSupplierLedger } from "./supplier-ledger";
  *   is the purchase_price_snapshot, falling back to the product's last
  *   purchase price when no snapshot was recorded.
  * - Net profit = gross profit - expenses (period-matched).
- * - Inventory value = units on hand * unit cost, where units on hand =
- *   total purchased - total sold (clamped at zero) and unit cost is the most
- *   recent purchase price recorded for the product.
+ * - Inventory value = FIFO landed cost (2026-12-31 cutover, same as
+ *   Dashboard/BI): oldest purchase batches sell first, remaining units
+ *   valued at their batch landed cost. Revenue/profit are net of
+ *   non-cancelled sales returns (shared consistent calculation).
  * - Receivables/payables reuse the customer and supplier ledgers (already
  *   proven in the earlier missions).
  */
@@ -190,6 +191,20 @@ export function buildFinancialLedger(data: MemoryWriterRawData, now: Date = new 
     return entry;
   };
 
+  // Returns netting: value of non-cancelled returns per original sale.
+  const returnValueByTx = new Map<string, number>();
+  {
+    const activeReturns = new Map((data.salesReturns ?? [])
+      .filter((r) => String(r.status ?? "").toLowerCase() !== "cancelled")
+      .map((r) => [String(r.id), r]));
+    for (const item of data.salesReturnItems ?? []) {
+      const ret = activeReturns.get(String(item.sales_return_id));
+      if (!ret?.sales_transaction_id) continue;
+      const v = Math.max(0, toNumber(item.quantity) * toNumber(item.unit_price) - toNumber(item.discount));
+      returnValueByTx.set(String(ret.sales_transaction_id),
+        (returnValueByTx.get(String(ret.sales_transaction_id)) ?? 0) + v);
+    }
+  }
   let cashIn = 0;
   let cashOut = 0;
 
@@ -206,6 +221,11 @@ export function buildFinancialLedger(data: MemoryWriterRawData, now: Date = new 
       },
       { revenue: 0, profit: 0, qty: 0 }
     );
+    const returnedValue = Math.min(totals.revenue, returnValueByTx.get(String(tx.id)) ?? 0);
+    if (returnedValue > 0 && totals.revenue > 0) {
+      totals.profit -= totals.profit * (returnedValue / totals.revenue);
+      totals.revenue -= returnedValue;
+    }
     for (const p of PERIODS) {
       if (!isInPeriod(dateStr, p, now)) continue;
       const pd = periods[p];
@@ -245,43 +265,35 @@ export function buildFinancialLedger(data: MemoryWriterRawData, now: Date = new 
     periods[p].netProfit = periods[p].grossProfit - periods[p].expenses;
   }
 
-  const purchaseCosts = new Map<string, number>();
-  const purchaseDates = new Map<string, string>();
+  // FIFO landed-cost inventory: batches oldest first, sold units
+  // consume oldest batches; remaining valued at batch landed cost.
+  const soldByProduct = new Map<string, number>();
+  for (const item of salesItems) {
+    soldByProduct.set(String(item.product_id),
+      (soldByProduct.get(String(item.product_id)) ?? 0) + toNumber(item.quantity));
+  }
+  const batchesByProduct = new Map<string, Array<{ qty: number; cost: number; date: string }>>();
   for (const item of purchaseItems) {
     const productId = String(item.product_id);
-    const price = toNumber(item.purchase_price);
-    const dateStr = dateOf(item.created_at, "");
-    if (price > 0) {
-      const prev = purchaseDates.get(productId) ?? "";
-      if (dateStr >= prev) {
-        purchaseCosts.set(productId, price);
-        purchaseDates.set(productId, dateStr);
-      }
-    }
+    const cost = toNumber((item as { landed_unit_cost?: unknown }).landed_unit_cost) || toNumber(item.purchase_price);
+    const list = batchesByProduct.get(productId) ?? [];
+    list.push({ qty: toNumber(item.quantity), cost, date: dateOf(item.created_at, "") });
+    batchesByProduct.set(productId, list);
   }
-
-  const unitsOnHand = new Map<string, number>();
-  for (const item of purchaseItems) {
-    unitsOnHand.set(String(item.product_id), (unitsOnHand.get(String(item.product_id)) ?? 0) + toNumber(item.quantity));
-  }
-  for (const item of salesItems) {
-    unitsOnHand.set(String(item.product_id), (unitsOnHand.get(String(item.product_id)) ?? 0) - toNumber(item.quantity));
-  }
-
-  let inventoryValue = 0;
-  let inventoryUnits = 0;
-  let inventoryProductCount = 0;
+  let inventoryValue = 0, inventoryUnits = 0, inventoryProductCount = 0;
   const costPerUnit = new Map<string, number>();
-  for (const [productId, units] of unitsOnHand) {
-    if (units <= 0) continue;
-    const cost =
-      purchaseCosts.get(productId) ||
-      toNumber(products.find((p) => String(p.id) === productId)?.last_purchase_price) ||
-      0;
-    costPerUnit.set(productId, cost);
-    inventoryValue += units * cost;
-    inventoryUnits += units;
-    inventoryProductCount += 1;
+  for (const [productId, batches] of batchesByProduct) {
+    batches.sort((a, b) => a.date.localeCompare(b.date));
+    let toConsume = soldByProduct.get(productId) ?? 0;
+    let units = 0, value = 0;
+    for (const batch of batches) {
+      const consumed = Math.min(batch.qty, toConsume);
+      toConsume -= consumed;
+      const remaining = batch.qty - consumed;
+      units += remaining; value += remaining * batch.cost;
+      if (remaining > 0 && batch.cost > 0) costPerUnit.set(productId, batch.cost);
+    }
+    if (units > 0) { inventoryValue += value; inventoryUnits += units; inventoryProductCount += 1; }
   }
 
   const expenseByPeriod: Record<FinancialPeriod, number> = {

@@ -222,6 +222,19 @@ export function resolveReceiptChrome(template: PrintTemplate, chrome: ReceiptChr
   };
 }
 
+/** Owner sale footer (Business Settings) wins over the template
+ * footnote when set; empty owner text falls back to the template
+ * footnote, and empty both lets InvoiceFooter use its default. */
+export function resolveReceiptFooterText(
+  saleFooterText?: string | null,
+  templateFootnoteText?: string | null,
+): string | null {
+  const owner = (saleFooterText ?? "").trim();
+  if (owner) return owner;
+  const template = (templateFootnoteText ?? "").trim();
+  return template || null;
+}
+
 /** The customer name to print: the seeded walk-in default is localized; any
  * other stored name prints exactly as stored. */
 export function resolveReceiptCustomerName(customer: string, chrome: ReceiptChromeLabels = defaultReceiptChromeLabels): string {
@@ -429,5 +442,5 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
     .grand-total{border-top:1px solid ${template.page.rule};padding-top:1mm;font-size:${template.footer.valueSizePx}px}
     .footer{border-top:1px solid ${template.page.rule};margin-top:2mm;padding-top:1mm;font-size:${template.footer.footnoteSizePx}px}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${invoiceFooterHtml("sale", saleFooterText ?? resolved.footnoteText, template.footer.showFootnote)}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
+  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${invoiceFooterHtml("sale", resolveReceiptFooterText(saleFooterText, resolved.footnoteText), template.footer.showFootnote)}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
 }

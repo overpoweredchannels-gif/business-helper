@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
 import { readCustomerBatches } from "@/lib/sales/customer-read-scope";
+import { dedupeById } from "@/lib/sales/delivery-status";
 
 export const runtime = "nodejs";
 
@@ -43,16 +44,17 @@ export async function GET(request: NextRequest) {
   ]);
   if (customersRes.error) return NextResponse.json({ ok: false, error: "Could not load customers." }, { status: 500 });
 
-  const customers = (customersRes.data ?? []).map((c) => ({
+  // Dedupe by id: duplicate rows here showed as duplicate tick rows.
+  const customers = dedupeById((customersRes.data ?? []).map((c) => ({
     id: c.id,
     label: c.shop_name ? `${c.shop_name} (${c.customer_name})` : c.customer_name,
-  }));
+  })));
 
-  const salesmen = (employeesRes.data ?? [])
+  const salesmen = dedupeById((employeesRes.data ?? [])
     .filter((e) => e.profile_id)
-    .map((e) => ({ id: e.profile_id, label: e.full_name }));
+    .map((e) => ({ id: e.profile_id as string, label: e.full_name })));
 
-  const brands = (brandsRes.data ?? []).map((b) => ({ id: b.id, label: b.name }));
+  const brands = dedupeById((brandsRes.data ?? []).map((b) => ({ id: b.id, label: b.name })));
 
   return NextResponse.json({ ok: true, customers, salesmen, brands });
 }

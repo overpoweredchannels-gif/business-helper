@@ -174,15 +174,6 @@ export function AiVoiceOperator(props: AiVoiceOperatorProps) {
           />
           {t("ai.voiceOperator.autoSpeak")}
         </label>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={props.autoSendEnabled}
-            onChange={(e) => props.onAutoSendEnabledChange(e.target.checked)}
-            className="size-5 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          {t("ai.voiceOperator.autoSend")}
-        </label>
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">

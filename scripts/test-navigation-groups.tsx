@@ -6,14 +6,14 @@ import { navigationLabel } from "../src/lib/regional/navigation";
 import { navigationItems } from "../src/lib/tradeos/constants";
 
 const groups = groupNavigationItems(navigationItems);
-assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Sales", ["sales"]], ["Customers", ["customers", "customer-payments", "customer-credit"]], ["Employees", ["employees"]], ["Inventory", ["inventory"]], ["Suppliers", ["suppliers", "purchases", "supplier-payments", "supplier-ledger"]], ["Expenses", ["expenses"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
+assert.deepEqual(groups.filter(group => group.standalone).map(group => [group.label, group.items.map(item => item.id)]), [["Home", ["dashboard"]], ["Sales", ["sales"]], ["Customers", ["customers", "customer-payments", "customer-credit"]], ["Employees", ["employees"]], ["Inventory", ["inventory"]], ["Suppliers", ["suppliers", "purchases", "supplier-payments", "supplier-ledger"]], ["Expenses", ["expenses"]], ["AI", ["ai-assistant"]], ["Setup & Data Import", ["setup-import"]], ["Settings", ["business-settings"]]]);
 for (const [language, label] of [["en", "Employees"], ["es", "Empleados"], ["it", "Dipendenti"], ["ur", "ملازمین"]] as const) {
   assert.equal(navigationLabel("employees", "Employee Settings", language), label);
 }
 for (const id of ["territories", "routes", "live-tracking", "staff-duty", "staff-permissions", "approvals", "collections", "notifications"]) {
   assert.ok(!navigationItems.some(item => item.id === id), `${id} is outside the sidebar`);
 }
-assert.deepEqual(groups.map(group => group.label), ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Expenses", "Analytics", "AI tools", "Setup & Data Import", "Settings"]);
+assert.deepEqual(groups.map(group => group.label), ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Expenses", "Analytics", "AI", "Setup & Data Import", "Settings"]);
 assert.deepEqual(groups.flatMap(group => group.items.map(item => item.id)).sort(), navigationItems.filter(item=>!["products","brands","categories"].includes(item.id)).map(item=>item.id).sort(), "products/brands/categories inside Inventory only");
 const restricted = navigationItems.filter(item => ["dashboard", "sales", "purchases", "customer-payments"].includes(item.id));
 assert.deepEqual(groupNavigationItems(restricted).map(group => group.label), ["Home", "Sales", "Customers", "Suppliers"]);

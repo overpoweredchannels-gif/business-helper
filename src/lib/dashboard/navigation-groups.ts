@@ -8,11 +8,12 @@ const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolea
   { label: "Employees", ids: ["employees"], standalone: true },
   { label: "Inventory", ids: ["inventory"], standalone: true },
   { label: "Suppliers", ids: ["suppliers", "purchases", "supplier-payments", "supplier-ledger"], standalone: true },
-  // UMAIR 2027-01-01: no "Money" group — Expenses stands alone, and
-  // "Reports & insights" is renamed "Analytics".
+  // UMAIR 2027-01-01: no "Money" group — Expenses stands alone,
+  // "Reports & insights" is renamed "Analytics", and AI is a single
+  // standalone "AI" entry (BI/Market/Voice/Analytics are tabs inside AI).
   { label: "Expenses", ids: ["expenses"], standalone: true },
-  { label: "Analytics", ids: ["profit-loss", "business-intelligence", "business-records", "market-intelligence"] },
-  { label: "AI tools", ids: ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"] },
+  { label: "Analytics", ids: ["profit-loss", "business-records"] },
+  { label: "AI", ids: ["ai-assistant"], standalone: true },
   { label: "Setup & Data Import", ids: ["setup-import"], standalone: true },
   { label: "Settings", ids: ["business-settings"], standalone: true },
 ];

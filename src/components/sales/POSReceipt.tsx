@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { cloneDefaultTemplate } from "@/lib/print/default-templates";
 import type { PrintTemplate } from "@/lib/print/print-template-types";
-import { buildPrintableReceiptHtml, getReceiptLineRows, getReceiptPrintableWidthMm, getReceiptSummaryRows, getReceiptWidthMm, receiptStackedDetail, resolveReceiptChrome, resolveReceiptCustomerName, type Receipt, type ReceiptChromeLabels, type ReceiptSummaryLabels } from "@/lib/print/retail-receipt";
+import { buildPrintableReceiptHtml, getReceiptLineRows, getReceiptPrintableWidthMm, getReceiptSummaryRows, getReceiptWidthMm, receiptStackedDetail, resolveReceiptChrome, resolveReceiptCustomerName, resolveReceiptFooterText, type Receipt, type ReceiptChromeLabels, type ReceiptSummaryLabels } from "@/lib/print/retail-receipt";
 import { loadReceiptTemplate, readCachedReceiptTemplate, saveCachedReceiptTemplate } from "@/lib/print/receipt-template-loader";
 import { saveReceiptTemplate } from "@/lib/print/receipt-template-save";
 import { awaitPrintStage, dispatchNativePrint, PRINT_STAGE_ABORTED, PrintRunController, PrintRunUiLock, type PrintRunToken } from "@/lib/print/print-run";
@@ -136,7 +136,7 @@ export function POSReceiptPreview({ receipt, template, saleFooterText }: { recei
       </div>)}
     </div>
     {template.header.showOrgName && template.header.orgNamePosition === "bottom" && orgName}
-    <InvoiceFooter kind="sale" customText={saleFooterText ?? chrome.footnoteText} fontSizePx={template.footer.footnoteSizePx} showThankYou={template.footer.showFootnote} />
+    <InvoiceFooter kind="sale" customText={resolveReceiptFooterText(saleFooterText, chrome.footnoteText)} fontSizePx={template.footer.footnoteSizePx} showThankYou={template.footer.showFootnote} />
     </div>
   </div>;
 }

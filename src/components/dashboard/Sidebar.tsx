@@ -19,7 +19,7 @@ interface SidebarProps {
   showPersonalEmployeeLinks?: boolean;
   onPersonalLinkClick?: () => void;
   activeSection: SectionId;
-  onSectionChange: (id: SectionId) => void;
+  onSectionChange: (id: SectionId, searchQuery?: string) => void;
   organizationName?: string;
   userName?: string;
   onOpenAccount?: () => void;
@@ -103,7 +103,7 @@ export function Sidebar({
     // Reopen the canonical group even when choosing the already-active page.
     setOpenGroup(groupNavigationItems(displayItems).find(group => !group.standalone && group.items.some(item => item.id === id))?.label ?? null);
     shortcuts.visit(id);
-    onSectionChange(id);
+    onSectionChange(id, menuSearch.trim() || undefined);
   };
   const canDropOnDashboard = (id: SectionId) => Boolean(dragToDashboard) && isDashboardSectionCard(id);
   const list = useRef<HTMLElement>(null);
@@ -170,7 +170,7 @@ export function Sidebar({
   const groups = groupNavigationItems(displayItems.filter(() =>
     true
   ))
-    .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query)) }))
+    .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn"].some(a => a.includes(query) || query.includes(a)))) }))
     .filter(group => group.items.length > 0);
   const searchResults = groups.flatMap(group => group.items);
   const exactSearchResults = searchResults.filter(item => item.label.toLocaleLowerCase() === query || item.id.replace(/-/g, " ") === query);

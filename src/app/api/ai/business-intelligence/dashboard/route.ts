@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveActor, buildOrganizationContext } from "@/lib/identity/api-context";
 import { loadRawBusinessData } from "@/lib/brain/supabase-loader";
@@ -8,12 +9,8 @@ import { calculateBusinessIntelligence } from "@/lib/ai/business-intelligence";
 
 export async function GET(req: NextRequest) {
   try {
-    const { actor, error, status } = await resolveActor(req);
-    if (error || !actor) {
-      return NextResponse.json({ error }, { status: status ?? 401 });
-    }
-
-    const organizationContext = buildOrganizationContext(actor);
+    const guard=await requireAiOwner(req,"src/app/api/ai/business-intelligence/dashboard/route.ts",false); if(guard.response) return guard.response; const actor=guard.actor;
+const organizationContext = buildOrganizationContext(actor);
     const organization_id = organizationContext.actor.organizationId;
 
     const supabase = createSupabaseService();

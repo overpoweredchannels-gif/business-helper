@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildFinancialLedger } from "@/lib/ai/financial-ledger";
 import { processFinancialQuery, FinancialQueryKind } from "@/lib/ai/financial-intelligence";
@@ -11,10 +12,7 @@ export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
-    const permission = await requirePermission(req, "reports_view");
-    if (!permission.allowed || !permission.actor?.organizationId) {
-      return NextResponse.json({ ok: false, error: permission.reason ?? "Forbidden" }, { status: 403 });
-    }
+    const guard=await requireAiOwner(req,"src/app/api/ai/financial/summary/route.ts",false); if(guard.response) return guard.response; const permission={allowed:true,actor:guard.actor};
     const organizationId = permission.actor.organizationId;
 
     const supabase = createSupabaseService();

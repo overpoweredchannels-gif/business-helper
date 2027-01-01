@@ -246,7 +246,7 @@ export function DashboardView({
     try {
       const stored = periodScope ? JSON.parse(localStorage.getItem(periodScope) ?? "null") : null;
       return {
-        period: (["today", "week", "month", "custom"].includes(stored?.period) ? stored.period : "today") as DashboardPeriod,
+        period: "today" as DashboardPeriod, // default today on every open (daily bug fix)
         start: typeof stored?.start === "string" ? stored.start : "",
         end: typeof stored?.end === "string" ? stored.end : "",
         mode: stored?.mode === "profit" ? "profit" as const : "sales" as const,

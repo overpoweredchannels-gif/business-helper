@@ -4,6 +4,7 @@ import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildSalesInvoices, SalesInvoiceFilters } from "@/lib/sales/sales-invoice-service";
 import { intersectCustomerIds } from "@/lib/sales/customer-read-scope";
+import { parseDeliveryStatusFilter } from "@/lib/sales/delivery-status";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ export const runtime = "nodejs";
  *   cities        comma-separated customer city names (OR)
  *   date_from     YYYY-MM-DD inclusive lower bound on sale_date
  *   date_to       YYYY-MM-DD inclusive upper bound on sale_date
+ *   delivery_status undelivered | loaded | delivered | all (default all)
  *
  * Response: { ok, docs: [...] } where each doc is a ready-to-print invoice.
  */
@@ -41,6 +43,9 @@ export async function GET(request: NextRequest) {
     cities: split(searchParams.get("cities")),
     dateFrom: searchParams.get("date_from"),
     dateTo: searchParams.get("date_to"),
+    deliveryStatus: searchParams.has("delivery_status")
+      ? parseDeliveryStatusFilter(searchParams.get("delivery_status"))
+      : "all",
   };
 
   try {
@@ -60,7 +65,7 @@ export async function GET(request: NextRequest) {
     if (!result.ok) {
       return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
     }
-    return NextResponse.json({ ok: true, docs: result.docs });
+    return NextResponse.json({ ok: true, docs: result.docs, printed_marks_persisted: result.printed_marks_persisted ?? true });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ ok: false, error: message }, { status: 500 });

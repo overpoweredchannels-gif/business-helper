@@ -19,7 +19,7 @@ import { navigationItems } from "../src/lib/tradeos/constants";
 const groups = groupNavigationItems(navigationItems);
 assert.deepEqual(
   groups.map((group) => group.label),
-  ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Expenses", "Analytics", "AI tools", "Setup & Data Import", "Settings"],
+  ["Home", "Sales", "Customers", "Employees", "Inventory", "Suppliers", "Expenses", "Analytics", "AI", "Setup & Data Import", "Settings"],
   "sidebar has Expenses + Analytics, no Money / Reports & insights",
 );
 const expensesGroup = groups.find((group) => group.label === "Expenses");
@@ -27,8 +27,8 @@ assert.equal(expensesGroup?.standalone, true, "Expenses is a standalone destinat
 assert.deepEqual(expensesGroup?.items.map((item) => item.id), ["expenses"], "Expenses group holds Expenses only");
 assert.deepEqual(
   groups.find((group) => group.label === "Analytics")?.items.map((item) => item.id).sort(),
-  ["business-intelligence", "business-records", "market-intelligence", "profit-loss"],
-  "Analytics holds P&L, BI, records and Market Intelligence",
+  ["business-records", "profit-loss"],
+  "Analytics holds P&L and records; BI/Market are tabs inside the single AI entry (1 Jan AI consolidation)",
 );
 
 // --- Daily P&L points: operating vs purchase-linked, unknown cost ---

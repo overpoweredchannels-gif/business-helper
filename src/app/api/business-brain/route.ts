@@ -7,7 +7,7 @@ import { cleanChatHistoryForPrompt } from "@/lib/ai/chat-history-hygiene";
 import { sanitizeMessage, sanitizeHistory } from "@/lib/brain/sanitize";
 import { checkRateLimit } from "@/lib/brain/rate-limit";
 import { logPiiSafe, filterResponse } from "@/lib/brain/pii-filter";
-import { requireAuthenticatedOrg } from "@/lib/identity/authorization";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -33,10 +33,7 @@ async function runPost(req: NextRequest) {
     // data, so it must never answer an unauthenticated request. Any
     // signed-in user with an org (owner or staff) may chat; the browser
     // sends its session token via authorizedFetch.
-    const auth = await requireAuthenticatedOrg(req);
-    if (!auth.ok) {
-      return NextResponse.json({ ok: false, error: auth.error }, { status: auth.status });
-    }
+    const guard=await requireAiOwner(req,"src/app/api/business-brain/route.ts"); if(guard.response) return guard.response; const auth={ok:true as const,actor:guard.actor};
 
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "anonymous";
     const rl = checkRateLimit(`brain_chat_${ip}`);
@@ -82,6 +79,7 @@ async function runPost(req: NextRequest) {
       `Use the current KPI block for the totals it covers, even when older memory or conversation history differs.`,
       LIVE_MATCH_INSTRUCTION,
       `Never fabricate numbers. If the context lacks data, say so.`,
+      `READ-ONLY RELEASE: never claim to create, update, delete, send, or execute anything. Offer a draft/plan only and tell the owner to perform changes in the relevant section.`,
       `Sale confirmations are rendered by the live catalogue flow. Never compose, repeat, or ask the user to approve a sale confirmation. If a sale needs clarification, ask the user to restate the full sale request.`,
       `Ignore stale error messages and timeouts in history. Answer the current question using the supplied context and live search results.`,
       `Keep answers concise (2–5 sentences unless a detailed breakdown is asked).`,

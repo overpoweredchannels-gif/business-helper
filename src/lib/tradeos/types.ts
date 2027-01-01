@@ -2,6 +2,7 @@ export interface Brand {
   id: string;
   name: string;
   category_id?: string | null;
+  overselling_policy?: "allow" | "block" | null;
 }
 
 export interface Category {
