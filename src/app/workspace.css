@@ -618,3 +618,67 @@
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+
+/* PR105 visual QA: one-row favourites + compact mobile footer so the whole
+   menu fits one screen (1144 expanded group, 390 mobile menu), and the
+   compact dashboard fits 1366x768 without page overflow. */
+@media(max-width:1023px){
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-pins .hybrid-nav-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .hybrid-help{grid-column:auto;order:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .workspace-credit{grid-column:auto;order:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer button{justify-content:center;padding-inline:4px}
+
+  .hybrid-sidebar .sidebar-footer.hybrid-footer>*{grid-column:auto}
+}
+@media(min-width:1024px) and (max-height:900px){
+  .aankh-owner-frame:has(.dashboard-v3-compact) #aankh-owner-content{padding-bottom:12px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-search{padding-block:2px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-search input{min-height:32px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace button{min-height:36px;padding-block:2px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-children{max-height:max(24px,calc(100cqh - var(--hybrid-group-count,10)*27px - var(--hybrid-pin-count,3)*26px - var(--hybrid-personal-count,0)*27px - 64px))}
+}
+@media(max-width:1023px){
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-search{padding-block:2px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-search input{min-height:36px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace button{min-height:40px;padding-block:2px}
+}
+@media(min-width:1024px) and (max-height:900px){
+  .hybrid-sidebar[data-hybrid-normal=true] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group-toggle{min-height:24px!important;padding-block:0}
+}
+@media(max-width:1023px){
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav{padding-bottom:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-pins{gap:2px}
+}
+@media(max-width:1023px){
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-search input{min-height:32px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace button{min-height:36px}
+}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer{padding-block:2px}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer{padding-block:1px}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer button{min-height:44px}.hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer button span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .aankh-nav-item,.hybrid-sidebar[data-hybrid-normal=true] .hybrid-group-toggle{padding-block:1px;line-height:1.15}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .hybrid-search{padding-block:0}.hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace{padding-block:0}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .hybrid-pin{min-height:40px}.hybrid-sidebar[data-hybrid-normal=true] .hybrid-pin .aankh-nav-item{min-height:40px}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .hybrid-pins .aankh-nav-item{gap:2px;padding-block:2px}.hybrid-sidebar[data-hybrid-normal=true] .hybrid-pins svg{width:14px;height:14px}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .hybrid-nav .hybrid-pins .hybrid-pin .aankh-nav-item{min-height:38px!important}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .workspace-credit{font-size:10px;padding-inline:2px}.hybrid-sidebar[data-hybrid-normal=true] .workspace-credit bdi{white-space:nowrap}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .workspace-credit{font-size:10px!important;padding-inline:1px!important;gap:2px}}
+@media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer{grid-template-columns:auto auto minmax(0,1fr)}.hybrid-sidebar[data-hybrid-normal=true] .workspace-credit{justify-self:end}}
+
+/* PR105 360px: footer was wrapping to two 44px rows (93px), pushing the
+   mobile menu 42-44px past an 800px-tall screen. Keep every footer control
+   on one 44px row: Help keeps its label, Customize/account become icon
+   targets, and the credit takes the remaining width. */
+@media(max-width:1023px){
+  .hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer{display:flex;flex-wrap:nowrap;align-items:stretch;gap:2px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer>*{flex:0 0 auto;min-width:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .hybrid-help{flex:0 1 auto}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .hybrid-help button{width:100%;min-height:44px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-customize-trigger,
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-account-trigger{flex:0 0 44px;width:44px;justify-content:center;padding-inline:4px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-credit{flex:1 1 auto;justify-content:center;min-width:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace{min-height:48px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace button:first-child{padding-block:2px}
+}

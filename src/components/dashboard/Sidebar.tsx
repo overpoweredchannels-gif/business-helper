@@ -36,7 +36,7 @@ interface SidebarProps {
   /** True while the home dashboard is in edit mode, so sections can be dragged onto it. */
   dragToDashboard?: boolean;
   shortcutScope?: string;
-  badges?: Partial<Record<"Home" | "Stock & products" | "Money", { count: number; label: string }>>;
+  badges?: Partial<Record<"Home" | "Stock & products" | "Expenses", { count: number; label: string }>>;
 }
 
 export function Sidebar({
@@ -161,6 +161,7 @@ export function Sidebar({
                 {!collapsed && <span className="hybrid-nav-label min-w-0 flex-1 text-start" title={item.label}>{item.label}</span>}
                 {!collapsed && kind === "pin" && activeSection === item.id && <Check aria-hidden="true" className="pin-current size-3 shrink-0" />}
                 {!collapsed && item.id === "dashboard" && badges?.Home && badges.Home.count > 0 && <span className="hybrid-badge" title={badges.Home.label} aria-label={badges.Home.label}>{badges.Home.count}</span>}
+                {!collapsed && item.id === "expenses" && badges?.Expenses && badges.Expenses.count > 0 && <span className="hybrid-badge" title={badges.Expenses.label} aria-label={badges.Expenses.label}>{badges.Expenses.count}</span>}
               </button>
             </div>
           );

@@ -114,10 +114,10 @@ export const sectionPermissionGroups: Array<{ group: string; sections: Array<{ i
       { id: "inventory", label: "Inventory" },
     ],
   },
+  { group: "Expenses", sections: [{ id: "expenses", label: "Expenses" }] },
   {
-    group: "Money & Reports",
+    group: "Analytics",
     sections: [
-      { id: "expenses", label: "Expenses" },
       { id: "profit-loss", label: "Profit & Loss" },
       { id: "business-intelligence", label: "Business Intelligence" },
     ],

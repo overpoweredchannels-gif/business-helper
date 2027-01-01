@@ -127,3 +127,5 @@
   .bs-payment-panel .bs-payment-row-actions,
   .bs-payment-panel .bs-payment-actions { min-width: 0; max-width: 100%; }
 }
+.business-settings .bs-main :is(div,section,form,label){min-width:0;max-width:100%}
+.business-settings .bs-main :is(input,select,textarea){min-width:0}
