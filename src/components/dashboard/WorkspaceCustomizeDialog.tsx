@@ -56,7 +56,7 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
   const reorderHint = useId();
   const rowAt = (active: DragItem) => {
     const row = document.elementFromPoint(active.x, active.y)?.closest<HTMLElement>("[data-customize-id]");
-    return row?.closest("[data-customize-group]")?.getAttribute("data-customize-group") === active.group
+    const holder=row?.closest("[data-customize-group]"); return holder?.getAttribute("data-customize-group") === active.group || (active.group === "__standalone" && holder?.getAttribute("data-customize-standalone") === "true")
       ? row.getAttribute("data-customize-id") as SectionId : null;
   };
   const finishDrag = (commit: boolean) => {
@@ -127,7 +127,7 @@ export function WorkspaceCustomizeDialog({ tab, onTab, items, hiddenIds, canCust
           <span className="sr-only" role="status">{announcement}</span>
           {groups.map(group => {
             const GroupIcon = group.standalone ? navIconMap[group.items[0].id] : navGroupIcons[group.label] ?? LayoutGrid;
-            return <section key={group.label} data-customize-group={group.standalone ? "__standalone" : group.label} data-standalone={group.standalone} className="workspace-customize-section mb-3 overflow-hidden rounded-xl border border-border">
+            return <section key={group.label} data-customize-group={group.label} data-customize-standalone={group.standalone} data-standalone={group.standalone} className="workspace-customize-section mb-3 overflow-hidden rounded-xl border border-border">
               {!group.standalone && <h3 className="workspace-customize-section-title flex items-center gap-2 bg-muted px-3 py-2 text-sm font-semibold"><GroupIcon aria-hidden="true" className="size-4 shrink-0" />{tr(group.label)}</h3>}
               {group.items.map((item, index) => {
                 const Icon = navIconMap[item.id];
