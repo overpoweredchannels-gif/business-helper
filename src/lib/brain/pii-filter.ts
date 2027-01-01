@@ -52,8 +52,8 @@ export function filterPii(text: string, options: PiiFilterOptions = DEFAULT_OPTI
   }
 
   if (options.maskAddress) {
-    result = result.replace(ADDRESS_REGEX, " [address masked] ");
-    result = result.replace(/\b(\d{1,4})\s+(.+?)\s+(road|street|avenue|lane|drive|boulevard)\b/gi, " [address masked] ");
+    result = result.replace(ADDRESS_REGEX, " (address on file) ");
+    result = result.replace(/\b(\d{1,4})\s+(.+?)\s+(road|street|avenue|lane|drive|boulevard)\b/gi, " (address on file) ");
   }
 
   return result;
