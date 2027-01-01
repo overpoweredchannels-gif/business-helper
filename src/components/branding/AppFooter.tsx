@@ -82,7 +82,7 @@ export function AppFooter() {
 
         <div className="text-center sm:text-end">
           <DesktopUpdates surface="footer" />
-          <p className="text-[11px] text-light-text">© 2026 OPPRESSO</p>
+          <p className="text-[11px] text-light-text">© {new Date().getFullYear()} OPPRESSO</p>
         </div>
       </div>
     </footer>

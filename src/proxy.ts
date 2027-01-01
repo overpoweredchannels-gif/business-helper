@@ -1,5 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  SESSION_DEADLINE_COOKIE,
+  isDeadlineCookieExpired,
+} from "@/lib/auth/session-persistence";
 
 /**
  * Supabase SSR session cookie names: `sb-<project-ref>-auth-token`,
@@ -87,6 +91,24 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/oppresso-monogram.png")
   ) {
     return NextResponse.next();
+  }
+
+  // Keep-me-signed-in deadline (ticked 30 days, unticked 8 hours): an
+  // expired deadline ends the sign-in on navigation too, not only in
+  // the client guard. Clear the Supabase auth cookies so the styled
+  // /login that follows starts signed out. No deadline cookie = a
+  // session from before this shipped, left alone until next sign-in.
+  if (isDeadlineCookieExpired(request.cookies.get(SESSION_DEADLINE_COOKIE)?.value)) {
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "?expired=1";
+    const redirect = NextResponse.redirect(url);
+    for (const cookie of request.cookies.getAll()) {
+      if (SESSION_COOKIE_RE.test(cookie.name) || cookie.name === SESSION_DEADLINE_COOKIE) {
+        redirect.cookies.set(cookie.name, "", { path: "/", maxAge: 0 });
+      }
+    }
+    return redirect;
   }
 
   let supabaseResponse = NextResponse.next({ request });

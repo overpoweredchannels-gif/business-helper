@@ -67,9 +67,10 @@ export function CustomerCatalogState({
   const { t } = useRegional();
   if (status === "loading" || status === "not-loaded") {
     return (
-      <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-        {t('manager.customers.loading')}
-      </p>
+      <div role="status" aria-live="polite" aria-label={t('manager.customers.loading')} className="space-y-3">
+        <span className="sr-only">{t('manager.customers.loading')}</span>
+        {[0, 1, 2].map((row) => <div key={row} className="h-20 animate-pulse rounded-xl border border-border bg-muted/50" />)}
+      </div>
     );
   }
 

@@ -9,6 +9,19 @@ import { getInvoicePaperWidthMm, getInvoiceSheetWidthMm, type PrintTemplate } fr
 import { cloneDefaultTemplate } from "@/lib/print/default-templates";
 import TemplateCustomizer from "@/components/print/TemplateCustomizer";
 import { POSReceiptPreview, type Receipt } from "@/components/sales/POSReceipt";
+import { LoadFormDocument } from "@/lib/sales/load-form-render";
+import type { LoadFormSummary } from "@/lib/sales/load-form-service";
+import {
+  LOCAL_PRINTED_MARKS_KEY,
+  buildLoadSummaryFromInvoiceDocs,
+  invoicePrintedAt,
+  isInvoicePrinted,
+  parseLocalPrintedMarks,
+  serializeLocalPrintedMarks,
+  summarizeSelection,
+  toggleGroupSelection,
+  type LocalPrintedMarks,
+} from "@/lib/sales/invoice-print-selection";
 
 interface Option {
   id: string;
@@ -62,6 +75,36 @@ export default function SalesInvoiceGenerator() {
   const [orgBranding, setOrgBranding] = useState<{ name?: string; address?: string; city?: string; phone?: string } | null>(null);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("default-sales-invoice");
+  // Tick-selection + already-printed marks. Printed marks persist on the
+  // sale (invoice_printed_at) once the additive migration is applied;
+  // until then — and as an immediate mark after printing — they are kept
+  // on this device so an invoice is never printed twice by accident.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [localPrinted, setLocalPrinted] = useState<LocalPrintedMarks>(() => {
+    // Device-local marks; read once on the client. They only affect the
+    // generated list (never the first paint), so no hydration mismatch.
+    if (typeof window === "undefined") return {};
+    try {
+      return parseLocalPrintedMarks(window.localStorage.getItem(LOCAL_PRINTED_MARKS_KEY));
+    } catch {
+      return {};
+    }
+  });
+  const [printedPersisted, setPrintedPersisted] = useState<boolean | null>(null);
+  const [printedFilter, setPrintedFilter] = useState<"all" | "unprinted" | "printed">("all");
+  const [marking, setMarking] = useState(false);
+  const [markMessage, setMarkMessage] = useState<string | null>(null);
+  const [printLoadSummary, setPrintLoadSummary] = useState<LoadFormSummary | null>(null);
+  const [loadTemplate, setLoadTemplate] = useState<PrintTemplate>(() => cloneDefaultTemplate("load_form"));
+
+  const saveLocalPrinted = (next: LocalPrintedMarks) => {
+    setLocalPrinted(next);
+    try {
+      window.localStorage.setItem(LOCAL_PRINTED_MARKS_KEY, serializeLocalPrintedMarks(next));
+    } catch {
+      // non-blocking
+    }
+  };
 
   // Fetch options + org branding + templates on mount
   useEffect(() => {
@@ -69,14 +112,16 @@ export default function SalesInvoiceGenerator() {
     Promise.all([
       authorizedFetch("/api/sales/invoices/options"),
       authorizedFetch("/api/print-templates?doc_type=sales_invoice"),
+      authorizedFetch("/api/print-templates?doc_type=load_form"),
       authorizedFetch("/api/org/branding"),
       authorizedFetch("/api/identity/organization/settings"),
     ])
-      .then(async ([optionsRes, templatesRes, orgRes, settingsRes]) => {
+      .then(async ([optionsRes, templatesRes, loadTemplatesRes, orgRes, settingsRes]) => {
         if (cancelled) return;
-        const [optionsData, templatesData, orgData, settingsData] = await Promise.all([
+        const [optionsData, templatesData, loadTemplatesData, orgData, settingsData] = await Promise.all([
           optionsRes.json(),
           templatesRes.json(),
+          loadTemplatesRes.json().catch(() => null),
           orgRes.json(),
           settingsRes.json().catch(() => null),
         ]);
@@ -93,6 +138,10 @@ export default function SalesInvoiceGenerator() {
           setTemplates(templatesData.templates as TemplateOption[]);
           const def = templatesData.templates.find((t: TemplateOption) => t.is_default);
           if (def) setSelectedTemplateId(def.id);
+        }
+        if (loadTemplatesData?.ok && Array.isArray(loadTemplatesData.templates)) {
+          const def = loadTemplatesData.templates.find((t: TemplateOption) => t.is_default);
+          if (def) setLoadTemplate(def.config);
         }
         if (orgData?.ok) {
           setOrgBranding(orgData.branding ?? null);
@@ -155,6 +204,8 @@ export default function SalesInvoiceGenerator() {
     setError(null);
     setGenerated(false);
     setDocs([]);
+    setSelectedIds([]);
+    setMarkMessage(null);
     try {
       const params = new URLSearchParams();
       if (selectedCustomers.length > 0) params.set("customer_ids", selectedCustomers.join(","));
@@ -167,7 +218,15 @@ export default function SalesInvoiceGenerator() {
       const res = await authorizedFetch(`/api/sales/invoices/query?${params.toString()}`);
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || t('sell.invoiceGen.loadFailed'));
-      setDocs(data.docs ?? []);
+      const loaded = (data.docs ?? []) as SalesInvoiceDoc[];
+      setDocs(loaded);
+      setPrintedPersisted(data.printed_marks_persisted !== false);
+      // Tick everything not printed yet — the daily run is "print what is
+      // new"; already-printed invoices stay unticked so they are not
+      // printed again by accident. Clear / re-tick freely below.
+      setSelectedIds(
+        loaded.filter((doc) => !isInvoicePrinted(doc, localPrinted)).map((doc) => doc.transaction_id),
+      );
       setGenerated(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('sell.invoiceGen.loadFailed'));
@@ -176,9 +235,30 @@ export default function SalesInvoiceGenerator() {
     }
   };
 
+  const visibleDocs = useMemo(
+    () =>
+      docs.filter((doc) =>
+        printedFilter === "all"
+          ? true
+          : printedFilter === "printed"
+            ? isInvoicePrinted(doc, localPrinted)
+            : !isInvoicePrinted(doc, localPrinted),
+      ),
+    [docs, printedFilter, localPrinted],
+  );
+
+  const selection = useMemo(
+    () => summarizeSelection(docs, selectedIds, localPrinted),
+    [docs, selectedIds, localPrinted],
+  );
+  const selectedDocs = useMemo(
+    () => docs.filter((doc) => selectedIds.includes(doc.transaction_id)),
+    [docs, selectedIds],
+  );
+
   const groupedBySalesman = useMemo(() => {
     const map = new Map<string, SalesInvoiceDoc[]>();
-    for (const doc of docs) {
+    for (const doc of visibleDocs) {
       const key = doc.salesman_id ?? "unassigned";
       const list = map.get(key);
       if (list) list.push(doc);
@@ -190,7 +270,7 @@ export default function SalesInvoiceGenerator() {
       docs: list,
       total: list.reduce((s, d) => s + d.grand_total, 0),
     }));
-  }, [docs, t]);
+  }, [visibleDocs, t]);
 
   const rangeLabel = () => {
     if (rangeKey === "today") return t('sell.invoiceGen.rangeToday');
@@ -199,10 +279,70 @@ export default function SalesInvoiceGenerator() {
     return dateFrom && dateTo ? t('sell.invoiceGen.rangeSpan').replace('{from}', dateFrom).replace('{to}', dateTo) : t('sell.invoiceGen.rangeCustom');
   };
 
-  const openPrint = (list: SalesInvoiceDoc[], title: string) => {
+  const openPrint = (list: SalesInvoiceDoc[], title: string, withLoadSummary = false) => {
     setPrintDocs(list);
     setPrintTitle(title);
+    // Combined print: the load summary for exactly these invoices prints
+    // first (warehouse picking sheet), then each invoice on its own page.
+    setPrintLoadSummary(
+      withLoadSummary ? buildLoadSummaryFromInvoiceDocs(list, { org: orgBranding }) : null,
+    );
     setShowPrint(true);
+  };
+
+  // Mark (or clear) the already-printed flag. Device-local first so the
+  // badge shows immediately and survives a missing migration / offline
+  // mark call; the API then persists it on the sale for every device.
+  const markPrinted = async (list: SalesInvoiceDoc[], printed: boolean) => {
+    if (list.length === 0) return;
+    const ids = list.map((doc) => doc.transaction_id);
+    const now = new Date().toISOString();
+    const nextLocal = { ...localPrinted };
+    for (const id of ids) {
+      if (printed) nextLocal[id] = now;
+      else delete nextLocal[id];
+    }
+    saveLocalPrinted(nextLocal);
+    // Just-printed invoices untick themselves so the same set is not
+    // printed again by a second tap; re-tick to reprint on purpose.
+    if (printed) setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
+    setDocs((prev) =>
+      prev.map((doc) =>
+        ids.includes(doc.transaction_id)
+          ? {
+              ...doc,
+              printed_at: printed ? now : null,
+              print_count: printed ? (doc.print_count ?? 0) + 1 : 0,
+            }
+          : doc,
+      ),
+    );
+    setMarking(true);
+    try {
+      const res = await authorizedFetch("/api/sales/invoices/printed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transaction_ids: ids, printed }),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.ok && data.persisted) {
+        setPrintedPersisted(true);
+        setMarkMessage(
+          printed
+            ? `${ids.length} invoice(s) marked as already printed.`
+            : `Printed mark cleared for ${ids.length} invoice(s).`,
+        );
+      } else if (data?.ok) {
+        setPrintedPersisted(false);
+        setMarkMessage("Printed mark saved on this device only — it will show on every device once the database update is applied.");
+      } else {
+        setMarkMessage("Printed mark saved on this device; it could not be saved for other devices right now.");
+      }
+    } catch {
+      setMarkMessage("Printed mark saved on this device; it could not be saved for other devices right now.");
+    } finally {
+      setMarking(false);
+    }
   };
 
   const count = docs.length;
@@ -431,49 +571,208 @@ export default function SalesInvoiceGenerator() {
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
             <span className="font-semibold">{count}</span> invoice{count > 1 ? "s" : ""} found for period{" "}
-            <span className="font-semibold">{rangeLabel()}</span>. Use the buttons below to print a single invoice, a
-            salesman&apos;s set, or everything at once.
+            <span className="font-semibold">{rangeLabel()}</span> ·{" "}
+            <span className="font-semibold">{selection.printedIds.length}</span> already printed,{" "}
+            <span className="font-semibold">{selection.unprintedIds.length}</span> not printed yet. Not-printed
+            invoices are ticked for you — tick or untick any invoice, then print the ticked set together with its
+            load summary.
           </p>
-          {groupedBySalesman.map((sm) => (
+
+          {/* Tick-selection bar */}
+          <div className="space-y-3 rounded border border-border bg-muted/30 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-foreground">
+                {selection.selectedCount} selected · <span className="tabular-nums">{fmt(selection.selectedTotal)}</span>
+                {selection.selectedPrintedCount > 0
+                  ? ` · ${selection.selectedPrintedCount} already printed`
+                  : ""}
+              </span>
+              <div className="flex-1" />
+              <div role="group" aria-label="Show invoices" className="flex flex-wrap gap-1.5">
+                {([
+                  { key: "all" as const, label: `All (${count})` },
+                  { key: "unprinted" as const, label: `Not printed (${selection.unprintedIds.length})` },
+                  { key: "printed" as const, label: `Already printed (${selection.printedIds.length})` },
+                ]).map((option) => (
+                  <button
+                    key={option.key}
+                    type="button"
+                    aria-pressed={printedFilter === option.key}
+                    onClick={() => setPrintedFilter(option.key)}
+                    className={`min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      printedFilter === option.key
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-foreground hover:bg-muted"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedIds(visibleDocs.map((doc) => doc.transaction_id))}
+                className="min-h-11 rounded border border-border bg-card px-3 text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Select shown
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(selection.unprintedIds)}
+                className="min-h-11 rounded border border-border bg-card px-3 text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Select not printed
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                disabled={selection.selectedCount === 0}
+                className="min-h-11 rounded border border-border bg-card px-3 text-sm text-foreground hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Clear ticks
+              </button>
+              <div className="flex-1" />
+              <button
+                type="button"
+                disabled={selection.selectedCount === 0 || marking}
+                onClick={() => void markPrinted(selectedDocs, true)}
+                className="min-h-11 rounded border border-success px-3 text-sm font-medium text-success hover:bg-success-light disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Mark selected printed
+              </button>
+              <button
+                type="button"
+                disabled={selection.selectedPrintedCount === 0 || marking}
+                onClick={() =>
+                  void markPrinted(
+                    selectedDocs.filter((doc) => isInvoicePrinted(doc, localPrinted)),
+                    false,
+                  )
+                }
+                className="min-h-11 rounded border border-border bg-card px-3 text-sm text-foreground hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Clear printed mark
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={selection.selectedCount === 0}
+                onClick={() =>
+                  openPrint(
+                    selectedDocs,
+                    `Load summary + ${selection.selectedCount} invoice(s)`,
+                    true,
+                  )
+                }
+                className="min-h-11 rounded bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Print selected + load summary ({selection.selectedCount})
+              </button>
+              <button
+                type="button"
+                disabled={selection.selectedCount === 0}
+                onClick={() => openPrint(selectedDocs, `Selected invoices (${selection.selectedCount})`)}
+                className="min-h-11 rounded border border-primary px-5 text-sm font-medium text-primary hover:bg-primary/5 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Print selected only
+              </button>
+              {printedPersisted === false && (
+                <span className="text-xs text-muted-foreground">
+                  Already-printed marks are saved on this device only until the database update is applied.
+                </span>
+              )}
+            </div>
+            {markMessage && <p className="text-sm text-muted-foreground">{markMessage}</p>}
+          </div>
+
+          {visibleDocs.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              {printedFilter === "printed"
+                ? "No invoice in this list has been printed yet."
+                : "Every invoice in this list is already printed."}
+            </p>
+          )}
+
+          {groupedBySalesman.map((sm) => {
+            const groupIds = sm.docs.map((doc) => doc.transaction_id);
+            const groupSelected = groupIds.filter((id) => selectedIds.includes(id)).length;
+            return (
             <div key={sm.salesman_id} className="overflow-hidden rounded border border-border">
               <div className="flex flex-wrap items-center justify-between gap-2 bg-primary/5 px-4 py-2">
-                <span className="text-sm font-semibold text-foreground">{sm.salesman_name}</span>
+                <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={groupSelected === groupIds.length && groupIds.length > 0}
+                    ref={(el) => {
+                      if (el) el.indeterminate = groupSelected > 0 && groupSelected < groupIds.length;
+                    }}
+                    onChange={() => setSelectedIds(toggleGroupSelection(selectedIds, groupIds))}
+                    className="h-5 w-5 accent-primary"
+                    aria-label={`Select all of ${sm.salesman_name}'s invoices`}
+                  />
+                  {sm.salesman_name}
+                </label>
                 <div className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">{sm.docs.length} invoice{sm.docs.length > 1 ? "s" : ""}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {groupSelected}/{sm.docs.length} selected · {sm.docs.length} invoice{sm.docs.length > 1 ? "s" : ""}
+                  </span>
                   <button
                     type="button"
                     onClick={() => openPrint(sm.docs, t('sell.invoiceGen.printTitle').replace('{name}', sm.salesman_name).replace('{count}', String(sm.docs.length)))}
-                    className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5"
+                    className="min-h-11 rounded border border-primary px-3 text-xs text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     Print {sm.salesman_name}&apos;s Invoices
                   </button>
                 </div>
               </div>
               <ul className="divide-y divide-border">
-                {sm.docs.map((doc) => (
+                {sm.docs.map((doc) => {
+                  const printedAt = invoicePrintedAt(doc, localPrinted);
+                  const printed = isInvoicePrinted(doc, localPrinted);
+                  return (
                   <li key={doc.transaction_id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm text-foreground/80">
-                    <div>
+                    <label className="flex min-h-11 flex-wrap items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(doc.transaction_id)}
+                        onChange={() => toggle(selectedIds, doc.transaction_id, setSelectedIds)}
+                        className="h-5 w-5 accent-primary"
+                        aria-label={`Select invoice ${doc.invoice_number}`}
+                      />
                       <span className="font-medium text-foreground">Invoice {doc.invoice_number}</span>
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {doc.sale_date ?? "—"} · {doc.customer_name}
+                      <span className="text-xs text-muted-foreground">
+                        {doc.sale_date ?? "—"} · {doc.shop_name ? `${doc.shop_name} (${doc.customer_name})` : doc.customer_name}
                         {doc.customer_city ? ` · ${doc.customer_city}` : ""}
+                        {` · ${doc.lines.length} item${doc.lines.length === 1 ? "" : "s"}`}
                       </span>
-                    </div>
+                      {printed && (
+                        <span className="rounded-full bg-success-light px-2 py-1 text-xs font-medium text-success">
+                          Already printed
+                          {printedAt ? ` · ${printedAt.slice(0, 10)}` : ""}
+                          {(doc.print_count ?? 0) > 1 ? ` · ${doc.print_count} times` : ""}
+                        </span>
+                      )}
+                    </label>
                     <div className="flex items-center gap-2">
                       <span className="tabular-nums">{fmt(doc.grand_total)}</span>
                       <button
                         type="button"
                         onClick={() => openPrint([doc], `Invoice ${doc.invoice_number}`)}
-                        className="rounded border border-primary px-3 py-1 text-xs text-primary hover:bg-primary/5"
+                        className="min-h-11 rounded border border-primary px-3 text-xs text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         Print
                       </button>
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -494,12 +793,36 @@ export default function SalesInvoiceGenerator() {
                 >
                   Close
                 </button>
-                <button onClick={() => window.print()} className="rounded bg-primary px-4 py-2 text-sm text-white">
+                <button
+                  onClick={() => {
+                    window.print();
+                    // Printing marks these invoices already printed, so the
+                    // next Generate leaves them unticked. If the print was
+                    // cancelled or jammed, "Clear printed mark" undoes it.
+                    void markPrinted(printDocs, true);
+                  }}
+                  className="min-h-11 rounded bg-primary px-4 py-2 text-sm text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   Print / Save PDF
                 </button>
               </div>
             </div>
+            <p className="px-4 pb-3 text-xs text-muted-foreground print:hidden">
+              Printing marks {printDocs.length} invoice(s) as already printed
+              {printLoadSummary ? ", with the load summary for the ticked invoices first" : ""}. Cancelled or
+              jammed? Close this and use “Clear printed mark” on the ticked invoices.
+            </p>
             <div className="p-6 print:p-0">
+              {printLoadSummary && (
+                <div style={{ pageBreakAfter: printDocs.length > 0 ? "always" : undefined }}>
+                  <LoadFormDocument
+                    summary={printLoadSummary}
+                    template={loadTemplate}
+                    salesmanLabels={[...new Set(printDocs.map((doc) => doc.salesman_name))].join(", ")}
+                    rangeLabel={rangeLabel()}
+                  />
+                </div>
+              )}
               {printDocs.map((doc, i) => (
                 <div key={doc.transaction_id} style={{ pageBreakAfter: i < printDocs.length - 1 ? "always" : undefined }}>
                   <SalesInvoiceDocument doc={doc} template={template} rangeLabel={rangeLabel()} saleFooterText={saleFooterText} />
@@ -541,7 +864,7 @@ export default function SalesInvoiceGenerator() {
           docType={customizerDocType}
           previewRenderer={(t) =>
             customizerDocType === "retail_receipt" ? (
-              <POSReceiptPreview receipt={sampleReceipt} template={t} />
+              <POSReceiptPreview receipt={sampleReceipt} template={t} saleFooterText={saleFooterText} />
             ) : (
               <SalesInvoiceDocument
                 doc={previewDoc}
@@ -610,6 +933,11 @@ const previewDoc: SalesInvoiceDoc = {
   customer_phone: null,
   salesman_id: "preview-salesman",
   salesman_name: "Mohammad Aslam",
+  delivery_status: "undelivered",
+  loaded_at: null,
+  delivered_at: null,
+  load_vehicle_number: null,
+  load_driver_name: null,
   org_name: "Aankh Distributors",
   org_address: "Main Bazaar, Faisalabad",
   org_phone: "0300-1234567",

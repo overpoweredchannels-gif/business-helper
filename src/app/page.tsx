@@ -1,5 +1,10 @@
 "use client";
 
+// Styled signed-out gate (same auth frame as /login) instead of the old
+// bare text page shown after sign-out.
+import "./(auth)/auth.css";
+import { SignedOutGate } from "@/components/branding/SignedOutGate";
+
 import { entryNavigationHandlers, focusNextEntryField } from "@/components/invoices/entry-navigation";
 import { PhoneWithCode } from "@/components/customers/PhoneWithCode";
 import { initKeyboardModality, wasLastInputKeyboard } from "@/lib/keyboard-modality";
@@ -70,6 +75,7 @@ import {
 } from "@/lib/offline/identity-cache";
 import { shouldRunProvision } from "@/lib/offline/desktop-provision";
 import { computeCreditAllocationsByTransaction, computeReturnedValueBySalesTransaction, summarizeCustomerCredit } from "@/lib/sales/returns-offset";
+import { filterSaleHistory, getSaleHistoryRange } from "@/lib/sales/sale-history-period";
 import { computeRefundSettlement, paidAllocatedForRefund } from "@/lib/sales/refund-settlement";
 import type { CustomerCreditRow } from "@/lib/accounting/customer-credit-read";
 import { pickerCustomersFromVisible, visibleCustomersForActor } from "@/lib/sales/visible-customers";
@@ -77,6 +83,8 @@ import { creditBalanceTimeline } from "@/lib/sales/credit-balance";
 import { formatProductsSummary, getPaymentStatusBadgeKind, getSalesPaymentStatusKind, paymentStatusBadgeClass } from "@/lib/history/payment-status";
 import { excludeVoidedPayments, historyAmountsForPayment, isVoidedPayment } from "@/lib/payments/voided-payments";
 import { computeFifoInventoryValuation, FIFO_VALUATION_CUTOVER } from "@/lib/inventory/valuation";
+import { brandsForCategory } from "@/lib/inventory/cards";
+import { filterSortProducts, resolveOversellingPolicy, sellingPriceWarning, type ProductSort, type ProductStatusFilter } from "@/lib/products/catalog-filters";
 import { BarcodeInput } from "@/components/invoices/BarcodeInput";
 import { useScannerCapture } from "@/components/invoices/scanner-capture";
 import { addBarcodeLine, addScannedLine } from "@/lib/invoices/barcode";
@@ -145,7 +153,6 @@ import { readJsonBody } from "@/lib/tradeos/safe-json";
 import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-review-outcome";
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
-import SaleHistoryViews from "@/components/sales/SaleHistoryViews";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
 import { cn } from "@/lib/utils";
 import { useSetupCompletion } from "@/lib/setup/use-setup-completion";
@@ -154,8 +161,10 @@ import { useDashboardWidgets } from "@/lib/preferences/use-dashboard-widgets";
 import { DASHBOARD_SECTION_DRAG_TYPE, dashboardSectionCardDefinition, dashboardSectionWidgetId } from "@/lib/dashboard/section-cards";
 import { DashboardReadTracker, dashboardReadSources, deriveDashboardMetricLastSuccessAt, deriveDashboardMetricStates, emptyDashboardSourceStates, runDashboardSourceRead, shouldRetryAuthForNotLoadedReads, type DashboardReadSource } from "@/lib/dashboard/data-read-state";
 import { loadDashboardExpenses } from "@/lib/dashboard/expenses-loader";
+import { activeExpenses, expenseTotals, filterExpenses, findDuplicateExpense, isIncomeExpenseType, isVoidedExpense } from "@/lib/expenses/expense-management";
 import { businessHealthCashFlowStatus, businessHealthProfitMarginStatus, getBusinessHealthScore } from "@/lib/dashboard/health";
 import { buildAssistantKpiBlock, salesLineCogsInMainUnits } from "@/lib/ai/assistant-kpi-block";
+import { summarizeSales, purchaseDueDate, agingBuckets } from "@/lib/reports/consistent-calculation";
 import { formatAiMoney } from "@/lib/ai/ai-money";
 import { buildProfitTrendData, buildRevenueTrendData, profitLineContribution } from "@/lib/dashboard/trends";
 import { activityDay, dashboardRange, inDashboardRange, type DashboardRange } from "@/lib/dashboard/period";
@@ -185,7 +194,7 @@ import type { ChatResponse } from "@/lib/conversation";
 import type { ChatContext } from "@/hooks/useAIChat";
 import { version as appVersion } from "../../package.json";
 import { AIAssistant } from "@/components/ai/AIAssistant";
-import { AiPage, AiQueryPanel, type AiQueryMetric } from "@/components/ai/AiPage";
+import { AiPage, AiQueryPanel, AiTabs, aiConsolidatedSections, type AiQueryMetric } from "@/components/ai/AiPage";
 import { AiVoiceOperator } from "@/components/ai/AiVoiceOperator";
 import {
   buildAssignableRoles,
@@ -205,6 +214,28 @@ import { BusinessRecordsExport } from "@/components/dashboard/BusinessRecordsExp
 import { DashboardQuickSaleWidget } from "@/components/dashboard/DashboardQuickSaleWidget";
 import ImportWizard from "@/components/inventory/ImportWizard";
 import InventoryCards from "@/components/inventory/InventoryCards";
+import { AnalyticsDashboard } from "@/components/analytics/AnalyticsDashboard";
+import { inventoryAnalytics, inventoryAnalyticsLines, isInventorySaleIncluded, movementTrend, type AnalyticsPeriod } from "@/lib/inventory/analytics";
+function fmtQty(n:number){return String(Math.round(n*100)/100);}
+function catsNameFor(id:string|null,cats:{id:string;name:string}[]){const c=cats.find(x=>x.id===id);return c?` › ${c.name}`:"";}
+function brandNameFor(id:string|null,brs:{id:string;name:string}[]){const b=brs.find(x=>String(x.id)===String(id));return b?` › ${b.name}`:"";}
+function PeriodPicker({value,onChange}:{value:AnalyticsPeriod;onChange:(v:AnalyticsPeriod)=>void}){
+  return <div className="flex gap-2" role="group" aria-label="Analytics period">{(["day","week","month"] as AnalyticsPeriod[]).map(v=>
+    <button key={v} type="button" aria-pressed={value===v} onClick={()=>onChange(v)}
+      className={`min-h-11 rounded-lg px-3 py-2 text-sm font-medium capitalize ${value===v?"bg-primary text-primary-foreground":"border border-border hover:bg-muted"}`}>{v}</button>)}</div>;
+}
+function MiniBars({rows}:{rows:{label:string;value:number;display:string}[]}){
+  const max=Math.max(1,...rows.map(r=>Math.abs(r.value)));
+  if(!rows.length) return <p className="text-sm text-muted-foreground">No data yet.</p>;
+  return <div className="space-y-2">{rows.map((r,i)=><div key={i}>
+    <div className="flex justify-between gap-3 text-sm"><span className="truncate">{r.label}</span><span className="tabular-nums text-muted-foreground">{r.display}</span></div>
+    <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${r.value<0?"bg-destructive":"bg-primary"}`} style={{width:`${Math.round(Math.abs(r.value)/max*100)}%`}}/></div>
+  </div>)}</div>;
+}
+function AnalyticsBlock({title,rows}:{title:string;rows:{label:string;value:number;display:string}[]}){
+  return <div><h4 className="mb-2 text-sm font-semibold">{title}</h4><MiniBars rows={rows}/></div>;
+}
+
 import ImportExportSection from "@/components/import-export/ImportExportSection";
 import SetupImportHub from "@/components/import-export/SetupImportHub";
 import LoadFormGenerator from "@/components/sales/LoadFormGenerator";
@@ -741,6 +772,7 @@ export default function Home() {
   const [trackExpiry, setTrackExpiry] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [inventoryProductEditorError, setInventoryProductEditorError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const [brandNameState, setBrandName] = useState("");
@@ -762,6 +794,10 @@ export default function Home() {
   const [products, setProducts] = useState<Product[]>([]);
   const [archivingProductId, setArchivingProductId] = useState<string | null>(null);
   const [productSearch, setProductSearch] = useState("");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("");
+  const [productBrandFilter, setProductBrandFilter] = useState("");
+  const [productStatusFilter, setProductStatusFilter] = useState<ProductStatusFilter>("all");
+  const [productSort, setProductSort] = useState<ProductSort>("name");
   // Record chosen from the Products suggestion panel, pinned first in the
   // ranked list. Cleared when the query is edited or the scope changes.
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -778,6 +814,7 @@ export default function Home() {
   // Current Stock at creation (2026-10-26): optional opening stock typed
   // in the Add Product form. Create-only — editing never rewrites stock.
   const [productCurrentStock, setProductCurrentStock] = useState("");
+  const [productAddStock, setProductAddStock] = useState("");
   // Focus signal for the Add Product barcode box (bumped after a save or
   // cancel so the next product's scan starts there without a click).
   const [productBarcodeFocusSignal, setProductBarcodeFocusSignal] = useState(0);
@@ -801,8 +838,14 @@ export default function Home() {
         }));
     // A record chosen from the suggestion panel keeps its identity: it is
     // pinned first even when several records share its name.
-    return pinSelectedFirst(ranked, selectedProductId, (product) => String(product.id));
-  }, [productSearch, products, brandNameById, categoryNameById, selectedProductId]);
+    const filtered = filterSortProducts(ranked, {
+      categoryId: productCategoryFilter || null,
+      brandId: productBrandFilter || null,
+      status: productStatusFilter,
+      sort: productSort,
+    });
+    return pinSelectedFirst(filtered, selectedProductId, (product) => String(product.id));
+  }, [productSearch, products, brandNameById, categoryNameById, selectedProductId, productCategoryFilter, productBrandFilter, productStatusFilter, productSort]);
 
   // Suggestion-panel data for the Products section search field: one pass over
   // the already-authorized product list. Tenant/role/permission filtering stays
@@ -1097,6 +1140,8 @@ export default function Home() {
   // one, and failures are distinguishable from an empty catalog.
   const productsReadStatus = dashboardSourceStates.products.status;
   const customersReadStatus = dashboardSourceStates.customers.status;
+  const suppliersReadStatus = dashboardSourceStates.suppliers.status;
+  const salesHistoryReadStatus = dashboardSourceStates["sales-transactions"].status;
   const productsLoading = productsReadStatus === "loading" || productsReadStatus === "not-loaded";
   const profileLoadRequestRef = useRef(0);
   const authCheckRequestRef = useRef(0);
@@ -1188,8 +1233,13 @@ export default function Home() {
     can_void_supplier_payments: false,
   });
   const [inventoryTransactions, setInventoryTransactions] = useState<InventoryTransaction[]>([]);
-  const [inventoryTransactionsLoading, setInventoryTransactionsLoading] = useState(false);
+  const [inventoryTransactionsLoading, setInventoryTransactionsLoading] = useState(true);
+  const [inventoryTransactionsError, setInventoryTransactionsError] = useState(false);
   const [inventoryTab, setInventoryTab] = useState<"dashboard" | "adjustments" | "ledger" | "import">("dashboard");
+  const [inventoryPeriod, setInventoryPeriod] = useState<AnalyticsPeriod>("month");
+  const [inventoryMovementsOpen, setInventoryMovementsOpen] = useState(false);
+  const [inventoryAnalyticsOpen, setInventoryAnalyticsOpen] = useState(false);
+  const [inventoryProductEditor, setInventoryProductEditor] = useState<null | { categoryId: string | null; brandId: string | null; productId: string | null }>(null);
   const [adjustmentProductId, setAdjustmentProductId] = useState("");
   const [adjustmentDirection, setAdjustmentDirection] = useState<"in" | "out">("in");
   const [adjustmentQuantity, setAdjustmentQuantity] = useState("");
@@ -1477,7 +1527,7 @@ export default function Home() {
           handleSectionChange("business-settings", settingsTarget);
           return;
         }
-        if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId)) {
+        if (navigationItems.some((item) => item.id === hash) || legacyEmployeeSections.includes(hash as SectionId) || aiConsolidatedSections.includes(hash as typeof aiConsolidatedSections[number]) || hash === "ai-business-query") {
           if (hash === "purchases" || hash === "supplier-payments" || hash === "supplier-ledger") {
             setSupplierTab(hash === "purchases" ? "purchases" : hash === "supplier-payments" ? "payments" : "ledger");
             handleSectionChange("suppliers");
@@ -2961,13 +3011,12 @@ export default function Home() {
     }
 
     await readDashboardSource("brands", orgId, async () => {
-      const { data, error } = await supabase
-        .from("brands")
-        .select("id, name")
-        .eq("organization_id", orgId)
-        .order("name", { ascending: true });
+      const query = (cols: string) => supabase.from("brands").select(cols).eq("organization_id", orgId).order("name", { ascending: true });
+      let { data, error } = await query("id, name, category_id, overselling_policy");
+      if (error) ({ data, error } = await query("id, name, category_id"));
+      if (error) ({ data, error } = await query("id, name")); // pre-migration fallback
       if (error) throw error;
-      return data ?? [];
+      return (data ?? []) as unknown as Brand[];
     }, setBrands, (error) => console.error("Supabase fetch brands error:", error));
     setBrandsLoading(false);
   };
@@ -3824,23 +3873,8 @@ export default function Home() {
       ? safeNumber(product.current_stock)
       : 0;
   };
-  const getEffectiveOversellingPolicy = (product: Product): "allow" | "block" => {
-    if (product.overselling_policy === "allow" || product.overselling_policy === "block") {
-      return product.overselling_policy;
-    }
-    let categoryId = product.category_id;
-    let hops = 0;
-    while (categoryId && hops < 20) {
-      const category = categories.find((c) => String(c.id) === String(categoryId));
-      if (!category) break;
-      if (category.overselling_policy === "allow" || category.overselling_policy === "block") {
-        return category.overselling_policy;
-      }
-      categoryId = category.parent_category_id;
-      hops += 1;
-    }
-    return currentOrganization?.overselling_policy === "block" ? "block" : "allow";
-  };
+  const getEffectiveOversellingPolicy = (product: Product): "allow" | "block" =>
+    resolveOversellingPolicy(product, brands, categories);
   const getOversellingViolationMessage = (product: Product, quantity: number, unitMode?: string): string | null => {
     if (getEffectiveOversellingPolicy(product) !== "block") return null;
     const available = getAvailableStockForProduct(product.id);
@@ -6790,8 +6824,17 @@ export default function Home() {
       return;
     }
 
-    if (!expenseType) {
+    const resolvedExpenseType = expenseType === "__custom__" ? expenseCustomType.trim() : expenseType;
+    if (!resolvedExpenseType) {
       setExpenseMessage(t('page.errorSelectExpenseType'));
+      return;
+    }
+    if (isIncomeExpenseType(resolvedExpenseType)) {
+      setExpenseMessage("Income is not an expense type.");
+      return;
+    }
+    if (!expenseDate || expenseDate > toDateInputValue(new Date())) {
+      setExpenseMessage("Expense date cannot be in the future.");
       return;
     }
 
@@ -6806,13 +6849,21 @@ export default function Home() {
     }
     // Umair 31 Dec: duplicate purchase expense is not hard-blocked —
     // popup asks; OK adds again, Cancel does not create it.
-    if (selectedExpensePurchaseId && !confirmDuplicatePurchaseExpense(
-      expenses,
-      { expense_type: expenseType, amount, notes: expenseNotes.trim() || null },
+    if (!editingExpenseId && selectedExpensePurchaseId && !confirmDuplicatePurchaseExpense(
+      activeExpenses(expenses),
+      { expense_type: resolvedExpenseType, amount, notes: expenseNotes.trim() || null },
       selectedExpensePurchaseId,
       formatBooksMoney(amount),
       (message) => window.confirm(message),
     )) {
+      setExpenseMessage("Duplicate expense not added.");
+      return;
+    }
+    const duplicateExpense = findDuplicateExpense(expenses, {
+      expense_type: resolvedExpenseType, amount, notes: expenseNotes.trim() || null,
+      expense_date: expenseDate, payment_account_id: expenseAccount?.paymentAccountId ?? null,
+    }, editingExpenseId);
+    if (duplicateExpense && !window.confirm(`This expense is already added: ${resolvedExpenseType} ${formatBooksMoney(amount)} on ${expenseDate}. OK adds it again, Cancel does not create it.`)) {
       setExpenseMessage("Duplicate expense not added.");
       return;
     }
@@ -6822,10 +6873,10 @@ export default function Home() {
 
     const expensePayload = {
       organization_id: currentOrganizationId,
-      expense_type: expenseType,
+      expense_type: resolvedExpenseType,
       amount,
       notes: expenseNotes.trim() || null,
-      expense_date: toDateInputValue(new Date()),
+      expense_date: expenseDate,
       supplier_id: selectedExpenseSupplierId || null,
       customer_id: selectedExpenseCustomerId || null,
       purchase_transaction_id: selectedExpensePurchaseId || null,
@@ -6878,6 +6929,20 @@ export default function Home() {
     }
 
     let expenseData: { id?: string } | null = null;
+    if (editingExpenseId) {
+      const { data, error } = await supabase.from("expenses").update({
+        ...expensePayload, updated_at: new Date().toISOString(), updated_by_profile_id: currentProfile?.id ?? null,
+      }).eq("id", editingExpenseId).eq("organization_id", currentOrganizationId).is("voided_at", null).select("id").single();
+      if (error) { setExpenseMessage(t('page.expenseSaveErr').replace('{error}', error.message)); setExpenseLoading(false); return; }
+      expenseData = data;
+      await fetchExpenses(currentOrganizationId);
+      await createAuditLog({ action: "updated", entity_type: "expense", entity_id: editingExpenseId, entity_label: resolvedExpenseType, description: `Updated expense ${resolvedExpenseType}`, new_values: expensePayload });
+      setExpenseMessage("Expense updated.");
+      setEditingExpenseId(null); setExpenseType(""); setExpenseCustomType(""); setExpenseAmount(""); setExpenseNotes(""); setExpenseDate(toDateInputValue(new Date())); setExpenseAccountId("");
+      setSelectedExpenseSupplierId(""); setSelectedExpenseCustomerId(""); setSelectedExpensePurchaseId(""); setSelectedExpenseSaleId("");
+      setExpenseLoading(false);
+      return;
+    }
     try {
       const approval = await requestBrowserCreateApproval(supabase, "expenses.create", expensePayload, expenseRequestKey);
       if (approval && "approvalRequestId" in approval) {
@@ -6968,12 +7033,12 @@ export default function Home() {
       action: "created",
       entity_type: "expense",
       entity_id: expenseData?.id ?? null,
-      entity_label: expenseType,
+      entity_label: resolvedExpenseType,
       description: selectedExpensePurchaseId
-        ? t('page.createdLinkedExpense').replace('{type}', expenseType)
-        : t('page.createdExpense').replace('{type}', expenseType),
+        ? t('page.createdLinkedExpense').replace('{type}', resolvedExpenseType)
+        : t('page.createdExpense').replace('{type}', resolvedExpenseType),
       new_values: {
-        expense_type: expenseType,
+        expense_type: resolvedExpenseType,
         amount,
         notes: expenseNotes.trim() || null,
         supplier_id: selectedExpenseSupplierId || null,
@@ -6994,8 +7059,11 @@ export default function Home() {
     refreshAiAlertsAfterSave({ kind: "expense", expenseDay: expensePayload.expense_date });
     setExpenseMessage(statusUpdateWarning ?? t('page.expenseSavedOk'));
     setExpenseType("");
+    setExpenseCustomType("");
     setExpenseAmount("");
     setExpenseNotes("");
+    setExpenseDate(toDateInputValue(new Date()));
+    setExpenseAccountId("");
     setSelectedExpenseSupplierId("");
     setSelectedExpenseCustomerId("");
     setSelectedExpensePurchaseId("");
@@ -7003,6 +7071,31 @@ export default function Home() {
     setExpenseLoading(false);
   };
 
+  const startEditExpense = (expense: any) => {
+    if (isVoidedExpense(expense)) return;
+    setEditingExpenseId(expense.id);
+    const known = expenseTypes.includes(expense.expense_type);
+    setExpenseType(known ? expense.expense_type : "__custom__");
+    setExpenseCustomType(known ? "" : expense.expense_type ?? "");
+    setExpenseAmount(String(expense.amount ?? ""));
+    setExpenseNotes(expense.notes ?? "");
+    setExpenseDate(String(expense.expense_date ?? expense.created_at ?? toDateInputValue(new Date())).slice(0,10));
+    setExpenseAccountId(expense.payment_account_id ?? "");
+    setSelectedExpenseSupplierId(expense.supplier_id ?? "");
+    setSelectedExpenseCustomerId(expense.customer_id ?? "");
+    setSelectedExpensePurchaseId(expense.purchase_transaction_id ?? "");
+    setSelectedExpenseSaleId(expense.sales_transaction_id ?? "");
+    document.getElementById("expense-management")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const voidExpense = async (expense: any) => {
+    if (isVoidedExpense(expense) || !window.confirm(`Void this expense? ${expense.expense_type} ${formatBooksMoney(Number(expense.amount || 0))}. It will stay in history but will not count in totals.`)) return;
+    const reason = window.prompt("Void reason (optional)")?.trim() || null;
+    const { error } = await supabase.from("expenses").update({ voided_at: new Date().toISOString(), voided_by_profile_id: currentProfile?.id ?? null, void_reason: reason }).eq("id", expense.id).eq("organization_id", currentOrganizationId).is("voided_at", null);
+    if (error) { setExpenseMessage(error.message); return; }
+    await fetchExpenses(currentOrganizationId);
+    await createAuditLog({ action: "voided", entity_type: "expense", entity_id: expense.id, entity_label: expense.expense_type, description: `Voided expense ${expense.expense_type}`, new_values: { void_reason: reason } });
+    setExpenseMessage("Expense voided. It remains in history and no longer counts in totals.");
+  };
   const handleAddPurchaseExpense = (purchaseId: string, supplierId: string) => {
     setActiveSection("expenses");
     setSelectedExpensePurchaseId(purchaseId);
@@ -7736,11 +7829,13 @@ export default function Home() {
         throw new Error("Offline and no cached sales returns");
       }
 
-      const { data, error } = await supabase
+      const { data, error } = await allPages((from, to) => supabase
         .from("sales_returns")
         .select("*")
         .eq("organization_id", orgId)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to));
 
       if (error) {
         const mirrored = await loadMirror();
@@ -7796,10 +7891,12 @@ export default function Home() {
         throw new Error("Offline and no cached sales return items");
       }
 
-      const { data: returnRows, error: returnsError } = await supabase
+      const { data: returnRows, error: returnsError } = await allPages((from, to) => supabase
         .from("sales_returns")
         .select("id, request_key")
-        .eq("organization_id", orgId);
+        .eq("organization_id", orgId)
+        .order("id", { ascending: true })
+        .range(from, to));
       if (returnsError) {
         const mirrored = await loadMirror();
         if (mirrored) return mergeLocalItems(mirrored, new Set());
@@ -7813,19 +7910,24 @@ export default function Home() {
       );
       if (ids.length === 0) return mergeLocalItems([], syncedRequestKeys);
 
-      const { data, error } = await supabase
-        .from("sales_return_items")
-        .select("*")
-        .in("sales_return_id", ids)
-        .order("created_at", { ascending: true });
-
-      if (error) {
-        const mirrored = await loadMirror();
-        if (mirrored) return mergeLocalItems(mirrored, syncedRequestKeys);
-        throw error;
+      const rows: SalesReturnItem[] = [];
+      for (let index = 0; index < ids.length; index += 500) {
+        const { data, error } = await allPages((from, to) => supabase
+          .from("sales_return_items")
+          .select("*")
+          .in("sales_return_id", ids.slice(index, index + 500))
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to));
+        if (error) {
+          const mirrored = await loadMirror();
+          if (mirrored) return mergeLocalItems(mirrored, syncedRequestKeys);
+          throw error;
+        }
+        rows.push(...(data ?? []));
       }
 
-      const rows = data ?? [];
+      rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
       if (scope && isDesktopApp()) void saveHistoryMirror("sales_return_item", scope, rows);
       noteLedgerMirror("sales_return_item", null, false);
       return mergeLocalItems(rows, syncedRequestKeys);
@@ -7917,6 +8019,18 @@ export default function Home() {
 
   const [salesTransactions, setSalesTransactions] = useState<SalesTransaction[]>([]);
   const [salesLoading, setSalesLoading] = useState(false);
+  const salesHistoryReadStatuses = [
+    salesHistoryReadStatus,
+    dashboardSourceStates["sales-items"].status,
+    dashboardSourceStates["sales-returns"].status,
+    dashboardSourceStates["sales-return-items"].status,
+    customersReadStatus,
+    productsReadStatus,
+  ];
+  const salesHistoryFailed = salesHistoryReadStatuses.includes("failed");
+  const salesHistoryLoading = !salesHistoryFailed && (
+    salesLoading || salesHistoryReadStatuses.some((status) => status === "loading" || status === "not-loaded")
+  );
 
   // Payments
   const [customerPayments, setCustomerPayments] = useState<any[]>([]);
@@ -7929,6 +8043,15 @@ export default function Home() {
   const [expenseAccount, setExpenseAccount] = useState<PostingSelection | null>(null);
   const [expenseAccountError, setExpenseAccountError] = useState<string | null>(null);
   const [expenseNotes, setExpenseNotes] = useState("");
+  const [expenseDate, setExpenseDate] = useState(toDateInputValue(new Date()));
+  const [expenseCustomType, setExpenseCustomType] = useState("");
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [expenseAccountId, setExpenseAccountId] = useState("");
+  const [expenseSearch, setExpenseSearch] = useState("");
+  const [expenseFrom, setExpenseFrom] = useState("");
+  const [expenseTo, setExpenseTo] = useState("");
+  const [expenseCategoryFilter, setExpenseCategoryFilter] = useState("all");
+  const [expenseAccountNames, setExpenseAccountNames] = useState<Record<string,string>>({});
   const [selectedExpenseSupplierId, setSelectedExpenseSupplierId] = useState("");
   const [selectedExpenseCustomerId, setSelectedExpenseCustomerId] = useState("");
   const [selectedExpensePurchaseId, setSelectedExpensePurchaseId] = useState("");
@@ -7937,7 +8060,38 @@ export default function Home() {
   const [expenseMessage, setExpenseMessage] = useState<string | null>(null);
 
   const [fsmReloadKey, setFsmReloadKey] = useState(0);
+  useEffect(() => {
+    let live = true;
+    cloudFetch("/api/identity/organization/payment-accounts").then(async (res) => {
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (!live) return;
+      setExpenseAccountNames(Object.fromEntries((data.accounts ?? []).map((a: any) => [a.id, `${a.displayName}${a.maskedIdentifier ? ` ${a.maskedIdentifier}` : ""}`])));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [currentOrganizationId]);
 
+  const [batchAllocations, setBatchAllocations] = useState<any[]>([]);
+  const [batchAllocKey, setBatchAllocKey] = useState(0);
+  useEffect(() => {
+    if (!currentOrganizationId) { setBatchAllocations([]); return; }
+    let live = true;
+    void allPages((from, to) => supabase.from("inventory_batch_allocations")
+      .select("sales_item_id,sales_transaction_id,product_id,quantity,quantity_restored,unit_cost,cost_unknown")
+      .eq("organization_id", currentOrganizationId).order("id").range(from, to))
+      .then(({ data, error }) => { if (live && !error) setBatchAllocations(data ?? []); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [currentOrganizationId, batchAllocKey]);
+  const fifoLineCogs = (item: any, product?: any): number | null => {
+    const allocs = batchAllocations.filter((a) => String(a.sales_item_id) === String(item.id));
+    if (allocs.length && !allocs.some((a) => a.cost_unknown || a.unit_cost == null)) {
+      const qty = allocs.reduce((sum, a) => sum + safeNumber(a.quantity), 0);
+      if (qty > 0) return allocs.reduce((sum, a) => sum + safeNumber(a.quantity) * safeNumber(a.unit_cost), 0)
+        * (safeNumber(item.quantity) / qty);
+    }
+    return salesLineCogsInMainUnits(item, product);
+  };
   const [selectedCustomerPaymentId, setSelectedCustomerPaymentId] = useState<string | null>(null);
   const [customerPaymentAmount, setCustomerPaymentAmount] = useState("");
   const [customerPaymentNotes, setCustomerPaymentNotes] = useState("");
@@ -8068,8 +8222,10 @@ export default function Home() {
   const [customerPaymentSearch, setCustomerPaymentSearch] = useState("");
   const [salesHistorySearch, setSalesHistorySearch] = useState("");
   const [saleHistoryInvoicePrefill, setSaleHistoryInvoicePrefill] = useState("");
+  const [saleHistoryProductId, setSaleHistoryProductId] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
   const [salesHistoryDateTo, setSalesHistoryDateTo] = useState("");
+  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "week" | "month" | "all" | "custom">("month");
   const [salesHistoryProductSearch, setSalesHistoryProductSearch] = useState("");
   const [salesHistoryPaymentFilter, setSalesHistoryPaymentFilter] = useState("all");
   const [creditWarning, setCreditWarning] = useState<string | null>(null);
@@ -9269,7 +9425,13 @@ export default function Home() {
   const [srMessage, setSrMessage] = useState<string | null>(null);
   const [srError, setSrError] = useState<string | null>(null);
   const [srLoading, setSrLoading] = useState(false);
+  const [srHistorySearch, setSrHistorySearch] = useState("");
+  const [srHistoryStatus, setSrHistoryStatus] = useState("all");
+  const [srHistoryMethod, setSrHistoryMethod] = useState("all");
+  const [srHistoryFrom, setSrHistoryFrom] = useState("");
+  const [srHistoryTo, setSrHistoryTo] = useState("");
   const [settlingId, setSettlingId] = useState<string | null>(null);
+  useEffect(() => { if (salesTab === "returns") setSrReturnDate(toDateInputValue(new Date())); }, [salesTab]);
 
   const [salesReportRange, setSalesReportRange] = useState("this_month");
   const [profitLossStartDate, setProfitLossStartDate] = useState(currentMonthRange.start);
@@ -9545,6 +9707,7 @@ export default function Home() {
 
   const canAccessSection = (sectionId: SectionId) => {
     if (sectionId === "dashboard") return true;
+    if ((aiConsolidatedSections as readonly string[]).includes(sectionId) || sectionId === "ai-business-query" || sectionId === "security-check") return isOwner();
     if (isOwner()) return true;
     if (sectionId === "customers") return false;
     if (sectionId === "suppliers" && workspaceAccess?.mode !== "wizard" && workspaceAccess?.mode !== "legacy") return false;
@@ -9562,7 +9725,7 @@ export default function Home() {
   };
   const canManageCustomers = isOwner();
   const visibleNavigationItems = useMemo(
-    () => navigationItems.filter((item) => !["customer-credit", "customer-payments", "products", "brands", "categories", "purchases", "supplier-payments", "supplier-ledger"].includes(item.id) && (item.id === "suppliers" ? (canAccessSection("suppliers") || canAccessSection("purchases") || canAccessSection("supplier-payments") || canAccessSection("supplier-ledger")) : canAccessSection(item.id))),
+    () => navigationItems.filter((item) => !["customer-credit", "customer-payments", "brands", "categories", "purchases", "supplier-payments", "supplier-ledger"].includes(item.id) && (item.id === "suppliers" ? (canAccessSection("suppliers") || canAccessSection("purchases") || canAccessSection("supplier-payments") || canAccessSection("supplier-ledger")) : canAccessSection(item.id))),
     // canAccessSection uses the server access mode, current role and legacy row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentProfile?.role, currentStaffPermission, workspaceAccess],
@@ -10474,7 +10637,7 @@ export default function Home() {
           throw new Error("Offline and no cached sales items");
         }
         try {
-          const { data, error } = await query;
+          const { data, error } = await allPages((from, to) => query.range(from, to));
           if (error) throw error;
           const rows = data ?? [];
           if (scope && isDesktopApp()) void saveHistoryMirror("sales_item", scope, rows);
@@ -10495,10 +10658,13 @@ export default function Home() {
     const orgId = organizationId ?? currentOrganizationId;
     if (!orgId) {
       setInventoryTransactions([]);
+      setInventoryTransactionsLoading(false);
+      setInventoryTransactionsError(false);
       return;
     }
 
     setInventoryTransactionsLoading(true);
+    setInventoryTransactionsError(false);
     const { data, error } = await allPages((from, to) => supabase
       .from("inventory_transactions")
       .select("id, organization_id, product_id, movement_type, quantity_delta, reason, batch_number, expiry_date, reference_type, reference_id, created_by, created_at")
@@ -10508,10 +10674,12 @@ export default function Home() {
     setInventoryTransactionsLoading(false);
 
     if (error) {
+      setInventoryTransactionsError(true);
       console.error("Supabase fetch inventory transactions error:", error);
       return;
     }
 
+    setInventoryTransactionsError(false);
     setInventoryTransactions(data ?? []);
   };
 
@@ -10742,13 +10910,17 @@ export default function Home() {
       "sales-transactions",
       orgId,
       async () => {
-        const readSales = (splitColumn: string) => {
-          let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, request_id, provisional_receipt_number" + splitColumn)
+        const readSales = (splitColumn: string, includeRequestId = true) => {
+          const requestIdColumn = includeRequestId ? ", request_id" : "";
+          let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes" + requestIdColumn + ", provisional_receipt_number" + splitColumn)
             .eq("organization_id", orgId)
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true });
           if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
           return query;
         };
+        const readAllSales = (splitColumn: string, includeRequestId = true) =>
+          allPages((from, to) => readSales(splitColumn, includeRequestId).range(from, to));
         // Slice S4 — desktop history reads the SQLite mirror when the
         // network is gone (or the live fetch fails), exactly like the
         // product catalogue does. A mirrored history is stamped with
@@ -10771,17 +10943,14 @@ export default function Home() {
           throw new Error("Offline and no cached sales history");
         }
         try {
-          let { data, error } = await readSales(", split_tender");
+          let { data, error } = await readAllSales(", split_tender");
           if (error?.code === "42703" && error.message.includes("split_tender")) {
-            ({ data, error } = await readSales(""));
+            ({ data, error } = await readAllSales(""));
           }
           if (error?.code === "42703" && error.message.includes("request_id")) {
             // Transitional schema: history must still load (request_id
             // only dedupes pending rows) instead of erroring on save.
-            let query = supabase.from("sales_transactions").select("id, customer_id, invoice_number, created_at, sale_date, payment_type, credit_due_date, credit_limit_snapshot, credit_days_snapshot, total_amount, status, invoice_type, created_by_profile_id, discount_amount, tax_rate, tax_amount, cash_received, change_due, notes, provisional_receipt_number")
-              .eq("organization_id", orgId).order("created_at", { ascending: false });
-            if (actor?.role !== "owner") query = query.eq("created_by_profile_id", actor?.id ?? currentUser?.id ?? "00000000-0000-0000-0000-000000000000");
-            ({ data, error } = await query as any);
+            ({ data, error } = await readAllSales("", false));
           }
           if (error) throw error;
           const rows = (data ?? []) as unknown as SalesTransaction[];
@@ -10802,44 +10971,50 @@ export default function Home() {
 
   };
 
-  const handleAddBrand = async (nameOverride?: string) => {
+  const handleAddBrand = async (nameOverride?: string, categoryId?: string | null) => {
     const brandName = nameOverride ?? brandNameState;
     const validation = validateBrandName(brandName);
     if (!validation.ok) {
-      setBrandError(validation.errors.join(". "));
-      setBrandMessage(null);
-      return;
+      const message = validation.errors.join(". ");
+      setBrandError(message); setBrandMessage(null);
+      return { ok: false, message };
     }
 
-    const duplicateBrand = brands.find((b) => b.name.trim().toLowerCase() === brandName.trim().toLowerCase());
+    const duplicateBrand = brands.find((b) => b.name.trim().toLowerCase() === brandName.trim().toLowerCase() && (!categoryId || !b.category_id || b.category_id === categoryId));
     if (duplicateBrand) {
-      setBrandError(t('page.brandExists'));
-      setBrandMessage(null);
-      return;
+      const message = t('page.brandExists');
+      setBrandError(message); setBrandMessage(null);
+      return { ok: false, message };
     }
 
     if (!requireOrganization("add brand")) {
-      setBrandError(orgNotLoadedMessage);
-      setBrandMessage(null);
-      return;
+      setBrandError(orgNotLoadedMessage); setBrandMessage(null);
+      return { ok: false, message: orgNotLoadedMessage };
     }
 
     setBrandError(null);
     setBrandMessage(null);
     setBrandsLoading(true);
 
-    const { data, error } = await supabase.from("brands").insert({
+    let { data, error } = await supabase.from("brands").insert({
       name: brandName.trim(),
       organization_id: currentOrganizationId,
-    }).select("id").single();
+      ...(categoryId ? { category_id: categoryId } : {}),
+    }).select("id,name,category_id,organization_id,created_at").single();
+    if (error && categoryId) { // pre-migration fallback: brand still saves
+      ({ data, error } = await supabase.from("brands").insert({ name: brandName.trim(), organization_id: currentOrganizationId }).select("id,name,organization_id,created_at").single());
+      if (data) (data as Brand).category_id = categoryId;
+    }
 
     setBrandsLoading(false);
 
-    if (error) {
-      setBrandError(t('page.brandAddFailed'));
+    if (error || !data) {
+      const message = `${t('page.brandAddFailed')}${error?.message ? ` ${error.message}` : ""}`;
+      setBrandError(message);
       console.error("Supabase add brand error:", error);
-      return;
+      return { ok: false, message };
     }
+    setBrands((prev) => prev.some((b) => b.id === data.id) ? prev : [...prev, data as Brand]);
 
     await createAuditLog({
       action: "created",
@@ -10849,11 +11024,28 @@ export default function Home() {
       description: t('page.createdBrand').replace('{name}', brandName),
       new_values: { name: brandName },
     });
-    setBrandMessage(t('page.brandAdded'));
+    const message = t('page.brandAdded');
+    setBrandMessage(message);
     setBrandName("");
-    fetchBrands();
+    await fetchBrands();
+    return { ok: true, message };
   };
 
+  const handleBrandPolicyChange = async (brandId: string, allow: boolean) => {
+    const nextPolicy = allow ? "allow" : "block";
+    const previousBrands = brands;
+    setBrands((prev) => prev.map((b) => (b.id === brandId ? { ...b, overselling_policy: nextPolicy } : b)));
+    const { error } = await supabase.from("brands").update({ overselling_policy: nextPolicy })
+      .eq("id", brandId).eq("organization_id", currentOrganizationId);
+    if (error) {
+      setBrands(previousBrands);
+      setBrandError("Brand overselling setting could not be saved yet. Please try again after the update is applied.");
+      return;
+    }
+    await createAuditLog({ action: "updated", entity_type: "brand", entity_id: brandId,
+      entity_label: previousBrands.find((b) => b.id === brandId)?.name ?? brandId,
+      description: `Overselling ${nextPolicy}`, new_values: { overselling_policy: nextPolicy } });
+  };
   const handleDeleteBrand = async (brandId: string) => {
     setBrandError(null);
     setBrandMessage(null);
@@ -10894,24 +11086,23 @@ export default function Home() {
     const categoryName = nameOverride ?? categoryNameState;
     const validation = validateCategoryName(categoryName);
     if (!validation.ok) {
-      setCategoryError(validation.errors.join(". "));
-      setCategoryMessage(null);
-      return;
+      const message = validation.errors.join(". ");
+      setCategoryError(message); setCategoryMessage(null);
+      return { ok: false, message };
     }
 
     const duplicateCategory = categories.find(
       (c) => c.name.trim().toLowerCase() === categoryName.trim().toLowerCase()
     );
     if (duplicateCategory) {
-      setCategoryError(t('page.categoryExists'));
-      setCategoryMessage(null);
-      return;
+      const message = t('page.categoryExists');
+      setCategoryError(message); setCategoryMessage(null);
+      return { ok: false, message };
     }
 
     if (!requireOrganization("add category")) {
-      setCategoryError(orgNotLoadedMessage);
-      setCategoryMessage(null);
-      return;
+      setCategoryError(orgNotLoadedMessage); setCategoryMessage(null);
+      return { ok: false, message: orgNotLoadedMessage };
     }
 
     setCategoryError(null);
@@ -10926,15 +11117,17 @@ export default function Home() {
           ? categoryOversellingPolicy
           : null,
       organization_id: currentOrganizationId,
-    }).select("id").single();
+    }).select("id,name,parent_category_id,overselling_policy,organization_id,created_at").single();
 
     setCategoriesLoading(false);
 
-    if (error) {
-      setCategoryError(t('page.categoryAddFailed'));
+    if (error || !data) {
+      const message = `${t('page.categoryAddFailed')}${error?.message ? ` ${error.message}` : ""}`;
+      setCategoryError(message);
       console.error("Supabase add category error:", error);
-      return;
+      return { ok: false, message };
     }
+    setCategories((prev) => prev.some((c) => c.id === data.id) ? prev : [...prev, data as Category]);
 
     await createAuditLog({
       action: "created",
@@ -10944,11 +11137,13 @@ export default function Home() {
       description: t('page.createdCategory').replace('{name}', categoryName),
       new_values: { name: categoryName, parent_category_id: parentCategoryId },
     });
-    setCategoryMessage(t('page.categoryAdded'));
+    const message = t('page.categoryAdded');
+    setCategoryMessage(message);
     setCategoryName("");
     setParentCategoryId(null);
     setCategoryOversellingPolicy("inherit");
-    fetchCategories();
+    await fetchCategories();
+    return { ok: true, message };
   };
 
   const handleCategoryPolicyChange = async (categoryId: string, policy: string) => {
@@ -11021,18 +11216,28 @@ export default function Home() {
 
 
   const handleRenameBrand = async (brandId: string, name: string) => {
-    if (!requireOrganization("rename brand")) return;
-    const { error } = await supabase.from("brands").update({ name }).eq("id", brandId).eq("organization_id", currentOrganizationId);
-    if (error) { setBrandError(t('page.brandAddFailed')); return; }
+    if (!requireOrganization("rename brand")) return { ok: false, message: orgNotLoadedMessage };
+    if (brands.some((b) => b.id !== brandId && b.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      const message = t('page.brandExists'); setBrandError(message); return { ok: false, message };
+    }
+    const { error } = await supabase.from("brands").update({ name: name.trim() }).eq("id", brandId).eq("organization_id", currentOrganizationId);
+    if (error) { const message = `${t('page.brandAddFailed')} ${error.message}`; setBrandError(message); return { ok: false, message }; }
+    setBrands((prev) => prev.map((b) => b.id === brandId ? { ...b, name: name.trim() } : b));
     await createAuditLog({ action: "updated", entity_type: "brand", entity_id: brandId, entity_label: name, description: name, new_values: { name } });
-    fetchBrands();
+    await fetchBrands();
+    return { ok: true, message: t('page.brandAdded') };
   };
   const handleRenameCategory = async (categoryId: string, name: string) => {
-    if (!requireOrganization("rename category")) return;
-    const { error } = await supabase.from("categories").update({ name }).eq("id", categoryId).eq("organization_id", currentOrganizationId);
-    if (error) { setCategoryError(t('page.categoryAddFailed')); return; }
+    if (!requireOrganization("rename category")) return { ok: false, message: orgNotLoadedMessage };
+    if (categories.some((c) => c.id !== categoryId && c.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      const message = t('page.categoryExists'); setCategoryError(message); return { ok: false, message };
+    }
+    const { error } = await supabase.from("categories").update({ name: name.trim() }).eq("id", categoryId).eq("organization_id", currentOrganizationId);
+    if (error) { const message = `${t('page.categoryAddFailed')} ${error.message}`; setCategoryError(message); return { ok: false, message }; }
+    setCategories((prev) => prev.map((c) => c.id === categoryId ? { ...c, name: name.trim() } : c));
     await createAuditLog({ action: "updated", entity_type: "category", entity_id: categoryId, entity_label: name, description: name, new_values: { name } });
-    fetchCategories();
+    await fetchCategories();
+    return { ok: true, message: t('page.categoryAdded') };
   };
   const handleArchiveProduct = async (productId: string) => {
     setMessage(null);
@@ -11041,9 +11246,9 @@ export default function Home() {
       setError(orgNotLoadedMessage);
       return;
     }
-    setArchivingProductId(productId);
-
     const productToArchive = products.find((product) => product.id === productId);
+    if (!window.confirm(`Archive ${productToArchive?.name ?? "this product"}? It will move to Archived and stop appearing in sales. You can find it with the Archived filter.`)) return;
+    setArchivingProductId(productId);
     const { error } = await supabase
       .from("products")
       .update({ is_active: false })
@@ -11075,8 +11280,9 @@ export default function Home() {
         : null,
       new_values: { is_active: false },
     });
+    setProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, is_active: false } : p)));
     setMessage(t('page.productArchived'));
-    fetchProducts();
+    await fetchProducts();
   };
 
   const handleAddCustomer = async () => {
@@ -13573,15 +13779,14 @@ export default function Home() {
         .reduce((a, i) => a + Math.max(0, safeNumber(i.quantity) * safeNumber(i.unit_price) - safeNumber(i.discount)), 0);
       return sum + Math.max(0, lineTotal - safeNumber(r.refund_amount));
     }, 0);
-  const srRefundAmount = srRefundValid
-    ? computeRefundSettlement({
-        invoiceTotal: safeNumber(srInvoiceForRefund?.total_amount),
-        paidAllocated: srPaidAllocated,
-        priorReturnOffset: srPriorReturnOffset,
-        returnValue: srReturnValue,
-        method: srRefundMethod,
-      }).refundPayable
-    : 0;
+  const srSettlement = computeRefundSettlement({
+    invoiceTotal: safeNumber(srInvoiceForRefund?.total_amount),
+    paidAllocated: srPaidAllocated,
+    priorReturnOffset: srPriorReturnOffset,
+    returnValue: srReturnValue,
+    method: srRefundMethod,
+  });
+  const srRefundAmount = srRefundValid ? srSettlement.refundPayable : 0;
   const srRefundIsFull = srLines.length > 0 && srLines.every(line =>
     line.available == null || Number(line.quantity || 0) >= Number(line.available));
   const handleCreateSalesReturn = async () => {
@@ -13664,6 +13869,10 @@ export default function Home() {
         });
       }
     };
+    const refreshAfterReturn = async () => {
+      await Promise.all([fetchSalesReturns(), fetchSalesReturnItems(), fetchCustomers(), fetchCustomerPayments(), fetchSalesTransactions()]);
+      await fetchInventoryTransactions(); await fetchProducts(); setBatchAllocKey((k) => k + 1);
+    };
     const resetSalesReturnForm = async () => {
       setSrCustomerId("");
       setSrSalesTransactionId("");
@@ -13672,7 +13881,7 @@ export default function Home() {
       setSrReturnReason("");
       setSrRefundMethod("cash"); setSrRefundAccountId(null);
       setSrLines([]);
-      await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
+      await refreshAfterReturn();
     };
     if (isDesktopApp() && typeof navigator !== "undefined" && !navigator.onLine) {
       const savedRow = await saveSalesReturnLocally();
@@ -13771,7 +13980,7 @@ export default function Home() {
       setSrReturnReason("");
       setSrRefundMethod("cash"); setSrRefundAccountId(null);
       setSrLines([]);
-      await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
+      await Promise.all([fetchSalesReturns(), fetchSalesReturnItems(), fetchCustomers(), fetchCustomerPayments(), fetchSalesTransactions()]);
       await fetchInventoryTransactions();
       await fetchProducts();
     } catch (err) {
@@ -13831,7 +14040,7 @@ export default function Home() {
       refreshAiAlertsAfterSave({ kind: "sales_return", customerId: salesReturn.customer_id });
       setSrMessage(t('page.salesReturnCancelled'));
       setSrError(null);
-      await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
+      await Promise.all([fetchSalesReturns(), fetchSalesReturnItems(), fetchCustomers(), fetchCustomerPayments(), fetchSalesTransactions()]);
       await fetchInventoryTransactions();
       await fetchProducts();
       await fetchAuditLogs(currentOrganizationId);
@@ -13852,7 +14061,7 @@ export default function Home() {
     setSettlingId(null);
     if (error) { setSrError(error.message); return; }
     setSrMessage(t('sell.markRecovered'));
-    await Promise.all([fetchSalesReturns(), fetchSalesReturnItems()]);
+    await Promise.all([fetchSalesReturns(), fetchSalesReturnItems(), fetchCustomers(), fetchCustomerPayments(), fetchSalesTransactions()]);
   };
   const handleSettlePurchaseExpense = async (expenseId: string) => {
     if (!currentOrganizationId || settlingId) return;
@@ -13905,13 +14114,16 @@ export default function Home() {
         <tbody>${lineRowsHtml}</tbody>
       </table>
       <div class="summary">
-        <p><strong>Refund total:</strong> ${escapeHtml(formatBooksMoney(salesReturn.refund_amount != null ? safeNumber(salesReturn.refund_amount) : lineItems.reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0)))}</p>
-        <p><strong>Refund method:</strong> ${escapeHtml(refundMethodLabel(salesReturn.refund_method))}${salesReturn.refund_status === "reversed" ? " (reversed)" : ""}</p>
+        <p><strong>Return value:</strong> ${escapeHtml(formatBooksMoney(safeNumber((salesReturn as any).return_value) || lineItems.reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0)))}</p>
+        <p><strong>Applied to invoice balance:</strong> ${escapeHtml(formatBooksMoney(safeNumber((salesReturn as any).settlement_applied_amount)))}</p>
+        <p><strong>Refund payable:</strong> ${escapeHtml(formatBooksMoney(salesReturn.refund_amount != null ? safeNumber(salesReturn.refund_amount) : 0))}</p>
+        <p><strong>Refund method:</strong> ${escapeHtml(refundMethodLabel(salesReturn.refund_method))}${salesReturn.refund_status === "reversed" ? " (reversed)" : ""}${(salesReturn as any).refund_payment_account_id ? ` · ${escapeHtml(expenseAccountNames[String((salesReturn as any).refund_payment_account_id)] ?? "Saved account")}` : salesReturn.refund_method === "cash" ? " · Cash" : ""}</p>
+        ${salesReturn.status === "cancelled" ? `<p><strong>Cancelled return:</strong> this return was cancelled, stock and customer balance were restored, and any refund already paid stays recovery-pending until marked recovered.</p>` : ""}
         ${(() => { const dq = lineItems.filter((i) => (i as { condition?: string }).condition === "damaged").reduce((s, i) => s + safeNumber(i.quantity), 0); return dq > 0 ? `<p><strong>${escapeHtml(t('sell.damagedQty').replace('{qty}', String(dq)))}</strong></p>` : ""; })()}
         ${salesReturn.sales_transaction_id ? `<p><strong>Source invoice:</strong> ${escapeHtml(salesTransactions.find((tx) => tx.id === salesReturn.sales_transaction_id)?.invoice_number ?? "-")}</p>` : ""}
       </div>
       ${salesReturn.reason ? `<div class="summary"><p><strong>${t('sell.reasonLabel')}:</strong> ${escapeHtml(salesReturn.reason)}</p></div>` : ""}
-      ${businessPrintFooterHtml("sale")}`
+      ${invoiceFooterHtml("sale", salesReturn.status === "cancelled" ? "This sales return was cancelled — please keep this copy for your records." : "Thank you — your return has been recorded. Please keep this copy for your records.")}`
     );
   };
 
@@ -14307,63 +14519,51 @@ export default function Home() {
     overdue: t('sell.statusOverdue'),
     returned: t('buy.returnedLabel'),
   };
-  const filteredSalesTransactions = (() => {
+  const saleHistoryTimeZone = getActiveTimeZone() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const saleHistoryRange = getSaleHistoryRange(
+    salesHistoryPeriod,
+    salesHistoryDateFrom,
+    salesHistoryDateTo,
+    new Date(),
+    saleHistoryTimeZone,
+  );
+  const filteredSalesTransactions = filterSaleHistory(historyTransactions, {
+    range: saleHistoryRange,
+    timeZone: saleHistoryTimeZone,
+    statusFilter: salesHistoryPaymentFilter,
+    statusOf: getSalesTransactionPaymentStatus,
+    matchesSearch: (tx) => {
     const searchTerm = salesHistorySearch.trim().toLowerCase();
-    // Slice S4: the history display list (live/mirrored rows + pending
-    // queue sales on desktop). The filter and sort are the same as
-    // before — only the source list changed.
-    return historyTransactions
-      .filter((tx) => {
-        if (searchTerm) {
-          const customer = customers.find((c) => c.id === tx.customer_id);
-          const customerName = (customer?.customer_name ?? "").toLowerCase();
-          const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
-          // Slice S4: the search also matches a synced row's linked
-          // provisional number, so a bill is findable by its L-number
-          // after sync (decision 2).
-          const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
-          const returnNumbers = salesReturns
-            .filter((r) => String(r.sales_transaction_id) === String(tx.id))
-            .map((r) => (r.return_number ?? "").toLowerCase());
-          if (
-            !customerName.includes(searchTerm) &&
-            !invoiceNumber.includes(searchTerm) &&
-            !provisionalNumber.includes(searchTerm) &&
-            !returnNumbers.some((n) => n.includes(searchTerm))
-          ) {
-            return false;
-          }
-        }
-        const saleDate = getDateOnly(tx.sale_date) ?? getDateOnly(tx.created_at) ?? "";
-        if (salesHistoryDateFrom && saleDate && saleDate < salesHistoryDateFrom) return false;
-        if (salesHistoryDateTo && saleDate && saleDate > salesHistoryDateTo) return false;
-        if (salesHistoryProductSearch.trim()) {
-          const productName = (salesHistoryProductSearch.trim().toLowerCase());
-          const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
-          const matches = txItems.some((item) => {
-            const product = products.find((p) => String(p.id) === String(item.product_id));
-            return (product?.name ?? "").toLowerCase().includes(productName);
-          });
-          if (!matches) return false;
-        }
-        // Payment status uses the same single source of truth as the row
-        // badge (getSalesTransactionPaymentStatus), so a fully returned
-        // sale matches "returned" and never "paid" here.
+      if (searchTerm) {
+        const customer = customers.find((c) => c.id === tx.customer_id);
+        const customerName = (customer?.customer_name ?? "").toLowerCase();
+        const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
+        const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
+        const returnNumbers = salesReturns
+          .filter((r) => String(r.sales_transaction_id) === String(tx.id))
+          .map((r) => (r.return_number ?? "").toLowerCase());
         if (
-          salesHistoryPaymentFilter !== "all" &&
-          getSalesTransactionPaymentStatus(tx) !== salesHistoryPaymentFilter
-        ) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        // Match the timestamp displayed on the history card.
-        const time = (value: string) => Date.parse(value) || 0;
-        return time(b.created_at) - time(a.created_at) ||
-          b.invoice_number.localeCompare(a.invoice_number, undefined, { numeric: true });
-      });
-  })();
+          !customerName.includes(searchTerm) &&
+          !invoiceNumber.includes(searchTerm) &&
+          !provisionalNumber.includes(searchTerm) &&
+          !returnNumbers.some((n) => n.includes(searchTerm))
+        ) return false;
+      }
+      const productSearch = salesHistoryProductSearch.trim().toLowerCase();
+      if (productSearch) {
+        const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
+        if (!txItems.some((item) => {
+          const product = products.find((p) => String(p.id) === String(item.product_id));
+          return (product?.name ?? "").toLowerCase().includes(productSearch);
+        })) return false;
+      }
+      return true;
+    },
+  });
+  const filteredSalesTotal = filteredSalesTransactions.reduce(
+    (total, transaction) => total + safeNumber(transaction.total_amount),
+    0,
+  );
   // Credit balance timeline (2026-11-16): per customer, what they owed
   // before each credit invoice and what they owe after it. The
   // remainder per invoice is the same figure the history badge shows
@@ -15030,7 +15230,7 @@ export default function Home() {
             <option value="all">{t('buy.allSuppliers')}</option>
             {suppliers.map((supplier) => (
               <option key={supplier.id} value={supplier.id}>
-                {supplier.supplier_name}
+                {supplier.supplier_name} <span aria-hidden="true">›</span><span className="ml-2 text-xs font-medium text-primary">View supplier profile ›</span>
               </option>
             ))}
           </select>
@@ -15260,7 +15460,9 @@ export default function Home() {
 
   // Inventory calculations per product
   const purchaseTransactionIds = purchaseTransactions.map((tx) => tx.id);
-  const salesTransactionIds = salesTransactions.map((tx) => tx.id);
+  const salesTransactionIds = salesTransactions
+    .filter((tx) => isInventorySaleIncluded(tx.status))
+    .map((tx) => tx.id);
   const filteredPurchaseItems = purchaseItems.filter((pi) => purchaseTransactionIds.includes(pi.purchase_transaction_id));
   const filteredSalesItems = salesItems.filter((si) => salesTransactionIds.includes(si.sales_transaction_id));
 
@@ -15294,15 +15496,22 @@ export default function Home() {
   // not go back into stock, so they stay consumed); sales items are
   // loaded in page state, so no received-minus-stock approximation.
   const fifoProductsById = new Map(products.map((product) => [String(product.id), product]));
+  const eligibleFifoSalesIds = new Set(salesTransactions
+    .filter(tx => isInventorySaleIncluded(tx.status))
+    .map(tx => String(tx.id)));
   const fifoNetSoldByProduct: Record<string, number> = {};
   for (const item of salesItems) {
+    if (!eligibleFifoSalesIds.has(String(item.sales_transaction_id))) continue;
     const key = String(item.product_id);
     fifoNetSoldByProduct[key] = (fifoNetSoldByProduct[key] ?? 0)
       + quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack);
   }
+  const salesReturnsById = new Map(salesReturns.map(salesReturn => [String(salesReturn.id), salesReturn]));
   for (const item of salesReturnItems) {
     if ((item as { condition?: string }).condition === "damaged") continue;
-    if (salesReturns.find((r) => r.id === item.sales_return_id)?.status === "cancelled") continue;
+    const salesReturn = salesReturnsById.get(String(item.sales_return_id));
+    if (!salesReturn || salesReturn.status !== "confirmed") continue;
+    if (salesReturn.sales_transaction_id && !eligibleFifoSalesIds.has(String(salesReturn.sales_transaction_id))) continue;
     const key = String(item.product_id);
     fifoNetSoldByProduct[key] = Math.max(0, (fifoNetSoldByProduct[key] ?? 0)
       - quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", fifoProductsById.get(key)?.units_per_pack));
@@ -15503,6 +15712,63 @@ export default function Home() {
       }),
     [inventoryTransactions, ledgerMovementFilter, ledgerProductFilter, ledgerSearch, productNameById]
   );
+  const inventoryAnalyticsData = useMemo(() => {
+    const customerById = new Map(customers.map(c => [String(c.id), c]));
+    const lines = inventoryAnalyticsLines(
+      salesTransactions.map(tx => ({
+        id: tx.id,
+        customerId: tx.customer_id,
+        customerName: tx.customer_id ? customerById.get(String(tx.customer_id))?.shop_name
+          || customerById.get(String(tx.customer_id))?.customer_name || null : null,
+        saleDate: tx.sale_date,
+        createdAt: tx.created_at,
+        status: tx.status,
+        discountAmount: tx.discount_amount,
+      })),
+      salesItems.map(item => ({
+        salesTransactionId: item.sales_transaction_id,
+        productId: item.product_id,
+        quantity: item.quantity,
+        sellingPrice: item.selling_price,
+        discount: item.discount,
+        unitMode: item.unit_mode,
+      })),
+      salesReturns.map(salesReturn => ({
+        id: salesReturn.id,
+        salesTransactionId: salesReturn.sales_transaction_id,
+        customerId: salesReturn.customer_id,
+        customerName: salesReturn.customer_id ? customerById.get(String(salesReturn.customer_id))?.shop_name
+          || customerById.get(String(salesReturn.customer_id))?.customer_name || null : null,
+        returnDate: salesReturn.return_date,
+        createdAt: salesReturn.created_at,
+        status: salesReturn.status,
+      })),
+      salesReturnItems.map(item => ({
+        salesReturnId: item.sales_return_id,
+        productId: item.product_id,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        discount: item.discount,
+        unitMode: item.unit_mode,
+      })),
+      products,
+    );
+    return inventoryAnalytics(lines, products, categories, brands, inventoryPeriod);
+  }, [salesItems, salesTransactions, salesReturns, salesReturnItems, customers, products, categories, brands, inventoryPeriod]);
+  const inventoryMovementTrend = useMemo(() => movementTrend(
+    inventoryTransactions.map(tx => ({ productId: tx.product_id, quantityDelta: Number(tx.quantity_delta), date: String(tx.created_at), movementType: String(tx.movement_type) })),
+    inventoryPeriod,
+    new Date(new Date(inventoryAnalyticsData.to).getTime() - 1)), [inventoryTransactions, inventoryPeriod, inventoryAnalyticsData]);
+  const adjustInventoryStock = async (productId: string, quantityDelta: number, reason: string) => {
+    if (!canManageInventory) throw new Error("Stock adjustment access is required.");
+    const inCount = inventoryTransactions.filter(tx => String(tx.product_id) === String(productId) && Number(tx.quantity_delta) > 0).length;
+    const batchNumber = quantityDelta > 0 ? `Batch ${inCount + 1}` : null;
+    const response = await cloudFetch("/api/inventory/adjust", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ organizationId: currentOrganizationId, productId, quantityDelta, reason, batchNumber, createdByProfileId: currentProfile?.id ?? null }) });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) throw new Error(result?.error ?? "Stock adjustment failed.");
+    await fetchInventoryTransactions(); await fetchProducts();
+  };
   const recentAdjustments = useMemo(
     () =>
       inventoryTransactions
@@ -15561,51 +15827,55 @@ export default function Home() {
 
   // Supplier-billed landed expenses are supplier payable on top of
   // invoice payables. Transporter/employee payees never touch this.
-  const supplierBilledLandedBySupplierId = expenses.reduce<Record<string, number>>((acc, expense) => {
+  const supplierBilledLandedBySupplierId = activeExpenses(expenses).reduce<Record<string, number>>((acc, expense) => {
     if (expense.payee_type === "supplier_billed" && expense.supplier_id) {
       acc[expense.supplier_id] = (acc[expense.supplier_id] ?? 0) + safeNumber(expense.amount);
     }
     return acc;
   }, {});
-  const employeeReimbursementPending = expenses
+  const employeeReimbursementPending = activeExpenses(expenses)
     .filter((e) => e.payee_type === "employee_paid" && e.reimbursement_status === "pending")
     .reduce((sum, e) => sum + safeNumber(e.amount), 0);
-  const transporterInvoicedPayable = expenses
+  const transporterInvoicedPayable = activeExpenses(expenses)
     .filter((e) => e.payee_type === "transporter_invoiced")
     .reduce((sum, e) => sum + safeNumber(e.amount), 0);
   // Payables per supplier
   const payablesStats = suppliers.map((supplier) => {
     const purchases = purchaseTransactions.filter(tx => tx.supplier_id === supplier.id);
-    const supplierTxIds = purchases.map(tx => tx.id);
+    const alloc = (id: string) => supplierPaymentAllocationByPurchaseTransaction[id];
+    // One due-date rule everywhere (explicit credit_due_date, else
+    // purchase_date + supplier credit_days) — card overdue now matches
+    // the Suppliers summary instead of always reading 0.
     const overduePayable = purchases.reduce((sum, tx) => {
-      const due = getDateOnly(tx.credit_due_date);
-      const remaining = supplierPaymentAllocationByPurchaseTransaction[tx.id]?.remainingPayableAmount ?? 0;
+      const due = purchaseDueDate(tx, supplier.credit_days);
+      const remaining = alloc(tx.id)?.remainingPayableAmount ?? 0;
       return due && due < todayDateValue && remaining > 0 ? sum + remaining : sum;
     }, 0);
-
-    const totalPurchases = supplierTxIds.reduce(
-      (sum, transactionId) =>
-        sum + (supplierPaymentAllocationByPurchaseTransaction[transactionId]?.purchaseTotal ?? 0),
-      0
-    );
+    // Footing columns (Reports+Payables consistent calculation):
+    // totalPurchases + landedBilled = paidAtEntry + returnsCredited
+    //   + paymentsApplied + remainingPayable. Advance is payments
+    // beyond what applied, shown per supplier, never netted.
+    let totalPurchases = 0, paidAtEntry = 0, returnsCredited = 0, paymentsApplied = 0, remainingInvoices = 0;
+    for (const tx of purchases) {
+      const a = alloc(tx.id); if (!a) continue;
+      totalPurchases += a.purchaseTotal;
+      returnsCredited += Math.min(a.returnedAmount, a.purchaseTotal);
+      if (a.paidAtEntry) paidAtEntry += a.paidAmount;
+      else paymentsApplied += Math.min(a.paidAmount, Math.max(0, a.purchaseTotal - Math.min(a.returnedAmount, a.purchaseTotal)));
+      remainingInvoices += Math.max(0, a.remainingPayableAmount);
+    }
+    const landedBilled = supplierBilledLandedBySupplierId[supplier.id] ?? 0;
     const paymentsMade = totalSupplierPaymentsBySupplier[supplier.id] ?? 0;
-    const remainingPayable = supplierTxIds.reduce(
-      (sum, transactionId) =>
-        sum +
-        Math.max(
-          0,
-          supplierPaymentAllocationByPurchaseTransaction[transactionId]?.remainingPayableAmount ?? 0
-        ),
-      0
-    ) + (supplierBilledLandedBySupplierId[supplier.id] ?? 0);
-
+    const advance = Math.max(0, paymentsMade - paymentsApplied);
+    const remainingPayable = remainingInvoices + landedBilled;
+    const aging = agingBuckets(purchases.map((tx) => ({
+      remaining: Math.max(0, alloc(tx.id)?.remainingPayableAmount ?? 0),
+      dueDate: purchaseDueDate(tx, supplier.credit_days),
+    })), todayDateValue);
     return {
-      supplierId: supplier.id,
-      supplierName: supplier.supplier_name,
-      overduePayable,
-      totalPurchases,
-      paymentsMade,
-      remainingPayable,
+      supplierId: supplier.id, supplierName: supplier.supplier_name,
+      overduePayable, totalPurchases, paymentsMade, remainingPayable,
+      paidAtEntry, returnsCredited, paymentsApplied, landedBilled, advance, aging,
     };
   });
   // Cash vs credit (2026-11-25): the engine's per-supplier remaining
@@ -15614,7 +15884,7 @@ export default function Home() {
   // column (always 0.00: no trigger and no writer ever updates it).
   const payablesRemainingBySupplierId = payableBySupplierId(payablesStats);
   const supplierCards = (activeSection === "supplier-ledger" || (activeSection === "suppliers" && supplierTab === "ledger" && !profileSupplierId)) && !selectedSupplierLedgerId
-    ? payablesStats.filter(p => !owingSuppliersOnly || p.remainingPayable > 0)
+    ? payablesStats.filter(p => !owingSuppliersOnly || p.remainingPayable > 0 || p.advance > 0)
         .sort((a, b) => b.remainingPayable - a.remainingPayable || a.supplierName.localeCompare(b.supplierName))
     : [];
   const selectedSupplierBalance = payablesStats.find(p => p.supplierId === selectedSupplierLedgerId);
@@ -15712,7 +15982,7 @@ export default function Home() {
           credit: supplierLedgerReturnValueByReturnId[purchaseReturn.id] ?? 0,
         };
       }),
-    ...expenses
+    ...activeExpenses(expenses)
       .filter((expense) => expense.payee_type === "supplier_billed"
         && expense.supplier_id === selectedSupplierLedgerId)
       .map((expense) => {
@@ -15872,10 +16142,16 @@ export default function Home() {
   );
   const todayTransactionIds = new Set(todayTransactions.map((tx) => tx.id));
   const todaySalesItems = salesItems.filter((item) => todayTransactionIds.has(item.sales_transaction_id));
-  const todaySalesAmount = todaySalesItems.reduce(
-    (sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount),
-    0
-  );
+  // Shared consistent calculation: today net of returns, excl. tax.
+  const todaySummary = summarizeSales({
+    transactions: todayTransactions as unknown as Record<string, unknown>[],
+    items: todaySalesItems as unknown as Record<string, unknown>[],
+    returns: salesReturns.filter((r) => calendarDayOfRecord([(r as { return_date?: string }).return_date, r.created_at]) === todayDateValue) as unknown as Record<string, unknown>[],
+    returnItems: salesReturnItems as unknown as Record<string, unknown>[],
+    lineCogs: (item) => fifoLineCogs(item,
+      products.find((pr) => String(pr.id) === String(item.product_id))),
+  });
+  const todaySalesAmount = todaySummary.netRevenueExclTax;
   // Today's Profit uses the same honest split as BI (salesLineTotals): only
   // lines with a known cost contribute profit (costedRevenue - knownCogs).
   // Lines with an unknown cost (no purchase snapshot and no last purchase
@@ -15897,7 +16173,14 @@ export default function Home() {
     },
     { costedRevenue: 0, knownCogs: 0, unknownCostRevenue: 0, unknownCostLines: 0 }
   );
-  const todayProfitAmount = todayProfitTotals.costedRevenue - todayProfitTotals.knownCogs;
+  const todayReturnsForProfit = salesReturns.filter((r) => r.status !== "cancelled" && calendarDayOfRecord([(r as { return_date?: string }).return_date, r.created_at]) === todayDateValue);
+  const todayReturnProfit = todayReturnsForProfit.reduce((sum, r) => sum + salesReturnItems.filter((i) => String(i.sales_return_id) === String(r.id)).reduce((a, i) => {
+    const orig = salesItems.find((si) => String(si.sales_transaction_id) === String(r.sales_transaction_id) && String(si.product_id) === String(i.product_id));
+    const product = products.find((pr) => String(pr.id) === String(i.product_id));
+    const cogs = orig ? fifoLineCogs({ ...orig, quantity: i.quantity }, product) : null;
+    return a + (Math.max(0, safeNumber(i.quantity) * safeNumber(i.unit_price) - safeNumber(i.discount)) - (cogs ?? 0));
+  }, 0), 0);
+  const todayProfitAmount = todayProfitTotals.costedRevenue - todayProfitTotals.knownCogs - todayReturnProfit;
   const invoicesDue = pendingTasks.filter((t) => t.task_type === "payment_collection").length || 0;
   // Payments due = supplier purchases with an outstanding payable (overdue or
   // not yet paid). Uses the same allocation engine as the payables ledger.
@@ -16095,7 +16378,7 @@ export default function Home() {
       if (biStaffFilter !== "all" && String(profileId) !== biStaffFilter) return false;
       return matchesSearch([supplier?.supplier_name, payment.notes]);
     });
-    const selectedExpenses = expenses.filter((expense) => {
+    const selectedExpenses = activeExpenses(expenses).filter((expense) => {
       if (!isCurrentOrganizationRecord(expense)) return false;
       if (!isInBiRange(expense.expense_date, expense.created_at)) return false;
       // Expenses carry no product/category link, so those filters never
@@ -17033,7 +17316,7 @@ export default function Home() {
   const salesItemsInPeriod = salesItems.filter((item) =>
     salesTransactionIdsInPeriod.includes(item.sales_transaction_id)
   );
-  const expensesInPeriod = expenses.filter((expense) =>
+  const expensesInPeriod = activeExpenses(expenses).filter((expense) =>
     isDateInRange(expense.expense_date, profitLossStartDate, profitLossEndDate)
   );
   // Precompute per-invoice subtotal (pre-discount/pre-tax) so invoice-level
@@ -17090,6 +17373,18 @@ export default function Home() {
       missingCostSalesLineCount: 0,
     }
   );
+  // Shared calculation: P&L revenue/COGS net of returns in period,
+  // same basis as Sales Report/BI/AI (tax excluded, labelled).
+  const profitLossReturns = salesReturns.filter((r) =>
+    isDateInRange((r as { return_date?: string }).return_date ?? r.created_at, profitLossStartDate, profitLossEndDate));
+  const profitLossSummary = summarizeSales({
+    transactions: salesTransactionsInPeriod as unknown as Record<string, unknown>[],
+    items: salesItemsInPeriod as unknown as Record<string, unknown>[],
+    returns: profitLossReturns as unknown as Record<string, unknown>[],
+    returnItems: salesReturnItems as unknown as Record<string, unknown>[],
+    lineCogs: (item) => salesLineCogsInMainUnits(item as never,
+      products.find((pr) => String(pr.id) === String(item.product_id))),
+  });
   const purchaseLinkedExpenses = expensesInPeriod
     .filter((expense) => Boolean(expense.purchase_transaction_id))
     .reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
@@ -17097,16 +17392,12 @@ export default function Home() {
     .filter((expense) => !expense.purchase_transaction_id)
     .reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
   const totalRecordedExpenses = purchaseLinkedExpenses + operatingExpenses;
-  const grossProfitOnCostedSales =
-    profitLossTotals.costedSalesRevenue - profitLossTotals.knownCostOfGoodsSold;
+  const grossProfitOnCostedSales = profitLossSummary.grossProfit;
   // Capitalised purchase-linked (landed) expenses are NOT subtracted
   // here: they sit in inventory/landed cost and reach profit through
   // COGS when the batch sells. Subtracting them now too would
   // double-count. Only operating expenses reduce net profit.
-  const mvpNetProfit =
-    profitLossTotals.totalRevenue -
-    profitLossTotals.knownCostOfGoodsSold -
-    operatingExpenses;
+  const mvpNetProfit = profitLossSummary.netRevenueExclTax - profitLossSummary.cogs - operatingExpenses;
   const costCoverage =
     profitLossTotals.totalRevenue > 0
       ? (profitLossTotals.costedSalesRevenue / profitLossTotals.totalRevenue) * 100
@@ -17856,7 +18147,7 @@ export default function Home() {
   const handlePrintPurchaseInvoice = (transaction: PurchaseTransaction, items?: PurchaseItemRecord[]) => {
     const supplier = suppliers.find((item) => item.id === transaction.supplier_id);
     const lineItems = items ?? purchaseItems.filter((item) => item.purchase_transaction_id === transaction.id);
-    const linkedPurchaseExpenses = expenses.filter(
+    const linkedPurchaseExpenses = activeExpenses(expenses).filter(
       (expense) => expense.purchase_transaction_id === transaction.id
     );
     const purchaseValue = lineItems.reduce(
@@ -17952,8 +18243,8 @@ export default function Home() {
     const summaryRows = [
       { Section: "Summary", Metric: "Start Date", Value: profitLossStartDate || t('bi.rangeAllTime') },
       { Section: "Summary", Metric: "End Date", Value: profitLossEndDate || t('bi.rangeAllTime') },
-      { Section: "Summary", Metric: "Total Revenue", Value: profitLossTotals.totalRevenue },
-      { Section: "Summary", Metric: "Known Cost of Goods Sold", Value: profitLossTotals.knownCostOfGoodsSold },
+      { Section: "Summary", Metric: "Total Revenue", Value: profitLossSummary.netRevenueExclTax },
+      { Section: "Summary", Metric: "Known Cost of Goods Sold", Value: profitLossSummary.cogs },
       { Section: "Summary", Metric: "Gross Profit on Costed Sales", Value: grossProfitOnCostedSales },
       { Section: "Summary", Metric: "Purchase-Linked Expenses", Value: purchaseLinkedExpenses },
       { Section: "Summary", Metric: "Operating Expenses", Value: operatingExpenses },
@@ -18387,7 +18678,7 @@ export default function Home() {
     const supplierPaymentsInRange = supplierPayments.filter((payment) =>
       !isVoidedPayment(payment) && inRange(payment.payment_date ?? payment.created_at)
     );
-    const expensesInRange = expenses.filter((expense) => inRange(expense.expense_date ?? expense.created_at));
+    const expensesInRange = activeExpenses(expenses).filter((expense) => inRange(expense.expense_date ?? expense.created_at));
     const tasksInRange = tasks.filter((task) =>
       [task.created_at, task.due_date, task.completed_at].some((value) => inRange(value))
     );
@@ -18814,7 +19105,7 @@ export default function Home() {
         });
       });
 
-    const todayExpenses = expenses.filter((expense) => getDateOnly(expense.expense_date ?? expense.created_at) === todayDateValue);
+    const todayExpenses = activeExpenses(expenses).filter((expense) => getDateOnly(expense.expense_date ?? expense.created_at) === todayDateValue);
     const todayExpenseTotal = todayExpenses.reduce((sum, expense) => sum + safeNumber(expense.amount), 0);
     if (todayExpenses.length > 0 && todayExpenseTotal >= alertThresholds.expenseDay) {
       candidates.push({
@@ -20107,7 +20398,8 @@ export default function Home() {
 
   const scheduleAiVoiceAutoSend = (transcript: string) => {
     const cleanTranscript = transcript.trim();
-    if (!cleanTranscript || !aiVoiceAutoSendEnabled || aiVoiceOperatorLoadingRef.current) return;
+    setAiVoiceInput(cleanTranscript); setAiVoiceHandsFreeMessage(t('page.aiVoiceCaptured')); return;
+    if (!cleanTranscript || aiVoiceOperatorLoadingRef.current) return; // P0: voice never auto-submits; transcript stays an editable draft.
     clearAiVoiceAutoSendTimers();
     setAiVoicePendingAutoSendText(cleanTranscript);
     setAiVoiceInput(cleanTranscript);
@@ -20286,7 +20578,7 @@ export default function Home() {
 
       if (aiVoiceAwaitingConfirmation && hasActiveActionConversation) {
         if (/^(yes|confirm|proceed|save it|execute|do it|haan|han|theek hai|kar do|save karo|chalao|proceed karo)$/i.test(normalizedControlInput)) {
-          await executeAiVoiceActionDraft(sessionId);
+          const reply="AI is read-only in this release; no changes were made. Use the relevant section to perform this action."; setAiVoiceLastResponse(reply); setAiVoiceActionConversationMessage(reply); await addAiVoiceOperatorMessage({sessionId,role:"assistant",messageType:"answer",messageText:reply,detectedIntent:"action_command",routedTo:"ai-assistant"});
         } else {
           const reply = "Please say yes, proceed, haan, or save it to confirm. Say cancel to stop.";
           setAiVoiceLastResponse(reply);
@@ -20355,26 +20647,9 @@ export default function Home() {
         setAiVoiceLastResponse(queryResult.answer);
         if (aiVoiceAutoSpeak) speakAiVoiceOperatorReply(queryResult.answer);
       } else if (route.intent === "action_command") {
-        const draft = await createAiActionDraftFromOperator(input);
-        const reply = draft
-          ? t('page.preparedAsDraft')
-          : t('page.couldNotPrepareDraft');
-        await addAiVoiceOperatorMessage({
-          sessionId,
-          role: "assistant",
-          messageType: draft ? "draft_created" : "error",
-          messageText: reply,
-          detectedIntent: route.intent,
-          routedTo: "ai-assistant",
-          relatedAiActionDraftId: draft?.id ?? null,
-        });
-        setAiVoiceLastResponse(reply);
-        setAiVoiceActionConversationMessage(reply);
-        if (draft) {
-          await promptAiVoiceActionDraft(draft, sessionId);
-        } else if (aiVoiceAutoSpeak) {
-          speakAiVoiceOperatorReply(reply);
-        }
+        const reply = "AI is read-only in this release; I can explain or draft a plan, but no records will be created or changed.";
+        await addAiVoiceOperatorMessage({sessionId,role:"assistant",messageType:"answer",messageText:reply,detectedIntent:route.intent,routedTo:"ai-assistant"});
+        setAiVoiceLastResponse(reply); setAiVoiceActionConversationMessage(reply); if(aiVoiceAutoSpeak) speakAiVoiceOperatorReply(reply);
       } else {
         const reply = "I can help with business summaries, staff activity, stock, market news, or creating draft sales/purchases/expenses/tasks. Please say what you want me to do.";
         await addAiVoiceOperatorMessage({
@@ -20494,6 +20769,7 @@ export default function Home() {
 
   const resetProductForm = () => {
     productCreateAttempt.current = null;
+    setInventoryProductEditorError(null);
     setName("");
     setUnitType("");
     setSubunitType("");
@@ -20510,6 +20786,7 @@ export default function Home() {
     setProductIsActive(true);
     setProductOversellingPolicy("inherit");
     setProductCurrentStock("");
+    setProductAddStock("");
     setSelectedBrandId(null);
     setSelectedCategoryId(null);
     setEditingProductId(null);
@@ -20596,8 +20873,8 @@ export default function Home() {
     switch (index) {
       case 0: focusProductBarcode("name"); return true;
       case 1: return focusProductWalkInput(productNameRef);
-      case 2: productBrandRef.current?.focus(); return Boolean(productBrandRef.current);
-      case 3: productCategoryRef.current?.focus(); return Boolean(productCategoryRef.current);
+      case 2: productCategoryRef.current?.focus(); return Boolean(productCategoryRef.current);
+      case 3: if (!selectedCategoryId) return false; productBrandRef.current?.focus(); return Boolean(productBrandRef.current);
       case 4: return focusProductWalkInput(productSkuRef);
       case 5: focusProductBarcode("unitType"); return true;
       case 6: return focusProductWalkInput(productUnitTypeRef);
@@ -20618,7 +20895,7 @@ export default function Home() {
     }
   };
   const productWalkFieldIndex = (target: EventTarget | null): number => {
-    const elements = [null, productNameRef.current, productBrandRef.current, productCategoryRef.current, productSkuRef.current, null, productUnitTypeRef.current, productSubunitTypeRef.current, productUnitsPerPackRef.current, productLastPurchaseRef.current, productDefaultPurchaseRef.current, productSellingRef.current, productMinStockRef.current, productReorderRef.current, productCurrentStockRef.current, productTrackBatchRef.current, productTrackExpiryRef.current, productActiveRef.current, productOversellingRef.current, productSaveRef.current];
+    const elements = [null, productNameRef.current, productCategoryRef.current, productBrandRef.current, productSkuRef.current, null, productUnitTypeRef.current, productSubunitTypeRef.current, productUnitsPerPackRef.current, productLastPurchaseRef.current, productDefaultPurchaseRef.current, productSellingRef.current, productMinStockRef.current, productReorderRef.current, productCurrentStockRef.current, productTrackBatchRef.current, productTrackExpiryRef.current, productActiveRef.current, productOversellingRef.current, productSaveRef.current];
     return elements.findIndex((element) => element === target);
   };
   const advanceProductWalk = (fromIndex: number, backwards = false) => {
@@ -20708,9 +20985,14 @@ export default function Home() {
     if (loading) return;
     setMessage(null);
     setError(null);
+    setInventoryProductEditorError(null);
+    const setProductSaveError = (message: string) => {
+      setError(message);
+      if (inventoryProductEditor) setInventoryProductEditorError(message);
+    };
 
     if (!requireOrganization("save product")) {
-      setError(orgNotLoadedMessage);
+      setProductSaveError(orgNotLoadedMessage);
       return;
     }
 
@@ -20729,23 +21011,30 @@ export default function Home() {
     });
 
     if (!validation.ok) {
-      setError(validation.errors.join(". "));
+      setProductSaveError(validation.errors.join(". "));
       return;
     }
+
+    const priceWarning = sellingPriceWarning(productSellingPrice, productLastPurchasePrice, productDefaultPurchasePrice);
+    if (priceWarning && !window.confirm(priceWarning)) return;
 
     // Opening stock (create-only): a typed value must be a number >= 0.
     // It is applied after insert via the atomic adjustment endpoint, so
     // the ledger and the product's stock figure always agree.
     const openingStock = productCurrentStock.trim() === "" ? 0 : Number(productCurrentStock);
-    if (!editingProductId && workspaceAccess?.mode === "wizard" && openingStock > 0 && !canManageInventory) {
-      setError("Stock adjustment access is required to enter opening stock.");
+    if (!editingProductId && openingStock > 0 && !canManageInventory) {
+      setProductSaveError("Stock adjustment access is required to enter opening stock.");
       return;
     }
     if (!editingProductId && productCurrentStock.trim() !== "" && (!Number.isFinite(openingStock) || openingStock < 0)) {
-      setError(t('page.stockNonNegative'));
+      setProductSaveError(t('page.stockNonNegative'));
       return;
     }
 
+    if (selectedBrandId && !brandsForCategory(selectedCategoryId, brands, products).some((b) => b.id === selectedBrandId)) {
+      setProductSaveError("Selected brand does not belong to the selected category. Please choose a brand from this category.");
+      return;
+    }
     const trimmedName = name.trim();
     const payload = {
       name: trimmedName,
@@ -20783,7 +21072,7 @@ export default function Home() {
         (p.brand_id ?? null) === selectedBrandId
     );
     if (duplicateProduct && !isCreateRetry) {
-      setError(t('page.productBrandExists').replace('{name}', trimmedName));
+      setProductSaveError(t('page.productBrandExists').replace('{name}', trimmedName));
       return;
     }
 
@@ -20813,7 +21102,7 @@ export default function Home() {
         });
         const validateData = await validateResponse.json().catch(() => null);
         if (!validateResponse.ok || !validateData?.ok) {
-          setError(validateData?.error ?? t('page.productValidationFailed'));
+          setProductSaveError(validateData?.error ?? t('page.productValidationFailed'));
           setLoading(false);
           return;
         }
@@ -20841,7 +21130,7 @@ export default function Home() {
 
       if (updateError) {
         setProducts(previousProducts);
-        setError(t('page.productUpdateFailed'));
+        setProductSaveError(t('page.productUpdateFailed'));
         console.error("Supabase update error:", updateError);
         return;
       }
@@ -20882,6 +21171,18 @@ export default function Home() {
           is_active: payload.is_active,
         },
       });
+      const addQty = canManageInventory && productAddStock.trim() !== "" ? Number(productAddStock) : 0;
+      if (addQty > 0) {
+        try {
+          await adjustInventoryStock(String(editingProductId), addQty, "Add more stock (new batch)");
+        } catch (e) {
+          setMessage(null);
+          setProductSaveError(`Product details saved, but stock could not be added: ${e instanceof Error ? e.message : "Please retry."}`);
+          fetchProducts();
+          return;
+        }
+      }
+      setInventoryProductEditor(null);
       setMessage(t('page.productUpdated'));
       resetProductForm();
       fetchProducts();
@@ -20906,7 +21207,7 @@ export default function Home() {
         productData = data;
       }
     } catch (error) {
-      setError(t('page.productSaveFailed'));
+      setProductSaveError(t('page.productSaveFailed'));
       console.error("Supabase insert error:", error);
       return;
     } finally {
@@ -20945,7 +21246,7 @@ export default function Home() {
           body: JSON.stringify({
             productId: productData.id,
             quantityDelta: openingStock,
-            reason: "Opening stock at product creation",
+            reason: "Opening stock at product creation", batchNumber: "Batch 1",
           }),
         });
         if (!adjustResponse.ok) {
@@ -20956,9 +21257,14 @@ export default function Home() {
         openingStockNote = t('page.openingStockFailed');
       }
     }
+    if (productData?.id) {
+      setProducts((prev) => prev.some((p) => String(p.id) === String(productData.id)) ? prev
+        : [...prev, { ...payload, id: String(productData.id), current_stock: openingStock } as Product]);
+    }
+    setInventoryProductEditor(null);
     setMessage(t('page.productSavedNote').replace('{note}', openingStockNote));
     resetProductForm();
-    fetchProducts();
+    await fetchProducts();
     // The opening-stock adjustment writes a ledger row; refresh the
     // ledger state now, or the Stock Ledger tab keeps showing the
     // pre-save snapshot and the new movement looks missing (QA, 2026-10-26).
@@ -21849,6 +22155,298 @@ export default function Home() {
   };
   // Slice 02: mirror overall dirtiness for navigation guards and the
   // browser-level unload warning (tab close / refresh with unsaved edits).
+  const renderProductEditorForm = () => (
+<form onSubmit={handleSubmit} className="mt-5 space-y-4" onKeyDown={handleProductFormKeyDown}
+  onChange={() => { if (inventoryProductEditorError) setInventoryProductEditorError(null); }}>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-foreground/80">
+              {t('products.name')}
+            </label>
+            <input
+              ref={productNameRef}
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('stock.category')}
+              </label>
+              <select
+                ref={productCategoryRef}
+                value={selectedCategoryId ?? ""}
+                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
+                onChange={(e) => { const next = e.target.value === "" ? null : e.target.value; setSelectedCategoryId(next); if (!brandsForCategory(next, brands, products).some((b) => b.id === selectedBrandId)) setSelectedBrandId(null); advanceProductWalkAfterSelect(e); }}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              >
+                <option value="">{t('common.none')}</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.brand')}
+              </label>
+              <select
+                ref={productBrandRef}
+                value={selectedBrandId ?? ""}
+                disabled={!selectedCategoryId}
+                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
+                onChange={(e) => { setSelectedBrandId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <option value="">{selectedCategoryId ? t('common.none') : "Select category first"}</option>
+                {brandsForCategory(selectedCategoryId, brands, products).map((brand) => (
+                  <option key={brand.id} value={String(brand.id)}>
+                    {brand.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.sku')}
+              </label>
+              <input
+                ref={productSkuRef}
+                type="text"
+                value={productSku}
+                onChange={(e) => setProductSku(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <BarcodeInput label={t('products.barcode')} value={productBarcode} onChange={setProductBarcode} onScan={setProductBarcode} afterScan={handleProductBarcodeScanned} focusSignal={productBarcodeFocusSignal} autoFocus />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.unitType')}
+              </label>
+              <input
+                ref={productUnitTypeRef}
+                type="text"
+                value={unitType}
+                onChange={(e) => setUnitType(e.target.value)}
+                required
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.subunitType')}
+              </label>
+              <input
+                ref={productSubunitTypeRef}
+                type="text"
+                value={subunitType}
+                onChange={(e) => setSubunitType(e.target.value)}
+                placeholder={t('products.subunitPlaceholder')}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.unitsPerPack')}
+              </label>
+              <input
+                ref={productUnitsPerPackRef}
+                type="number"
+                min={1}
+                step={1}
+                value={unitsPerPack}
+                onChange={(e) => setUnitsPerPack(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.purchasePrice')}
+              </label>
+              <input
+                ref={productLastPurchaseRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productLastPurchasePrice}
+                onChange={(e) => setProductLastPurchasePrice(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.defaultPurchasePrice')}
+              </label>
+              <input
+                ref={productDefaultPurchaseRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productDefaultPurchasePrice}
+                onChange={(e) => setProductDefaultPurchasePrice(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.sellingPrice')}
+              </label>
+              <input
+                ref={productSellingRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productSellingPrice}
+                onChange={(e) => setProductSellingPrice(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+              {Number(productSellingPrice) > 0 && Number(unitsPerPack) > 0 && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('page.piecePriceHint').replace('{price}', formatBooksMoney(subunitPriceFromMain(Number(productSellingPrice), Number(unitsPerPack)))).replace('{selling}', String(productSellingPrice)).replace('{pack}', String(unitsPerPack))}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.minimumStockLevel')}
+              </label>
+              <input
+                ref={productMinStockRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={minimumStockLevel}
+                onChange={(e) => setMinimumStockLevel(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.reorderLevel')}
+              </label>
+              <input
+                ref={productReorderRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={reorderLevel}
+                onChange={(e) => setReorderLevel(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {!editingProductId && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">
+                {t('products.currentStock')}
+              </label>
+              <input
+                ref={productCurrentStockRef}
+                type="number"
+                min={0}
+                step="0.01"
+                value={productCurrentStock}
+                disabled={!canManageInventory}
+                onChange={(e) => setProductCurrentStock(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Optional — stock already on hand at creation, counted in main units. Saved as an opening stock entry so the ledger agrees.
+              </p>
+            </div>
+          )}
+
+          {editingProductId && canManageInventory && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground/80">Add more stock</label>
+              <input type="number" min={0} step="0.01" value={productAddStock}
+                onChange={(e) => setProductAddStock(e.target.value)}
+                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none" />
+              <p className="mt-1 text-xs text-muted-foreground">Added on top of current stock as a new batch (FIFO). Leave empty to keep stock unchanged.</p>
+            </div>
+          )}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <label className="flex items-center gap-2 text-sm text-foreground/80">
+              <input
+                ref={productTrackBatchRef}
+                type="checkbox"
+                checked={trackBatch}
+                onChange={(e) => setTrackBatch(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
+              />
+              {t('products.trackBatch')}
+            </label>
+
+            <label className="flex items-center gap-2 text-sm text-foreground/80">
+              <input
+                ref={productTrackExpiryRef}
+                type="checkbox"
+                checked={trackExpiry}
+                onChange={(e) => setTrackExpiry(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
+              />
+              {t('products.trackExpiry')}
+            </label>
+
+            <label className="flex items-center gap-2 text-sm text-foreground/80">
+              <input
+                ref={productActiveRef}
+                type="checkbox"
+                checked={productIsActive}
+                onChange={(e) => setProductIsActive(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
+              />
+              {t('products.active')}
+            </label>
+          </div>
+
+          <div>
+            <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-foreground/80">
+              <input type="checkbox" ref={productOversellingRef as never}
+                checked={productOversellingPolicy === "allow"}
+                onChange={(e) => setProductOversellingPolicy(e.target.checked ? "allow" : "block")}
+                className="size-5" />
+              Allow overselling (sell beyond stock)
+            </label>
+          </div>
+
+          <button
+            ref={productSaveRef}
+            type="submit"
+            disabled={loading || name.trim().length === 0}
+            className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
+          >
+            {loading ? t('products.saving') : editingProductId ? t('products.updateProduct') : t('products.saveProduct')}
+          </button>
+        </form>
+  );
+
   activeSectionRef.current = activeSection;
   settingsPageRef.current = settingsPage;
   settingsDirtyRef.current =
@@ -22460,9 +23058,21 @@ export default function Home() {
       const revenue = safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount);
       if (dashboardSalesGrant) sales += revenue;
       if (dashboardProfitGrant) {
-        const cogs = salesLineCogsInMainUnits(item, productById.get(String(item.product_id)));
+        const cogs = fifoLineCogs(item, productById.get(String(item.product_id)));
         if (cogs === null) { unknownCostLines++; unknownCostRevenue += revenue; }
         else profit += revenue - cogs;
+      }
+    }
+    for (const r of salesReturns) {
+      if (r.status === "cancelled" || !inDashboardRange(calendarDayOfRecord([(r as { return_date?: string }).return_date, r.created_at]), range)) continue;
+      for (const i of salesReturnItems.filter((x) => String(x.sales_return_id) === String(r.id))) {
+        const value = Math.max(0, safeNumber(i.quantity) * safeNumber(i.unit_price) - safeNumber(i.discount));
+        if (dashboardSalesGrant) sales -= value;
+        if (dashboardProfitGrant) {
+          const orig = salesItems.find((si) => String(si.sales_transaction_id) === String(r.sales_transaction_id) && String(si.product_id) === String(i.product_id));
+          const cogs = orig ? fifoLineCogs({ ...orig, quantity: i.quantity }, productById.get(String(i.product_id))) : null;
+          profit -= value - (cogs ?? 0);
+        }
       }
     }
     const money = (value: number) => formatDashboardMoneyKnown(value);
@@ -22537,6 +23147,16 @@ export default function Home() {
 
   const dashboardMetricReadStates = deriveDashboardMetricStates(dashboardSourceStates);
   const dashboardMetricLastSuccessfulAt = deriveDashboardMetricLastSuccessAt(dashboardSourceStates);
+  const supplierBalancesReadStatus = dashboardMetricReadStates.payables;
+  const supplierExpensesReadStatus = dashboardSourceStates.expenses.status;
+  const supplierListFailed = suppliersReadStatus === "failed" || supplierBalancesReadStatus === "failed"
+    || supplierExpensesReadStatus === "failed";
+  const supplierListLoading = !supplierListFailed && (
+    suppliersLoading
+    || suppliersReadStatus === "loading" || suppliersReadStatus === "not-loaded"
+    || supplierBalancesReadStatus === "loading" || supplierBalancesReadStatus === "not-loaded"
+    || supplierExpensesReadStatus === "loading" || supplierExpensesReadStatus === "not-loaded"
+  );
   const dashboardReadStatusFor = (source: DashboardReadSource) => dashboardSourceStates[source].status;
   const dashboardActivityReady = (["sales-transactions", "purchase-transactions"] as const).every(source =>
     ["successful-populated", "successful-empty"].includes(dashboardReadStatusFor(source))
@@ -22701,10 +23321,11 @@ export default function Home() {
 
   if (!currentUser) {
     return (
-      <main className="grid min-h-dvh place-content-center bg-background p-6 text-foreground">
-        <p role="status">{authResolving ? t('salesman.gate.loading') : t('auth.signInToTradeOs')}</p>
-        {!authResolving && <a className="inline-flex min-h-11 items-center text-primary underline focus-visible:ring-2 focus-visible:ring-ring" href="/login">{t('auth.signin.submit')}</a>}
-      </main>
+      <SignedOutGate
+        resolving={authResolving}
+        resolvingLabel={authResolving ? t('salesman.gate.loading') : t('auth.signInToTradeOs')}
+        signInLabel={t('auth.signin.submit')}
+      />
     );
   }
 
@@ -22812,11 +23433,11 @@ export default function Home() {
           description: t('summary.expensesDesc'),
           onOpen: () => handleSectionChange("expenses"),
           metrics: [
-            { label: t('summary.entries'), value: String(expenses.length), readStatus: dashboardReadStatusFor("expenses"), lastSuccessfulAt: dashboardLastSuccessFor("expenses") },
-            { label: t('summary.totalSpent'), value: money(expenses.reduce((total, expense) => total + safeNumber(expense?.amount), 0)), readStatus: dashboardReadStatusFor("expenses"), lastSuccessfulAt: dashboardLastSuccessFor("expenses") },
+            { label: t('summary.entries'), value: String(activeExpenses(expenses).length), readStatus: dashboardReadStatusFor("expenses"), lastSuccessfulAt: dashboardLastSuccessFor("expenses") },
+            { label: t('summary.totalSpent'), value: money(activeExpenses(expenses).reduce((total, expense) => total + safeNumber(expense?.amount), 0)), readStatus: dashboardReadStatusFor("expenses"), lastSuccessfulAt: dashboardLastSuccessFor("expenses") },
           ],
           rowsLabel: t('summary.recentExpenses'),
-          rows: [...expenses].reverse().slice(0, 4).map((expense) => ({ label: String(expense?.expense_type ?? t('summary.expenseFallback')), value: money(expense?.amount) })),
+          rows: [...activeExpenses(expenses)].reverse().slice(0, 4).map((expense) => ({ label: String(expense?.expense_type ?? t('summary.expenseFallback')), value: money(expense?.amount) })),
           emptyText: t('expenses.noneYet'),
           rowsReadStatus: dashboardReadStatusFor("expenses"),
           rowsLastSuccessfulAt: dashboardLastSuccessFor("expenses"),
@@ -22983,6 +23604,7 @@ export default function Home() {
         : "ready";
   const handleGlobalSearchSubmit = (query: string, prefill?: string, recordId?: string) => {
     const q = query.toLowerCase().replace(/&/g, " and ");
+    if (["returns", "sales returns", "refund"].includes(q.trim())) { setSalesTab("returns"); handleSectionChange("sales"); return; }
     const match = visibleNavigationItems.find((item) => {
       const label = navigationLabel(item.id, item.label, language).toLowerCase().replace(/&/g, " and ");
       return label.includes(q) || item.label.toLowerCase().replace(/&/g, " and ").includes(q) || item.id.replace(/-/g, " ").includes(q);
@@ -23024,13 +23646,13 @@ export default function Home() {
     const key = supplierMonthKey(offset);
     return { key, total: supplierProfilePurchases.reduce((sum, tx) => ((getDateOnly(tx.purchase_date) ?? getDateOnly(tx.created_at) ?? "").startsWith(key) ? sum + safeNumber(tx.total_amount) : sum), 0) };
   });
-  const supplierProfileExpenses = profileSupplier ? expenses.filter((e) => e.supplier_id === profileSupplier.id || supplierProfilePurchases.some((tx) => tx.id === e.purchase_transaction_id)) : [];
+  const supplierProfileExpenses = profileSupplier ? activeExpenses(expenses).filter((e) => e.supplier_id === profileSupplier.id || supplierProfilePurchases.some((tx) => tx.id === e.purchase_transaction_id)) : [];
   const supplierDetailHeader = profileSupplier ? (
     <section className="workspace-section mb-4">
       <button type="button" className="mb-2 min-h-11 rounded border border-border px-3 py-2 text-sm" onClick={() => { setProfileSupplierId(null); setSupplierTab("overview"); }}>{t('buy.allSuppliers')}</button>
       <h2 className="text-2xl font-semibold text-foreground">{profileSupplier.supplier_name}</h2>
       <p className="text-sm text-foreground/80">{[profileSupplier.contact_person, profileSupplier.phone, profileSupplier.city, profileSupplier.area].filter(Boolean).join(" · ") || t('suppliers.noContactDetails')}</p>
-      <p className="mt-1 text-sm font-medium">{t('suppliers.payable')}: {formatBooksMoney(payablesRemainingBySupplierId[profileSupplier.id] ?? 0)}</p>
+      <p className="mt-1 text-sm font-medium">{t('suppliers.payable')}: {supplierListLoading ? <span role="status" aria-label="Loading supplier balance" className="inline-block h-5 w-24 animate-pulse rounded bg-muted align-middle" /> : supplierListFailed ? <><span>{t('dashboard.unavailable')}</span> <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></> : formatBooksMoney(payablesRemainingBySupplierId[profileSupplier.id] ?? 0)}</p>
       <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={t('suppliers.sectionsAria')}>
         {([["overview", t('suppliers.overview')], ["purchases", t('suppliers.purchases')], ["payments", t('suppliers.payments')], ["ledger", t('suppliers.ledger')], ["expenses", t('suppliers.purchaseExpenses')]] as const).map(([tab, label]) => (
           <button key={tab} type="button" role="tab" aria-selected={supplierTab === tab}
@@ -23047,29 +23669,36 @@ export default function Home() {
               [t('suppliers.thisYear'), supplierPurchaseTotalIn(`${new Date().getFullYear()}-01-01`, `${new Date().getFullYear()}-12-31`)]].map(([label, value]) => (
               <div key={label as string} className="rounded border border-border bg-card p-4">
                 <div className="text-xs text-foreground/70">{label}</div>
-                <div className="text-lg font-semibold tabular-nums">{formatBooksMoney(value as number)}</div>
+                <div className="text-lg font-semibold tabular-nums">{supplierListLoading ? <span role="status" aria-label="Loading supplier totals" className="inline-block h-6 w-28 animate-pulse rounded bg-muted align-middle" /> : supplierListFailed ? t('dashboard.unavailable') : formatBooksMoney(value as number)}</div>
               </div>))}
           </div>
           <div className="rounded border border-border bg-card p-4">
             <div className="mb-2 text-sm font-medium">{t('suppliers.purchaseTrend')}</div>
-            <div className="flex items-end gap-2" aria-label="Monthly purchase totals">
+            {supplierListLoading ? <div role="status" aria-label="Loading purchase trend" className="h-24 animate-pulse rounded bg-muted/50" /> : supplierListFailed ? <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p> : <div className="flex items-end gap-2" aria-label="Monthly purchase totals">
               {supplierMonthlyTrend.map((m) => { const max = Math.max(1, ...supplierMonthlyTrend.map((x) => x.total)); return (
                 <div key={m.key} className="flex flex-1 flex-col items-center gap-1">
                   <div className="w-full rounded bg-primary/70" style={{ height: `${Math.max(4, (m.total / max) * 80)}px` }} title={`${m.key}: ${formatBooksMoney(m.total)}`} />
                   <span className="text-[11px] text-foreground/70">{m.key.slice(5)}</span>
                 </div>); })}
-            </div>
+            </div>}
           </div>
           {unresolvedCostProductIds.size > 0 && (
             <p className="rounded border border-warning bg-warning/10 px-3 py-2 text-sm text-warning" role="status">
               {t('stock.costUnconfirmed').replace('{count}', String(unresolvedCostProductIds.size))}
             </p>
           )}
-          <p className="text-sm text-foreground/80">Transactions: {supplierProfilePurchases.length} purchase(s) · Payments recorded: {supplierPayments.filter((pay) => pay.supplier_id === profileSupplier.id).length} · Purchase expenses: {formatBooksMoney(supplierProfileExpenses.reduce((sum, e) => sum + safeNumber(e.amount), 0))}</p>
+          {supplierListLoading ? <div role="status" aria-label="Loading supplier activity" className="h-5 w-56 animate-pulse rounded bg-muted/50" /> : supplierListFailed ? <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p> : <p className="text-sm text-foreground/80">Transactions: {supplierProfilePurchases.length} purchase(s) · Payments recorded: {supplierPayments.filter((pay) => pay.supplier_id === profileSupplier.id).length} · Purchase expenses: {formatBooksMoney(supplierProfileExpenses.reduce((sum, e) => sum + safeNumber(e.amount), 0))}</p>}
         </div>
       )}
       {supplierTab === "expenses" && (
         <div className="mt-4 space-y-2">
+          {supplierListLoading ? (
+            <div role="status" aria-label="Loading supplier expenses" className="space-y-3">
+              {[0, 1, 2].map((row) => <div key={row} className="h-16 animate-pulse rounded border border-border bg-muted/50" />)}
+            </div>
+          ) : supplierListFailed ? (
+            <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
+          ) : <>
           {purchaseExpenseStatusMessage && <p className="text-sm text-foreground/80" role="status">{purchaseExpenseStatusMessage}</p>}
           {supplierProfileExpenses.length === 0 ? <p className="text-sm text-foreground/80">No purchase-invoice expenses recorded yet. Transporter / third-party costs are shown here for landed cost; they are not goods-supplier payable unless billed by this supplier. Add transport/fuel on a purchase invoice, or record one from Expenses linked to the purchase.</p>
           : supplierProfileExpenses.map((e) => {
@@ -23100,9 +23729,10 @@ export default function Home() {
             const remainingQty = Math.max(0, (batch?.receivedQty ?? safeNumber(item.quantity)) - consumedFromBatch);
             return (
             <div key={item.id} className="flex flex-wrap justify-between gap-2 rounded border border-border bg-card p-3 text-sm">
-              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · received {safeNumber(item.quantity)} · remaining {remainingQty}</span>
+              <span>{products.find((prod) => String(prod.id) === String(item.product_id))?.name ?? "Product"} · {t('purchase.batch')}: {item.batch_number ?? "—"} · received {formatStockQty(item.quantity)} · remaining {formatStockQty(remainingQty)}</span>
               <span className="font-medium tabular-nums">{item.landed_unit_cost != null ? formatBooksMoney(safeNumber(item.landed_unit_cost)) : item.purchase_price != null ? formatBooksMoney(safeNumber(item.purchase_price)) : t('purchase.costUnknown')}</span>
             </div>); })}
+          </>}
         </div>
       )}
     </section>
@@ -23117,8 +23747,8 @@ export default function Home() {
           selfEmployee.organization_id === currentProfile?.organization_id &&
           selfEmployee.status === "active" && selfEmployee.is_active !== false
         )}
-        activeSection={activeSection}
-        onSectionChange={handleSectionChange}
+        activeSection={aiConsolidatedSections.includes(activeSection as typeof aiConsolidatedSections[number]) || activeSection === "ai-business-query" ? "ai-assistant" : activeSection}
+        onSectionChange={(id, q) => { if (id === "sales" && q && /return|refund|srn/i.test(q)) setSalesTab("returns"); handleSectionChange(id); }}
         organizationName={organizationDisplayName}
         userName={workspaceUserName}
         onLogout={handleLogout}
@@ -23141,7 +23771,7 @@ export default function Home() {
         navigationBadges={isOwner() ? {
           Home: { count: dashboardMetricReadStates["pending-approvals"] === "successful-populated" ? salesOrders.filter(order => order.status === "pending_approval").length : 0, label: t("task.pendingApprovals") },
           "Stock & products": { count: dashboardMetricReadStates["urgent-reorders"] === "successful-populated" ? reorderRecommendationSummary.urgentReorderCount : 0, label: t("task.urgentReorders") },
-          Money: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
+          Expenses: { count: dashboardMetricReadStates["collection-tasks"] === "successful-populated" ? invoicesDue : 0, label: t("task.collectionTasks") },
         } : undefined}
         // Restricted users get no productStatus: they must not see
         // product-source status, names, or the Products destination.
@@ -23301,6 +23931,7 @@ export default function Home() {
         )}
 
         {activeSection === "setup-import" && isOwner() && currentOrganizationId && <SetupImportHub key={currentOrganizationId} supabase={supabase} organizationId={currentOrganizationId} userId={currentUser.id} actorProfileId={currentProfile?.id ?? null} createAuditLog={createAuditLog} onNavigate={handleSectionChange} onImported={() => { void fetchProducts(); void fetchCustomers(); }} />}
+        {activeSectionAllowed && (aiConsolidatedSections.includes(activeSection as typeof aiConsolidatedSections[number]) || activeSection === "ai-business-query") && <AiTabs active={activeSection === "ai-business-query" ? "ai-assistant" : activeSection} onChange={handleSectionChange} />}
         {activeSection === "dashboard" && homeWidgets.customizing && (
           <div className="mx-auto w-full max-w-7xl space-y-3 px-4 pt-4 sm:px-6 lg:px-8">
             <DashboardCustomizePanel
@@ -23748,6 +24379,20 @@ export default function Home() {
                 : ` (${t('bi.allLoadedHistory')})`}
             </p>
           </div>
+
+          <AnalyticsDashboard
+            variant="full"
+            rangeLabel={businessIntelligenceAnalytics.range.label}
+            salesItems={businessIntelligenceAnalytics.selectedSalesItems as unknown as Array<Record<string, unknown>>}
+            salesTransactions={businessIntelligenceAnalytics.selectedSalesTransactions as unknown as Array<Record<string, unknown>>}
+            expenses={businessIntelligenceAnalytics.selectedExpenses as unknown as Array<Record<string, unknown>>}
+            products={products as unknown as Array<Record<string, unknown>>}
+            productAnalytics={businessIntelligenceAnalytics.productAnalytics as unknown as Array<Record<string, unknown>>}
+            customerAnalytics={businessIntelligenceAnalytics.customerAnalytics as unknown as Array<Record<string, unknown>>}
+            staffAnalytics={businessIntelligenceAnalytics.staffAnalytics as unknown as Array<Record<string, unknown>>}
+            customers={customers as unknown as Array<Record<string, unknown>>}
+            marketIntelligence={marketIntelligenceSummary}
+          />
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
@@ -24231,17 +24876,28 @@ export default function Home() {
             <p className="mt-3 text-sm text-destructive">{profitLossDateError}</p>
           )}
 
+          <div className="mt-5">
+            <AnalyticsDashboard
+              variant="profit-loss"
+              rangeLabel={`${profitLossStartDate || t('bi.rangeAllTime')} to ${profitLossEndDate || t('bi.rangeToday')}`}
+              salesItems={salesItemsInPeriod as unknown as Array<Record<string, unknown>>}
+              salesTransactions={salesTransactionsInPeriod as unknown as Array<Record<string, unknown>>}
+              expenses={expensesInPeriod as unknown as Array<Record<string, unknown>>}
+              products={products as unknown as Array<Record<string, unknown>>}
+            />
+          </div>
+
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="workspace-panel rounded-xl border border-border bg-card p-4 shadow-sm">
               <div className="text-sm text-muted-foreground/80">{t('profit.totalRevenue')}</div>
               <div className="mt-2 text-xl font-semibold text-foreground">
-                {formatBooksMoney(profitLossTotals.totalRevenue)}
+                {formatBooksMoney(profitLossSummary.netRevenueExclTax)}
               </div>
             </div>
             <div className="workspace-panel rounded-xl border border-border bg-card p-4 shadow-sm">
               <div className="text-sm text-muted-foreground/80">{t('profit.knownCogs')}</div>
               <div className="mt-2 text-xl font-semibold text-foreground">
-                {formatBooksMoney(profitLossTotals.knownCostOfGoodsSold)}
+                {formatBooksMoney(profitLossSummary.cogs)}
               </div>
             </div>
             <div className="workspace-panel rounded-xl border border-border bg-card p-4 shadow-sm">
@@ -24533,13 +25189,66 @@ export default function Home() {
 
           {inventoryTab === "dashboard" && (
           <div className="space-y-6">
-            <InventoryCards categories={categories} brands={brands} products={products}
+            {productsLoading ? (
+              <div role="status" aria-label="Loading inventory" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {[0, 1, 2, 3, 4, 5].map((row) => <div key={row} className="h-52 animate-pulse rounded-xl border border-border bg-muted/50" />)}
+              </div>
+            ) : productsReadStatus === "failed" ? (
+              <ProductCatalogErrorBanner onRetry={retryProductsLoad} hasStaleData={products.length > 0} />
+            ) : <InventoryCards categories={categories} brands={brands} products={products}
               demand={Object.fromEntries(reorderRecommendations.map(r=>[r.productId,{soldQty:r.soldQty,recentSalesQuantity:r.recentSalesQuantity,estimatedDaysLeft:r.estimatedDaysLeft,status:r.status}]))}
-              canManage={isOwner() || canAccessSection("products")} formatMoney={formatBooksMoney}
+              canManage={isOwner() || canAccessSection("products")} canAdjustInventory={canManageInventory} formatMoney={formatBooksMoney}
+              stockValuation={inventoryValuation.products}
               onAddCategory={(name)=>handleAddCategory(name)} onRenameCategory={handleRenameCategory} onDeleteCategory={handleDeleteCategory}
-              onAddBrand={(name)=>handleAddBrand(name)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
-              onAddProduct={(categoryId,brandId)=>{setEditingProductId(null);setSelectedCategoryId(categoryId);setSelectedBrandId(brandId);setProductEditorOpen(true);handleSectionChange("products");}}
-              onEditProduct={(product)=>{startEditProduct(product);setProductEditorOpen(true);handleSectionChange("products");}} />
+              onAddBrand={(name,categoryId)=>handleAddBrand(name,categoryId)} onRenameBrand={handleRenameBrand} onDeleteBrand={handleDeleteBrand}
+              onCategoryPolicyChange={(id,allow)=>handleCategoryPolicyChange(id,allow?"allow":"block")}
+              onBrandPolicyChange={handleBrandPolicyChange}
+              onOpenSaleHistory={(product) => { setSaleHistoryProductId(String(product.id)); setSaleHistoryInvoicePrefill(""); setSalesTab("history"); handleSectionChange("sales"); }}
+              movements={inventoryTransactions.map(tx=>({id:String(tx.id),productId:String(tx.product_id),quantityDelta:Number(tx.quantity_delta),reason:tx.reason??null,date:String(tx.created_at),batchNumber:tx.batch_number??null}))}
+              analytics={inventoryAnalyticsData}
+              onAddStock={async(product,qty,reason)=>{await adjustInventoryStock(product.id,qty,reason||"Add more stock (new batch)");}}
+              onAdjustStock={async(product,delta,reason)=>{await adjustInventoryStock(product.id,delta,reason||"Stock adjustment");}}
+              onAddProduct={(categoryId,brandId)=>{setEditingProductId(null);resetProductForm();setSelectedCategoryId(categoryId);setSelectedBrandId(brandId);setInventoryProductEditor({categoryId,brandId,productId:null});}}
+              onEditProduct={(product)=>{startEditProduct(product);setInventoryProductEditor({categoryId:product.category_id??null,brandId:product.brand_id??null,productId:String(product.id)});}} />}
+            {inventoryProductEditor && (
+              <div className="rounded-xl border border-border bg-card p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-lg font-semibold">{inventoryProductEditor.productId ? "Edit product" : "New product"} — Inventory{catsNameFor(inventoryProductEditor.categoryId, categories)}{brandNameFor(inventoryProductEditor.brandId, brands)}</h3>
+                  <button type="button" className="min-h-11 rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-muted" onClick={()=>{setInventoryProductEditor(null);setEditingProductId(null);resetProductForm();}}>← Back</button>
+                </div>
+                {inventoryProductEditorError && (
+                  <p role="alert" className="mb-4 rounded-lg border border-destructive bg-destructive-bg p-3 text-sm font-medium text-destructive">
+                    {inventoryProductEditorError}
+                  </p>
+                )}
+                {renderProductEditorForm()}
+              </div>
+            )}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-border bg-card p-4">
+                <button type="button" aria-expanded={inventoryMovementsOpen} className="flex min-h-11 w-full items-center justify-between text-left font-semibold" onClick={()=>setInventoryMovementsOpen(v=>!v)}>
+                  <span>Stock movements & history</span><span>{inventoryMovementsOpen?"−":"+"}</span></button>
+                <p className="text-sm text-muted-foreground">{inventoryTransactions.length} movements · click to see trends</p>
+                {inventoryMovementsOpen && <div className="mt-4 space-y-3">
+                  <PeriodPicker value={inventoryPeriod} onChange={setInventoryPeriod} />
+                  <MiniBars rows={inventoryMovementTrend.map(b=>({label:b.label,value:b.netQuantity,display:`in ${fmtQty(b.inQuantity)} · out ${fmtQty(b.outQuantity)} · net ${fmtQty(b.netQuantity)}`}))} />
+                  <ul className="space-y-2 text-sm">{[...inventoryTransactions].slice(-10).reverse().map(tx=><li key={String(tx.id)} className="flex justify-between gap-3"><span>{productNameById.get(String(tx.product_id))??"Product"} · {movementLabel(tx.movement_type)}</span><span className="tabular-nums">{formatMovementChange(Number(tx.quantity_delta))}</span></li>)}</ul>
+                </div>}
+              </div>
+              <div className="rounded-xl border border-border bg-card p-4">
+                <button type="button" aria-expanded={inventoryAnalyticsOpen} className="flex min-h-11 w-full items-center justify-between text-left font-semibold" onClick={()=>setInventoryAnalyticsOpen(v=>!v)}>
+                  <span>Inventory analytics</span><span>{inventoryAnalyticsOpen?"−":"+"}</span></button>
+                <p className="text-sm text-muted-foreground">Category, brand, product and customer demand</p>
+                {inventoryAnalyticsOpen && <div className="mt-4 space-y-5">
+                  <PeriodPicker value={inventoryPeriod} onChange={setInventoryPeriod} />
+                  <AnalyticsBlock title="Top categories" rows={inventoryAnalyticsData.categories.slice(0,5).map(r=>({label:r.name,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)} sold`}))} />
+                  <AnalyticsBlock title="Top brands" rows={inventoryAnalyticsData.brands.slice(0,5).map(r=>({label:r.name,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)} sold`}))} />
+                  <AnalyticsBlock title="Top products" rows={inventoryAnalyticsData.products.slice(0,5).map(r=>({label:r.name,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)} sold`}))} />
+                  <AnalyticsBlock title="Which customer buys what" rows={inventoryAnalyticsData.customerProducts.slice(0,8).map(r=>({label:`${r.customerName} → ${r.productName}`,value:r.amount,display:`${formatBooksMoney(r.amount)} · ${fmtQty(r.quantity)}`}))} />
+                  <AnalyticsBlock title="Sales trend" rows={inventoryAnalyticsData.trend.slice(-12).map(b=>({label:b.label,value:b.amount,display:formatBooksMoney(b.amount)}))} />
+                </div>}
+              </div>
+            </div>
             <div className="catalog-summary grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="aankh-card rounded-xl border border-border bg-card p-4">
                 <div className="text-2xl font-semibold tabular-nums text-destructive">{inventorySummaryCounts.outOfStock}</div>
@@ -24881,11 +25590,16 @@ export default function Home() {
                 </div>
               </div>
 
-              {inventoryTransactionsLoading && (
-                <p className="mb-3 text-sm text-muted-foreground">{t('inventory.loadingLedger')}</p>
-              )}
-
-              {ledgerQuery.rows.length === 0 ? (
+              {inventoryTransactionsLoading ? (
+                <div role="status" aria-label={t('inventory.loadingLedger')} className="space-y-3">
+                  {[0, 1, 2].map((row) => <div key={row} className="h-16 animate-pulse rounded-lg border border-border bg-muted/50" />)}
+                </div>
+              ) : inventoryTransactionsError ? (
+                <p role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+                  <span>{t('dashboard.unavailable')}</span>
+                  <button type="button" className="workspace-button-secondary" onClick={() => void fetchInventoryTransactions()}>{t('dashboard.retry')}</button>
+                </p>
+              ) : ledgerQuery.rows.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{t('inventory.noLedgerMovements')}</p>
               ) : (
                 <>
@@ -24997,7 +25711,7 @@ export default function Home() {
                   </article>
                 ))}
               </div>
-<div className="overflow-x-auto">
+<div className="hidden overflow-x-auto lg:block">
                   <table className="min-w-full divide-y divide-border text-sm tabular-nums">
                     <thead className="bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground/80">
                       <tr>
@@ -25025,7 +25739,6 @@ export default function Home() {
             )}
           </div>
           )}
-
           {inventoryTab === "import" && (
           <div className="space-y-6">
             {!canManageInventory && (
@@ -25608,7 +26321,7 @@ export default function Home() {
 
             </div>}
             {drawerNotice && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"><span>{drawerNotice}</span><button type="button" onClick={() => setDrawerNotice("")} className="min-h-11 rounded border border-input bg-background px-3 font-medium">{t('common.close')}</button></div>}
-            {showPosReceiptCustomizer && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={samplePosReceipt} template={next} />} onSaved={() => setShowPosReceiptCustomizer(false)} onClose={() => setShowPosReceiptCustomizer(false)} />}
+            {showPosReceiptCustomizer && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={samplePosReceipt} template={next} saleFooterText={businessSettingsSaleFooter || currentOrganization?.invoice_footer_note || null} />} onSaved={() => setShowPosReceiptCustomizer(false)} onClose={() => setShowPosReceiptCustomizer(false)} />}
             {lastPOSReceipt?.scope === `${currentOrganizationId}:${currentProfile?.id}` && isOwner() && <POSReceipt receipt={lastPOSReceipt} autoOpen autoPrint={posReceiptAutoPrint} onDone={() => { setPosReceiptAutoPrint(false);
               // Next-sale reset (2026-10-26): the printed receipt clears,
               // the barcode box erases, and focus returns to it, so the
@@ -25710,13 +26423,38 @@ export default function Home() {
         </section>
 
         )}
-        {isOwner() && salesTab === "history" && (
-<SaleHistoryViews key={saleHistoryInvoicePrefill} initialInvoiceSearch={saleHistoryInvoicePrefill} returns={salesReturns} returnItems={salesReturnItems} transactions={historyTransactions} items={historyItems} customers={customers} products={products} formatMoney={formatBooksMoney} statusOf={(tx) => getSalesTransactionPaymentStatus(tx as SalesTransaction)} />
-)}
-{isOwner() && (!quickSaleMode || salesTab === "history") && (
-<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
+        {isOwner() && (!quickSaleMode || salesTab === "history") && (
+          salesHistoryLoading ? (
+            <section aria-label={t('sell.loadingHistory')} role="status" className="workspace-section space-y-3">
+              <span className="sr-only">{t('sell.loadingHistory')}</span>
+              <div className="h-7 w-48 animate-pulse rounded bg-muted" />
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[0, 1, 2].map((item) => <div key={item} className="h-20 animate-pulse rounded-lg border border-border bg-muted/50" />)}
+              </div>
+              {[0, 1, 2].map((item) => <div key={item} className="h-16 animate-pulse rounded-lg border border-border bg-muted/50" />)}
+            </section>
+          ) : salesHistoryFailed && historyTransactions.length === 0 ? (
+            <div role="alert" className="workspace-section flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
+              <span>{t('dashboard.unavailable')}</span>
+              <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
+            </div>
+          ) : (
+            <>
+              <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.length}</p></div>
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('history.totalSales')}</p><p className="text-lg font-semibold tabular-nums">{formatBooksMoney(filteredSalesTotal)}</p></div>
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('saleHistory.paidInvoices')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === "paid").length}</p></div>
+              </div>
+<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
-<div className="mb-4 grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+<div className="mb-4 flex flex-wrap items-end gap-2">
+            {(["today", "week", "month", "all", "custom"] as const).map((period) => (
+              <button key={period} type="button" aria-pressed={salesHistoryPeriod === period}
+                onClick={() => setSalesHistoryPeriod(period)}
+                className={`min-h-11 rounded border px-3 text-sm ${salesHistoryPeriod === period ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
+                {period === "today" ? t('sell.rangeToday') : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
+              </button>
+            ))}
             <input
               type="text"
               value={salesHistorySearch}
@@ -25733,6 +26471,7 @@ export default function Home() {
               aria-label={t('sell.searchByProduct')}
               className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
+            {salesHistoryPeriod === "custom" && <>
             <label className="grid min-w-0 gap-1">
               <span className="text-sm">{t('records.from')}</span>
             <input
@@ -25753,6 +26492,7 @@ export default function Home() {
               aria-label={t('sell.dateTo')}
             />
             </label>
+            </>}
             <select
               value={salesHistoryPaymentFilter}
               onChange={(e) => setSalesHistoryPaymentFilter(e.target.value)}
@@ -25770,9 +26510,13 @@ export default function Home() {
 </>
 }>
 {(start, end) => <>
-{salesLoading ? (
-            <p className="text-sm text-muted-foreground">{t('sell.loadingHistory')}</p>
-          ) : historyTransactions.length === 0 ? (
+{salesHistoryFailed && historyTransactions.length > 0 && (
+  <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
+    <span>{t('dashboard.unavailable')}</span>
+    <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
+  </div>
+)}
+{historyTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesFound')}</p>
           ) : filteredSalesTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesMatch')}</p>
@@ -25784,8 +26528,7 @@ export default function Home() {
             <ul className="space-y-2">
               {filteredSalesTransactions.slice(start, end).map((tx) => {
                 const customer = customers.find((c) => c.id === tx.customer_id);
-                const date = new Date(tx.created_at).toLocaleDateString();
-                const time = new Date(tx.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                const date = formatDateTime(tx.created_at);
                 const paymentType = tx.payment_type ?? "cash";
                 // Slice S4: the row is pending when its id is synthetic
                 // (`pending:<requestId>`) — it shows a Pending chip
@@ -25827,7 +26570,7 @@ export default function Home() {
                   }))
                 );
                 return (
-                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date} · {time}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
+                  <li key={tx.id} className="rounded-lg border border-border bg-card text-sm"><details className="invoice-record"><summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-4 p-4"><div className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-semibold text-foreground">{tx.invoice_number}</span><span className={`rounded px-2 py-1 text-xs font-semibold ${paymentStatusBadgeClass(paymentBadgeKind)}`}>{paymentBadgeLabel}</span>{isPendingHistory && (<span className="rounded bg-warning/10 px-2 py-1 text-xs font-semibold text-warning">{t('offline.pendingSale')}</span>)}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{customer?.customer_name ?? t('sell.unknown')} · {date}</span>{productsSummary !== "" && (<span className="mt-1 block truncate text-xs text-muted-foreground">{productsSummary}</span>)}<InvoicePaymentBreakdown value={tx.split_tender} /></div><span className="shrink-0 text-right"><span className="block font-semibold tabular-nums">{formatBooksMoney(Number(tx.total_amount || 0))}</span>{remainingUnpaidAmount > 0 && (<span className="mt-1 block text-xs tabular-nums text-muted-foreground">{paidAmount > 0 ? `${t('buy.paidAmount')}: ${formatBooksMoney(paidAmount)} · ` : ""}{t('sell.remainingBalance')}: {formatBooksMoney(remainingUnpaidAmount)}</span>)}</span></summary><div className="grid gap-2 border-t border-border p-4 text-body sm:grid-cols-2">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="font-medium text-foreground">{t('sell.invoiceLabel')}: {tx.invoice_number}</div>
                       {!isPendingHistory && (
@@ -25841,7 +26584,7 @@ export default function Home() {
                       )}
                     </div>
                     <div>{t('sell.customer')}: {customer?.customer_name ?? t('sell.unknown')}</div>
-                    <div className="text-xs text-muted-foreground/80">{t('sell.dateLabel')}: {date} · {time}</div>
+                    <div className="text-xs text-muted-foreground/80">{t('sell.dateLabel')}: {date}</div>
                     <div>{t('sell.paymentType')}: {paymentType === "credit" ? t('sell.paymentCredit') : paymentType === "card" ? t('sell.paymentCard') : t('sell.paymentCash')}</div>
                     {tx.notes && tx.notes.trim() !== "" && (
                       <div>{t('sell.notesLabel')}: {tx.notes}</div>
@@ -25879,9 +26622,9 @@ export default function Home() {
                               return (
                                 <tr key={item.id ?? itemIndex} className="border-t border-border/60">
                                   <td className="py-1 pr-2">{product?.name ?? t('sell.unknownProduct')}</td>
-                                  <td className="py-1 pr-2 tabular-nums">{safeNumber(item.quantity)}</td>
+                                  <td className="py-1 pr-2 tabular-nums">{formatQuantity(item.quantity)}</td>
                                   <td className="py-1 pr-2 tabular-nums">{formatBooksMoney(safeNumber(item.selling_price))}</td>
-                                  {txItems.some((row) => safeNumber(row.bonus) > 0) && <td className="py-1 pr-2 tabular-nums">{safeNumber(item.bonus) > 0 ? safeNumber(item.bonus) : "-"}</td>}
+                                  {txItems.some((row) => safeNumber(row.bonus) > 0) && <td className="py-1 pr-2 tabular-nums">{safeNumber(item.bonus) > 0 ? formatQuantity(item.bonus) : "-"}</td>}
                                   <td className="py-1 tabular-nums">{formatBooksMoney(lineTotal)}{safeNumber(item.discount) > 0 ? ` (${t('print.disc')}: ${formatBooksMoney(safeNumber(item.discount))})` : ""}</td>
                                 </tr>
                               );
@@ -25914,6 +26657,8 @@ export default function Home() {
           )}
 </>}
 </RecordHistoryPanel>
+            </>
+          )
         )}
         </>
         )}
@@ -26490,7 +27235,10 @@ export default function Home() {
                 </select>
               </label>
               <div className="flex flex-col justify-end text-sm">
-                <span className="text-foreground/80">Refund amount ({srRefundIsFull ? "full" : "partial"})</span>
+                <span className="text-foreground/80">Return value</span>
+                <span className="text-lg font-semibold tabular-nums">{formatBooksMoney(srReturnValue)}</span>
+                <span className="text-xs text-foreground/70">Applied to invoice balance: {formatBooksMoney(srRefundValid ? srSettlement.appliedToOutstanding : 0)}</span>
+                <span className="mt-1 text-foreground/80">Refund amount ({srRefundIsFull ? "full" : "partial"})</span>
                 <span className="text-lg font-semibold tabular-nums">{srRefundValid ? formatBooksMoney(srRefundAmount) : "—"}</span>
                 {!srRefundValid && chosenReturnLines.length > 0 ? <span className="text-xs text-warning">Fix the quantity above — no refund is payable yet.</span> : null}
               </div>
@@ -26706,13 +27454,29 @@ export default function Home() {
 
         <section className="workspace-section">
           <h2 className="mb-4 text-xl font-medium text-foreground">{t('sell.salesReturnHistory')}</h2>
+          <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <input type="search" value={srHistorySearch} onChange={(e) => setSrHistorySearch(e.target.value)} placeholder="Search SRN / customer / invoice" className="min-h-11 rounded border border-border px-3 py-2" />
+            <select value={srHistoryStatus} onChange={(e) => setSrHistoryStatus(e.target.value)} className="min-h-11 rounded border border-border px-3 py-2"><option value="all">All statuses</option><option value="confirmed">Confirmed</option><option value="cancelled">Cancelled</option></select>
+            <select value={srHistoryMethod} onChange={(e) => setSrHistoryMethod(e.target.value)} className="min-h-11 rounded border border-border px-3 py-2"><option value="all">All refund methods</option><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank / account</option><option value="credit_adjust">Customer credit</option></select>
+            <label className="text-xs">From<input type="date" value={srHistoryFrom} onChange={(e) => setSrHistoryFrom(e.target.value)} className="min-h-11 w-full rounded border border-border px-3 py-2" /></label>
+            <label className="text-xs">To<input type="date" value={srHistoryTo} onChange={(e) => setSrHistoryTo(e.target.value)} className="min-h-11 w-full rounded border border-border px-3 py-2" /></label>
+          </div>
           {salesReturnsLoading ? (
             <p className="text-sm text-muted-foreground">{t('sell.loadingReturns')}</p>
           ) : salesReturns.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noReturnsFound')}</p>
           ) : (
             <ul className="space-y-2">
-              {salesReturns.map((salesReturn) => {
+              {salesReturns.filter((salesReturn) => {
+                const cust = customers.find((c) => c.id === salesReturn.customer_id)?.customer_name ?? "";
+                const inv = salesTransactions.find((tx) => tx.id === salesReturn.sales_transaction_id)?.invoice_number ?? "";
+                const q = srHistorySearch.trim().toLowerCase();
+                const day = getDateOnly(salesReturn.return_date) ?? getDateOnly(salesReturn.created_at) ?? "";
+                return (!q || `${salesReturn.return_number} ${cust} ${inv}`.toLowerCase().includes(q))
+                  && (srHistoryStatus === "all" || salesReturn.status === srHistoryStatus)
+                  && (srHistoryMethod === "all" || salesReturn.refund_method === srHistoryMethod)
+                  && (!srHistoryFrom || day >= srHistoryFrom) && (!srHistoryTo || day <= srHistoryTo);
+              }).map((salesReturn) => {
                 const customer = customers.find((c) => c.id === salesReturn.customer_id);
                 const transaction = salesTransactions.find((tx) => tx.id === salesReturn.sales_transaction_id);
                 const items = salesReturnItems.filter((item) => item.sales_return_id === salesReturn.id);
@@ -26778,8 +27542,12 @@ export default function Home() {
                       </div>
                     )}
                     <div className="mt-1 text-xs font-medium text-foreground">
+                      Return value: {formatBooksMoney(safeNumber((salesReturn as any).return_value) || items.reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0))}
+                      {" · "}Applied to balance: {formatBooksMoney(safeNumber((salesReturn as any).settlement_applied_amount))}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-foreground">
                       {salesReturn.refund_method
-                        ? <>Refund: {formatBooksMoney(safeNumber(salesReturn.refund_amount))} · {refundMethodLabel(salesReturn.refund_method)}{salesReturn.refund_status === "reversed" ? " · reversed (return cancelled)" : ""}{salesReturn.refund_date ? ` · ${formatDate(salesReturn.refund_date)}` : ""}</>
+                        ? <>Refund: {formatBooksMoney(safeNumber(salesReturn.refund_amount))} · {refundMethodLabel(salesReturn.refund_method)}{salesReturn.refund_status === "reversed" ? " · reversed (return cancelled)" : ""}{salesReturn.refund_date ? ` · ${formatDate(salesReturn.refund_date)}` : ""}{(salesReturn as any).refund_payment_account_id ? ` · ${expenseAccountNames[String((salesReturn as any).refund_payment_account_id)] ?? "Saved account"}` : salesReturn.refund_method === "cash" ? " · Cash" : ""}</>
                         : <>Refund: {formatBooksMoney(items.reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0))} (from lines) · method not recorded</>}
                     </div>
                     {(() => { const dq = items.filter((i) => (i as { condition?: string }).condition === "damaged").reduce((s, i) => s + safeNumber(i.quantity), 0); return dq > 0 ? <div className="mt-1 text-xs font-medium text-warning">{t('sell.damagedQty').replace('{qty}', formatQuantity(dq))}</div> : null; })()}
@@ -26835,30 +27603,34 @@ export default function Home() {
           const rangeTransactionIds = new Set(rangeTransactions.map((tx) => tx.id));
           const rangeItems = salesItems.filter((item) => rangeTransactionIds.has(item.sales_transaction_id));
 
-          const grossSales = rangeTransactions.reduce((sum, tx) => {
-            if (tx.total_amount != null) return sum + Number(tx.total_amount);
-            const items = rangeItems.filter((item) => item.sales_transaction_id === tx.id);
-            return (
-              sum +
-              items.reduce(
-                (lineSum, item) =>
-                  lineSum +
-                  safeNumber(item.quantity) * safeNumber(item.selling_price) -
-                  safeNumber(item.discount),
-                0
-              )
-            );
-          }, 0);
+          // One shared calculation (Dashboard/BI/P&L/Sales Report/AI):
+          // net of returns, tax labelled, COGS line-cost snapshot.
+          const rangeReturns = salesReturns.filter((r) => {
+            const d = getDateOnly((r as { return_date?: string }).return_date) ?? getDateOnly(r.created_at);
+            return !!d && d >= startValue && d <= todayValue;
+          });
+          const reportSummary = summarizeSales({
+            transactions: rangeTransactions as unknown as Record<string, unknown>[],
+            items: rangeItems as unknown as Record<string, unknown>[],
+            returns: rangeReturns as unknown as Record<string, unknown>[],
+            returnItems: salesReturnItems as unknown as Record<string, unknown>[],
+            lineCogs: (item) => salesLineCogsInMainUnits(item as never,
+              products.find((pr) => String(pr.id) === String(item.product_id))),
+          });
+          const grossSales = reportSummary.netSalesInclTax;
           const totalDiscounts = rangeItems.reduce((sum, item) => sum + safeNumber(item.discount), 0);
-          const totalTax = rangeTransactions.reduce((sum, tx) => sum + safeNumber(tx.tax_amount), 0);
-          const cogs = rangeItems.reduce((sum, item) => {
-            const product = products.find((p) => String(p.id) === String(item.product_id));
-            return sum + (salesLineCogsInMainUnits(item, product) ?? 0);
-          }, 0);
-          const netSales = Math.max(0, grossSales - totalTax);
-          const grossProfit = netSales - cogs;
+          const totalTax = reportSummary.taxAmount;
+          const cogs = reportSummary.cogs;
+          const netSales = Math.max(0, reportSummary.netRevenueExclTax);
+          const grossProfit = reportSummary.grossProfit;
 
           const outstandingReceivables = salesTransactions
+            .filter((tx) => tx.payment_type === "credit")
+            .reduce((sum, tx) => sum + Math.max(0, creditAllocationByTransaction[tx.id]?.remainingUnpaidAmount ?? 0), 0);
+          // Period-scoped receivables: outstanding only on invoices
+          // dated inside the selected range (labelled, not mixed with
+          // the all-time figure above).
+          const outstandingReceivablesInPeriod = rangeTransactions
             .filter((tx) => tx.payment_type === "credit")
             .reduce((sum, tx) => sum + Math.max(0, creditAllocationByTransaction[tx.id]?.remainingUnpaidAmount ?? 0), 0);
 
@@ -26966,7 +27738,7 @@ export default function Home() {
                 <div className="workspace-panel rounded-xl border border-border bg-card p-4">
                   <div className="text-xs text-muted-foreground/80">{t('sell.grossSales')}</div>
                   <div className="mt-1 text-lg font-medium text-foreground">{formatBooksMoney(netSales)}</div>
-                  <div className="text-xs text-muted-foreground/80">{invoiceCount(rangeTransactions.length)}</div>
+                  <div className="text-xs text-muted-foreground/80">{invoiceCount(rangeTransactions.length)} · Net excl. tax, after returns {formatBooksMoney(reportSummary.returnsInclTax)}</div>
                   {vsPrevPercent !== null && (
                     <div className={`text-xs ${vsPrevPercent >= 0 ? "text-success" : "text-destructive"}`}>
                       {vsPrevPercent >= 0 ? "▲" : "▼"} {t('sell.vsPreviousPeriod').replace('{percent}', Math.abs(vsPrevPercent).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
@@ -26992,6 +27764,7 @@ export default function Home() {
                 <div className="rounded border border-warning/30 bg-warning/5 p-4">
                   <div className="text-xs text-warning-text/80">{t('sell.outstandingReceivables')}</div>
                   <div className="mt-1 text-lg font-medium text-warning-text">{formatBooksMoney(outstandingReceivables)}</div>
+                  <div className="text-xs text-warning-text/80">All time · this period {formatBooksMoney(outstandingReceivablesInPeriod)}</div>
                 </div>
               </div>
 
@@ -27784,7 +28557,13 @@ export default function Home() {
                 </div>
               </div>
 
-              {unpaidPurchaseInvoicesForSelectedPaymentSupplier.length === 0 ? (
+              {supplierListLoading ? (
+                <div role="status" aria-label="Loading unpaid purchase invoices" className="space-y-3">
+                  {[0, 1, 2].map((row) => <div key={row} className="h-20 animate-pulse rounded border border-border bg-muted/50" />)}
+                </div>
+              ) : supplierListFailed ? (
+                <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
+              ) : unpaidPurchaseInvoicesForSelectedPaymentSupplier.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{t('buy.noUnpaidInvoices')}</p>
               ) : (
                 <div className="space-y-3">
@@ -27870,7 +28649,13 @@ export default function Home() {
 
           <div className="mt-6 border-t border-border pt-4">
             <h3 className="mb-3 text-lg font-semibold text-foreground">{t('buy.supplierPaymentHistory')}</h3>
-            {supplierPaymentHistory.length === 0 ? (
+            {supplierListLoading ? (
+              <div role="status" aria-label="Loading supplier payment history" className="space-y-3">
+                {[0, 1, 2].map((row) => <div key={row} className="h-24 animate-pulse rounded-xl border border-border bg-muted/50" />)}
+              </div>
+            ) : supplierListFailed ? (
+              <p role="alert" className="text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
+            ) : supplierPaymentHistory.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('buy.noSupplierPayments')}</p>
             ) : (
               <ul className="space-y-3">
@@ -28035,7 +28820,9 @@ export default function Home() {
             {dashboardMetricReadStates.payables === "failed" ? (
               <p role="alert">Could not load supplier balances. <button className={profileControl} onClick={retryFailedDashboardReads}>Retry</button></p>
             ) : !dashboardMetricReadStates.payables.startsWith("successful") ? (
-              <p role="status">Loading supplier balances…</p>
+              <div role="status" aria-label="Loading supplier balances" className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+                {[0, 1, 2].map((row) => <div key={row} className="h-40 animate-pulse rounded-2xl border border-border bg-muted/50" />)}
+              </div>
             ) : !supplierCards.length ? <p role="status">{owingSuppliersOnly ? "No outstanding suppliers." : t('buy.noSuppliers')}</p> : (
             <ul className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
               {supplierCards.map(p => (
@@ -28157,6 +28944,15 @@ export default function Home() {
 
           {!selectedSupplierLedgerId ? (
             <p className="mt-4 text-sm text-muted-foreground">{t('buy.selectSupplierToView')}</p>
+          ) : supplierListLoading ? (
+            <div role="status" aria-label="Loading supplier ledger" className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {[0, 1, 2, 3, 4].map((row) => <div key={row} className="h-20 animate-pulse rounded-xl border border-border bg-muted/50" />)}
+              </div>
+              {[0, 1, 2].map((row) => <div key={row} className="h-16 animate-pulse rounded-xl border border-border bg-muted/50" />)}
+            </div>
+          ) : supplierListFailed ? (
+            <p role="alert" className="mt-4 text-sm text-destructive">{t('dashboard.unavailable')} <button type="button" className="underline" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button></p>
           ) : (
             <div className="mt-4 space-y-4">
               <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
@@ -28280,7 +29076,18 @@ export default function Home() {
                   {expenseTypes.map((type) => (
                     <option key={type} value={type}>{expenseTypeLabelMap[type] ?? type}</option>
                   ))}
+                  <option value="__custom__">Custom category…</option>
                 </select>
+              </label>
+              {expenseType === "__custom__" && (
+                <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                  <span>Custom category</span>
+                  <input value={expenseCustomType} onChange={(e) => setExpenseCustomType(e.target.value)} required maxLength={80} className="rounded border border-border px-2 py-2" placeholder="e.g. Generator repair" />
+                </label>
+              )}
+              <label className="flex flex-col gap-2 text-sm text-foreground/80">
+                <span>{t('money.date')}</span>
+                <input type="date" value={expenseDate} max={toDateInputValue(new Date())} onChange={(e) => setExpenseDate(e.target.value)} required className="rounded border border-border px-2 py-2" />
               </label>
 
               <label className="flex flex-col gap-2 text-sm text-foreground/80">
@@ -28296,7 +29103,7 @@ export default function Home() {
                 />
               </label>
               <PaymentAccountSelect request={cloudFetch} booksCurrency={booksCurrency} booksAmount={expenseAmount}
-                label={t('settings.paPaidFromAccount')}
+                label={t('settings.paPaidFromAccount')} selectedId={expenseAccountId} onUserSelect={setExpenseAccountId}
                 onChange={(sel, err) => { setExpenseAccount(sel); setExpenseAccountError(err); }} />
             </div>
 
@@ -28382,7 +29189,7 @@ export default function Home() {
               disabled={expenseLoading}
               className="rounded bg-primary px-4 py-2 text-primary-foreground hover:bg-primary-hover disabled:bg-primary/30"
             >
-              {expenseLoading ? t('common.saving') : t('expenses.save')}
+              {expenseLoading ? t('common.saving') : editingExpenseId ? 'Update expense' : t('expenses.save')}
             </button>
 
             {expenseMessage && (
@@ -28402,11 +29209,28 @@ export default function Home() {
 
           <div className="mt-6">
             <h3 className="mb-3 text-lg font-medium text-foreground">{t('expenses.recent')}</h3>
-            {expenses.length === 0 ? (
+            {(() => {
+              const visibleExpenses = filterExpenses(expenses, { search: expenseSearch, from: expenseFrom, to: expenseTo, category: expenseCategoryFilter });
+              const totals = expenseTotals(visibleExpenses, toDateInputValue(new Date()).slice(0,7));
+              const monthTotals = expenseTotals(expenses, toDateInputValue(new Date()).slice(0,7));
+              const categories = Array.from(new Set(expenses.map((e) => e.expense_type).filter(Boolean))).sort();
+              return (<>
+              <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <input value={expenseSearch} onChange={(e)=>setExpenseSearch(e.target.value)} placeholder="Search expenses…" className="rounded border border-border px-2 py-2" />
+                <input type="date" value={expenseFrom} onChange={(e)=>setExpenseFrom(e.target.value)} aria-label="From date" className="rounded border border-border px-2 py-2" />
+                <input type="date" value={expenseTo} onChange={(e)=>setExpenseTo(e.target.value)} aria-label="To date" className="rounded border border-border px-2 py-2" />
+                <select value={expenseCategoryFilter} onChange={(e)=>setExpenseCategoryFilter(e.target.value)} className="rounded border border-border px-2 py-2"><option value="all">All categories</option>{categories.map(c=><option key={c} value={c}>{c}</option>)}</select>
+              </div>
+              <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                <div className="rounded border border-border p-3"><div className="text-xs text-muted-foreground">Filtered total</div><div className="font-semibold tabular-nums">{formatBooksMoney(totals.filteredTotal)}</div></div>
+                <div className="rounded border border-border p-3"><div className="text-xs text-muted-foreground">This month</div><div className="font-semibold tabular-nums">{formatBooksMoney(monthTotals.monthTotal)}</div></div>
+                <div className="rounded border border-border p-3"><div className="text-xs text-muted-foreground">Category totals</div>{Object.entries(totals.byCategory).sort((a,b)=>b[1]-a[1]).map(([c,v])=><div key={c} className="flex justify-between text-sm"><span>{c}</span><span className="tabular-nums">{formatBooksMoney(v)}</span></div>)}</div>
+              </div>
+            {visibleExpenses.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('expenses.noneYet')}</p>
             ) : (
               <ul className="space-y-2">
-                {expenses.map((expense) => {
+                {visibleExpenses.map((expense) => {
                   const supplier = suppliers.find((s) => s.id === expense.supplier_id);
                   const customer = customers.find((c) => c.id === expense.customer_id);
                   const purchaseTransaction = purchaseTransactions.find(
@@ -28415,9 +29239,9 @@ export default function Home() {
                   const salesTransaction = salesTransactions.find(
                     (transaction) => transaction.id === expense.sales_transaction_id
                   );
-                  const expenseDate = expense.created_at
-                    ? new Date(expense.created_at).toLocaleDateString()
-                    : t('expenses.noDate');
+                  const expenseDate = expense.expense_date
+                    ? new Date(`${String(expense.expense_date).slice(0,10)}T00:00:00`).toLocaleDateString()
+                    : expense.created_at ? new Date(expense.created_at).toLocaleDateString() : t('expenses.noDate');
                   const formattedAmount = formatBooksMoney(Number(expense.amount || 0));
 
                   return (
@@ -28427,8 +29251,11 @@ export default function Home() {
                           <div className="font-medium text-foreground">{expense.expense_type}</div>
                           <div className="text-xs text-muted-foreground/80">{t('money.date')}: {expenseDate}</div>
                         </div>
-                        <div className="font-medium text-foreground">{formattedAmount}</div>
+                        <div className="font-medium text-foreground">{formattedAmount}{isVoidedExpense(expense) && <span className="ml-2 text-destructive">Voided</span>}</div>
                       </div>
+                      <div className="mt-1 text-xs text-muted-foreground">{t('settings.paPaidFromAccount')}: {expense.payment_account_id ? (expenseAccountNames[expense.payment_account_id] ?? "Saved account") : t('money.cash')}</div>
+                      {!isVoidedExpense(expense) && <div className="mt-2 flex gap-2"><button type="button" onClick={() => startEditExpense(expense)} className="min-h-11 rounded border border-border px-3 py-1">Edit</button><button type="button" onClick={() => void voidExpense(expense)} className="min-h-11 rounded border border-border px-3 py-1 text-destructive">Void</button></div>}
+                      {isVoidedExpense(expense) && expense.void_reason && <div className="mt-1 text-xs text-muted-foreground">Void reason: {expense.void_reason}</div>}
                       {expense.notes && <div className="mt-2">{t('sell.notesLabel')}: {expense.notes}</div>}
                       <div className="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">
                         {expense.supplier_id && <div>{t('buy.supplier')}: {supplier?.supplier_name ?? t('sell.unknown')}</div>}
@@ -28445,6 +29272,8 @@ export default function Home() {
                 })}
               </ul>
             )}
+              </>);
+            })()}
           </div>
         </section>
         )}
@@ -28496,12 +29325,15 @@ export default function Home() {
           {suppliers.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('buy.noSuppliers')}</p>
           ) : (
-            <CatalogTable label={t('buy.payablesDashboard')} columns={[t('buy.supplier'), t('buy.totalPurchases'), t('buy.paymentsWord'), t('buy.remainingPayable')]}>
+            <CatalogTable label={t('buy.payablesDashboard')} columns={[t('buy.supplier'), t('buy.totalPurchases'), 'Paid at entry', t('credit.returns'), 'Payments applied', 'Advance', t('buy.remainingPayable')]}>
               {payablesStats.map((p) => (
                 <tr key={p.supplierId}>
                   <td className="font-medium">{p.supplierName}</td>
                   <td className="whitespace-nowrap tabular-nums">{formatBooksMoney(p.totalPurchases)}</td>
-                  <td className="whitespace-nowrap tabular-nums">{formatBooksMoney(p.paymentsMade)}</td>
+                  <td className="whitespace-nowrap tabular-nums">{formatBooksMoney(p.paidAtEntry)}</td>
+                  <td className="whitespace-nowrap tabular-nums">{formatBooksMoney(p.returnsCredited)}</td>
+                  <td className="whitespace-nowrap tabular-nums">{formatBooksMoney(p.paymentsApplied)}</td>
+                  <td className="whitespace-nowrap tabular-nums">{formatBooksMoney(p.advance)}</td>
                   <td className="whitespace-nowrap font-semibold tabular-nums text-warning-text">{formatBooksMoney(p.remainingPayable)}</td>
                 </tr>
               ))}
@@ -28555,15 +29387,9 @@ export default function Home() {
 
             <label className="flex flex-col gap-2 text-sm text-foreground/80">
               <span>{t('categories.oversellingPolicy')}</span>
-              <select
-                value={categoryOversellingPolicy}
-                onChange={(e) => setCategoryOversellingPolicy(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              >
-                <option value="inherit">{t('categories.inheritOrg')}</option>
-                <option value="allow">{t('categories.allowOverselling')}</option>
-                <option value="block">{t('categories.blockOverselling')}</option>
-              </select>
+              <input type="checkbox" checked={categoryOversellingPolicy === "allow"}
+                onChange={(e) => setCategoryOversellingPolicy(e.target.checked ? "allow" : "block")} className="size-5" />
+              <span className="ms-2">Allow overselling (sell beyond stock)</span>
             </label>
 
             <button
@@ -28604,16 +29430,12 @@ export default function Home() {
                         </p>
                       </CatalogIdentity>
                       <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label={`${t('categories.oversellingPolicy')}: ${category.name}`}
-                          value={category.overselling_policy ?? "inherit"}
-                          onChange={(e) => handleCategoryPolicyChange(category.id, e.target.value)}
-                          className="rounded border border-border px-2 py-1 text-sm focus:border-ring focus:outline-none"
-                        >
-                          <option value="inherit">{t('categories.inherit')}</option>
-                          <option value="allow">{t('categories.allow')}</option>
-                          <option value="block">{t('categories.block')}</option>
-                        </select>
+                        <label className="flex min-h-11 items-center gap-2 text-sm">
+                          <input type="checkbox" aria-label={`Allow overselling: ${category.name}`}
+                            checked={category.overselling_policy === "allow"}
+                            onChange={(e) => handleCategoryPolicyChange(category.id, e.target.checked ? "allow" : "block")} className="size-5" />
+                          Allow overselling
+                        </label>
                         <button
                           type="button"
                           onClick={() => handleDeleteCategory(category.id)}
@@ -28650,7 +29472,7 @@ export default function Home() {
                 onImported={() => { fetchProducts(); fetchInventoryTransactions(); fetchCategories(); fetchBrands(); }}
               />
             )}
-            {editingProductId && (
+            {editingProductId && canManageInventory && (
               <button
                 type="button"
                 onClick={resetProductForm}
@@ -28683,291 +29505,7 @@ export default function Home() {
         )}
 
 <details className="workspace-form" open={Boolean(editingProductId) || productEditorOpen} onToggle={event => setProductEditorOpen(event.currentTarget.open)}><summary className="cursor-pointer rounded-lg text-sm font-semibold text-primary">{editingProductId ? t('products.editProduct') : t('stock.addProduct')}</summary>
-<form onSubmit={handleSubmit} className="mt-5 space-y-4" onKeyDown={handleProductFormKeyDown}>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-foreground/80">
-              {t('products.name')}
-            </label>
-            <input
-              ref={productNameRef}
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-            />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.brand')}
-              </label>
-              <select
-                ref={productBrandRef}
-                value={selectedBrandId ?? ""}
-                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-                onChange={(e) => { setSelectedBrandId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              >
-                <option value="">{t('common.none')}</option>
-                {brands.map((brand) => (
-                  <option key={brand.id} value={String(brand.id)}>
-                    {brand.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('stock.category')}
-              </label>
-              <select
-                ref={productCategoryRef}
-                value={selectedCategoryId ?? ""}
-                onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-                onChange={(e) => { setSelectedCategoryId(e.target.value === "" ? null : e.target.value); advanceProductWalkAfterSelect(e); }}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              >
-                <option value="">{t('common.none')}</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.sku')}
-              </label>
-              <input
-                ref={productSkuRef}
-                type="text"
-                value={productSku}
-                onChange={(e) => setProductSku(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <BarcodeInput label={t('products.barcode')} value={productBarcode} onChange={setProductBarcode} onScan={setProductBarcode} afterScan={handleProductBarcodeScanned} focusSignal={productBarcodeFocusSignal} autoFocus />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.unitType')}
-              </label>
-              <input
-                ref={productUnitTypeRef}
-                type="text"
-                value={unitType}
-                onChange={(e) => setUnitType(e.target.value)}
-                required
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.subunitType')}
-              </label>
-              <input
-                ref={productSubunitTypeRef}
-                type="text"
-                value={subunitType}
-                onChange={(e) => setSubunitType(e.target.value)}
-                placeholder={t('products.subunitPlaceholder')}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.unitsPerPack')}
-              </label>
-              <input
-                ref={productUnitsPerPackRef}
-                type="number"
-                min={1}
-                step={1}
-                value={unitsPerPack}
-                onChange={(e) => setUnitsPerPack(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.purchasePrice')}
-              </label>
-              <input
-                ref={productLastPurchaseRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productLastPurchasePrice}
-                onChange={(e) => setProductLastPurchasePrice(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.defaultPurchasePrice')}
-              </label>
-              <input
-                ref={productDefaultPurchaseRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productDefaultPurchasePrice}
-                onChange={(e) => setProductDefaultPurchasePrice(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.sellingPrice')}
-              </label>
-              <input
-                ref={productSellingRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productSellingPrice}
-                onChange={(e) => setProductSellingPrice(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-              {Number(productSellingPrice) > 0 && Number(unitsPerPack) > 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t('page.piecePriceHint').replace('{price}', formatBooksMoney(subunitPriceFromMain(Number(productSellingPrice), Number(unitsPerPack)))).replace('{selling}', String(productSellingPrice)).replace('{pack}', String(unitsPerPack))}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.minimumStockLevel')}
-              </label>
-              <input
-                ref={productMinStockRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={minimumStockLevel}
-                onChange={(e) => setMinimumStockLevel(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.reorderLevel')}
-              </label>
-              <input
-                ref={productReorderRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={reorderLevel}
-                onChange={(e) => setReorderLevel(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {!editingProductId && (
-            <div>
-              <label className="mb-1 block text-sm font-medium text-foreground/80">
-                {t('products.currentStock')}
-              </label>
-              <input
-                ref={productCurrentStockRef}
-                type="number"
-                min={0}
-                step="0.01"
-                value={productCurrentStock}
-                disabled={workspaceAccess?.mode === "wizard" && !canManageInventory}
-                onChange={(e) => setProductCurrentStock(e.target.value)}
-                className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                Optional — stock already on hand at creation, counted in main units. Saved as an opening stock entry so the ledger agrees.
-              </p>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <label className="flex items-center gap-2 text-sm text-foreground/80">
-              <input
-                ref={productTrackBatchRef}
-                type="checkbox"
-                checked={trackBatch}
-                onChange={(e) => setTrackBatch(e.target.checked)}
-                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
-              />
-              {t('products.trackBatch')}
-            </label>
-
-            <label className="flex items-center gap-2 text-sm text-foreground/80">
-              <input
-                ref={productTrackExpiryRef}
-                type="checkbox"
-                checked={trackExpiry}
-                onChange={(e) => setTrackExpiry(e.target.checked)}
-                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
-              />
-              {t('products.trackExpiry')}
-            </label>
-
-            <label className="flex items-center gap-2 text-sm text-foreground/80">
-              <input
-                ref={productActiveRef}
-                type="checkbox"
-                checked={productIsActive}
-                onChange={(e) => setProductIsActive(e.target.checked)}
-                className="h-4 w-4 rounded border-border text-primary focus:ring-blue-500"
-              />
-              {t('products.active')}
-            </label>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-sm font-medium text-foreground/80">
-              {t('products.oversellingPolicy')}
-            </label>
-            <select
-              ref={productOversellingRef}
-              value={productOversellingPolicy}
-              onFocus={openProductSelectPicker} onBlur={clearProductPickerOpen}
-              onChange={(e) => { setProductOversellingPolicy(e.target.value); advanceProductWalkAfterSelect(e); }}
-              className="w-full rounded border border-border px-3 py-2 focus:border-ring focus:outline-none"
-            >
-              <option value="inherit">{t('products.oversellingInherit')}</option>
-              <option value="allow">{t('products.oversellingAllow')}</option>
-              <option value="block">{t('products.oversellingBlock')}</option>
-            </select>
-          </div>
-
-          <button
-            ref={productSaveRef}
-            type="submit"
-            disabled={loading}
-            className="w-full rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
-          >
-            {loading ? t('products.saving') : editingProductId ? t('products.updateProduct') : t('products.saveProduct')}
-          </button>
-        </form>
+{renderProductEditorForm()}
 </details>
 
         {productToView && (
@@ -29280,6 +29818,38 @@ export default function Home() {
                 </button>
               )}
             </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs">Category
+                <select aria-label="Filter by category" value={productCategoryFilter}
+                  onChange={(e) => { setProductCategoryFilter(e.target.value); setProductBrandFilter(""); }}
+                  className="mt-1 block min-h-11 rounded border border-input bg-card px-2 text-sm">
+                  <option value="">All categories</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select></label>
+              <label className="text-xs">Brand
+                <select aria-label="Filter by brand" value={productBrandFilter}
+                  onChange={(e) => setProductBrandFilter(e.target.value)}
+                  className="mt-1 block min-h-11 rounded border border-input bg-card px-2 text-sm">
+                  <option value="">All brands</option>
+                  {(productCategoryFilter ? brandsForCategory(productCategoryFilter, brands, products) : brands)
+                    .map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select></label>
+              <label className="text-xs">Status
+                <select aria-label="Filter by status" value={productStatusFilter}
+                  onChange={(e) => setProductStatusFilter(e.target.value as ProductStatusFilter)}
+                  className="mt-1 block min-h-11 rounded border border-input bg-card px-2 text-sm">
+                  <option value="all">All</option><option value="active">Active</option><option value="archived">Archived</option>
+                </select></label>
+              <label className="text-xs">Sort
+                <select aria-label="Sort products" value={productSort}
+                  onChange={(e) => setProductSort(e.target.value as ProductSort)}
+                  className="mt-1 block min-h-11 rounded border border-input bg-card px-2 text-sm">
+                  <option value="name">Name</option><option value="stock-asc">Stock low to high</option>
+                  <option value="stock-desc">Stock high to low</option><option value="price-asc">Price low to high</option>
+                  <option value="price-desc">Price high to low</option><option value="newest">Newest first</option>
+                </select></label>
+              <span className="pb-2 text-sm text-muted-foreground" role="status">Showing {filteredProducts.length} of {products.length}</span>
+            </div>
           </div>
 }>
 {(start, end) => <>
@@ -29378,7 +29948,7 @@ export default function Home() {
               key={searchScopeKey}
               title={t("customers.title")}
               book={book}
-              busy={bookBusy}
+              busy={bookBusy || customersReadStatus === "loading" || customersReadStatus === "not-loaded"}
               currency={booksCurrency}
               customers={filteredCustomers}
               archived={showArchived}
@@ -30076,6 +30646,18 @@ export default function Home() {
               </button>
             ))}
           </div>)}
+          {!profileSupplier && (() => {
+            const aging = payablesStats.reduce((acc, p) => ({
+              current: acc.current + p.aging.current, days1To30: acc.days1To30 + p.aging.days1To30,
+              days31To60: acc.days31To60 + p.aging.days31To60, days61To90: acc.days61To90 + p.aging.days61To90,
+              over90: acc.over90 + p.aging.over90, noTerms: acc.noTerms + p.aging.noTerms,
+            }), { current: 0, days1To30: 0, days31To60: 0, days61To90: 0, over90: 0, noTerms: 0 });
+            return (
+              <p className="mb-5 text-sm tabular-nums text-foreground/80">
+                Payables aging (days overdue): Current {formatBooksMoney(aging.current)} · 1–30 {formatBooksMoney(aging.days1To30)} · 31–60 {formatBooksMoney(aging.days31To60)} · 61–90 {formatBooksMoney(aging.days61To90)} · 90+ {formatBooksMoney(aging.over90)} · No terms {formatBooksMoney(aging.noTerms)}
+              </p>
+            );
+          })()}
           {!profileSupplier && (employeeReimbursementPending > 0 || transporterInvoicedPayable > 0) && (
             <p className="mb-5 text-sm text-foreground/80">
               {employeeReimbursementPending > 0 && <>Employee reimbursement pending: <strong>{formatBooksMoney(employeeReimbursementPending)}</strong>. </>}
@@ -30248,7 +30830,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={handleSaveSupplier}
-                disabled={suppliersLoading}
+                disabled={suppliersLoading || supplierName.trim().length === 0}
                 data-entry-add
                 className="min-h-11 flex-1 rounded bg-primary px-4 py-2 text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-primary/30"
               >
@@ -30363,10 +30945,17 @@ export default function Home() {
                       {t('suppliers.exportCsv')}
                     </button>
                   </div>
-                  {suppliersLoading ? (
-                    <p className="text-sm text-muted-foreground">{t('suppliers.loadingSuppliers')}</p>
+                  {supplierListLoading ? (
+                    <ul role="status" aria-label={t('suppliers.loadingSuppliers')} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      {[0, 1, 2].map((row) => <li key={row} className="h-52 animate-pulse rounded border border-border bg-muted/50" />)}
+                    </ul>
+                  ) : supplierListFailed ? (
+                    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive">
+                      <span>{t('dashboard.unavailable')}</span>
+                      <button type="button" className="workspace-button-secondary" onClick={retryFailedDashboardReads}>{t('dashboard.retry')}</button>
+                    </div>
                   ) : filteredSuppliers.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p>
+                    <div className="space-y-3"><p className="text-sm text-muted-foreground">{t('suppliers.noSuppliersFound')}</p><div className="flex flex-wrap gap-2"><button type="button" className="min-h-11 rounded-lg border px-4 py-2 text-sm font-medium" onClick={() => { setSupplierSearch(''); setSupplierCity(''); }}>Clear search</button><button type="button" className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" onClick={() => setAddingSupplier(true)}>+ New supplier</button></div></div>
                   ) : (
                     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                       {filteredSuppliers.map((supplier) => (
@@ -30841,7 +31430,7 @@ export default function Home() {
               {filteredPurchaseTransactions.map((transaction) => {
                 const supplier = suppliers.find((s) => s.id === transaction.supplier_id);
                 const date = new Date(transaction.created_at).toLocaleDateString();
-                const expenseReviewStatus = (transaction.expense_review_status ?? "pending") === "pending" && expenses.some((e) => e.purchase_transaction_id === transaction.id) ? "expenses_added" : (transaction.expense_review_status ?? "pending");
+                const expenseReviewStatus = (transaction.expense_review_status ?? "pending") === "pending" && activeExpenses(expenses).some((e) => e.purchase_transaction_id === transaction.id) ? "expenses_added" : (transaction.expense_review_status ?? "pending");
                 const expenseReviewLabel =
                   expenseReviewStatus === "expenses_added"
                     ? t('buy.expensesAdded')
@@ -30853,7 +31442,7 @@ export default function Home() {
                 const lineItems = purchaseHistoryItems.filter(
                   (item) => item.purchase_transaction_id === transaction.id
                 );
-                const linkedPurchaseExpenses = expenses.filter(
+                const linkedPurchaseExpenses = activeExpenses(expenses).filter(
                   (expense) => expense.purchase_transaction_id === transaction.id
                 );
                 const purchaseValue = lineItems.reduce(
@@ -33217,8 +33806,8 @@ export default function Home() {
               handsFreeError={aiVoiceHandsFreeError}
               autoSpeak={aiVoiceAutoSpeak}
               onAutoSpeakChange={setAiVoiceAutoSpeak}
-              autoSendEnabled={aiVoiceAutoSendEnabled}
-              onAutoSendEnabledChange={setAiVoiceAutoSendEnabled}
+              autoSendEnabled={false}
+              onAutoSendEnabledChange={() => { setAiVoiceAutoSendEnabled(false); cancelAiVoiceAutoSend(t('page.autoSendCancelledEdit')); }}
               autoSendTimerActive={aiVoiceAutoSendTimerActive}
               pendingAutoSendText={aiVoicePendingAutoSendText}
               language={aiVoiceLanguage}
@@ -33251,7 +33840,7 @@ export default function Home() {
               notice={aiBusinessQueryMessage}
             />
           ) : (
-            <AIAssistant onChat={onBrainChat} brainAvailable={brainReady} workspaceLayout={activeSection !== "ai-analytics"} />
+            <AIAssistant key={`${currentOrganizationId}:${currentProfile?.id}:${activeSection}`} historyScope={`${currentOrganizationId}:${currentProfile?.id}:${activeSection}`} onChat={onBrainChat} brainAvailable={brainReady} workspaceLayout={activeSection !== "ai-analytics"} />
           )}
         </section>
         </AiPage>

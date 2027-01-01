@@ -73,7 +73,7 @@ const descriptions: Record<string, string> = {
   "notification": "Review alerts and follow-up items. Open the related record to understand the action required.",
   "task": "Track a piece of work with its status, priority and due date. Review the task details before changing its status.",
   "template": guideTopics[10].description,
-  "load form": "A printable warehouse picking summary of selected sales. Check dates, staff, products, quantities and units before preparing the goods.",
+  "load form": "A printable warehouse picking summary of selected sales, normally the undelivered invoices. Tick invoices, add the vehicle and driver, print for signatures, then mark the form Loaded so those goods are not loaded twice; mark Delivered when they reach the customer.",
   "profile": "Your account and employee details. Contact the owner if your role, assignments or access need correction.",
   "activity": "Recorded audit events for supported actions. This is not a recording of every click or every dashboard view.",
   "business intelligence": "Review available business summaries using the selected dates and filters. Open source transactions to reconcile totals.",

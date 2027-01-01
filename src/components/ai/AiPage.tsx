@@ -123,3 +123,9 @@ export function AiQueryPanel({ question, onQuestion, onAsk, busy, error, result,
     </div>
   );
 }
+
+export const aiConsolidatedSections = ["ai-assistant","ai-analytics","business-intelligence","market-intelligence","security-check","ai-voice-operator"] as const;
+export function AiTabs({active,onChange}:{active:string;onChange:(id:typeof aiConsolidatedSections[number])=>void}){
+ const tabs=[["ai-assistant","Chat"],["ai-analytics","Analytics"],["business-intelligence","Business Intelligence"],["market-intelligence","Market Intelligence"],["security-check","Business Security"],["ai-voice-operator","Voice"]] as const;
+ return <div className="workspace-flow mb-4"><h1 className="mb-3 text-2xl font-semibold">AI</h1><div className="flex flex-wrap gap-2" role="tablist" aria-label="AI sections">{tabs.map(([id,label])=><button key={id} type="button" role="tab" aria-selected={active===id} onClick={()=>onChange(id)} className={active===id?"rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground":"workspace-button-secondary"}>{label}</button>)}</div></div>;
+}

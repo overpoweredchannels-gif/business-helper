@@ -43,6 +43,7 @@ export const AI_CLOUD_TIMEOUT_MS = 60_000;
 export const CLOUD_APPROVE_TIMEOUT_MS = 60_000;
 
 const CLOUD_LOGIN_PATH = "/api/identity/staff/login";
+const CLOUD_MOBILE_LOGIN_PATH = "/api/identity/mobile/login";
 
 export class CloudTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -106,7 +107,7 @@ export async function callCloudEndpointRetryingOnTimeout(
   timeoutMs: number = CLOUD_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
-  if (method !== "GET" && method !== "HEAD" && path !== CLOUD_LOGIN_PATH) {
+  if (method !== "GET" && method !== "HEAD" && path !== CLOUD_LOGIN_PATH && path !== CLOUD_MOBILE_LOGIN_PATH) {
     throw new Error(`Refusing to auto-retry non-idempotent cloud call: ${method} ${path}`);
   }
   try {
@@ -169,29 +170,50 @@ export async function staffLoginViaCloud(input: {
   loginId: string;
   password: string;
 }): Promise<CloudStaffLoginResult> {
+  return loginViaCloud(CLOUD_LOGIN_PATH, { loginId: input.loginId, password: input.password }, "Staff sign-in");
+}
+
+/**
+ * Mobile-number + password login on the cloud endpoint (no OTP). Same
+ * contract as staffLoginViaCloud: the number resolves to a profile
+ * server-side, the password is checked there with the brute-force
+ * lockout, and session tokens come back for setSession.
+ */
+export async function mobileLoginViaCloud(input: {
+  phone: string;
+  password: string;
+}): Promise<CloudStaffLoginResult> {
+  return loginViaCloud(CLOUD_MOBILE_LOGIN_PATH, { phone: input.phone, password: input.password }, "Mobile sign-in");
+}
+
+async function loginViaCloud(
+  path: string,
+  body: Record<string, string>,
+  label: string,
+): Promise<CloudStaffLoginResult> {
   const res = await callCloudEndpointRetryingOnTimeout(
-    CLOUD_LOGIN_PATH,
+    path,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ loginId: input.loginId, password: input.password }),
+      body: JSON.stringify(body),
     },
     CLOUD_LOGIN_TIMEOUT_MS,
   );
 
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   return {
-    ok: res.ok && body.ok === true,
-    accessToken: typeof body.accessToken === "string" ? body.accessToken : undefined,
-    refreshToken: typeof body.refreshToken === "string" ? body.refreshToken : undefined,
+    ok: res.ok && parsed.ok === true,
+    accessToken: typeof parsed.accessToken === "string" ? parsed.accessToken : undefined,
+    refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : undefined,
     error:
-      typeof body.error === "string" && body.error
-        ? body.error
+      typeof parsed.error === "string" && parsed.error
+        ? parsed.error
         : res.ok
           ? undefined
-          : `Staff sign-in failed (HTTP ${res.status})`,
-    locked: body.locked === true,
-    retryAfterSeconds: typeof body.retryAfterSeconds === "number" ? body.retryAfterSeconds : undefined,
+          : `${label} failed (HTTP ${res.status})`,
+    locked: parsed.locked === true,
+    retryAfterSeconds: typeof parsed.retryAfterSeconds === "number" ? parsed.retryAfterSeconds : undefined,
   };
 }
 

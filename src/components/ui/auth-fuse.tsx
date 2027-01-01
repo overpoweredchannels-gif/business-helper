@@ -4,7 +4,7 @@ import * as React from "react";
 import { useState, useCallback, useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Mail, Lock, User, Eye, EyeOff, Loader2,
+  Mail, Lock, User, Eye, EyeOff, Loader2, Phone,
   CheckCircle2, AlertCircle,
   ArrowLeft
 } from "lucide-react";
@@ -12,7 +12,7 @@ import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { supabase } from "@/lib/supabase/client";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
-import { staffLoginViaCloud } from "@/lib/desktop/cloud-endpoint";
+import { mobileLoginViaCloud, staffLoginViaCloud } from "@/lib/desktop/cloud-endpoint";
 import { isDesktopApp } from "@/lib/offline/identity-cache";
 import {
   DESKTOP_AUTH_CALLBACK_URL,
@@ -22,8 +22,12 @@ import {
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { authCopy } from "@/lib/regional/auth-copy";
 import { routeAuthError } from "@/lib/auth/auth-error-routing";
+import { looksLikeMobileNumber, normalizeMobileNumber } from "@/lib/auth/phone";
+import { applySessionPersistence, parkPendingRemember } from "@/lib/auth/session-persistence";
 
-type LoginMethod = "email" | "staff";
+// Owner tab accepts an email OR a mobile number in one field (detected
+// from what was typed); the employee tab keeps Profile ID sign-in.
+type LoginMethod = "owner" | "staff";
 
 // Slice S1 — offline sign-in: the installed desktop app shows a plain
 // "Internet connection required" message instead of letting the sign-in
@@ -229,8 +233,9 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
   const { t, language } = useRegional();
   const copy = authCopy[language];
   const router = useRouter();
-  const [method, setMethod] = useState<LoginMethod>("email");
-  const [email, setEmail] = useState("");
+  const [method, setMethod] = useState<LoginMethod>("owner");
+  const [identifier, setIdentifier] = useState("");
+  const ownerAuthMethod = looksLikeMobileNumber(identifier) ? "mobile" : "email";
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
@@ -260,14 +265,32 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           refresh_token: data.refreshToken,
         });
         if (setSessionError) throw setSessionError;
+      } else if (ownerAuthMethod === "mobile") {
+        // Mobile + password (no OTP): resolved and checked server-side
+        // with the same lockout as Profile-ID sign-in.
+        const phone = normalizeMobileNumber(identifier);
+        if (!phone) throw new Error(copy.invalidMobile);
+        const data = await mobileLoginViaCloud({ phone, password });
+        if (!data.ok) throw new Error(data.error || t('auth.signInFailed'));
+        if (!data.accessToken || !data.refreshToken) throw new Error(t('auth.signInFailed'));
+        const { error: setSessionError } = await supabase.auth.setSession({
+          access_token: data.accessToken,
+          refresh_token: data.refreshToken,
+        });
+        if (setSessionError) throw setSessionError;
       } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+        if (!identifier.includes("@")) {
+          throw new Error(/^[+\d][\d\s\-()]*$/.test(identifier.trim()) ? copy.invalidMobile : t('auth.enterEmail'));
+        }
+        const { error: signInError } = await supabase.auth.signInWithPassword({ email: identifier.trim(), password });
         if (signInError) throw signInError;
       }
 
       const { data: userData } = await supabase.auth.getUser();
       let role: string | null = null;
       if (userData?.user) {
+        // Keep-me-signed-in deadline: ticked 30 days, unticked 8 hours.
+        applySessionPersistence(userData.user.id, rememberMe);
         const { data: profile } = await supabase
           .from("profiles")
           .select("role")
@@ -303,10 +326,18 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     } finally {
       if (!navigating) setLoading(false);
     }
-  }, [method, email, loginId, password, rememberMe, router, t, online]);
+  }, [method, identifier, ownerAuthMethod, loginId, password, rememberMe, router, t, online, copy.invalidMobile]);
 
-  const message = error && /invalid (login credentials|profile id)|incorrect password|^Profile ID ya password/i.test(error) ? copy.invalid : error;
-  const routed = routeAuthError(message, method, { email: t('auth.email'), profileId: t('auth.profileId') });
+  const message = error && /^Mobile number ya password/i.test(error)
+    ? copy.invalidMobileCredentials
+    : error && /invalid (login credentials|profile id)|incorrect password|^Profile ID ya password/i.test(error)
+      ? copy.invalid
+      : error;
+  const routed = routeAuthError(
+    message,
+    method === "staff" ? "staff" : ownerAuthMethod,
+    { email: t('auth.email'), profileId: t('auth.profileId'), mobile: copy.mobile },
+  );
 
   return (
     <form onSubmit={handleSubmit} autoComplete="on" className="auth-signin animate-slideUp">
@@ -314,7 +345,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
 
       <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-1 mb-3">
         {([
-          { key: "email", label: copy.owner },
+          { key: "owner", label: copy.owner },
           { key: "staff", label: copy.employee },
         ] as const).map((tab) => (
           <button
@@ -335,18 +366,20 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
       </div>
 
       <div className="grid gap-3">
-        {method === "email" ? (
+        {method === "owner" ? (
           <Field
-            label={t('auth.email')}
-            type="email"
-            placeholder="m@example.com"
+            label={copy.emailOrMobile}
+            type="text"
+            inputMode="email"
+            placeholder="m@example.com / 0300 1234567"
             required
-            name="email"
+            name="identifier"
             autoComplete="username"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            icon={<Mail className="size-4" />}
-            error={routed.emailFieldError}
+            dir="ltr"
+            value={identifier}
+            onChange={e => setIdentifier(e.target.value)}
+            icon={ownerAuthMethod === "mobile" ? <Phone className="size-4" /> : <Mail className="size-4" />}
+            error={routed.emailFieldError ?? routed.mobileFieldError}
           />
         ) : (
           <div className="space-y-1"><Field
@@ -373,7 +406,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           onChange={e => setPassword(e.target.value)}
         />
 
-        {method === "email" && <div className="flex flex-wrap items-start justify-between gap-x-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-3">
           <div>
             <Checkbox label={t('auth.keepSignedIn')} checked={rememberMe} onChange={setRememberMe} />
             <p role="status" className="text-xs text-muted-foreground">
@@ -383,12 +416,12 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           {/* Sunday small fix — password recovery does not work from
               the desktop (Slice 1b is not on production): hide the
               link there. The web sign-in keeps it. */}
-          {!isDesktopApp() && (
-            <button type="button" onClick={() => onNavigate("forgot", { email })} className="text-sm text-primary hover:text-primary-hover transition-colors">
+          {method === "owner" && !isDesktopApp() && (
+            <button type="button" onClick={() => onNavigate("forgot", { email: identifier.includes("@") ? identifier : "" })} className="text-sm text-primary hover:text-primary-hover transition-colors">
               {t('auth.forgotPassword')}
             </button>
           )}
-        </div>}
+        </div>
 
         {method === "staff" && <p className="text-sm text-body">{copy.help}</p>}
 
@@ -400,7 +433,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
         </Button>
       </div>
 
-      {method === "email" && <>
+      {method === "owner" && <>
       <div className="relative my-2">
         <div className="absolute inset-0 flex items-center">
           <div className="w-full border-t border-border" />
@@ -410,7 +443,7 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
         </div>
       </div>
 
-      <GoogleButton />
+      <GoogleButton rememberMe={rememberMe} />
 
       <p className="text-center text-sm text-body mt-1">
         {t('auth.signin.noAccount')}{" "}
@@ -424,10 +457,12 @@ function SignInForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
 }
 
 function SignUpForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { email?: string }) => void }) {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
+  const copy = authCopy[language];
   const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -444,6 +479,11 @@ function SignUpForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
       setError(t('auth.passwordsMismatch'));
       return;
     }
+    const normalizedMobile = mobile.trim() ? normalizeMobileNumber(mobile) : null;
+    if (mobile.trim() && !normalizedMobile) {
+      setError(copy.invalidMobile);
+      return;
+    }
 
     setLoading(true);
     try {
@@ -454,6 +494,9 @@ function SignUpForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           data: {
             full_name: fullName.trim(),
             organization_name: `${fullName.trim().split(" ")[0]}'s Business`,
+            // Registered for mobile + password sign-in (no OTP); the
+            // provision route copies it onto the owner profile.
+            ...(normalizedMobile ? { phone: normalizedMobile } : {}),
           },
           // Desktop only: without this Supabase uses the Site URL (the
           // web app), so the verification link opens the browser and
@@ -471,7 +514,7 @@ function SignUpForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
     } finally {
       setLoading(false);
     }
-  }, [fullName, email, password, confirmPassword, router, onNavigate, t, online]);
+  }, [fullName, email, mobile, password, confirmPassword, router, onNavigate, t, online, copy.invalidMobile]);
 
   return (
     <form onSubmit={handleSubmit} autoComplete="on" className="animate-slideUp">
@@ -501,6 +544,20 @@ function SignUpForm({ onNavigate }: { onNavigate: (view: AuthView, data?: { emai
           onChange={e => setEmail(e.target.value)}
           icon={<Mail className="size-4" />}
         />
+        <div className="space-y-1">
+          <Field
+            label={copy.mobileOptional}
+            type="tel"
+            inputMode="tel"
+            placeholder="0300 1234567"
+            autoComplete="tel"
+            dir="ltr"
+            value={mobile}
+            onChange={e => setMobile(e.target.value)}
+            icon={<Phone className="size-4" />}
+          />
+          <p className="text-xs text-body">{copy.mobileHelp}</p>
+        </div>
         <PasswordField
           label={t('auth.signin.password')}
           required
@@ -701,7 +758,7 @@ function ResetSent({ email, onNavigate }: { email?: string; onNavigate: (view: A
   );
 }
 
-function GoogleButton() {
+function GoogleButton({ rememberMe = false }: { rememberMe?: boolean }) {
   const { t } = useRegional();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -712,6 +769,9 @@ function GoogleButton() {
     // Slice S1 (desktop only): a new sign-in while offline is refused
     // with a plain message — it cannot succeed without the server.
     if (!authSubmitAllowed(online, setError, t('offline.internetRequired'))) return;
+    // Google leaves the page; park the keep-me-signed-in tick so the
+    // deadline guard stamps 30 days / 8 hours when the session lands.
+    parkPendingRemember(rememberMe);
     setLoading(true);
     try {
       if (postToTradeOSMobile({ type: "tradeos-google-sign-in" })) {
@@ -754,7 +814,7 @@ function GoogleButton() {
       setError(err instanceof Error ? err.message : t('auth.googleFailed'));
       setLoading(false);
     }
-  }, [t, online]);
+  }, [t, online, rememberMe]);
 
   return (
     <div className="grid gap-2">
@@ -781,7 +841,11 @@ interface AuthUIProps {
 }
 
 export function AuthUI({ defaultMode = "signin" }: AuthUIProps) {
-  const { t } = useRegional();
+  const { t, language } = useRegional();
+  const [sessionExpired] = useState(
+    () => typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("expired") === "1",
+  );
   const [view, setView] = useState<AuthView>(defaultMode);
   const [email, setEmail] = useState<string>("");
   const online = useOnlineStatus();
@@ -807,6 +871,11 @@ export function AuthUI({ defaultMode = "signin" }: AuthUIProps) {
         {isDesktopApp() && !online && (
           <div className="mb-4">
             <Alert variant="warning">{t('offline.internetRequired')}</Alert>
+          </div>
+        )}
+        {sessionExpired && view === "signin" && (
+          <div className="mb-4">
+            <Alert variant="warning">{authCopy[language].sessionExpired}</Alert>
           </div>
         )}
         {view === "signin" && <SignInForm onNavigate={handleNavigate} />}

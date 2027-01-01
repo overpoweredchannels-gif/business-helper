@@ -34,11 +34,11 @@ async function main() {
   ]) {
     for (const m of ["email", "staff"] as const) {
       const r = routeAuthError(e, m, labels);
-      const shown = [r.emailFieldError, r.profileFieldError, r.banner].filter(Boolean).length;
+      const shown = [r.emailFieldError, r.mobileFieldError, r.profileFieldError, r.banner].filter(Boolean).length;
       assert.equal(shown, 1, `${m}: "${e}" must be shown exactly once`);
     }
   }
-  assert.deepEqual(routeAuthError(null, "staff", labels), { emailFieldError: null, profileFieldError: null, banner: null });
+  assert.deepEqual(routeAuthError(null, "staff", labels), { emailFieldError: null, mobileFieldError: null, profileFieldError: null, banner: null });
   assert.equal(routeAuthError("Profile ID ya password ghalat hai", "staff", labels).profileFieldError !== null, true);
   assert.equal(routeAuthError("Profile ID ya password ghalat hai", "email", labels).banner !== null, true);
 

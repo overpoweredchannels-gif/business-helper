@@ -108,9 +108,13 @@ async function main(){
         }
         if(mobile && (zoom===100 || zoom===125)) {
           const direct=await sidebar.locator('.hybrid-standalone .aankh-nav-item').all();
-          assert.deepEqual(await sidebar.locator('.hybrid-standalone [data-nav-id]').evaluateAll(rows=>rows.map(row=>row.dataset.navId)),["sales","customers","employees"]);
+          const destinations=await sidebar.locator('.hybrid-nav [data-nav-id],.hybrid-nav [data-shortcut-id]').evaluateAll(rows=>rows.map(row=>row.dataset.navId??row.dataset.shortcutId));
+          assert.equal(new Set(destinations).size,destinations.length,"each sidebar destination appears once");
+          assert.deepEqual(await sidebar.locator('.hybrid-standalone [data-nav-id]').evaluateAll(rows=>rows.map(row=>row.dataset.navId)),["customers","employees"]);
+          assert.equal(await sidebar.locator('.hybrid-pins [data-shortcut-id="sales"]').count(),1,"pinned Sales is the sole Sales entry");
+          assert.equal(await sidebar.locator('.hybrid-nav [aria-current="page"]').count(),1,"only the current destination is active");
           const boxes=await Promise.all(direct.map(row=>row.boundingBox()));
-          if(boxes.length!==3 || boxes.some(box=>!box || box.y+box.height>n.nav.bottom+1 || box.y<n.nav.y-1) || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
+          if(boxes.length!==2 || boxes.some(box=>!box || box.y+box.height>n.nav.bottom+1 || box.y<n.nav.y-1) || n.nav.scrollH>n.nav.clientH+1 || n.footer.bottom>height+1 || n.sidebar.scrollH>n.sidebar.clientH+1) failures.push({name,zoom,stage:"one-screen mobile menu",m:n});
         }
         if(zoom===100||zoom===125) await page.screenshot({path:path.join(out,name+"-"+zoom+"-sidebar.png"),animations:"disabled"});
         if(!mobile && width===1366 && zoom===100) {
@@ -218,8 +222,8 @@ async function main(){
     const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:"reduce"});
     await page.goto(url);
     await page.evaluate(()=>{
-      localStorage.setItem("tradeos_nav_prefs_v3-fixture",JSON.stringify({order:["inventory","brands","products","categories"],hidden:["brands"]}));
-      localStorage.setItem("aankh_sidebar_shortcuts_v3:v3-fixture-owner:demo",JSON.stringify({favourites:["brands","sales","inventory"],recent:[]}));
+      localStorage.setItem("tradeos_nav_prefs_v3-fixture",JSON.stringify({order:["profit-loss","business-records"],hidden:["business-records"]}));
+      localStorage.setItem("aankh_sidebar_shortcuts_v3:v3-fixture-owner:demo",JSON.stringify({favourites:["business-records","sales","profit-loss"],recent:[]}));
       localStorage.setItem("tradeos_display_zoom","1.1");
     });
     await page.reload();
@@ -227,16 +231,16 @@ async function main(){
     const dialog=page.locator("dialog[data-workspace-customize][open]");
     const trigger=side.locator('[data-help-id="sidebar-customize"]');
     await trigger.click();
-    const stock=dialog.locator('[data-customize-group="Stock & products"]');
-    await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","inventory");
-    await expect(stock.locator('[data-customize-id="brands"]')).toContainText("Hidden");
-    await stock.getByRole("button",{name:"Unhide section: Brands"}).click();
-    await stock.getByRole("button",{name:"Move up: Brands"}).click();
-    await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","brands");
+    const stock=dialog.locator('[data-customize-group="Analytics"]');
+    await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","profit-loss");
+    await expect(stock.locator('[data-customize-id="business-records"]')).toContainText("Hidden");
+    await stock.getByRole("button",{name:"Unhide section: Export Business Records"}).click();
+    await stock.getByRole("button",{name:"Move up: Export Business Records"}).click();
+    await expect(stock.locator("[data-customize-id]").first()).toHaveAttribute("data-customize-id","business-records");
     await dialog.getByRole("button",{name:"Favourites",exact:true}).click();
-    await expect(dialog.getByRole("checkbox",{name:"Brands",exact:true})).toBeChecked();
-    await dialog.getByRole("checkbox",{name:"Inventory",exact:true}).uncheck();
-    await dialog.getByRole("checkbox",{name:"Products",exact:true}).check();
+    await expect(dialog.getByRole("checkbox",{name:"Export Business Records",exact:true})).toBeChecked();
+    await dialog.getByRole("checkbox",{name:"Profit & Loss",exact:true}).uncheck();
+    await dialog.getByRole("checkbox",{name:"Inventory",exact:true}).check();
     await page.screenshot({path:path.join(out,"1366-en-light-favourites-saved.png")});
     await dialog.getByRole("button",{name:"Display",exact:true}).click();
     await expect(dialog.getByLabel("Suggested zoom ratio")).toHaveValue("110");
@@ -248,14 +252,14 @@ async function main(){
     await expect(dialog).toHaveCount(0);
     assert.ok(await trigger.evaluate(el=>el===document.activeElement),"focus returns to Customize");
     await page.reload();
-    await expect(side.locator('[data-shortcut-id="brands"]')).toBeVisible();
-    await expect(side.locator('[data-shortcut-id="products"]')).toBeVisible();
-    await expect(side.locator('[data-shortcut-id="inventory"]')).toHaveCount(0);
-    await side.getByRole("button",{name:"Stock & products"}).click();
+    await expect(side.locator('[data-shortcut-id="business-records"]')).toBeVisible();
+    await expect(side.locator('[data-shortcut-id="inventory"]')).toBeVisible();
+    await expect(side.locator('[data-shortcut-id="profit-loss"]')).toHaveCount(0);
+    await side.getByRole("button",{name:"Analytics"}).click();
     // Favourited pages stay pinned and also remain in their workspace group.
-    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","brands");
+    await expect(side.locator(".hybrid-children [data-nav-id]").first()).toHaveAttribute("data-nav-id","profit-loss");
     await trigger.click();
-    await expect(dialog.locator('[data-customize-group="Stock & products"] [data-customize-id]').first()).toHaveAttribute("data-customize-id","brands");
+    await expect(dialog.locator('[data-customize-group="Analytics"] [data-customize-id]').first()).toHaveAttribute("data-customize-id","business-records");
     await dialog.getByRole("button",{name:"Done customizing"}).click();
     assert.equal(await page.evaluate(()=>localStorage.getItem("tradeos_display_zoom")),"1.25");
     assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).fontSize),"20px");
@@ -264,7 +268,7 @@ async function main(){
     await dialog.getByRole("button",{name:"Reset to default order"}).click();
     await dialog.getByRole("button",{name:"Done customizing"}).click();
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("tradeos_nav_prefs_v3-fixture"))),{order:null,hidden:null});
-    await expect(side.locator('[data-shortcut-id="brands"]')).toBeVisible();
+    await expect(side.locator('[data-shortcut-id="business-records"]')).toBeVisible();
     console.log("Saved legacy ordering, hidden pages, favourites, zoom, reset and focus restoration passed");
     await page.close();
     // Real Chromium touch input, not a synthetic HTML drag event. Verify the
@@ -278,11 +282,11 @@ async function main(){
       const side=mobile.locator(".hybrid-sidebar:visible");
       await side.locator('[data-help-id="sidebar-customize"]').tap();
       const editor=mobile.locator("dialog[data-workspace-customize][open]");
-      const stockGroup=editor.locator('[data-customize-group="Stock & products"]');
+      const stockGroup=editor.locator('[data-customize-group="Analytics"]');
       const sales=editor.locator('[data-customize-group="Sales"]');
       const first=stockGroup.locator("[data-customize-id]").first();
-      const source=stockGroup.locator('[data-customize-id="brands"] .workspace-reorder-handle');
-      await expect(first).toHaveAttribute("data-customize-id","products");
+      const source=stockGroup.locator('[data-customize-id="business-records"] .workspace-reorder-handle');
+      await expect(first).toHaveAttribute("data-customize-id","profit-loss");
       assert.equal(await editor.locator(".workspace-reorder-arrow:visible").count(),0,"mobile arrows not visible");
       await stockGroup.scrollIntoViewIfNeeded();
       const a=await source.boundingBox(), b=await first.boundingBox();
@@ -292,12 +296,12 @@ async function main(){
       await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
       for(let i=1;i<=8;i++) await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x,y:y+(toY-y)*i/8}]});
       await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
-      await expect(first).toHaveAttribute("data-customize-id","brands");
+      await expect(first).toHaveAttribute("data-customize-id","business-records");
       await source.focus();
       await mobile.keyboard.press("ArrowDown");
-      await expect(first).toHaveAttribute("data-customize-id","products");
+      await expect(first).toHaveAttribute("data-customize-id","profit-loss");
       await mobile.keyboard.press("ArrowUp");
-      await expect(first).toHaveAttribute("data-customize-id","brands");
+      await expect(first).toHaveAttribute("data-customize-id","business-records");
       const eye=sales.locator('[data-customize-id="sales"] .workspace-visibility-toggle');
       await expect(eye).toHaveAttribute("aria-pressed","true");
       await eye.tap();
@@ -311,7 +315,7 @@ async function main(){
       await openMenu();
       await expect(side.locator('[data-shortcut-id="sales"]')).toHaveCount(0);
       await side.locator('[data-help-id="sidebar-customize"]').tap();
-      await expect(first).toHaveAttribute("data-customize-id","brands");
+      await expect(first).toHaveAttribute("data-customize-id","business-records");
       await eye.tap();
       await expect(eye).toHaveAttribute("aria-pressed","true");
       await expect(eye.locator(".lucide-eye")).toHaveCount(1);

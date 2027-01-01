@@ -15,16 +15,11 @@ export const navigationItems: Array<{ id: SectionId; label: string }> = [
   { id: "supplier-payments", label: "Supplier Payments" },
   { id: "expenses", label: "Expenses" },
   { id: "profit-loss", label: "Profit & Loss" },
-  { id: "business-intelligence", label: "Business Intelligence" },
   { id: "business-records", label: "Export Business Records" },
-  { id: "ai-analytics", label: "AI Analytics" },
   { id: "customer-credit", label: "Customer Credit" },
   { id: "supplier-ledger", label: "Supplier Ledger" },
   { id: "business-settings", label: "Settings" },
-  { id: "ai-assistant", label: "AI Assistant" },
-  { id: "ai-business-query", label: "AI Business Query" },
-  { id: "ai-voice-operator", label: "AI Voice Operator" },
-  { id: "market-intelligence", label: "Market Intelligence" },
+  { id: "ai-assistant", label: "AI" },
   { id: "employees", label: "Employees" },
 ];
 
@@ -114,24 +109,14 @@ export const sectionPermissionGroups: Array<{ group: string; sections: Array<{ i
       { id: "inventory", label: "Inventory" },
     ],
   },
+  { group: "Expenses", sections: [{ id: "expenses", label: "Expenses" }] },
   {
-    group: "Money & Reports",
+    group: "Analytics",
     sections: [
-      { id: "expenses", label: "Expenses" },
       { id: "profit-loss", label: "Profit & Loss" },
-      { id: "business-intelligence", label: "Business Intelligence" },
-    ],
+        ],
   },
-  {
-    group: "AI & Intelligence",
-    sections: [
-      { id: "ai-analytics", label: "AI Analytics" },
-      { id: "ai-assistant", label: "AI Assistant" },
-      { id: "ai-business-query", label: "AI Business Query" },
-      { id: "ai-voice-operator", label: "AI Voice Operator" },
-      { id: "market-intelligence", label: "Market Intelligence" },
-    ],
-  },
+  { group: "AI", sections: [{ id: "ai-assistant", label: "AI" }] },
   {
     group: "Staff & Field Ops",
     sections: [

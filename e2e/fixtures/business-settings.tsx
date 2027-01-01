@@ -13,7 +13,7 @@ import type { SaveFeedback } from "../../src/components/settings/SaveFeedbackToa
 
 const query = new URLSearchParams(location.search);
 const owner = !query.has("employee");
-const initial: ProfileFields = {name:"Demo Trading", phone:"+923001234567", address:"Market Road, Gulberg", city:"Lahore", logoUrl:"", whatsappNumber:"+923001234567", email:"shop@example.invalid", googleMapsUrl:"https://www.google.com/maps?q=31.5204,74.3587", latitude:"31.5204", longitude:"74.3587", ntn:"1234567-8", strn:"1234567890123"};
+const initial: ProfileFields = {name:"Demo Trading", phone:"+923001234567", address:"Market Road, Gulberg", city:"Lahore", logoUrl:"", whatsappNumber:"+923001234567", email:"shop@example.invalid", googleMapsUrl:"https://www.google.com/maps?q=31.5204,74.3587", latitude:"31.5204", longitude:"74.3587", ntn:"1234567-8", strn:"1234567890123",saleFooterText:"",purchaseFooterText:""};
 let preferences = {language:"en",locale:"en-PK",timeZone:"Asia/Karachi",accountingCurrency:"PKR"};
 const baseAccount = {accountTitle:"Demo Trading",providerName:"Demo Bank",accountNumber:"000123456",iban:null,walletNumber:null,currency:"PKR",openingBalance:20000,openingBalanceAsOf:"2026-12-01",isEnabled:true,archivedAt:null,includeInPaymentMessages:true,updatedAt:"2026-12-25"};
 let accounts = [
@@ -88,7 +88,7 @@ function Fixture() {
       businessSettingsLatitude={fields.latitude} setBusinessSettingsLatitude={v=>change("latitude",v)}
       businessSettingsLongitude={fields.longitude} setBusinessSettingsLongitude={v=>change("longitude",v)}
       businessSettingsNtn={fields.ntn} setBusinessSettingsNtn={v=>change("ntn",v)}
-      businessSettingsStrn={fields.strn} setBusinessSettingsStrn={v=>change("strn",v)}
+      businessSettingsStrn={fields.strn} setBusinessSettingsStrn={v=>change("strn",v)} businessSettingsSaleFooter={fields.saleFooterText} setBusinessSettingsSaleFooter={v=>change("saleFooterText",v)} businessSettingsPurchaseFooter={fields.purchaseFooterText} setBusinessSettingsPurchaseFooter={v=>change("purchaseFooterText",v)}
       owner={owner} activeOwner={owner} desktop={query.has("desktop")} settingsPage={page} navigateSettings={navigate}
       settingsLoadState="ready" settingsReady settingsToast={toast} setSettingsToast={setToast} showSettingsToast={showToast}
       businessSettingsError={error} setBusinessSettingsError={setError} settingsFieldErrors={errors}

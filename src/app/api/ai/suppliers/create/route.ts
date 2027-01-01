@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { resolveActor, buildOrganizationContext } from "@/lib/identity/api-context";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
@@ -19,12 +20,8 @@ export async function POST(req: NextRequest) {
 async function runPost(req: NextRequest) {
   try {
     const body = await req.json();
-    const { actor, error, status } = await resolveActor(req);
-    if (error || !actor) {
-      return NextResponse.json({ ok: false, error }, { status: status ?? 401 });
-    }
-
-    const organizationContext = buildOrganizationContext(actor);
+    const guard=await requireAiOwner(req,"src/app/api/ai/suppliers/create/route.ts",true); if(guard.response) return guard.response; const actor=guard.actor;
+const organizationContext = buildOrganizationContext(actor);
     const organizationId = organizationContext.actor.organizationId;
 
     const {

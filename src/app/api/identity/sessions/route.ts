@@ -77,13 +77,22 @@ export async function POST(request: NextRequest) {
         .eq("organization_id", actor.organizationId).eq("profile_id", actor.profileId).is("revoked_at", null);
     }
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + policy.sessionTimeoutMinutes * 60_000);
+    // Keep-me-signed-in: ticked registers a 30-day device session,
+    // unticked 8 hours (a stricter owner session policy still wins for
+    // the unticked case). This mirrors the client deadline enforced by
+    // SessionDeadlineGuard; before, the row expired on the org policy
+    // (default 8h) even when the user had ticked the box.
+    const remember = body.rememberDevice === true;
+    const lifetimeMs = remember
+      ? 30 * 24 * 60 * 60_000
+      : Math.min(policy.sessionTimeoutMinutes, 480) * 60_000;
+    const expiresAt = new Date(now.getTime() + lifetimeMs);
     const { data, error: insertError } = await supabase.from("device_sessions").insert({
       profile_id: actor.profileId,
       organization_id: actor.organizationId,
       device_token: randomBytes(32).toString("hex"),
       device_name: body.deviceName?.trim() || "Web browser",
-      remember_device: body.rememberDevice === true,
+      remember_device: remember,
       last_active_at: now.toISOString(),
       expires_at: expiresAt.toISOString(),
     }).select("id").single();

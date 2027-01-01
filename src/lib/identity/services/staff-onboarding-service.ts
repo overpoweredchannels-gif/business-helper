@@ -19,6 +19,7 @@ import {
   recordFailedLogin,
   SupabaseLoginAttemptStore,
 } from "../login-lockout";
+import { legacyPhoneForms, normalizeMobileNumber } from "@/lib/auth/phone";
 
 export interface StaffInviteResult {
   ok: boolean;
@@ -65,6 +66,14 @@ const HIDDEN_EMAIL_DOMAIN = "staff.tradeos.internal";
  * another for a wrong password) leaked exactly that.
  */
 export const STAFF_LOGIN_GENERIC_ERROR = "Profile ID ya password ghalat hai";
+
+/**
+ * Same oracle discipline for mobile + password sign-in: one message for an
+ * unknown number, a wrong password, an inactive account, and a number
+ * shared by more than one profile, so the response never reveals whether
+ * the number is registered.
+ */
+export const MOBILE_LOGIN_GENERIC_ERROR = "Mobile number ya password ghalat hai";
 
 /**
  * Dummy hidden email for the password-check path when the Profile ID is
@@ -385,6 +394,113 @@ export class StaffOnboardingService {
     // Successful sign-in clears the failed-attempt count for this email.
     await clearFailedLogins(lockoutStore, lockoutKey);
 
+    return {
+      ok: true,
+      accessToken: session.session.access_token,
+      refreshToken: session.session.refresh_token,
+    };
+  }
+
+  /**
+   * Mobile number + Password login -> Supabase session tokens for
+   * setSession. No OTP and no SMS: this is the same password check as
+   * email/Profile-ID sign-in, with the profile resolved server-side by
+   * its registered mobile number (profiles.phone_normalized, falling
+   * back to the legacy raw phone forms). Supabase's native phone
+   * provider is deliberately not used — it would need an SMS provider
+   * configured and a confirmed auth phone on every existing account,
+   * which email/Google users do not have.
+   */
+  async mobileLogin(phone: string, password: string): Promise<StaffLoginResult> {
+    const normalized = normalizeMobileNumber(phone ?? "");
+    if (!normalized || !password) {
+      return { ok: false, error: MOBILE_LOGIN_GENERIC_ERROR };
+    }
+
+    const supabase = this.createClient();
+    const lockoutStore = new SupabaseLoginAttemptStore(supabase);
+
+    type MobileProfile = {
+      id: string;
+      email: string | null;
+      is_active: boolean | null;
+      organization_id: string | null;
+    };
+    let profiles: MobileProfile[] = [];
+    const byNormalized = await supabase
+      .from("profiles")
+      .select("id, email, is_active, organization_id")
+      .eq("phone_normalized", normalized);
+    if (!byNormalized.error && byNormalized.data) {
+      profiles = byNormalized.data as MobileProfile[];
+    }
+    if (profiles.length === 0) {
+      // Pre-migration database (no phone_normalized column yet) or a row
+      // the backfill has not reached: match the raw stored forms.
+      const byLegacy = await supabase
+        .from("profiles")
+        .select("id, email, is_active, organization_id")
+        .in("phone", legacyPhoneForms(normalized));
+      if (!byLegacy.error && byLegacy.data) {
+        profiles = byLegacy.data as MobileProfile[];
+      }
+    }
+
+    const profile = profiles.length === 1 ? profiles[0] : null;
+    if (profiles.length > 1) {
+      // One number on several profiles (legacy duplicates before the
+      // unique index): never guess which account the password belongs
+      // to. The owner must make the number unique on one profile.
+      console.warn("[mobileLogin] sign-in refused for a number on multiple profiles", {
+        profileCount: profiles.length,
+      });
+    }
+
+    const lockoutKey = profile?.email
+      ? normalizeLockoutIdentifier(profile.email)
+      : `mobile:${normalized}`;
+    const allowed = await checkLoginAllowed(lockoutStore, lockoutKey);
+    if (!allowed.allowed) {
+      const retryAfterSeconds = allowed.retryAfterSeconds ?? 0;
+      return {
+        ok: false,
+        error: buildLockoutMessage(retryAfterSeconds),
+        locked: true,
+        retryAfterSeconds,
+      };
+    }
+
+    const refuse = async (): Promise<StaffLoginResult> => {
+      await recordFailedLogin(lockoutStore, lockoutKey, profile?.organization_id ?? null);
+      // Timing parity with a real password check (same dummy sign-in as
+      // the unknown-Profile-ID path); the result is discarded.
+      try {
+        await supabase.auth.signInWithPassword({
+          email: UNKNOWN_PROFILE_DUMMY_EMAIL,
+          password,
+        });
+      } catch {
+        // ignore — the dummy check is timing-only
+      }
+      return { ok: false, error: MOBILE_LOGIN_GENERIC_ERROR };
+    };
+
+    if (!profile || profile.is_active === false || !profile.email) {
+      return refuse();
+    }
+
+    const credentials = { email: profile.email, password };
+    let { data: session, error: signInError } = await supabase.auth.signInWithPassword(credentials);
+    if (signInError?.code === "user_banned" && profile.organization_id &&
+        await this.enableAcceptedLogin(supabase, profile.id, profile.organization_id).catch(() => false)) {
+      ({ data: session, error: signInError } = await supabase.auth.signInWithPassword(credentials));
+    }
+    if (signInError || !session.session) {
+      await recordFailedLogin(lockoutStore, lockoutKey, profile.organization_id ?? null);
+      return { ok: false, error: MOBILE_LOGIN_GENERIC_ERROR };
+    }
+
+    await clearFailedLogins(lockoutStore, lockoutKey);
     return {
       ok: true,
       accessToken: session.session.access_token,

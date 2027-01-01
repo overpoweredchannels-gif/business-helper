@@ -39,7 +39,7 @@ const waitForText = async (page, selector, text) => page.waitForFunction(
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       const salesCard = page.locator('[data-dashboard-widget="kpi-today-sales"]');
-      assert.ok((await salesCard.textContent()).includes('Not loaded'), `${width}px begins in not-loaded state`);
+    assert.ok(await salesCard.locator('.animate-pulse').count() > 0, width + 'px begins with a loading skeleton');
       assert.ok(!(await salesCard.textContent()).includes('PKR 0'), 'unread dashboard data is not presented as zero');
       const overview = page.locator('[data-dashboard-widget="smart-modules"]');
       assert.ok((await overview.textContent()).includes('Not loaded'), 'unread module sources have an explicit state');
@@ -101,7 +101,7 @@ const waitForText = async (page, selector, text) => page.waitForFunction(
       await waitForText(page, '[data-testid="committed-scope"]', 'account-b/org-b');
       assert.equal(await page.locator('[data-testid="committed-scope"]').textContent(), 'Committed scope: account-b/org-b', 'late previous-organization response cannot replace the current result');
       assert.equal((await page.locator('[data-testid="committed-expenses"]').textContent()).trim(), 'Expenses: account-b-org-b', 'expense rows from the prior scope are cleared and late results cannot overwrite the new scope');
-      assert.ok((await salesCard.textContent()).includes('Not loaded'), 'switching accounts clears the prior account dashboard figures');
+    assert.ok(await salesCard.locator('.animate-pulse').count() > 0, 'switching accounts clears prior figures to a skeleton');
       assert.ok((await healthCard.textContent()).includes('Business health has not loaded.'), 'health remains unavailable until the new account sources load');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px has no horizontal overflow`);
       assert.deepEqual(errors, []);

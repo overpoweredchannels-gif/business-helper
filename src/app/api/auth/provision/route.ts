@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseService, createSupabaseUserClient } from "@/lib/supabase/server";
 import { buildLegacyPermissionRow } from "@/lib/identity/legacy";
 import { normalizeRole } from "@/lib/identity/permissions";
+import { normalizeMobileNumber } from "@/lib/auth/phone";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 import type { UserIdentity } from "@supabase/supabase-js";
 
@@ -191,6 +192,11 @@ async function runProvision(request: NextRequest) {
   const fullName = rawFullName || userEmail || "Owner";
 
   const rawOrgName = typeof userMetadata.organization_name === "string" ? userMetadata.organization_name.trim() : "";
+  // Mobile registered at sign-up for mobile + password sign-in (no OTP).
+  // Normalized again here — user_metadata is client-supplied.
+  const signupPhone = typeof userMetadata.phone === "string"
+    ? normalizeMobileNumber(userMetadata.phone)
+    : null;
   const orgName = rawOrgName || (userEmail ? `${userEmail.split("@")[0]}'s Business` : "New Organization");
 
   // ── 4b. Provision helpers: caller-profile lookup (shared by the
@@ -468,12 +474,30 @@ async function runProvision(request: NextRequest) {
     role: "owner",
     role_name: "owner",
     is_active: true,
+    ...(signupPhone ? { phone: signupPhone, phone_normalized: signupPhone } : {}),
   };
   console.log(`${logTag} CHECKPOINT 7: inserting profile with id=${profilePayload.id}, org_id=${profilePayload.organization_id}`);
 
   let profileError;
   try {
-    const result = await supabaseService.from("profiles").insert(profilePayload);
+    let result = await supabaseService.from("profiles").insert(profilePayload);
+    if (result.error && signupPhone && /phone_normalized/i.test(result.error.message)) {
+      // Pre-migration database: keep the raw phone, the backfill in
+      // 20270101_mobile_signin_phone.sql normalizes it later.
+      const withoutNormalized = { ...profilePayload } as Record<string, unknown>;
+      delete withoutNormalized.phone_normalized;
+      result = await supabaseService.from("profiles").insert(withoutNormalized);
+    }
+    if (result.error?.code === "23505" && signupPhone && /phone/i.test(result.error.message)) {
+      // The number is already registered to another profile; the owner
+      // can still provision and sign in by email/Google, then set a
+      // free number from their profile. Never fail the workspace over it.
+      console.warn(`${logTag} signup phone already registered; provisioning without it`);
+      const withoutPhone = { ...profilePayload } as Record<string, unknown>;
+      delete withoutPhone.phone;
+      delete withoutPhone.phone_normalized;
+      result = await supabaseService.from("profiles").insert(withoutPhone);
+    }
     profileError = result.error;
     console.log(`${logTag} CHECKPOINT 7b: profile insert OK. profileError=${profileError?.message ?? "null"}`);
   } catch (profileErr) {

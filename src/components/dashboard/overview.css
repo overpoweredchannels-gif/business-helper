@@ -563,3 +563,6 @@ body:has(.aankh-owner-frame) .aankh-global-footer { display: none; }
 .workspace-customize-done > svg { width: 20px; height: 20px; }
 
 .hybrid-sidebar .hybrid-standalone .aankh-nav-item:not([aria-current=page]) { color: var(--color-panel-foreground); }
+@media (min-width:1024px) and (max-height:900px){
+  .aankh-owner-frame:has(.dashboard-v3-compact) #aankh-owner-content{padding-bottom:12px}
+}

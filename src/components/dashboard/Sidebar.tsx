@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { PanelLeftClose, PanelLeftOpen, SquarePen, SlidersHorizontal, Search, ChevronDown, ChevronRight, CalendarClock, Clock, LayoutGrid, Info, Check } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, SquarePen, SlidersHorizontal, Search, ChevronDown, ChevronRight, CalendarClock, Clock, LayoutGrid, Info, Star } from "lucide-react";
 import { navIconMap, navGroupIcons } from "./navigation-icons";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -19,7 +19,7 @@ interface SidebarProps {
   showPersonalEmployeeLinks?: boolean;
   onPersonalLinkClick?: () => void;
   activeSection: SectionId;
-  onSectionChange: (id: SectionId) => void;
+  onSectionChange: (id: SectionId, searchQuery?: string) => void;
   organizationName?: string;
   userName?: string;
   onOpenAccount?: () => void;
@@ -36,7 +36,7 @@ interface SidebarProps {
   /** True while the home dashboard is in edit mode, so sections can be dragged onto it. */
   dragToDashboard?: boolean;
   shortcutScope?: string;
-  badges?: Partial<Record<"Home" | "Stock & products" | "Money", { count: number; label: string }>>;
+  badges?: Partial<Record<"Home" | "Stock & products" | "Expenses", { count: number; label: string }>>;
 }
 
 export function Sidebar({
@@ -103,7 +103,7 @@ export function Sidebar({
     // Reopen the canonical group even when choosing the already-active page.
     setOpenGroup(groupNavigationItems(displayItems).find(group => !group.standalone && group.items.some(item => item.id === id))?.label ?? null);
     shortcuts.visit(id);
-    onSectionChange(id);
+    onSectionChange(id, menuSearch.trim() || undefined);
   };
   const canDropOnDashboard = (id: SectionId) => Boolean(dragToDashboard) && isDashboardSectionCard(id);
   const list = useRef<HTMLElement>(null);
@@ -138,7 +138,7 @@ export function Sidebar({
               <button
                 type="button"
                 aria-label={item.label}
-                aria-current={activeSection === item.id && (kind !== "pin" || item.id === "sales") && kind !== "recent" ? "page" : undefined}
+                aria-current={activeSection === item.id ? "page" : undefined}
                 onClick={() => selectDestination(item.id)}
                 draggable={canDropOnDashboard(item.id)}
                 onDragStart={(event) => {
@@ -149,7 +149,7 @@ export function Sidebar({
                 className={cn(
                   "aankh-nav-item relative min-h-11 w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-150",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-on-dark",
-                  activeSection === item.id && kind !== "pin" && kind !== "recent"
+                  activeSection === item.id
                     ? "bg-nav-active text-nav-active-foreground font-semibold"
                     : "text-nav-muted hover:text-panel-foreground hover:bg-nav-surface",
                   canDropOnDashboard(item.id) && "cursor-grab active:cursor-grabbing",
@@ -159,19 +159,27 @@ export function Sidebar({
               >
                 {Icon && <Icon aria-hidden="true" className="nav-destination-icon size-5 shrink-0" />}
                 {!collapsed && <span className="hybrid-nav-label min-w-0 flex-1 text-start" title={item.label}>{item.label}</span>}
-                {!collapsed && kind === "pin" && activeSection === item.id && <Check aria-hidden="true" className="pin-current size-3 shrink-0" />}
+                {!collapsed && kind === "pin" && <Star aria-hidden="true" className="size-3 shrink-0" />}
                 {!collapsed && item.id === "dashboard" && badges?.Home && badges.Home.count > 0 && <span className="hybrid-badge" title={badges.Home.label} aria-label={badges.Home.label}>{badges.Home.count}</span>}
+                {!collapsed && item.id === "expenses" && badges?.Expenses && badges.Expenses.count > 0 && <span className="hybrid-badge" title={badges.Expenses.label} aria-label={badges.Expenses.label}>{badges.Expenses.count}</span>}
               </button>
             </div>
           );
   };
   const query = menuSearch.trim().toLocaleLowerCase();
-  const groups = groupNavigationItems(query ? displayItems : displayItems.filter(item => !["brands", "categories"].includes(item.id)))
-    .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query)) }))
+  const groups = groupNavigationItems(displayItems.filter(() =>
+    true
+  ))
+    .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn"].some(a => a.includes(query) || query.includes(a)))) }))
     .filter(group => group.items.length > 0);
   const searchResults = groups.flatMap(group => group.items);
   const exactSearchResults = searchResults.filter(item => item.label.toLocaleLowerCase() === query || item.id.replace(/-/g, " ") === query);
   const keyboardSearchResult = exactSearchResults.length === 1 ? exactSearchResults[0] : searchResults.length === 1 ? searchResults[0] : undefined;
+  const shortcutIds = new Set([
+    ...(!collapsed && !dragToDashboard && !query ? favourites.map((item) => item.id) : []),
+    ...(!collapsed && !dragToDashboard && !query && searchFocused ? recent.map((item) => item.id) : []),
+  ]);
+  const workspaceItems = displayItems.filter((item) => !shortcutIds.has(item.id));
   const toggleFavourite = (id: SectionId) => shortcuts.setFavourites(shortcuts.favourites.includes(id)
     ? shortcuts.favourites.filter(value => value !== id)
     : [...shortcuts.favourites, id]);
@@ -248,15 +256,15 @@ export function Sidebar({
             {!collapsed && <span>{label}</span>}
           </a>
         ))}
-        {(collapsed || dragToDashboard ? groupNavigationItems(displayItems).flatMap(group => group.items.map(item => renderItem(item))) : groups.map(group => {
+        {(collapsed || dragToDashboard ? groupNavigationItems(displayItems).flatMap(group => group.items.map(item => renderItem(item))) : groupNavigationItems(workspaceItems).map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn"].some(a => a.includes(query) || query.includes(a)))) })).filter(group => group.items.length > 0).map(group => {
           if (group.standalone) return <div key={group.label} data-standalone-group={group.label} className={(!isPhone || ["Sales","Customers","Customer Credit","Employees"].includes(group.label)) ? "hybrid-standalone" : "hybrid-direct"}>{group.items.map(item => renderItem(item))}</div>;
           const isOpen = Boolean(query) || openGroup === group.label;
           const GroupIcon = navGroupIcons[group.label] ?? LayoutGrid;
           const badge = badges?.[group.label as keyof NonNullable<SidebarProps["badges"]>];
           return <div key={group.label} className="aankh-nav-group hybrid-group">
-            {query ? <div className="hybrid-search-heading flex min-h-11 items-center gap-3 px-3 py-2 text-sm font-semibold text-nav-muted">
+            {query ? <div className="hybrid-search-heading flex min-h-11 items-center gap-3 px-3 py-2 text-sm font-medium text-nav-muted">
               <GroupIcon className="size-4 shrink-0" /><span className="hybrid-nav-label min-w-0 flex-1" title={navigationText(group.label,language)}>{navigationText(group.label, language)}</span>
-            </div> : <button type="button" className={cn("hybrid-group-toggle relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm font-semibold text-panel-foreground hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", isOpen && "bg-nav-surface")} aria-expanded={isOpen} onClick={() => setOpenGroup(isOpen ? null : group.label)}>
+            </div> : <button type="button" className={cn("hybrid-group-toggle relative flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-start text-sm font-medium text-nav-muted hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", isOpen && "bg-nav-surface")} aria-expanded={isOpen} onClick={() => setOpenGroup(isOpen ? null : group.label)}>
               <GroupIcon className="size-4 shrink-0 text-nav-muted" /><span className="hybrid-nav-label min-w-0 flex-1" title={navigationText(group.label,language)}>{navigationText(group.label,language)}</span>
               {badge && badge.count > 0 && <span className="hybrid-badge" title={badge.label} aria-label={badge.label}>{badge.count}</span>}
               {isOpen ? <ChevronDown className="size-4 shrink-0" /> : <ChevronRight className="size-4 shrink-0 rtl:rotate-180" />}
@@ -278,7 +286,7 @@ export function Sidebar({
           </button>
         )}
         {!collapsed && <DesktopUpdates surface="sidebar" />}
-        <button type="button" onClick={() => setWorkspaceTab("support")} aria-label={navigationText("About & support",language)} aria-haspopup="dialog" className={cn("workspace-credit flex min-h-11 items-center gap-2 rounded-md px-3 text-xs text-nav-muted hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", collapsed && "justify-center px-0")}><Info className="size-4 shrink-0" />{!collapsed && <bdi>© 2026 OPPRESSO</bdi>}</button>
+        <button type="button" onClick={() => setWorkspaceTab("support")} aria-label={navigationText("About & support",language)} aria-haspopup="dialog" className={cn("workspace-credit flex min-h-11 items-center gap-2 rounded-md px-3 text-xs text-nav-muted hover:bg-nav-surface focus-visible:ring-2 focus-visible:ring-primary-on-dark", collapsed && "justify-center px-0")}><Info className="size-4 shrink-0" />{!collapsed && <bdi>© {new Date().getFullYear()} OPPRESSO</bdi>}</button>
       </footer>
       {collapsed && railHint && !workspaceTab && createPortal(<div role="tooltip" className="workspace-rail-tooltip" dir={railHint.rtl ? "rtl" : "ltr"} style={{ top: railHint.y, ...(railHint.rtl ? { right: railHint.x } : { left: railHint.x }) }}>{railHint.label}</div>, document.body)}
       <WorkspaceCustomizeDialog tab={workspaceTab} onTab={setWorkspaceTab} items={items} hiddenIds={hiddenIds ?? []} canCustomize={Boolean(canCustomize)} favourites={shortcuts.favourites} onToggleFavourite={toggleFavourite} onMove={onMoveItem} onDrop={onDropItem} onToggleHidden={onToggleHidden} onReset={onResetOrder} />
