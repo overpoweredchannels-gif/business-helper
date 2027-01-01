@@ -58,7 +58,8 @@ export function KPICard({ title, value, readStatus = "successful-populated", las
   const { t, ui, language } = useRegional();
   const isUp = (trend?.value ?? 0) >= 0;
   const readComplete = readStatus === "successful-empty" || readStatus === "successful-populated";
-  const shownValue = readComplete ? value : readStatus === "loading" ? ui('loading') : readStatus === "not-loaded" ? t('dashboard.notLoaded') : t('dashboard.unavailable');
+  const isLoading = readStatus === "loading" || readStatus === "not-loaded";
+  const shownValue = readComplete ? value : t('dashboard.unavailable');
   const Component = onClick && readComplete ? "button" : "div";
   return (
     <Component
@@ -76,7 +77,9 @@ export function KPICard({ title, value, readStatus = "successful-populated", las
       </div>
       <div className="flex items-end justify-between">
         <div className="min-w-0">
-          <div role="status" aria-live="polite" className="break-words text-xl sm:text-[28px] font-semibold tracking-tight tabular-nums leading-tight text-foreground font-heading"><bdi key={shownValue} className="metric-value">{shownValue}</bdi></div>
+          <div role="status" aria-live="polite" aria-label={isLoading ? ui('loading') : shownValue} className="break-words text-xl sm:text-[28px] font-semibold tracking-tight tabular-nums leading-tight text-foreground font-heading">
+            {isLoading ? <span aria-hidden="true" className="block h-8 w-28 animate-pulse rounded bg-muted" /> : <bdi key={shownValue} className="metric-value">{shownValue}</bdi>}
+          </div>
           {readComplete && definition && (
             <p className={cn("metric-definition mt-1 text-xs leading-snug text-muted-foreground", definitionAlwaysVisible && "metric-definition-visible")}>{definition}</p>
           )}

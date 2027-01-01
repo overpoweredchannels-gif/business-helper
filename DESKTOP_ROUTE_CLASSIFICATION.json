@@ -726,6 +726,15 @@
       "desktop_today": "500s",
       "notes": "Deferred: org-scoped read."
     },
+    "/api/sales/load-form/mark-loaded": {
+      "methods": "POST",
+      "classification": "USER-JWT",
+      "called_from_desktop": "yes",
+      "access_today": "createSupabaseService (direct), requireSaleRead (JWT + sales scope)",
+      "purpose": "Mark load-form invoices loaded, delivered, or undelivered",
+      "desktop_today": "Returns 503 when delivery-status columns are not installed",
+      "notes": "JWT and own/assigned-sales scope are verified by requireSaleRead; organization scope comes from its authenticated actor. Uses the existing delivery-status schema when present; no migration is included here."
+    },
     "/api/sales/returns": {
       "methods": "POST",
       "classification": "LOCAL",
