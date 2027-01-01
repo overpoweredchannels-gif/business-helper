@@ -3,7 +3,7 @@
   "tip_short": "d813dc9",
   "date": "2026-11-19",
   "counts": {
-    "CLOUD": 79,
+    "CLOUD": 80,
     "LOCAL": 14,
     "USER-JWT": 43
   },
@@ -453,6 +453,15 @@
       "desktop_today": "Cloud endpoint helper and loopback CORS",
       "notes": "The employee invitation token authenticates this public request."
     },
+    "/api/identity/mobile/login": {
+      "methods": "POST",
+      "classification": "CLOUD",
+      "called_from_desktop": "yes (1 file via cloud-endpoint helper)",
+      "access_today": "StaffOnboardingService.mobileLogin (service, staff-onboarding-service.ts)",
+      "purpose": "Mobile-number + password login, no OTP (profile resolved by registered number, password check + server-side brute-force lockout)",
+      "desktop_today": "cloud endpoint via src/lib/desktop/cloud-endpoint.ts: mobileLoginViaCloud(); loopback-only CORS",
+      "notes": "Same shape as staff/login: no Bearer token to verify, the credential (mobile number + password) is checked server-side, and unknown-number / wrong-password / inactive / duplicate-number all return the generic 'Mobile number ya password ghalat hai' with a dummy password check for timing parity."
+    },
     "/api/identity/staff/login": {
       "methods": "POST",
       "classification": "CLOUD",
@@ -688,6 +697,16 @@
       "purpose": "Sales-invoice documents matching filters",
       "desktop_today": "500s",
       "notes": "Deferred: org-scoped read."
+    },
+    "/api/sales/invoices/printed": {
+      "shadow_actions": {"POST": ["sales.view_own", "sales.view_all"]},
+      "methods": "POST",
+      "classification": "USER-JWT",
+      "called_from_desktop": "yes",
+      "access_today": "createSupabaseService (direct)",
+      "purpose": "Mark invoices already printed / clear the mark (Invoice Generator)",
+      "desktop_today": "500s",
+      "notes": "Deferred like invoices/query: org-scoped write behind requireSaleRead; client keeps device-local marks when unreachable or before the printed-mark migration."
     },
     "/api/sales/load-form": {
       "methods": "GET",

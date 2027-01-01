@@ -55,5 +55,6 @@ export const navGroupIcons: Record<string, LucideIcon> = {
   Purchasing: ShoppingCart,
   Analytics: ChartColumnIncreasing,
   "AI tools": Sparkles,
+  AI: Sparkles,
   More: LayoutGrid,
 };

@@ -31,7 +31,7 @@ interface DashboardLayoutProps {
   navigationItems: Array<{ id: SectionId; label: string }>;
   showPersonalEmployeeLinks?: boolean;
   activeSection: SectionId;
-  onSectionChange: (id: SectionId) => void;
+  onSectionChange: (id: SectionId, searchQuery?: string) => void;
   organizationName?: string;
   userName?: string;
   onLogout?: () => void;
@@ -114,8 +114,8 @@ customizeMode,
         items={localizedNavigation}
         showPersonalEmployeeLinks={showPersonalEmployeeLinks}
         activeSection={activeSection}
-        onSectionChange={(id) => {
-          onSectionChange(id);
+        onSectionChange={(id, q) => {
+          onSectionChange(id, q);
           setMobileMenuOpen(false);
         }}
         organizationName={organizationName}
@@ -141,8 +141,8 @@ customizeMode,
               showPersonalEmployeeLinks={showPersonalEmployeeLinks}
               onPersonalLinkClick={closeMenu}
               activeSection={activeSection}
-              onSectionChange={(id) => {
-                onSectionChange(id);
+              onSectionChange={(id, q) => {
+                onSectionChange(id, q);
                 setMobileMenuOpen(false);
               }}
               organizationName={organizationName}

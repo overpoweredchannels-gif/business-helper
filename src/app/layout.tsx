@@ -6,6 +6,7 @@ import AppHelp from "@/components/help/AppHelp";
 import { AppFooter } from "@/components/branding/AppFooter";
 import { DesktopUpdatesProvider } from "@/components/branding/DesktopUpdates";
 import DesktopAuthCallbackListener from "@/components/ui/DesktopAuthCallbackListener";
+import SessionDeadlineGuard from "@/components/ui/SessionDeadlineGuard";
 import { RegionalProvider } from "@/components/regional/RegionalProvider";
 import { LANGUAGE_BOOTSTRAP_SCRIPT } from "@/lib/regional/settings";
 import { regionalQaEnabled } from "@/lib/regional/qa";
@@ -57,6 +58,7 @@ export default function RootLayout({
         <RegionalProvider>
           <DesktopUpdatesProvider>
             <DesktopAuthCallbackListener />
+            <SessionDeadlineGuard />
             {children}
             <AppFooter />
             <AppHelp />

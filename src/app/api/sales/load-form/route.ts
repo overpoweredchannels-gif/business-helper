@@ -3,6 +3,7 @@ import { requireSaleRead, saleCustomerIds } from "@/lib/sales/authorization";
 import { intersectCustomerIds } from "@/lib/sales/customer-read-scope";
 import { createSupabaseService } from "@/lib/supabase/server";
 import { buildLoadForm, LoadFormFilters } from "@/lib/sales/load-form-service";
+import { parseDeliveryStatusFilter } from "@/lib/sales/delivery-status";
 
 export const runtime = "nodejs";
 
@@ -19,6 +20,7 @@ export const runtime = "nodejs";
  *   date_from     YYYY-MM-DD inclusive lower bound on sale_date
  *   date_to       YYYY-MM-DD inclusive upper bound on sale_date
  *   group_by      "brand" (default) or "customer"
+ *   delivery_status undelivered (default) | loaded | delivered | all
  *
  * Response: { ok, summary: { org_name, org_address, org_phone, groupBy, salesmen, ... } }
  * where each salesman has `customers`/`brands` and each group has `lines` with
@@ -43,6 +45,7 @@ export async function GET(request: NextRequest) {
     dateFrom: searchParams.get("date_from"),
     dateTo: searchParams.get("date_to"),
     groupBy: searchParams.get("group_by") === "customer" ? "customer" : "brand",
+    deliveryStatus: parseDeliveryStatusFilter(searchParams.get("delivery_status")),
   };
 
   try {

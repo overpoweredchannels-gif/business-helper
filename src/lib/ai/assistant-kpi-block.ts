@@ -1,7 +1,7 @@
 import type { MemoryWriterRawData } from "../brain/contracts/memory";
 import { getBusinessHealthScore, type DashboardHealthOverview } from "../dashboard/health";
 import { stockStatusFor } from "../inventory/service";
-import { computeInventoryValuation } from "../inventory/valuation";
+import { computeFifoInventoryValuation } from "../inventory/valuation";
 import { legacyRegionalSettings, parseTimeZone } from "../regional/settings";
 import { getUsableTimestamp, isDateInRange } from "../tradeos/formatters";
 import { quantityToMainUnits, type UnitMode } from "../tradeos/units";
@@ -69,7 +69,18 @@ function rawKpiInputs(raw: MemoryWriterRawData, timeZone: string, now: Date): As
     payables: suppliers.totalPayable,
     receivables: customers.totalOutstanding,
     customersOwing: customers.customersOwing,
-    inventoryValue: computeInventoryValuation(inventory).totalValue,
+    // FIFO landed cost, same basis as Dashboard/BI (2026-12-31 cutover).
+    inventoryValue: computeFifoInventoryValuation(inventory,
+      (raw.purchaseItems ?? []).map((item) => ({
+        productId: item.product_id,
+        receivedQty: safeNumber(item.quantity),
+        landedUnitCost: safeNumber((item as { landed_unit_cost?: unknown }).landed_unit_cost) || safeNumber(item.purchase_price) || null,
+        receivedAt: String(item.created_at ?? ""),
+      })),
+      raw.salesItems.reduce<Record<string, number>>((acc, line) => {
+        acc[String(line.product_id)] = (acc[String(line.product_id)] ?? 0) + safeNumber(line.quantity);
+        return acc;
+      }, {})).totalValue,
     health: {
       totalSalesAmount,
       estimatedNetProfit: totalSalesAmount - knownCogs - expensesTotal,

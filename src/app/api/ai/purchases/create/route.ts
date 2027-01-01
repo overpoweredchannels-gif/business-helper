@@ -1,6 +1,7 @@
 import { employeeActionCutoverEnabled, requireWizardAction } from "@/lib/identity/action-cutover";
 import { isCreateApprovalReceipt, submitEmployeeCreate } from "@/lib/identity/create-approvals";
 import { NextRequest, NextResponse } from "next/server";
+import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { requirePermission } from "@/lib/identity/authorization";
 import { PurchaseService } from "@/lib/purchases/services/purchase-service";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
@@ -18,8 +19,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function runPost(request: NextRequest) {
-  const auth = await requireWizardAction(request, "purchases.create", async () => await requirePermission(request, "purchases_create"));
-  if (!auth.allowed || !auth.actor) return NextResponse.json({ ok: false, error: auth.reason || "Forbidden" }, { status: 403 });
+  const guard=await requireAiOwner(request,"src/app/api/ai/purchases/create/route.ts",true); if(guard.response) return guard.response; const auth={allowed:true,actor:guard.actor};
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Purchase object required");

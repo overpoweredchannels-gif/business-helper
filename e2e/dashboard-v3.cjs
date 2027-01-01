@@ -10,7 +10,7 @@ const { chromium, expect } = require("@playwright/test");const { attachDiagnosti
 
 const groups = [
   ["Analytics", ["profit-loss", "business-intelligence", "business-records", "market-intelligence"]],
-  ["AI tools", ["ai-assistant", "ai-business-query", "ai-voice-operator", "ai-analytics"]],
+  ["AI", ["ai-assistant"]],
 ];
 
 async function walkthrough(browser, url, output) {

@@ -15,6 +15,8 @@ import {
   Brain,
   Loader2,
   MessageSquare,
+  Mic,
+  MicOff,
 } from "lucide-react";
 import { useAIChat, type ChatMessage, type ChatContext } from "@/hooks/useAIChat";
 import { useRegional } from "@/components/regional/RegionalProvider";
@@ -28,6 +30,7 @@ interface AIAssistantProps {
   onChat: (message: string, context?: ChatContext) => Promise<ChatResponse>;
   brainAvailable: boolean;
   workspaceLayout?: boolean;
+  historyScope?: string;
 }
 
 function ChatBubble({ message, onRetry }: { message: ChatMessage; onRetry: () => void }) {
@@ -133,19 +136,22 @@ function EmptyState({ onSelectQuestion, workspaceLayout }: { onSelectQuestion: (
           {aiPromptKeys.map((key) => (
             <button key={key} type="button" className="workspace-button-secondary" onClick={() => onSelectQuestion(t(key))}>{t(key)}</button>
           ))}
+          {["Which customer owes the most and what should I do?","What should I reorder or stop buying?","Market mein kya chal raha hai, mujhe kya karna chahiye?","Check business security risks and unusual activity","Draft a task/action plan for me (read-only)"].map(q=><button key={q} type="button" className="workspace-button-secondary" onClick={()=>onSelectQuestion(q)}>{q}</button>)}
         </div>
       ) : <SuggestedQuestions onSelect={onSelectQuestion} visible={true} />}
     </div>
   );
 }
 
-export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false }: AIAssistantProps) {
+export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, historyScope = "unscoped" }: AIAssistantProps) {
   const { t } = useRegional();
-  const { messages, isWaiting, sendMessage, retry, clearHistory } = useAIChat(onChat);
+  const { messages, isWaiting, sendMessage, retry, clearHistory } = useAIChat(onChat, historyScope);
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [showQuestions, setShowQuestions] = useState(true);
+  const [isListening,setIsListening]=useState(false); const [voiceError,setVoiceError]=useState<string|null>(null); const recognitionRef=useRef<any>(null);
+  useEffect(()=>()=>{try{recognitionRef.current?.abort?.()}catch{}},[]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -176,6 +182,17 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false }:
     sendMessage(question);
   };
 
+  const startVoiceInput = () => {
+    if(isListening){try{recognitionRef.current?.stop?.()}catch{} setIsListening(false); return;}
+    const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!Recognition) { setVoiceError("Voice input is not supported in this browser. Type your message instead."); inputRef.current?.focus(); return; }
+    setVoiceError(null); const recognition = new Recognition(); recognitionRef.current=recognition;
+    recognition.lang = navigator.language || "en-PK"; recognition.interimResults = true; recognition.continuous=false;
+    recognition.onresult = (event: any) => { const text=Array.from(event.results).map((r:any)=>r[0].transcript).join(" ").trim(); if(text) setInput(text); };
+    recognition.onerror=(event:any)=>{setIsListening(false); setVoiceError(event?.error==="not-allowed"?"Microphone permission was denied. Allow it or type instead.":"Voice input failed. Type your message instead.");};
+    recognition.onend=()=>setIsListening(false);
+    try{setIsListening(true); recognition.start();}catch{setIsListening(false); setVoiceError("Voice input could not start. Type your message instead.");}
+  }; // intentional tap only; transcript is an editable draft, never auto-submitted
   const handleRetry = (messageId: string) => {
     retry(messageId);
   };
@@ -251,6 +268,7 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false }:
               disabled={isWaiting}
             />
           </div>
+          <button type="button" onClick={startVoiceInput} aria-label={isListening?"Stop voice input":"Voice message"} title={isListening?"Stop voice input":"Voice message"} aria-pressed={isListening} className="flex size-[42px] shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-sm hover:bg-muted">{isListening?<MicOff className="size-4" />:<Mic className="size-4" />}</button>
           <button
             onClick={handleSend}
             aria-label={t('ai.voiceOperator.send')}
@@ -260,7 +278,7 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false }:
             {isWaiting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           </button>
         </div>
-        <p className="mt-1.5 text-[10px] text-muted-foreground/50 text-center">
+        {voiceError&&<p role="alert" className="mt-1.5 text-xs text-destructive">{voiceError}</p>}{isListening&&<p className="mt-1.5 text-xs text-muted-foreground">Listening… tap mic to stop. Review the draft, then press Send.</p>}<p className="mt-1.5 text-[10px] text-muted-foreground/50 text-center">
           {t('ai.assistant.enterHint')}
         </p>
       </div>

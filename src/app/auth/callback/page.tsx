@@ -1,5 +1,10 @@
 "use client";
 
+// Same styled auth frame as /login; this page sits outside the (auth)
+// group, so it imports the auth styles itself instead of rendering bare.
+import "../../(auth)/auth.css";
+import { AuthFrame } from "@/components/branding/AuthFrame";
+
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
@@ -91,8 +96,10 @@ export default function AuthCallbackPage() {
   }, [router]);
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-card px-4">
-      <p role="status" className="aankh-auth-card w-full max-w-[380px] text-center text-sm text-muted-foreground">Completing sign in...</p>
-    </main>
+    <AuthFrame>
+      <div className="aankh-auth-card text-center">
+        <p role="status" className="text-sm text-body">Completing sign in...</p>
+      </div>
+    </AuthFrame>
   );
 }

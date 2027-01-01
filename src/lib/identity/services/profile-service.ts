@@ -3,6 +3,7 @@ import { RoleRepository } from "../repositories/role-repository";
 import { RESERVED_ROLE_NAMES } from "../roles";
 import type { ActorContext } from "../types";
 import { staffRoles } from "@/lib/tradeos/constants";
+import { normalizeMobileNumber } from "@/lib/auth/phone";
 
 export class ProfileService {
   constructor(private readonly repository = new ProfileRepository()) {}
@@ -73,7 +74,8 @@ export class ProfileService {
       throw new Error("Profile context required");
     }
 
-    // Allowlist: a user may only ever edit their own display name / email.
+    // Allowlist: a user may only ever edit their own display name / email
+    // and the mobile number registered for mobile + password sign-in.
     // Role, organization, activation state and identity fields can never be
     // changed through the self-profile endpoint — those go through the
     // owner-gated staff management flow (saveStaffProfile) instead.
@@ -83,7 +85,35 @@ export class ProfileService {
         (allowlisted as Record<string, unknown>)[key] = updates[key];
       }
     }
+    if ("phone" in updates) {
+      const raw = updates.phone;
+      if (raw === null || raw === "") {
+        allowlisted.phone = null;
+        allowlisted.phone_normalized = null;
+      } else if (typeof raw === "string" && normalizeMobileNumber(raw)) {
+        allowlisted.phone = normalizeMobileNumber(raw);
+        allowlisted.phone_normalized = normalizeMobileNumber(raw);
+      } else {
+        throw new Error("Enter a valid mobile number, for example 0300 1234567.");
+      }
+    }
 
-    return this.repository.update(actor.profileId, allowlisted);
+    try {
+      return await this.repository.update(actor.profileId, allowlisted);
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      const message = error instanceof Error ? error.message : "";
+      if (/phone_normalized/i.test(message) && "phone_normalized" in allowlisted) {
+        // Pre-migration database: store the raw number only; the
+        // backfill normalizes it and login matches the raw form.
+        const { phone_normalized: _dropped, ...withoutNormalized } = allowlisted;
+        void _dropped;
+        return this.repository.update(actor.profileId, withoutNormalized);
+      }
+      if (code === "23505" && /phone/i.test(message)) {
+        throw new Error("This mobile number is already registered to another account.");
+      }
+      throw error;
+    }
   }
 }

@@ -6,9 +6,15 @@
 // plus Total / Bonus / Net value footers.
 //
 // Read-only: reads sales_transactions + sales_items + products and aggregates;
-// never mutates data.
+// never mutates data. Delivery status (undelivered/loaded/delivered) filters
+// which invoices are aggregated; marking loaded is the mark-loaded route.
 
 import { SupabaseClient } from "@supabase/supabase-js";
+import {
+  deliveryStatusMatches,
+  isMissingDeliveryColumnError,
+  type DeliveryStatusFilter,
+} from "./delivery-status";
 
 export type LoadFormGroupBy = "brand" | "customer";
 
@@ -28,6 +34,9 @@ export interface LoadFormFilters {
   groupBy?: LoadFormGroupBy;
   /** Organization branding (name/address/city/phone) for the printed header. */
   org?: { name?: string; address?: string; city?: string; phone?: string } | null;
+  /** Only aggregate invoices in this delivery state (default "all" here;
+   * the load-form route defaults to "undelivered"). */
+  deliveryStatus?: DeliveryStatusFilter;
 }
 
 export interface LoadFormLine {
@@ -55,6 +64,9 @@ export interface LoadFormLine {
 export interface LoadFormCustomerGroup {
   customer_id: string | null;
   customer_name: string;
+  /** Invoice numbers behind this group, printed under the customer name so
+   * the loader can match goods to invoices. */
+  invoice_numbers?: string[];
   lines: LoadFormLine[];
   total_value: number;
   bonus_value: number;
@@ -89,6 +101,9 @@ export interface LoadFormSummary {
    */
   groupBySalesman: boolean;
   salesmen: LoadFormSalesmanGroup[];
+  /** Distinct invoice ids behind this form, so the whole form can be
+   * marked Loaded after confirmation even in period-summary mode. */
+  transaction_ids?: string[];
   grand_total: number;
   grand_bonus: number;
   grand_net: number;
@@ -115,6 +130,9 @@ interface SalesRowRow {
     brands: { id: string; name: string } | null;
   } | null;
   sales_transactions: {
+    id: string;
+    invoice_number: string | null;
+    delivery_status?: string | null;
     customer_id: string | null;
     created_by_profile_id: string | null;
     customers: { customer_name: string; shop_name?: string | null } | null;
@@ -123,49 +141,64 @@ interface SalesRowRow {
 
 async function fetchRows(supabase: SupabaseClient, filters: LoadFormFilters): Promise<SalesRowRow[]> {
   const org = filters.organizationId;
-  let query = supabase
-    .from("sales_items")
-    .select(
-      `product_id,
-       quantity,
-       bonus,
-       selling_price,
-       discount,
-       unit_mode,
-       products!inner(name, unit_type, subunit_type, units_per_pack, brands(id, name)),
-       sales_transactions!inner(
-         customer_id,
-         created_by_profile_id,
-         organization_id,
-         sale_date,
-         status,
-         customers(customer_name, shop_name)
-       )`,
-    )
-    .eq("sales_transactions.organization_id", org)
-    .in("sales_transactions.status", ["confirmed", "paid", "partially_paid"]);
+  const buildQuery = (withDelivery: boolean) => {
+    let query = supabase
+      .from("sales_items")
+      .select(
+        `product_id,
+         quantity,
+         bonus,
+         selling_price,
+         discount,
+         unit_mode,
+         products!inner(name, unit_type, subunit_type, units_per_pack, brands(id, name)),
+         sales_transactions!inner(
+           id,
+           invoice_number,
+           ${withDelivery ? "delivery_status," : ""}
+           customer_id,
+           created_by_profile_id,
+           organization_id,
+           sale_date,
+           status,
+           customers(customer_name, shop_name)
+         )`,
+      )
+      .eq("sales_transactions.organization_id", org)
+      .in("sales_transactions.status", ["confirmed", "paid", "partially_paid"]);
 
-  if (filters.customerIds) {
-    query = filters.customerIds.length ? query.in("sales_transactions.customer_id", filters.customerIds) : query.limit(0);
-  }
-  if (filters.salesmanIds && filters.salesmanIds.length > 0) {
-    query = query.in("sales_transactions.created_by_profile_id", filters.salesmanIds);
-  }
-  if (filters.brandIds && filters.brandIds.length > 0) {
-    query = query.in("products.brand_id", filters.brandIds);
-  }
-  if (filters.dateFrom) {
-    query = query.gte("sales_transactions.sale_date", filters.dateFrom);
-  }
-  if (filters.dateTo) {
-    query = query.lte("sales_transactions.sale_date", filters.dateTo);
-  }
+    if (filters.customerIds) {
+      query = filters.customerIds.length ? query.in("sales_transactions.customer_id", filters.customerIds) : query.limit(0);
+    }
+    if (filters.salesmanIds && filters.salesmanIds.length > 0) {
+      query = query.in("sales_transactions.created_by_profile_id", filters.salesmanIds);
+    }
+    if (filters.brandIds && filters.brandIds.length > 0) {
+      query = query.in("products.brand_id", filters.brandIds);
+    }
+    if (filters.dateFrom) {
+      query = query.gte("sales_transactions.sale_date", filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      query = query.lte("sales_transactions.sale_date", filters.dateTo);
+    }
+    return query;
+  };
 
-  const { data, error } = await query;
+  let { data, error } = await buildQuery(true);
+  if (error && isMissingDeliveryColumnError(error)) {
+    // Pre-migration database: nothing can be loaded/delivered yet.
+    const wanted = filters.deliveryStatus ?? "all";
+    if (wanted === "loaded" || wanted === "delivered") return [];
+    ({ data, error } = await buildQuery(false));
+  }
   if (error) {
     throw new Error(`loadForm: ${error.message}`);
   }
-  return (data ?? []) as unknown as SalesRowRow[];
+  const deliveryFilter = filters.deliveryStatus ?? "all";
+  return ((data ?? []) as unknown as SalesRowRow[]).filter((row) =>
+    deliveryStatusMatches(row.sales_transactions?.delivery_status, deliveryFilter),
+  );
 }
 
 interface LineAgg {
@@ -238,12 +271,15 @@ export async function buildLoadForm(
   const brandName = new Map<string, string>();
   const salesmanName = new Map<string, string>();
   const salesmanOrder: string[] = [];
+  const groupInvoiceNumbers = new Map<string, string[]>();
+  const transactionIds = new Set<string>();
 
   for (const row of rows) {
     const tx = row.sales_transactions;
     const product = row.products;
     if (!tx || !product) continue;
 
+    if (tx.id) transactionIds.add(tx.id);
     const sid = groupBySalesman ? (tx.created_by_profile_id ?? "unassigned") : "__all__";
     if (!salesmanName.has(sid)) {
       salesmanName.set(sid, groupBySalesman ? (profileNames[sid] ?? "Unknown Salesman") : "All Salesmen");
@@ -266,6 +302,13 @@ export async function buildLoadForm(
           c?.shop_name ? `${c.customer_name} (${c.shop_name})` : (c?.customer_name ?? "Walk-in Customer"),
         );
       }
+    }
+
+    if (groupBy === "customer" && tx.invoice_number) {
+      const key = `${sid}::${gid}`;
+      const list = groupInvoiceNumbers.get(key) ?? [];
+      if (!list.includes(tx.invoice_number)) list.push(tx.invoice_number);
+      groupInvoiceNumbers.set(key, list);
     }
 
     let byGroup = salesmanMap.get(sid);
@@ -337,6 +380,7 @@ export async function buildLoadForm(
           ? groupIds.map((gid) => ({
               customer_id: gid === "walk-in" ? null : gid,
               customer_name: customerName.get(gid) ?? "Customer",
+              invoice_numbers: groupInvoiceNumbers.get(`${sid}::${gid}`) ?? [],
               lines: makeGroup(gid, customerName.get(gid) ?? "Customer").lines,
               total_value: makeGroup(gid, customerName.get(gid) ?? "Customer").total,
               bonus_value: makeGroup(gid, customerName.get(gid) ?? "Customer").bonus,
@@ -383,6 +427,7 @@ export async function buildLoadForm(
       groupBy,
       groupBySalesman,
       salesmen,
+      transaction_ids: [...transactionIds],
       grand_total: grandTotal,
       grand_bonus: grandBonus,
       grand_net: round2(grandTotal - grandBonus),

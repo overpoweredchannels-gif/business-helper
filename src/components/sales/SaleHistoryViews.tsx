@@ -51,6 +51,7 @@ type Props = {
   formatMoney: (n: number) => string;
   statusOf: (tx: HistoryTx) => string; // paid|partial|overdue|returned|unpaid
   initialInvoiceSearch?: string;
+  initialProductId?: string;
 };
 
 type View = "overview" | "invoice" | "customer" | "product";
@@ -97,10 +98,11 @@ export default function SaleHistoryViews({
   formatMoney,
   statusOf,
   initialInvoiceSearch = "",
+  initialProductId = "",
 }: Props) {
   const { t } = useRegional();
-  const [view, setView] = useState<View>(initialInvoiceSearch ? "invoice" : "overview");
-  const [preset, setPreset] = useState<Preset>(initialInvoiceSearch ? "all" : "month");
+  const [view, setView] = useState<View>(initialProductId ? "product" : initialInvoiceSearch ? "invoice" : "overview");
+  const [preset, setPreset] = useState<Preset>(initialInvoiceSearch || initialProductId ? "all" : "month");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("all");
@@ -110,7 +112,7 @@ export default function SaleHistoryViews({
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
   const [productSearch, setProductSearch] = useState("");
   const [category, setCategory] = useState("all");
-  const [selectedProduct, setSelectedProduct] = useState<string | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<string | null>(initialProductId || null);
 
   const customerName = (id?: string | null) =>
     customers.find((c) => c.id === id)?.customer_name ?? t('receipt.walkInCustomer');

@@ -67,7 +67,7 @@ const { chromium, expect } = require('@playwright/test');
       await page.goto(`http://127.0.0.1:${server.address().port}`);
       const nav = page.getByRole('navigation', { name: 'Main navigation' });
       await nav.waitFor();
-      const expectedGroups = ['Analytics', 'AI tools'];
+      const expectedGroups = ['Analytics', 'AI'];
       assert.equal(await nav.locator('.aankh-nav-group').count(), expectedGroups.length);
       assert.deepEqual(await nav.locator('.hybrid-group-toggle .hybrid-nav-label').allTextContents(), expectedGroups);
       const ids = new Set();

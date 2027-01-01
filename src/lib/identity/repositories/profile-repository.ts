@@ -6,6 +6,8 @@ export type ProfileRecord = {
   full_name?: string | null;
   display_name?: string | null;
   email?: string | null;
+  phone?: string | null;
+  phone_normalized?: string | null;
   auth_user_id?: string | null;
   role?: string | null;
   is_active?: boolean | null;
