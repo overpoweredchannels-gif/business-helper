@@ -25,7 +25,7 @@ async function walkthrough(browser, url, output) {
   const home=async()=>{await canonical("dashboard").click();await expect(page.locator(".dashboard-v3-compact")).toBeVisible();};
   for(const [label,ids] of groups){
     const toggle=sidebar.locator(".hybrid-group-toggle").filter({hasText:label});
-    await toggle.click();
+    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
     for(const id of ids)await select(id);
     console.log(`User walkthrough — ${label}: ${ids.length} destinations`);
   }
