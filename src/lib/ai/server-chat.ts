@@ -136,7 +136,7 @@ export async function chatWithBusinessBrain(
       model: asNonEmptyString(body.model),
     };
   } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
+    if (err instanceof Error && (err.name === "AbortError" || err.name === "CloudTimeoutError")) {
       return { ok: false, message: "", error: "The AI request timed out. Please try again." };
     }
     return {

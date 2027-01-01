@@ -47,7 +47,7 @@ const uniqueTexts = (values: string[]) => {
 
 const timeoutMs = () => {
   const parsed = Number(envText("AI_PROVIDER_TIMEOUT_MS"));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 20000;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 15000) : 12000;
 };
 
 const maxRetries = () => {
@@ -156,9 +156,9 @@ const extractProviderError = (status: number, text: string) => {
     .join(" | ");
 };
 
-const fetchWithTimeout = async (url: string, init: RequestInit) => {
+const fetchWithTimeout = async (url: string, init: RequestInit, budgetMs?: number) => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs());
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, Math.min(timeoutMs(), budgetMs ?? timeoutMs(), Math.max(1000, routerDeadline - Date.now()))));
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
@@ -322,6 +322,7 @@ const callProvider = async (
   return callChatCompletions(provider, model, prompt, temperature);
 };
 
+let routerDeadline = 0;
 export async function callAiProviderRouter({
   task,
   prompt,
@@ -330,6 +331,7 @@ export async function callAiProviderRouter({
   expectedJsonShapeDescription,
 }: RouterInput): Promise<RouterResult> {
   const attempts: ProviderAttempt[] = [];
+  routerDeadline = Date.now() + 40000;
   const cleanPrompt = [
     `Task: ${task}`,
     expectedJsonShapeDescription ? `Expected JSON shape:\n${expectedJsonShapeDescription}` : "",
@@ -339,6 +341,7 @@ export async function callAiProviderRouter({
     .join("\n\n");
 
   for (const provider of providerOrder()) {
+    if (Date.now() > routerDeadline) break;
     const models = getModelsForProvider(provider);
     for (const model of models) {
       if (model === "gpt-5.6-luna" && !envText("EXPLABS_API_KEY")) {

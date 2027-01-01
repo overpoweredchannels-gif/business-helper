@@ -11,7 +11,10 @@ import {
   toggleGroupSelection,
   type InvoiceDocForLoad,
 } from "../src/lib/sales/invoice-print-selection";
-import { isMissingPrintedMarkColumn } from "../src/lib/sales/sales-invoice-service";
+import {
+  historicalSalesInvoiceLineTotal,
+  isMissingPrintedMarkColumn,
+} from "../src/lib/sales/sales-invoice-service";
 
 // Invoice Generator tick-select + already-printed mark + combined load
 // summary (1 Jan 2027). Pure helpers + source guards for the wiring that
@@ -119,6 +122,18 @@ assert.equal(isMissingPrintedMarkColumn('column sales_transactions.invoice_print
 assert.equal(isMissingPrintedMarkColumn("Could not find the 'invoice_print_count' column"), true);
 assert.equal(isMissingPrintedMarkColumn("permission denied for table sales_transactions"), false);
 
+// --- Today + no customer must not fail on a legacy zero-quantity line ---
+assert.equal(
+  historicalSalesInvoiceLineTotal({ quantity: 0, sellingPrice: 100, discount: 0 }),
+  0,
+  "zero-quantity historical line prints at zero instead of failing Generate",
+);
+assert.equal(
+  historicalSalesInvoiceLineTotal({ quantity: 2, sellingPrice: 100, discount: 25 }),
+  175,
+  "valid historical line total is unchanged",
+);
+
 // --- Wiring guards (no DB/browser in this gate) ---
 const root = join(__dirname, "..");
 const generator = readFileSync(join(root, "src/components/sales/SalesInvoiceGenerator.tsx"), "utf8");
@@ -127,6 +142,12 @@ assert.match(generator, /Already printed/, "printed badge exists");
 assert.match(generator, /buildLoadSummaryFromInvoiceDocs\(list/, "combined print builds the load summary from the printed set");
 assert.match(generator, /markPrinted\(printDocs, true\)/, "printing marks the printed invoices");
 assert.match(generator, /\/api\/sales\/invoices\/printed/, "marks persist through the API");
+assert.match(
+  generator,
+  /useState\(\(\) => toDateInputValue\(new Date\(\)\)\)/,
+  "Today default starts with today's local dates, not an all-history blank range",
+);
+assert.doesNotMatch(generator, /toISOString\(\)\.slice\(0, 10\)/, "range dates use local calendar day, not UTC");
 const service = readFileSync(join(root, "src/lib/sales/sales-invoice-service.ts"), "utf8");
 assert.match(service, /customer_id, created_by_profile_id, invoice_printed_at/, "query selects customer + printed mark");
 assert.match(service, /printed_marks_persisted/, "query reports whether marks persist");

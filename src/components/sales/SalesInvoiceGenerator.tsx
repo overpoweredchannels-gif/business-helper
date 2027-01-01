@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
+import { toDateInputValue } from "@/lib/tradeos/formatters";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import type { SalesInvoiceDoc } from "@/lib/sales/sales-invoice-service";
 import { SalesInvoiceDocument } from "@/lib/sales/sales-invoice-render";
@@ -54,8 +55,11 @@ export default function SalesInvoiceGenerator() {
   const [selectedRoutes, setSelectedRoutes] = useState<string[]>([]);
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
   const [selectedCities, setSelectedCities] = useState<string[]>([]);
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  // "Today" is the highlighted default, so its dates must be populated
+  // before the first Generate. Blank dates meant no customer + Generate
+  // silently queried all history instead of today.
+  const [dateFrom, setDateFrom] = useState(() => toDateInputValue(new Date()));
+  const [dateTo, setDateTo] = useState(() => toDateInputValue(new Date()));
   const [rangeKey, setRangeKey] = useState<RangeKey>("today");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +178,7 @@ export default function SalesInvoiceGenerator() {
   const applyRangeKey = (key: RangeKey) => {
     setRangeKey(key);
     const today = new Date();
-    const fmt = (d: Date) => d.toISOString().slice(0, 10);
+    const fmt = toDateInputValue;
     if (key === "today") {
       setDateFrom(fmt(today));
       setDateTo(fmt(today));

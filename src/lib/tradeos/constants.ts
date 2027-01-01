@@ -19,7 +19,7 @@ export const navigationItems: Array<{ id: SectionId; label: string }> = [
   { id: "customer-credit", label: "Customer Credit" },
   { id: "supplier-ledger", label: "Supplier Ledger" },
   { id: "business-settings", label: "Settings" },
-  { id: "ai-assistant", label: "AI" },
+  { id: "ai-assistant", label: "AANKH AI" },
   { id: "employees", label: "Employees" },
 ];
 
@@ -116,7 +116,7 @@ export const sectionPermissionGroups: Array<{ group: string; sections: Array<{ i
       { id: "profit-loss", label: "Profit & Loss" },
         ],
   },
-  { group: "AI", sections: [{ id: "ai-assistant", label: "AI" }] },
+  { group: "AANKH AI", sections: [{ id: "ai-assistant", label: "AANKH AI" }] },
   {
     group: "Staff & Field Ops",
     sections: [

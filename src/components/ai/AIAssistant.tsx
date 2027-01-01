@@ -2,7 +2,6 @@
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  Bot,
   User,
   Send,
   RotateCcw,
@@ -12,12 +11,11 @@ import {
   Sparkles,
   ChevronDown,
   AlertCircle,
-  Brain,
   Loader2,
-  MessageSquare,
   Mic,
   MicOff,
 } from "lucide-react";
+import Image from "next/image";
 import { useAIChat, type ChatMessage, type ChatContext } from "@/hooks/useAIChat";
 import { useRegional } from "@/components/regional/RegionalProvider";
 import { MarkdownRenderer } from "./MarkdownRenderer";
@@ -51,7 +49,7 @@ function ChatBubble({ message, onRetry }: { message: ChatMessage; onRetry: () =>
   return (
     <div className={`flex gap-3 ${isUser ? "flex-row-reverse" : "flex-row"} animate-in fade-in slide-in-from-bottom-2 duration-200`}>
       <div className={`flex size-8 shrink-0 items-center justify-center rounded-full ${isUser ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"} shadow-sm`}>
-        {isUser ? <User className="size-4" /> : <Bot className="size-4" />}
+        {isUser ? <User className="size-4" /> : <Image src="/aankh-app-eye.png" alt="" width={20} height={20} unoptimized className="rounded-full" />}
       </div>
 
       <div className={`group max-w-[85%] space-y-1 ${isUser ? "items-end" : "items-start"}`}>
@@ -108,7 +106,7 @@ function WaitingBubble() {
   return (
     <div className="flex gap-3 animate-in fade-in slide-in-from-bottom-2 duration-200">
       <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground shadow-sm">
-        <Bot className="size-4" />
+        <Image src="/aankh-app-eye.png" alt="" width={20} height={20} unoptimized className="rounded-full" />
       </div>
       <div className="rounded-2xl rounded-tl-md bg-card border border-border/60 px-4 py-3 shadow-sm">
         <div className="flex items-center gap-2">
@@ -124,8 +122,8 @@ function EmptyState({ onSelectQuestion, workspaceLayout }: { onSelectQuestion: (
   const { t } = useRegional();
   return (
     <div className="flex flex-col items-center justify-center flex-1 px-4 py-16 text-center">
-      <div className="mb-6 flex size-16 items-center justify-center rounded-2xl bg-primary/10">
-        <Brain className="size-8 text-primary" />
+      <div className="mb-6 flex size-20 items-center justify-center rounded-full bg-primary/10">
+        <Image src="/aankh-app-eye.png" alt="AANKH AI" width={64} height={64} unoptimized className="rounded-full" />
       </div>
       <h2 className="text-xl font-semibold text-foreground mb-2">{t('ai.assistant.emptyTitle')}</h2>
       <p className="text-sm text-muted-foreground max-w-md mb-8">
@@ -219,8 +217,8 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-border/50 px-6 py-3">
         <div className="flex items-center gap-2">
-          <MessageSquare className="size-4 text-primary" />
-          <h2 className="text-sm font-semibold text-foreground">{t('ai.assistant.title')}</h2>
+          <Image src="/aankh-app-eye.png" alt="" width={24} height={24} unoptimized className="rounded-full" />
+          <h2 className="text-sm font-semibold text-foreground">AANKH AI</h2>
           {isWaiting && (
             <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
               <span className="relative flex size-2">
@@ -239,7 +237,7 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+      <div className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-6 space-y-6">
         {messages.length === 0 && !isWaiting ? (
           <EmptyState onSelectQuestion={handleSelectQuestion} workspaceLayout={workspaceLayout} />
         ) : (
@@ -253,8 +251,8 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="border-t border-border/50 px-4 py-3">
-        <div className="flex items-end gap-2">
+      <div className="mx-auto w-full max-w-3xl px-4 pb-5 pt-2">
+        <div className="flex items-end gap-2 rounded-3xl border border-border bg-card p-2 shadow-sm focus-within:ring-2 focus-within:ring-ring">
           <div className="flex-1 relative">
             <textarea
               ref={inputRef}
@@ -264,16 +262,16 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
               placeholder={t('ai.assistant.inputPlaceholder')}
               rows={1}
               style={{ height: `${Math.min(inputHeight, 5) * 1.5 + 0.75}rem` }}
-              className="w-full resize-none rounded-xl border border-border/60 bg-muted/20 px-4 py-2.5 pr-10 text-sm text-foreground placeholder:text-muted-foreground/50 outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20 transition-all"
+              className="w-full resize-none bg-transparent px-3 py-2.5 text-base text-foreground placeholder:text-muted-foreground/60 outline-none"
               disabled={isWaiting}
             />
           </div>
-          <button type="button" onClick={startVoiceInput} aria-label={isListening?"Stop voice input":"Voice message"} title={isListening?"Stop voice input":"Voice message"} aria-pressed={isListening} className="flex size-[42px] shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-sm hover:bg-muted">{isListening?<MicOff className="size-4" />:<Mic className="size-4" />}</button>
+          <button type="button" onClick={startVoiceInput} aria-label={isListening?"Stop voice input":"Voice message"} title={isListening?"Stop voice input":"Voice message"} aria-pressed={isListening} className="flex size-[42px] shrink-0 items-center justify-center rounded-full text-foreground hover:bg-muted">{isListening?<MicOff className="size-4" />:<Mic className="size-4" />}</button>
           <button
             onClick={handleSend}
             aria-label={t('ai.voiceOperator.send')}
             disabled={!input.trim() || isWaiting}
-            className="flex size-[42px] shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+            className="flex size-[42px] shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
           >
             {isWaiting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           </button>
