@@ -666,3 +666,19 @@
 @media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .workspace-credit{font-size:10px;padding-inline:2px}.hybrid-sidebar[data-hybrid-normal=true] .workspace-credit bdi{white-space:nowrap}}
 @media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer .workspace-credit{font-size:10px!important;padding-inline:1px!important;gap:2px}}
 @media(max-width:1023px){.hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer{grid-template-columns:auto auto minmax(0,1fr)}.hybrid-sidebar[data-hybrid-normal=true] .workspace-credit{justify-self:end}}
+
+/* PR105 360px: footer was wrapping to two 44px rows (93px), pushing the
+   mobile menu 42-44px past an 800px-tall screen. Keep every footer control
+   on one 44px row: Help keeps its label, Customize/account become icon
+   targets, and the credit takes the remaining width. */
+@media(max-width:1023px){
+  .hybrid-sidebar[data-hybrid-normal=true] .sidebar-footer.hybrid-footer{display:flex;flex-wrap:nowrap;align-items:stretch;gap:2px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer>*{flex:0 0 auto;min-width:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .hybrid-help{flex:0 1 auto}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .hybrid-help button{width:100%;min-height:44px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-customize-trigger,
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-account-trigger{flex:0 0 44px;width:44px;justify-content:center;padding-inline:4px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-footer .workspace-credit{flex:1 1 auto;justify-content:center;min-width:0}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace{min-height:48px}
+  .hybrid-sidebar[data-hybrid-normal=true] .hybrid-workspace button:first-child{padding-block:2px}
+}
