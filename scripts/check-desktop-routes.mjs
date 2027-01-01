@@ -625,6 +625,11 @@ function checkVersionTag(cliTag) {
 // -------------------------------------------------------- checks (8) + (9)
 
 const BEARER_MARKERS = /getUser\s*\(|getClaims\s*\(|resolveActor\s*\(|requirePermission\s*\(|requireOwner\s*\(|requireSalesTool\s*\(|requireAuthenticatedOrg\s*\(|requireOrganization\s*\(|Authorization/;
+const AI_OWNER_GUARD_IMPORT = /import\s*\{[^}]*\brequireAiOwner\b[^}]*\}\s*from\s*["']@\/lib\/ai\/owner-guard["']/;
+const AI_OWNER_GUARD_SOURCE = stripComments(readText(join(ROOT, "src", "lib", "ai", "owner-guard.ts")));
+const AI_OWNER_GUARD_VERIFIES_BEARER =
+  /\bawait\s+requireOwner\s*\(\s*request\s*\)/.test(AI_OWNER_GUARD_SOURCE)
+  && /auth\.actor\?\.organizationId/.test(AI_OWNER_GUARD_SOURCE);
 // Note: requireAuthenticatedOrg (Slice 6, business-brain + conversation
 // routes) delegates to requireOrganization -> resolveActor -> getUser(token);
 // it verifies the Bearer itself, it only spells the check one level up.
@@ -650,8 +655,12 @@ function checkMigratedHardening(manifest, onDisk) {
     const file = byRoute.get(route);
     if (!file) continue;
     const src = stripComments(readText(file));
-    if (!BEARER_MARKERS.test(src)) {
-      fail(`${route} (migrated: true) does not verify the Bearer token itself — no getUser/getClaims/resolveActor/requirePermission/requireSalesTool/Authorization found (hardening rule 1)`);
+    const usesVerifiedAiOwnerGuard =
+      AI_OWNER_GUARD_IMPORT.test(src)
+      && /\brequireAiOwner\s*\(/.test(src)
+      && AI_OWNER_GUARD_VERIFIES_BEARER;
+    if (!BEARER_MARKERS.test(src) && !usesVerifiedAiOwnerGuard) {
+      fail(`${route} (migrated: true) does not verify the Bearer token itself — no recognized direct auth helper or verified requireAiOwner -> requireOwner chain found (hardening rule 1)`);
     }
     if (ORG_FROM_BODY.test(src)) {
       fail(`${route} (migrated: true) reads organization_id from the request body — organization_id/user must come from the token (hardening rule 1)`);
