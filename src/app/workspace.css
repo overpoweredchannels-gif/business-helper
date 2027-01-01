@@ -688,7 +688,7 @@
 .hybrid-nav>.hybrid-standalone{order:3}
 .hybrid-nav>.hybrid-standalone[data-dashboard-pinned="true"]{order:1}
 .hybrid-sidebar .hybrid-nav .hybrid-pins{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:2px}
-.hybrid-sidebar .hybrid-nav .hybrid-pins .hybrid-pin,.hybrid-sidebar .hybrid-nav .hybrid-pins .hybrid-edit-favourites{width:100%;justify-content:flex-start;text-align:left}
+.hybrid-sidebar .hybrid-nav .hybrid-pins .hybrid-pin{width:100%;justify-content:flex-start;text-align:left}
 
 /* Deep readable section surfaces (Customers, Sales, Employees, Suppliers) */
 main[data-active-section="customers"],main[data-active-section="sales"],main[data-active-section="employees"],main[data-active-section="suppliers"]{color:#f8fafc;border-radius:24px;padding-left:16px;padding-right:16px;padding-top:16px;box-shadow:0 18px 50px rgb(2 6 23/.35)}
