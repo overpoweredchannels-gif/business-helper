@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { ensureOrganizationClaimInSession } from "@/lib/supabase/session-claim";
@@ -18,6 +18,11 @@ export default function OnboardingPage() {
   // still fails to land in the session token — routing to the dashboard then
   // would show an empty zero dashboard (RLS reads the claim). Block instead.
   const [claimFailed, setClaimFailed] = useState(false);
+  const [step, setStep] = useState<1|2>(1);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  useEffect(()=>{ supabase.auth.getUser().then(({data})=>setEmail(data.user?.email??"")); },[]);
 
   const submitOnboarding = useCallback(async () => {
     setError(null);
@@ -43,7 +48,7 @@ export default function OnboardingPage() {
         return;
       }
 
-      router.push("/");
+      setStep(2);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('auth.onboarding.setupFailedFallback'));
     } finally {
@@ -72,6 +77,26 @@ export default function OnboardingPage() {
     );
   }
 
+  if (step===2) return (
+    <div className="aankh-auth-card">
+      <div className="text-center mb-6"><h1 className="font-heading font-bold text-2xl text-foreground">{t('settings.setPassword')}</h1>
+      <p className="text-body text-sm mt-1.5">{t('settings.setPasswordHint')}</p></div>
+      <form className="grid gap-4" onSubmit={async e=>{e.preventDefault();setError(null);
+        if(password!==confirm){setError(t('auth.invite.passwordsMismatch'));return;}
+        if(password.length<8||!/[A-Za-z]/.test(password)||!/\d/.test(password)){setError(t('auth.reset.passwordRule'));return;}
+        setLoading(true); const {error:err}=await supabase.auth.updateUser({password}); setLoading(false);
+        if(err){setError(err.message);return;} router.push("/");}}>
+        <label className="grid gap-1.5 text-sm font-medium">{t('auth.email')}
+          <input type="email" value={email} readOnly autoComplete="email" className="flex h-11 w-full rounded-lg border border-input bg-muted px-3.5 py-2.5 text-sm" /></label>
+        <label className="grid gap-1.5 text-sm font-medium">{t('auth.reset.passwordPlaceholder')}
+          <input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="new-password" required className="flex h-11 w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm" /></label>
+        <label className="grid gap-1.5 text-sm font-medium">{t('auth.reset.confirmPassword')}
+          <input type="password" value={confirm} onChange={e=>setConfirm(e.target.value)} autoComplete="new-password" required className="flex h-11 w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm" /></label>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        <Button type="submit" disabled={loading} size="lg">{loading?t('common.saving'):t('settings.setPassword')}</Button>
+        <button type="button" onClick={()=>router.push("/")} className="text-sm text-muted-foreground underline">Skip for now</button>
+      </form>
+    </div>);
   return (
     <div className="aankh-auth-card">
       <div className="text-center mb-6">
