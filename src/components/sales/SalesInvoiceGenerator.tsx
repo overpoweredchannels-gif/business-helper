@@ -40,6 +40,11 @@ interface TemplateOption {
   is_builtin: boolean;
 }
 
+// The chosen print template survives leaving and returning to this tab:
+// the component unmounts on tab switch, so the dropdown choice is kept
+// on this device and restored instead of snapping back to the default.
+const TEMPLATE_CHOICE_KEY = "tradeos-invoice-generator-template-id";
+
 const inputCls =
   "rounded border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40";
 
@@ -78,7 +83,22 @@ export default function SalesInvoiceGenerator() {
   const [saleFooterText, setSaleFooterText] = useState<string | null>(null);
   const [orgBranding, setOrgBranding] = useState<{ name?: string; address?: string; city?: string; phone?: string } | null>(null);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("default-sales-invoice");
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(() => {
+    if (typeof window === "undefined") return "default-sales-invoice";
+    try {
+      return window.localStorage.getItem(TEMPLATE_CHOICE_KEY) || "default-sales-invoice";
+    } catch {
+      return "default-sales-invoice";
+    }
+  });
+  const chooseTemplate = (id: string) => {
+    setSelectedTemplateId(id);
+    try {
+      window.localStorage.setItem(TEMPLATE_CHOICE_KEY, id);
+    } catch {
+      // non-blocking: the choice still applies for this visit
+    }
+  };
   // Tick-selection + already-printed marks. Printed marks persist on the
   // sale (invoice_printed_at) once the additive migration is applied;
   // until then — and as an immediate mark after printing — they are kept
@@ -140,8 +160,19 @@ export default function SalesInvoiceGenerator() {
         }
         if (templatesData?.ok && Array.isArray(templatesData.templates)) {
           setTemplates(templatesData.templates as TemplateOption[]);
-          const def = templatesData.templates.find((t: TemplateOption) => t.is_default);
-          if (def) setSelectedTemplateId(def.id);
+          // Keep the remembered dropdown choice when it still exists;
+          // only fall back to the org default when there is none.
+          const remembered = (() => {
+            try {
+              return window.localStorage.getItem(TEMPLATE_CHOICE_KEY);
+            } catch {
+              return null;
+            }
+          })();
+          if (!remembered || !templatesData.templates.some((t: TemplateOption) => t.id === remembered)) {
+            const def = templatesData.templates.find((t: TemplateOption) => t.is_default);
+            if (def) setSelectedTemplateId(def.id);
+          }
         }
         if (loadTemplatesData?.ok && Array.isArray(loadTemplatesData.templates)) {
           const def = loadTemplatesData.templates.find((t: TemplateOption) => t.is_default);
@@ -359,7 +390,7 @@ export default function SalesInvoiceGenerator() {
           <span className="font-medium">{t('sell.invoiceGen.templateLabel')}</span>
           <select
             value={selectedTemplateId}
-            onChange={(e) => setSelectedTemplateId(e.target.value)}
+            onChange={(e) => chooseTemplate(e.target.value)}
             className="rounded border border-border bg-card px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
           >
             {templates.map((t) => (
@@ -924,7 +955,7 @@ const previewDoc: SalesInvoiceDoc = {
   invoice_number: "S-100123",
   sale_date: "2026-08-19",
   payment_type: "cash",
-  total_amount: 24500,
+  total_amount: 24200,
   discount_amount: 500,
   tax_rate: 0,
   tax_amount: 0,
@@ -975,7 +1006,7 @@ const previewDoc: SalesInvoiceDoc = {
       line_total: 3700,
     },
   ],
-  grand_total: 24500,
+  grand_total: 24200,
   discount_total: 500,
   tax_total: 0,
 };

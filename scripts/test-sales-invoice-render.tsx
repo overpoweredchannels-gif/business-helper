@@ -160,4 +160,30 @@ assert.ok(!noFootnoteHtml.includes("Goods once sold"), "template footnote off hi
 assert.ok(!noFootnoteHtml.includes("Due on receipt"), "org terms stay gone with the template footnote off");
 assert.ok(!noFootnoteHtml.includes("Thank you, please visit again."), "org footer note stays gone with the template footnote off");
 
+
+// --- Totals footing (2027-01-02): grand_total is the payable already
+// (after discount, incl. tax). Subtotal 25,000 + Tax 725 (2.9%) must
+// preview Net Total 25,725 — never 26,450 from applying tax twice, and
+// the tax row is labelled Tax, not Net Total.
+const taxedDoc: SalesInvoiceDoc = {
+  ...doc, total_amount: 25725, grand_total: 25725,
+  discount_amount: 0, discount_total: 0, tax_rate: 2.9, tax_amount: 725, tax_total: 725,
+};
+const taxedHtml = renderToStaticMarkup(<SalesInvoiceDocument doc={taxedDoc} template={cloneDefaultTemplate("sales_invoice")} />);
+assert.ok(taxedHtml.includes("Subtotal"), "first totals row is the subtotal");
+assert.ok(taxedHtml.includes("25,000.00"), "subtotal excludes tax");
+assert.ok(taxedHtml.includes("Tax (2.9%)"), "tax row is labelled Tax with its rate");
+assert.ok(taxedHtml.includes("+725.00"), "tax amount shows as an addition");
+assert.ok(taxedHtml.includes("25,725.00"), "net total is the payable");
+assert.ok(!taxedHtml.includes("26,450"), "tax is never applied twice");
+// Discount + flat tax: 10,000 - 500 + 300 flat = 9,800; flat tax amount
+// stored in tax_rate must not print as a percent.
+const flatDoc: SalesInvoiceDoc = {
+  ...doc, total_amount: 9800, grand_total: 9800,
+  discount_amount: 500, discount_total: 500, tax_rate: 300, tax_amount: 300, tax_total: 300,
+};
+const flatHtml = renderToStaticMarkup(<SalesInvoiceDocument doc={flatDoc} template={cloneDefaultTemplate("sales_invoice")} />);
+assert.ok(flatHtml.includes("10,000.00") && flatHtml.includes("-500.00") && flatHtml.includes("+300.00") && flatHtml.includes("9,800.00"), "discount and flat tax foot to the payable");
+assert.ok(!flatHtml.includes("(300%)"), "flat tax is not labelled as a percent");
+
 console.log("test-sales-invoice-render: all assertions passed");

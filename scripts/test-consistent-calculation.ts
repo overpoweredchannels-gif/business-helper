@@ -61,4 +61,17 @@ const s3 = summarizeSales({
 });
 assert.equal(s3.cogs, 180);
 assert.equal(s3.returnsInclTax, 200);
+
+// Dashboard Today's Sales basis (2027-01-02): invoice payable 25,725
+// (25,000 + 725 tax), return 500 today => KPI netSalesInclTax 25,225,
+// the same incl.-tax basis as the invoice; excl.-tax revenue stays
+// available for profit and is a different, labelled number.
+const dash = summarizeSales({
+  transactions: [{ id: "1", total_amount: 25725, tax_amount: 725 }],
+  items: [{ id: "i1", sales_transaction_id: "1", quantity: 1, selling_price: 25000, discount: 0 }],
+  returns: [{ id: "r1", sales_transaction_id: "1" }],
+  returnItems: [{ sales_return_id: "r1", quantity: 1, unit_price: 500 }],
+});
+assert.equal(dash.netSalesInclTax, 25225);
+assert.ok(dash.netRevenueExclTax < dash.netSalesInclTax);
 console.log("consistent-calculation PASS");

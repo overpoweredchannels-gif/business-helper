@@ -10,6 +10,7 @@ import {
   newMiniTab,
   parseMiniTabs,
   restampEmptyMiniTabs,
+  redateEmptyMiniTabs,
   type MiniTab,
   type MiniTabsStore,
 } from "../src/lib/sales/mini-tabs";
@@ -265,6 +266,18 @@ assert.deepEqual(
   splitTab.splitRows,
   "split row accountId round-trips with a null selection",
 );
+
+
+// 12. Re-date heal: an empty tab restored next day defaults to today
+// (fresh wholesale sale must not default to yesterday); a tab with
+// lines keeps its backdated date exactly.
+const redated = redateEmptyMiniTabs(
+  [tabA({ sale: { ...tabSaleA, lines: [], date: "2026-11-13" } }), tabB()],
+  "2026-11-14",
+);
+assert.equal(redated.redated, true);
+assert.equal(redated.tabs[0].sale.date, "2026-11-14", "empty tab re-dates to today");
+assert.equal(redated.tabs[1].sale.date, tabB().sale.date, "tab with lines keeps its date");
 
 console.log(
   "Mini-tabs Phase D checks passed: two-tab round-trip with active tab, per-tab isolation (customer, lines, discount, payment mode, notes, tender), 4-tab limit, strict validation, legacy normalization, corrupt-store quarantine, currency guard, empty/new tab builders, empty-tab currency heal.",

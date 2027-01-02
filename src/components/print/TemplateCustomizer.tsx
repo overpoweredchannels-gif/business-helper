@@ -11,6 +11,7 @@ import {
   type PrintColumn,
   type PrintDocumentType,
   type PrintTemplate,
+  type ReceiptLanguage,
 } from "@/lib/print/print-template-types";
 import { normalizeReceiptWidthMm } from "@/lib/print/retail-receipt";
 import { ReferenceTemplateReview } from "./ReferenceTemplateReview";
@@ -21,6 +22,10 @@ export interface TemplateCustomizerProps {
   /** Renders the live preview for the current template config. */
   previewRenderer: (template: PrintTemplate) => React.ReactNode;
   onClose: () => void;
+  /** Label for the back button that returns to wherever the customizer
+   * was opened from (Retail POS, the receipt dialog, …). Defaults to a
+   * plain "Back". */
+  backLabel?: string;
   /** Called after a template is saved; gives the persisted config. */
   onSaved?: (template: PrintTemplate) => void;
   /** Organization branding for presets (from settings). */
@@ -37,7 +42,7 @@ interface TemplateOption {
 }
 
 const inputCls =
-  "w-full rounded border border-border bg-card px-2 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40";
+  "min-h-11 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** Drag-and-drop reorder helper for arrays of objects with unique id/key. */
 function useDragReorder<T extends { key: string }>(items: T[], onReorder: (newItems: T[]) => void) {
@@ -119,6 +124,7 @@ export default function TemplateCustomizer({
   onClose,
   onSaved,
   orgBranding,
+  backLabel,
 }: TemplateCustomizerProps) {
   const { t } = useRegional();
   const SECTIONS: { key: keyof PrintTemplate["header"]; label: string }[] = [
@@ -143,8 +149,11 @@ export default function TemplateCustomizer({
   ];
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [selectedId, setSelectedId] = useState<string>(() => `default-${docType}`);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(() => `${cloneDefaultTemplate(docType).name} (Custom)`);
+  const [description, setDescription] = useState(() => cloneDefaultTemplate(docType).description ?? "");
+  // Edits made before the saved list loads (or after a delete, when no
+  // option is selected yet) live here instead of being silently dropped.
+  const [draftConfig, setDraftConfig] = useState<PrintTemplate | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -169,6 +178,8 @@ export default function TemplateCustomizer({
           if (def) {
             setSelectedId(def.id);
             setName(def.is_builtin ? `${def.name} (Custom)` : def.name);
+            setDescription(def.description ?? def.config.description ?? "");
+            setDraftConfig(null);
             setHeaderOrder(def.config.header.headerOrder ?? ["orgName", "contact", "heading", "meta"]);
           }
         }
@@ -186,14 +197,18 @@ export default function TemplateCustomizer({
 
   const working = useMemo(() => {
     if (selected) return selected.config;
-    return cloneDefaultTemplate(docType);
-  }, [selected, docType]);
+    return draftConfig ?? cloneDefaultTemplate(docType);
+  }, [selected, draftConfig, docType]);
 
   const update = (patch: Partial<PrintTemplate>) => {
     const next = { ...working, ...patch };
-    setTemplates((prev) =>
-      prev.map((t) => (t.id === selectedId ? { ...t, config: next } : t)),
-    );
+    if (selected) {
+      setTemplates((prev) =>
+        prev.map((t) => (t.id === selectedId ? { ...t, config: next } : t)),
+      );
+    } else {
+      setDraftConfig(next);
+    }
   };
 
   const setSize = (field: string, value: number) => {
@@ -249,11 +264,12 @@ export default function TemplateCustomizer({
 
   const handleSelect = (id: string) => {
     setSelectedId(id);
+    setDraftConfig(null);
     const t = templates.find((x) => x.id === id);
     if (t) {
       if (t.is_builtin) setName(`${t.name} (Custom)`);
       else setName(t.name);
-      setDescription(t.description ?? "");
+      setDescription(t.description ?? t.config.description ?? "");
       // Initialize headerOrder from template if present
       if (t.config.header.headerOrder) setHeaderOrder(t.config.header.headerOrder);
       else setHeaderOrder(["orgName", "contact", "heading", "meta"]);
@@ -268,7 +284,12 @@ export default function TemplateCustomizer({
     setMessage(null);
     setError(null);
     try {
-      const configToSave = { ...working, header: { ...working.header, headerOrder } };
+      const configToSave = {
+        ...working,
+        name: finalName,
+        description: description.trim() || undefined,
+        header: { ...working.header, headerOrder },
+      };
       const res = await authorizedFetch("/api/print-templates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -302,9 +323,14 @@ export default function TemplateCustomizer({
       if (!data?.ok) throw new Error(data?.error || t('print.template.deleteFailed'));
       setMessage(t('print.template.deleted').replace('{name}', selected.name));
       await reloadTemplates();
-      setSelectedId(`default-${docType}`);
-      const def = templates.find((t) => t.id === `default-${docType}`);
-      if (def) setName(`${def.name} (Custom)`);
+      const def = templates.find((t) => t.is_builtin);
+      setDraftConfig(null);
+      if (def) {
+        setSelectedId(def.id);
+        setName(`${def.name} (Custom)`);
+        setDescription(def.description ?? def.config.description ?? "");
+        setHeaderOrder(def.config.header.headerOrder ?? ["orgName", "contact", "heading", "meta"]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('print.template.deleteFailed'));
     }
@@ -352,12 +378,19 @@ export default function TemplateCustomizer({
       <ReferenceTemplateReview docType={docType} previewRenderer={previewRenderer} onAccept={template => {
         const option = { id: template.id, name: template.name, description: t('print.template.fromReferenceDesc'), config: template, is_default: false, is_builtin: true };
         setTemplates(previous => [...previous.filter(t => t.id !== template.id), option]);
-        setSelectedId(template.id); setName(template.name); setDescription(option.description);
+        setSelectedId(template.id); setDraftConfig(null); setName(template.name); setDescription(option.description);
         setHeaderOrder(template.header.headerOrder ?? ["orgName", "contact", "heading", "meta"]);
         setMessage(t('print.template.referenceConfirmed').replace('{save}', t('print.template.saveTemplate')));
       }} />
       {/* ------------------------------- Toolbar ------------------------------ */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-card px-4 py-3">
+        <button
+          type="button"
+          onClick={onClose}
+          className="min-h-11 min-w-11 rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span aria-hidden="true" className="inline-block rtl:rotate-180">← </span>{backLabel ?? t('common.back')}
+        </button>
         <h2 className="text-lg font-semibold text-foreground">
           {t('print.template.customize').replace('{doc}', docType === "sales_invoice" ? t('print.template.docSalesInvoice') : docType === "retail_receipt" ? t('print.template.docRetailReceipt') : t('print.template.docLoadForm'))}
         </h2>
@@ -374,7 +407,7 @@ export default function TemplateCustomizer({
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="rounded bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+          className="min-h-11 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {saving ? t('print.template.saving') : t('print.template.saveTemplate')}
         </button>
@@ -382,7 +415,7 @@ export default function TemplateCustomizer({
           <button
             type="button"
             onClick={handleDelete}
-            className="rounded border border-destructive px-4 py-2 text-sm text-destructive hover:bg-destructive/5"
+            className="min-h-11 rounded-lg border border-destructive px-4 py-2 text-sm text-destructive hover:bg-destructive/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {t('common.delete')}
           </button>
@@ -390,7 +423,7 @@ export default function TemplateCustomizer({
         <button
           type="button"
           onClick={onClose}
-          className="rounded border border-border px-4 py-2 text-sm text-foreground/80 hover:bg-muted/40"
+          className="min-h-11 rounded-lg border border-input px-4 py-2 text-sm text-foreground/80 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {t('common.close')}
         </button>
@@ -404,30 +437,62 @@ export default function TemplateCustomizer({
         {docType === "retail_receipt" ? t('print.template.controlsReceipt') : docType === "load_form" ? t('print.template.controlsLoadForm') : t('print.template.controlsInvoice')}
       </p>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[380px_1fr]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[420px_minmax(0,1fr)] lg:overflow-hidden">
         {/* ------------------------------ Controls ----------------------------- */}
-        <div className="overflow-y-auto border-r border-border p-4">
+        <div className="border-b border-border bg-background p-4 lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           {message && <p className="mb-3 rounded border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-primary">{message}</p>}
           {error && <p className="mb-3 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
 
         <div className="space-y-4">
-            <label className="flex flex-col gap-1 text-sm text-foreground/80">
-              <span className="font-medium">{t('print.template.templateName')}</span>
+          {/* Template identity + receipt basics. These persist in the
+              existing print_templates config (name/description columns
+              plus config jsonb) — no separate storage. */}
+          <section className="space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
+            <label className="flex flex-col gap-1.5 text-sm text-foreground/80">
+              <span className="font-semibold text-foreground">{t('print.template.templateName')}</span>
               <input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} placeholder={t('print.template.customTemplate')} />
             </label>
-            <label className="flex flex-col gap-1 text-sm text-foreground/80">
-              <span className="font-medium">{t('print.template.description')}</span>
-              <input
+            <label className="flex flex-col gap-1.5 text-sm text-foreground/80">
+              <span className="font-semibold text-foreground">{t('print.template.description')}</span>
+              <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
+                rows={2}
                 className={inputCls}
                 placeholder="e.g. Store copy — black serif, big rows"
               />
             </label>
-
-            {/* Fonts */}
-            <div>
-              <h3 className="mb-2 text-sm font-semibold text-foreground">{t('print.template.font')}</h3>
+            {docType === "retail_receipt" && (
+              <>
+                <label className="flex flex-col gap-1.5 text-sm text-foreground/80">
+                  <span className="font-semibold text-foreground">{t('print.template.sizeBusinessName')}</span>
+                  <input
+                    value={working.receiptBusinessName ?? ""}
+                    onChange={(e) => update({ receiptBusinessName: e.target.value })}
+                    className={inputCls}
+                    placeholder={orgBranding?.name || t('print.template.sizeBusinessName')}
+                  />
+                  <span className="text-xs text-muted-foreground">{t('print.template.businessNameHint')}</span>
+                </label>
+                <label className="flex flex-col gap-1.5 text-sm text-foreground/80">
+                  <span className="font-semibold text-foreground">{t('print.template.receiptLanguage')}</span>
+                  <select
+                    value={working.receiptLanguage ?? ""}
+                    onChange={(e) => update({ receiptLanguage: e.target.value ? (e.target.value as ReceiptLanguage) : undefined })}
+                    className={inputCls}
+                  >
+                    <option value="">{t('print.template.receiptLanguageApp')}</option>
+                    <option value="en">English</option>
+                    <option value="ur">اردو (Urdu)</option>
+                    <option value="es">Español</option>
+                    <option value="it">Italiano</option>
+                  </select>
+                  <span className="text-xs text-muted-foreground">{t('print.template.receiptLanguageHint')}</span>
+                </label>
+              </>
+            )}
+            <label className="flex flex-col gap-1.5 text-sm text-foreground/80">
+              <span className="font-semibold text-foreground">{t('print.template.font')}</span>
               <select
                 value={PRINT_FONTS.find((f) => f.family === working.fontFamily)?.id ?? ""}
                 onChange={(e) => {
@@ -435,17 +500,22 @@ export default function TemplateCustomizer({
                   if (font) update({ fontFamily: font.family });
                 }}
                 className={inputCls}
+                style={{ fontFamily: working.fontFamily }}
               >
+                {!PRINT_FONTS.some((f) => f.family === working.fontFamily) && (
+                  <option value="">{working.fontFamily}</option>
+                )}
                 {PRINT_FONTS.map((f) => (
-                  <option key={f.id} value={f.id}>
+                  <option key={f.id} value={f.id} style={{ fontFamily: f.family }}>
                     {f.name}
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
+          </section>
 
             {/* Business Settings Presets */}
-            {orgBranding && (
+            {orgBranding && (orgBranding.address || orgBranding.city || orgBranding.phone) && (
               <div>
                 <h3 className="mb-2 text-sm font-semibold text-foreground">{t('print.template.businessSettings')}</h3>
                 <div className="space-y-1.5 text-sm text-foreground/70">
@@ -686,7 +756,7 @@ export default function TemplateCustomizer({
         </div>
 
         {/* ------------------------------ Preview ------------------------------ */}
-        <div className="min-h-0 overflow-y-auto bg-muted/30 p-4 print:bg-white print:p-0">
+        <div className="bg-muted/30 p-4 print:bg-white print:p-0 lg:min-h-0 lg:overflow-y-auto">
           {/* Paper-size bar: the preview below renders at the true paper
               width, so what the user sees is what the printer prints.
               Receipts offer thermal rolls only; invoice and load-form
@@ -722,7 +792,7 @@ export default function TemplateCustomizer({
             );
           })()}
           <div
-            className="mx-auto rounded border border-border bg-white p-6 shadow-sm print:border-0 print:shadow-none print:p-0"
+            className="mx-auto rounded-lg border border-border bg-white p-4 shadow-md print:border-0 print:shadow-none print:p-0 sm:p-6"
             style={(() => {
               const widthMm = docType === "retail_receipt"
                 ? normalizeReceiptWidthMm(working.receiptWidthMm)
