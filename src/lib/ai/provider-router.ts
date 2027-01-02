@@ -47,7 +47,7 @@ const uniqueTexts = (values: string[]) => {
 
 const timeoutMs = () => {
   const parsed = Number(envText("AI_PROVIDER_TIMEOUT_MS"));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 15000) : 12000;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 15000) : 8000;
 };
 
 const maxRetries = () => {
@@ -331,7 +331,7 @@ export async function callAiProviderRouter({
   expectedJsonShapeDescription,
 }: RouterInput): Promise<RouterResult> {
   const attempts: ProviderAttempt[] = [];
-  routerDeadline = Date.now() + 40000;
+  routerDeadline = Date.now() + 20000;
   const cleanPrompt = [
     `Task: ${task}`,
     expectedJsonShapeDescription ? `Expected JSON shape:\n${expectedJsonShapeDescription}` : "",
