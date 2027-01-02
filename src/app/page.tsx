@@ -26488,7 +26488,7 @@ export default function Home() {
             <div className="mb-3 flex flex-wrap gap-2" aria-label="Payment status">
           {([["all", "All"], ["paid", "Paid"], ["unpaid", "Unpaid"], ["partial", "Half"], ["returned", "Returned"], ["overdue", "Overdue"]] as const).map(([value, label]) => (
             <button key={value} type="button" aria-pressed={salesHistoryPaymentFilter === value} onClick={() => setSalesHistoryPaymentFilter(value)} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryPaymentFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
-              {label} ({value === "all" ? filteredSalesTransactions.length : filteredSalesTransactions.filter((tx: any) => tx.paymentStatus === value).length})
+              {label} ({value === "all" ? filteredSalesTransactions.length : filteredSalesTransactions.filter((tx) => tx.paymentStatus === value).length})
             </button>))}
         </div>
         <div className="mb-4 flex flex-wrap gap-2" aria-label="Payment method">
@@ -26705,7 +26705,7 @@ export default function Home() {
       <p className="text-sm">Return value: <strong className="tabular-nums">{formatBooksMoney(srLines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.selling_price), 0))}</strong></p>
       <button type="button" disabled={srLoading || !srLines.some((line) => Number(line.quantity) > 0)} onClick={async () => { await handleCreateSalesReturn(); setInvoiceReturnId(null); }} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">Create return</button>
     </div>)}
-  {salesReturns.filter((entry: any) => String(entry.sales_transaction_id ?? "") === String(tx.id)).map((entry: any) => (
+  {salesReturns.filter((entry) => String(entry.sales_transaction_id ?? "") === String(tx.id)).map((entry) => (
     <div key={entry.id} className="mt-2 rounded-md border border-border p-3 text-sm">Return {entry.return_number ?? entry.id} - {entry.status} - {formatBooksMoney(Number(entry.total_amount ?? 0))}</div>))}
 </div>
 </details></li>
