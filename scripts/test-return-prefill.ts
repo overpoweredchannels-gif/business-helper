@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { buildReturnPrefillLines } from "../src/lib/returns/prefill";
 
 // Product with a subunit: 12 pieces per pack (main = pack, subunit = piece).
@@ -137,4 +138,14 @@ const returnedItem = (overrides: Record<string, unknown> = {}) => ({
   assert.equal(lines[0].unit_mode, "main");
 }
 
+// Returns wording: the empty state must not promise manual lines when
+// Save requires the original invoice; Add Product Line stays disabled
+// until that invoice is selected.
+{
+  const messages = readFileSync("src/lib/regional/messages.ts", "utf8");
+  assert.doesNotMatch(messages, /add lines manually|añada líneas manualmente|aggiungi righe manualmente/, "no manual-lines promise in any locale");
+  assert.match(messages, /original sales invoice/, "empty state names the original invoice");
+  const page = readFileSync("src/app/page.tsx", "utf8");
+  assert.match(page, /data-sr-add-line\s+disabled=\{!srSalesTransactionId\}/, "add line disabled until invoice selected");
+}
 console.log("return-prefill: all assertions passed");

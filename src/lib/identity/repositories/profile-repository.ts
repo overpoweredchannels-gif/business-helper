@@ -43,6 +43,36 @@ export class ProfileRepository {
     return data as ProfileRecord[];
   }
 
+  /** Another profile already holding this sign-in mobile, if any.
+   * Matches the normalized column and legacy raw phone forms, so the
+   * duplicate warning works even where the unique index was skipped
+   * because legacy duplicates existed. Pre-migration (no
+   * phone_normalized column) falls back to the raw forms only. */
+  async findOtherByPhone(normalized: string, legacyForms: string[], excludeId: string) {
+    const supabase = createSupabaseService();
+    const forms = [...new Set([normalized, ...legacyForms])].filter((f) => /^\+?\d+$/.test(f));
+    const orFilter = [
+      `phone_normalized.eq.${normalized}`,
+      ...forms.map((f) => `phone.eq.${f}`),
+    ].join(",");
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("id")
+      .or(orFilter)
+      .neq("id", excludeId)
+      .limit(1);
+    if (!error) return (data?.[0] as { id: string } | undefined) ?? null;
+    if (!/phone_normalized/i.test(error.message)) throw error;
+    const fallback = await supabase
+      .from("profiles")
+      .select("id")
+      .in("phone", forms)
+      .neq("id", excludeId)
+      .limit(1);
+    if (fallback.error) throw fallback.error;
+    return (fallback.data?.[0] as { id: string } | undefined) ?? null;
+  }
+
   async update(id: string, updates: Partial<ProfileRecord>) {
     const supabase = createSupabaseService();
     const { data, error } = await supabase

@@ -141,7 +141,7 @@ import { BusinessSettingsView, BusinessSettingsSaveBar } from "@/components/sett
 import { PaymentAccountSelect } from "@/components/settings/PaymentAccountSelect";
 import { InvoiceMultiplePayment, InvoicePaymentBreakdown } from "@/components/settings/InvoiceMultiplePayment";
 import { invoicePaymentText, type InvoicePaymentPart } from "@/lib/payments/invoice-payment-parts";
-import { SplitPaymentRows, newSplitRow, storeSplitRow, restoreSplitRow, saleSplitParts, type SplitRow } from "@/components/settings/SplitPaymentRows";
+import { SplitPaymentRows, newSplitRow, newUnselectedSplitRow, storeSplitRow, restoreSplitRow, saleSplitParts, type SplitRow } from "@/components/settings/SplitPaymentRows";
 import { type PostingSelection } from "@/features/business-settings/payment-posting";
 import { checkPendingSplitBeforeSinglePayment, prepareSplitPayment, savedPaymentSelection, submitSplitPayment } from "@/lib/payments/submit-split-payment";
 import { PaymentAccountButtons } from "@/components/settings/PaymentAccountButtons";
@@ -154,7 +154,6 @@ import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
 import { filterSaleHistory, getSaleHistoryRange } from "@/lib/sales/sale-history-period";
-import { matchesPaymentMethod, paymentMethodLabel, paymentMethodOptions, shopifySalesSummary } from "@/lib/sales/shopify-sales-summary";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
 import { cn } from "@/lib/utils";
 import { useSetupCompletion } from "@/lib/setup/use-setup-completion";
@@ -166,7 +165,7 @@ import { loadDashboardExpenses } from "@/lib/dashboard/expenses-loader";
 import { activeExpenses, expenseTotals, filterExpenses, findDuplicateExpense, isIncomeExpenseType, isVoidedExpense } from "@/lib/expenses/expense-management";
 import { businessHealthCashFlowStatus, businessHealthProfitMarginStatus, getBusinessHealthScore } from "@/lib/dashboard/health";
 import { buildAssistantKpiBlock, salesLineCogsInMainUnits } from "@/lib/ai/assistant-kpi-block";
-import { summarizeSales, purchaseDueDate, agingBuckets } from "@/lib/reports/consistent-calculation";
+import { summarizeSales, purchaseDueDate, agingBuckets, zeroFillDailySeries, returnAdjustmentsByKey } from "@/lib/reports/consistent-calculation";
 import { formatAiMoney } from "@/lib/ai/ai-money";
 import { buildProfitTrendData, buildRevenueTrendData, profitLineContribution } from "@/lib/dashboard/trends";
 import { activityDay, dashboardRange, inDashboardRange, type DashboardRange } from "@/lib/dashboard/period";
@@ -8270,14 +8269,12 @@ export default function Home() {
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [customerPaymentSearch, setCustomerPaymentSearch] = useState("");
   const [salesHistorySearch, setSalesHistorySearch] = useState("");
-  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "yesterday" | "week" | "month" | "last30" | "all" | "custom">("month");
+  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "week" | "month" | "all" | "custom">("month");
   const [saleHistoryProductId, setSaleHistoryProductId] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
   const [salesHistoryDateTo, setSalesHistoryDateTo] = useState("");
   const [salesHistoryProductSearch, setSalesHistoryProductSearch] = useState("");
   const [salesHistoryPaymentFilter, setSalesHistoryPaymentFilter] = useState("all");
-  const [salesHistoryMethodFilter, setSalesHistoryMethodFilter] = useState("all");
-  const [invoiceReturnId, setInvoiceReturnId] = useState<string | null>(null);
   const [creditWarning, setCreditWarning] = useState<string | null>(null);
   const [creditOverrideConfirmation, setCreditOverrideConfirmation] = useState<{
     overLimit: boolean;
@@ -12664,7 +12661,7 @@ export default function Home() {
         product_id: line.productId,
         remaining: line.quantityOrdered - line.quantityReceived,
         receive_quantity: line.receiveQuantity,
-        unit_price: Number(line.unitPrice),
+        unit_price: line.unitPrice,
         batch_number: line.batchNumber,
         expiry_date: line.expiryDate,
       }))
@@ -12704,7 +12701,7 @@ export default function Home() {
         notes: t('page.receivedPoNote').replace('{number}', po.po_number),
         lines: receiveLines.filter((line) => Number(line.receiveQuantity) > 0).map((line) => ({
           order_item_id: line.itemId, product_id: line.productId, quantity: Number(line.receiveQuantity),
-          purchase_price: Number(Number(line.unitPrice) || 0), unit_mode: line.unitMode || "main",
+          purchase_price: Number(line.unitPrice || 0), unit_mode: line.unitMode || "main",
           batch_number: line.batchNumber || null, expiry_date: line.expiryDate || null,
         })),
       });
@@ -14578,21 +14575,6 @@ export default function Home() {
     new Date(),
     saleHistoryTimeZone,
   );
-  const salesPaymentsByTransaction = (() => {
-    const byId = new Map<string, typeof customerPayments>();
-    const paymentById = new Map(customerPayments.map((payment) => [String(payment.id), payment]));
-    for (const allocation of customerPaymentAllocations) {
-      const payment = paymentById.get(String(allocation.customer_payment_id ?? ""));
-      const txId = String(allocation.sales_transaction_id ?? "");
-      if (payment && txId && !payment.voided_at) byId.set(txId, [...(byId.get(txId) ?? []), payment]);
-    }
-    for (const payment of customerPayments) {
-      const txId = String(payment.sales_transaction_id ?? "");
-      if (txId && !payment.voided_at && !(byId.get(txId) ?? []).includes(payment)) byId.set(txId, [...(byId.get(txId) ?? []), payment]);
-    }
-    return byId;
-  })();
-  const salesMethodOptions = paymentMethodOptions(customerPayments.filter((payment) => !payment.voided_at), expenseAccountNames);
   const filteredSalesTransactions = filterSaleHistory(historyTransactions, {
     range: saleHistoryRange,
     timeZone: saleHistoryTimeZone,
@@ -14605,8 +14587,6 @@ export default function Home() {
         const customerName = (customer?.customer_name ?? "").toLowerCase();
         const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
         const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
-        const productNames = historyItems.filter((item) => item.sales_transaction_id === tx.id).map((item) => String(item.product_name ?? products.find((product) => String(product.id) === String(item.product_id))?.name ?? "").toLowerCase()).join(" ");
-        const customerPhone = String((customer as { phone?: string } | undefined)?.phone ?? "").toLowerCase();
         const returnNumbers = salesReturns
           .filter((r) => String(r.sales_transaction_id) === String(tx.id))
           .map((r) => (r.return_number ?? "").toLowerCase());
@@ -14614,12 +14594,10 @@ export default function Home() {
           !customerName.includes(searchTerm) &&
           !invoiceNumber.includes(searchTerm) &&
           !provisionalNumber.includes(searchTerm) &&
-          !returnNumbers.some((n) => n.includes(searchTerm)) &&
-          !productNames.includes(searchTerm) &&
-          !customerPhone.includes(searchTerm)
+          !returnNumbers.some((n) => n.includes(searchTerm))
         ) return false;
       }
-      const productSearch = "";
+      const productSearch = salesHistoryProductSearch.trim().toLowerCase();
       if (saleHistoryProductId || productSearch) {
         const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
         if (!txItems.some((item) => {
@@ -14631,8 +14609,7 @@ export default function Home() {
       return true;
     },
   });
-  const methodFilteredSalesTransactions = filteredSalesTransactions.filter((transaction) => matchesPaymentMethod(salesPaymentsByTransaction.get(String(transaction.id)) ?? [], salesHistoryMethodFilter));
-  const filteredSalesTotal = methodFilteredSalesTransactions.reduce(
+  const filteredSalesTotal = filteredSalesTransactions.reduce(
     (total, transaction) => total + safeNumber(transaction.total_amount),
     0,
   );
@@ -16227,7 +16204,7 @@ export default function Home() {
       products.find((pr) => String(pr.id) === String(item.product_id))),
   });
   const todaySalesAmount = todaySummary.netSalesInclTax;
-  // Today's Profit uses the same honest split as BI (salesLineTotals): only
+  // Today's Profit uses the same honest split as BI (biSummary): only
   // lines with a known cost contribute profit (costedRevenue - knownCogs).
   // Lines with an unknown cost (no purchase snapshot and no last purchase
   // price) are excluded from the figure and disclosed in the KPI definition
@@ -16235,7 +16212,7 @@ export default function Home() {
   const todayProfitTotals = todaySalesItems.reduce(
     (totals, item) => {
       const product = products.find((p) => String(p.id) === String(item.product_id));
-      const cogs = salesLineCogsInMainUnits(item, product);
+      const cogs = fifoLineCogs(item, product);
       const revenue = safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount);
       if (cogs !== null) {
         totals.costedRevenue += revenue;
@@ -16484,25 +16461,48 @@ export default function Home() {
       return matchesSearch([log.description, log.entity_label, log.entity_type, log.action, log.actor_email]);
     });
 
-    const salesLineTotals = selectedSalesItems.reduce(
-      (totals, item) => {
-        const quantity = safeNumber(item.quantity);
-        const sellingPrice = safeNumber(item.selling_price);
-        const revenue = quantity * sellingPrice - safeNumber(item.discount);
+    // Returns in the BI range, scoped by the same customer/staff and
+    // product/category filters as the sales they reverse, so every BI
+    // figure below is NET of returns on one labelled basis.
+    const selectReturnsInRange = (inRange: (...dateValues: Array<unknown>) => boolean) =>
+      salesReturns.filter((salesReturn) => {
+        if (!isCurrentOrganizationRecord(salesReturn)) return false;
+        if (!inRange((salesReturn as { return_date?: string }).return_date, salesReturn.created_at)) return false;
+        const source = salesById[String(salesReturn.sales_transaction_id)];
+        if (biCustomerFilter !== "all" && source?.customer_id !== biCustomerFilter) return false;
+        if (biStaffFilter !== "all" && source && String(getRecordProfileId(source)) !== biStaffFilter) return false;
+        return true;
+      });
+    const selectReturnItemsFor = (returnIds: Set<string>) =>
+      salesReturnItems.filter((item) => {
+        if (!returnIds.has(String(item.sales_return_id))) return false;
         const product = productById[String(item.product_id)];
-        const lineCogs = salesLineCogsInMainUnits(item, product);
-        totals.revenue += revenue;
-        if (lineCogs !== null) {
-          totals.knownCogs += lineCogs;
-          totals.costedRevenue += revenue;
-        } else {
-          totals.unknownCostRevenue += revenue;
-          totals.unknownCostLines += 1;
-        }
-        return totals;
-      },
-      { revenue: 0, knownCogs: 0, costedRevenue: 0, unknownCostRevenue: 0, unknownCostLines: 0 }
-    );
+        if (biProductFilter !== "all" && String(item.product_id) !== biProductFilter) return false;
+        if (biCategoryFilter !== "all" && String(product?.category_id ?? "") !== biCategoryFilter) return false;
+        return matchesSearch([product?.name]);
+      });
+    const selectedReturns = selectReturnsInRange(isInBiRange);
+    const selectedReturnItems = selectReturnItemsFor(
+      new Set(selectedReturns.map((salesReturn) => String(salesReturn.id))));
+    const previousReturns = previousBiRange ? selectReturnsInRange(isInPreviousBiRange) : [];
+    const previousReturnItems = selectReturnItemsFor(
+      new Set(previousReturns.map((salesReturn) => String(salesReturn.id))));
+    // BI totals use the ONE shared calculation (Dashboard/BI/P&L/Sales
+    // Report/AI): net of returns, tax labelled, COGS from FIFO batch
+    // allocations (line snapshot only where no allocation exists).
+    // Item-scoped when a product/category/search filter selects a
+    // subset of invoice lines, so a filtered view never bills the
+    // whole invoice for part of its lines.
+    const biSummary = summarizeSales({
+      transactions: countedSalesTransactions as unknown as Record<string, unknown>[],
+      items: selectedSalesItems as unknown as Record<string, unknown>[],
+      returns: selectedReturns as unknown as Record<string, unknown>[],
+      returnItems: selectedReturnItems as unknown as Record<string, unknown>[],
+      expenses: selectedExpenses as unknown as Record<string, unknown>[],
+      itemScoped: itemFilterActive || search !== "",
+      cogsBasis: "fifo-allocations-with-snapshot-fallback",
+      lineCogs: (item) => fifoLineCogs(item, productById[String(item.product_id)]),
+    });
     const totalPurchasesAmount = selectedPurchaseItems.reduce(
       (sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.purchase_price),
       0
@@ -16510,54 +16510,96 @@ export default function Home() {
     const customerCollectionsTotal = selectedCustomerPayments.reduce((sum, payment) => sum + safeNumber(payment.amount), 0);
     const supplierPaymentsTotal = selectedSupplierPayments.reduce((sum, payment) => sum + safeNumber(payment.amount), 0);
     const expensesTotal = selectedExpenses.reduce((sum, expense) => sum + safeNumber(expense.amount), 0);
-    const estimatedGrossProfit = salesLineTotals.costedRevenue - salesLineTotals.knownCogs;
-    const estimatedNetProfit = salesLineTotals.revenue - salesLineTotals.knownCogs - expensesTotal;
+    // Honest split, same as before but on the shared basis: profit on
+    // costed lines only (unknown-cost revenue excluded + disclosed),
+    // net profit subtracts OPERATING expenses only — purchase-linked
+    // landed costs reach profit through FIFO COGS, never twice.
+    const estimatedGrossProfit = biSummary.grossProfitCostedLines;
+    const estimatedNetProfit = estimatedGrossProfit - biSummary.operatingExpenses;
 
+    // Product analytics basis: NET of line discounts and sales returns,
+    // COGS from FIFO batch allocations net of returned quantity — the
+    // same basis as biSummary, labelled on every row (basisLabel).
+    const returnsByProduct = returnAdjustmentsByKey(
+      selectedReturns as unknown as Record<string, unknown>[],
+      selectedReturnItems as unknown as Record<string, unknown>[],
+      (_row, item) => String(item.product_id),
+      (item) => quantityToMainUnits(safeNumber(item.quantity),
+        item.unit_mode === "subunit" ? "subunit" : "main",
+        productById[String(item.product_id)]?.units_per_pack),
+    );
+    const previousReturnsByProduct = returnAdjustmentsByKey(
+      previousReturns as unknown as Record<string, unknown>[],
+      previousReturnItems as unknown as Record<string, unknown>[],
+      (_row, item) => String(item.product_id),
+      (item) => quantityToMainUnits(safeNumber(item.quantity),
+        item.unit_mode === "subunit" ? "subunit" : "main",
+        productById[String(item.product_id)]?.units_per_pack),
+    );
+    const returnedQtyByInvoiceProduct = returnAdjustmentsByKey(
+      selectedReturns as unknown as Record<string, unknown>[],
+      selectedReturnItems as unknown as Record<string, unknown>[],
+      (row, item) => `${String(row.sales_transaction_id)}:${String(item.product_id)}:${String(item.unit_mode ?? "main")}`,
+    );
     const productAnalytics = products
       .map((product) => {
         const productId = String(product.id);
         const productSalesItems = selectedSalesItems.filter((item) => String(item.product_id) === productId);
         const invoiceIds = new Set(productSalesItems.map((item) => String(item.sales_transaction_id)));
-        const quantitySold = productSalesItems.reduce(
+        const returned = returnsByProduct.get(productId) ?? { quantity: 0, value: 0 };
+        const grossQuantitySold = productSalesItems.reduce(
           (sum, item) => sum + quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", product.units_per_pack),
           0
         );
-        const salesValue = productSalesItems.reduce(
-          (sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price),
+        const quantitySold = grossQuantitySold - returned.quantity;
+        const grossSalesValue = productSalesItems.reduce(
+          (sum, item) => sum + topProductLineNetRevenue({
+            quantity: safeNumber(item.quantity),
+            sellingPrice: safeNumber(item.selling_price),
+            discount: safeNumber(item.discount),
+          }),
           0
         );
-        // Net revenue (line discounts subtracted, like the Today's Profit
-        // KPI) and the previous-period quantity in main units — the Top
-        // Products card's money figure and trend baseline.
-        const netRevenue = productSalesItems.reduce(
-          (sum, item) =>
-            sum +
-            topProductLineNetRevenue({
-              quantity: safeNumber(item.quantity),
-              sellingPrice: safeNumber(item.selling_price),
-              discount: safeNumber(item.discount),
-            }),
-          0
-        );
+        const netRevenue = grossSalesValue - returned.value;
+        // salesValue keeps its name for existing cards but is now the
+        // net figure, never line-gross.
+        const salesValue = netRevenue;
         const previousQuantitySold = previousSalesItems
           .filter((item) => String(item.product_id) === productId)
           .reduce(
             (sum, item) => sum + quantityToMainUnits(safeNumber(item.quantity), item.unit_mode ?? "main", product.units_per_pack),
             0
-          );
-        const knownCogs = productSalesItems.reduce((sum, item) => {
-          const lineCogs = salesLineCogsInMainUnits(item, product);
-          return lineCogs === null ? sum : sum + lineCogs;
-        }, 0);
-        const unknownCostLineCount = productSalesItems.filter((item) => {
-          const costSnapshot = safeNumber(item.purchase_price_snapshot);
-          const fallbackCost = safeNumber(product.last_purchase_price);
-          return costSnapshot <= 0 && fallbackCost <= 0;
-        }).length;
+          ) - (previousReturnsByProduct.get(productId)?.quantity ?? 0);
+        let knownCogs = 0;
+        let costedLineNet = 0;
+        let totalLineNet = 0;
+        let unknownCostLineCount = 0;
+        for (const item of productSalesItems) {
+          const qty = safeNumber(item.quantity);
+          const returnedQty = returnedQtyByInvoiceProduct.get(
+            `${String(item.sales_transaction_id)}:${productId}:${String(item.unit_mode ?? "main")}`)?.quantity ?? 0;
+          const netShare = qty > 0 ? Math.max(0, qty - returnedQty) / qty : 0;
+          const lineNet = topProductLineNetRevenue({
+            quantity: qty,
+            sellingPrice: safeNumber(item.selling_price),
+            discount: safeNumber(item.discount),
+          }) * netShare;
+          totalLineNet += lineNet;
+          const lineCogs = fifoLineCogs(item, product);
+          if (lineCogs === null) {
+            if (netShare > 0) unknownCostLineCount += 1;
+          } else {
+            knownCogs += lineCogs * netShare;
+            costedLineNet += lineNet;
+          }
+        }
         const stock = reorderRecommendations.find((recommendation) => recommendation.productId === productId);
         const brand = product.brand_id ? brandById[String(product.brand_id)] : null;
         const category = product.category_id ? categoryById[String(product.category_id)] : null;
-        const grossProfit = salesValue > 0 && unknownCostLineCount < productSalesItems.length ? salesValue - knownCogs : 0;
+        // Profit on costed lines only: unknown-cost lines carry their
+        // proportional share of net revenue out of the figure.
+        const costedNetRevenue = totalLineNet > 0 ? netRevenue * (costedLineNet / totalLineNet) : 0;
+        const grossProfit = costedNetRevenue - knownCogs;
         return {
           productId,
           productName: product.name,
@@ -16565,14 +16607,19 @@ export default function Home() {
           categoryName: category?.name ?? t('inventory.noCategory'),
           categoryId: product.category_id ?? "",
           quantitySold,
+          grossQuantitySold,
+          returnedQuantity: returned.quantity,
+          returnedValue: returned.value,
           salesValue,
+          grossSalesValue,
           netRevenue,
+          basisLabel: "Net of discounts and returns · COGS FIFO batch allocations",
           previousQuantitySold,
           knownCogs,
           grossProfit,
-          profitMargin: salesValue > 0 && knownCogs > 0 ? ((salesValue - knownCogs) / salesValue) * 100 : 0,
+          profitMargin: costedNetRevenue > 0 ? (grossProfit / costedNetRevenue) * 100 : 0,
           invoiceCount: invoiceIds.size,
-          averageSellingPrice: quantitySold > 0 ? salesValue / quantitySold : 0,
+          averageSellingPrice: quantitySold > 0 ? netRevenue / quantitySold : 0,
           currentStock: stock?.currentStock ?? 0,
           reorderLevel: stock?.reorderLevel ?? safeNumber(product.reorder_level ?? product.minimum_stock_level ?? 0),
           stockStatus: stock?.status ?? "Healthy",
@@ -16588,21 +16635,43 @@ export default function Home() {
         return matchesSearch([item.productName, item.brandName, item.categoryName]);
       });
 
+    // Customer analytics basis: NET of line discounts and sales
+    // returns (returns attributed via the source invoice's customer),
+    // labelled on every row — never line-gross.
+    const returnsByCustomer = returnAdjustmentsByKey(
+      selectedReturns as unknown as Record<string, unknown>[],
+      selectedReturnItems as unknown as Record<string, unknown>[],
+      (row) => {
+        const source = salesById[String(row.sales_transaction_id)];
+        return source?.customer_id != null ? String(source.customer_id) : null;
+      },
+    );
+    const previousReturnsByCustomer = returnAdjustmentsByKey(
+      previousReturns as unknown as Record<string, unknown>[],
+      previousReturnItems as unknown as Record<string, unknown>[],
+      (row) => {
+        const source = salesById[String(row.sales_transaction_id)];
+        return source?.customer_id != null ? String(source.customer_id) : null;
+      },
+    );
     const customerAnalytics = customers
       .map((customer) => {
         const customerSales = countedSalesTransactions.filter((transaction) => transaction.customer_id === customer.id);
         const customerSaleIds = new Set(customerSales.map((transaction) => String(transaction.id)));
-        const totalSales = selectedSalesItems
+        const grossTotalSales = selectedSalesItems
           .filter((item) => customerSaleIds.has(String(item.sales_transaction_id)))
-          .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price), 0);
-        // Previous-period total sales, computed exactly the same way
-        // (gross, same filters, same counted-transaction rule) — the Top
+          .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount), 0);
+        const returnedValue = returnsByCustomer.get(String(customer.id))?.value ?? 0;
+        const totalSales = grossTotalSales - returnedValue;
+        // Previous-period total sales on exactly the same net basis
+        // (same filters, same counted-transaction rule) — the Top
         // Customers card's trend baseline.
         const previousCustomerSales = previousCountedSalesTransactions.filter((transaction) => transaction.customer_id === customer.id);
         const previousCustomerSaleIds = new Set(previousCustomerSales.map((transaction) => String(transaction.id)));
         const previousTotalSales = previousSalesItems
           .filter((item) => previousCustomerSaleIds.has(String(item.sales_transaction_id)))
-          .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price), 0);
+          .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount), 0)
+          - (previousReturnsByCustomer.get(String(customer.id))?.value ?? 0);
         const paymentsReceived = selectedCustomerPayments
           .filter((payment) => payment.customer_id === customer.id)
           .reduce((sum, payment) => sum + safeNumber(payment.amount), 0);
@@ -16635,6 +16704,9 @@ export default function Home() {
           customerName: customer.customer_name,
           shopName: customer.shop_name ?? "",
           totalSales,
+          grossTotalSales,
+          returnedValue,
+          basisLabel: "Net of discounts and returns",
           previousTotalSales,
           invoiceCount: customerSales.length,
           averageInvoiceValue: customerSales.length > 0 ? totalSales / customerSales.length : 0,
@@ -16655,9 +16727,17 @@ export default function Home() {
       .map((profile) => {
         const profileId = profile.id;
         const salesCount = countedSalesTransactions.filter((transaction) => String(getRecordProfileId(transaction)) === profileId).length;
+        // Net of line discounts and returns, same basis as the rest of BI.
         const salesAmount = selectedSalesItems
           .filter((item) => String(getRecordProfileId(salesById[String(item.sales_transaction_id)])) === profileId)
-          .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price), 0);
+          .reduce((sum, item) => sum + safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount), 0)
+          - selectedReturnItems
+            .filter((item) => {
+              const salesReturn = selectedReturns.find((r) => String(r.id) === String(item.sales_return_id));
+              return salesReturn && salesReturn.status !== "cancelled"
+                && String(getRecordProfileId(salesById[String(salesReturn.sales_transaction_id)])) === profileId;
+            })
+            .reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0);
         const paymentsCollected = selectedCustomerPayments
           .filter((payment) => String(getRecordProfileId(payment)) === profileId)
           .reduce((sum, payment) => sum + safeNumber(payment.amount), 0);
@@ -16725,22 +16805,36 @@ export default function Home() {
       const transaction = salesById[String(item.sales_transaction_id)];
       const group = ensureDay(getDateOnly(getUsableTimestamp(transaction?.sale_date, transaction?.created_at).value));
       const product = productById[String(item.product_id)];
-      // Profit uses the same honest split as the Today's Profit KPI
-      // (todayProfitTotals) and the BI line totals (salesLineTotals):
-      // net of the line discount, and unknown-cost lines excluded from
-      // profit and counted for disclosure instead of silently counting
-      // as zero. `group.sales` stays on GROSS revenue — it is the
-      // Revenue Trend's data (QA'd live, 3a56292).
+      // Same basis as biSummary: sales net of line discounts, profit on
+      // costed lines only with FIFO batch-allocation COGS, unknown-cost
+      // lines excluded from profit and disclosed. Returns net below on
+      // the return date.
       const contribution = profitLineContribution({
         quantity: safeNumber(item.quantity),
         sellingPrice: safeNumber(item.selling_price),
         discount: safeNumber(item.discount),
-        cogs: salesLineCogsInMainUnits(item, product),
+        cogs: fifoLineCogs(item, product),
       });
-      group.sales += contribution.grossRevenue;
+      group.sales += contribution.netRevenue;
       group.profit += contribution.profitContribution;
       group.unknownCostRevenue += contribution.unknownCostRevenue;
       group.unknownCostLines += contribution.unknownCostLines;
+    });
+    selectedReturnItems.forEach((item) => {
+      const salesReturn = selectedReturns.find((r) => String(r.id) === String(item.sales_return_id));
+      if (!salesReturn || salesReturn.status === "cancelled") return;
+      const group = ensureDay(getDateOnly(getUsableTimestamp(
+        (salesReturn as { return_date?: string }).return_date, salesReturn.created_at).value));
+      const value = Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount));
+      group.sales -= value;
+      const original = selectedSalesItems.find(
+        (si) => String(si.sales_transaction_id) === String(salesReturn.sales_transaction_id)
+          && String(si.product_id) === String(item.product_id));
+      const restoredCogs = original
+        ? fifoLineCogs({ ...original, quantity: item.quantity }, productById[String(item.product_id)])
+        : null;
+      if (restoredCogs === null) group.unknownCostRevenue -= value;
+      else group.profit -= value - restoredCogs;
     });
     selectedPurchaseItems.forEach((item) => {
       const transaction = purchasesById[String(item.purchase_transaction_id)];
@@ -16754,24 +16848,41 @@ export default function Home() {
       const amount = safeNumber(expense.amount);
       const group = ensureDay(getDateOnly(getUsableTimestamp(expense.expense_date, expense.created_at).value));
       group.expenses += amount;
-      group.profit -= amount;
+      // Operating expenses only reduce daily profit; purchase-linked
+      // landed costs reach profit through FIFO COGS, never twice.
+      if (!expense.purchase_transaction_id) group.profit -= amount;
     });
-    const dailyTrends = Object.values(dailyGroups)
-      .filter((group) => group.date !== t('page.noDate'))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    // Zero-fill every day in the BI range: quiet days show as 0 on the
+    // Revenue/Profit trends instead of being compressed away.
+    const dailyTrends = zeroFillDailySeries(
+      Object.values(dailyGroups).filter((group) => group.date !== t('page.noDate')),
+      biResolvedDateRange.start || null,
+      biResolvedDateRange.end || null,
+      (date) => ({ date, sales: 0, purchases: 0, collections: 0, expenses: 0, profit: 0, unknownCostRevenue: 0, unknownCostLines: 0 }),
+    );
 
     const monthlySalesGroups: Record<string, number> = {};
     const weekdaySalesGroups: Record<string, number> = {};
+    // Seasonal sales on the same net basis: line discounts subtracted,
+    // returns netted in the month/weekday they were returned.
+    const addSeasonalAmount = (dateValue: string | null, amount: number) => {
+      if (!dateValue) return;
+      const date = new Date(`${dateValue}T00:00:00`);
+      addGroupedAmount(monthlySalesGroups, dateValue.slice(0, 7), amount);
+      addGroupedAmount(weekdaySalesGroups, date.toLocaleDateString("en-PK", { weekday: "long" }), amount);
+    };
     selectedSalesItems.forEach((item) => {
       const transaction = salesById[String(item.sales_transaction_id)];
-      const dateValue = getDateOnly(getUsableTimestamp(transaction?.sale_date, transaction?.created_at).value);
-      const amount = safeNumber(item.quantity) * safeNumber(item.selling_price);
-      if (dateValue) {
-        const date = new Date(`${dateValue}T00:00:00`);
-        const month = dateValue.slice(0, 7);
-        addGroupedAmount(monthlySalesGroups, month, amount);
-        addGroupedAmount(weekdaySalesGroups, date.toLocaleDateString("en-PK", { weekday: "long" }), amount);
-      }
+      addSeasonalAmount(
+        getDateOnly(getUsableTimestamp(transaction?.sale_date, transaction?.created_at).value),
+        safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount));
+    });
+    selectedReturnItems.forEach((item) => {
+      const salesReturn = selectedReturns.find((r) => String(r.id) === String(item.sales_return_id));
+      if (!salesReturn || salesReturn.status === "cancelled") return;
+      addSeasonalAmount(
+        getDateOnly(getUsableTimestamp((salesReturn as { return_date?: string }).return_date, salesReturn.created_at).value),
+        -Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)));
     });
     const monthlySales = Object.entries(monthlySalesGroups)
       .map(([label, value]) => ({ label, value }))
@@ -16858,24 +16969,37 @@ export default function Home() {
       selectedTasks,
       selectedDutySessions,
       selectedAuditLogs,
+      selectedReturns,
+      selectedReturnItems,
       overview: {
-        totalSalesAmount: salesLineTotals.revenue,
+        // Total Sales = net sales incl. tax after returns (the invoice
+        // basis, same as the Dashboard Today's Sales KPI); profit
+        // figures are excl. tax on costed lines. basisLabel says so.
+        totalSalesAmount: biSummary.netSalesInclTax,
+        grossSalesInclTax: biSummary.grossSalesInclTax,
+        returnsInclTax: biSummary.returnsInclTax,
+        netSalesInclTax: biSummary.netSalesInclTax,
+        netRevenueExclTax: biSummary.netRevenueExclTax,
+        taxAmount: biSummary.taxAmount,
+        basisLabel: biSummary.basisLabel,
+        cogsBasis: biSummary.cogsBasis,
         salesInvoiceCount: countedSalesTransactions.length,
         totalPurchasesAmount,
         purchaseInvoiceCount: countedPurchaseTransactions.length,
         customerCollectionsTotal,
         supplierPaymentsTotal,
         expensesTotal,
+        operatingExpenses: biSummary.operatingExpenses,
         estimatedGrossProfit,
         estimatedNetProfit,
-        averageSaleValue: countedSalesTransactions.length > 0 ? salesLineTotals.revenue / countedSalesTransactions.length : 0,
+        averageSaleValue: countedSalesTransactions.length > 0 ? biSummary.netSalesInclTax / countedSalesTransactions.length : 0,
         activeCustomerCount,
         productsSoldCount,
         lowStockCount: lowStockProducts.length,
         outOfStockCount: outOfStockProducts.length,
-        knownCogs: salesLineTotals.knownCogs,
-        unknownCostRevenue: salesLineTotals.unknownCostRevenue,
-        unknownCostLines: salesLineTotals.unknownCostLines,
+        knownCogs: biSummary.cogs,
+        unknownCostRevenue: biSummary.unknownCostSalesValue,
+        unknownCostLines: biSummary.unknownCostLineCount,
       },
       productAnalytics,
       topByQuantity,
@@ -17445,7 +17569,8 @@ export default function Home() {
       const ratio = transaction && lineNet > 0 ? invoiceRevenueRatioFor(transaction) : 1;
       const revenue = lineNet * ratio;
       const product = products.find((p) => String(p.id) === String(item.product_id));
-      const lineCogs = salesLineCogsInMainUnits(item, product);
+      // FIFO batch allocations (snapshot only where no allocation).
+      const lineCogs = fifoLineCogs(item, product);
 
       totals.totalRevenue += revenue;
 
@@ -17468,7 +17593,8 @@ export default function Home() {
     }
   );
   // Shared calculation: P&L revenue/COGS net of returns in period,
-  // same basis as Sales Report/BI/AI (tax excluded, labelled).
+  // same basis as Sales Report/BI/AI (tax excluded, labelled). COGS
+  // from FIFO batch allocations, not the line-cost snapshot.
   const profitLossReturns = salesReturns.filter((r) =>
     isDateInRange((r as { return_date?: string }).return_date ?? r.created_at, profitLossStartDate, profitLossEndDate));
   const profitLossSummary = summarizeSales({
@@ -17476,7 +17602,8 @@ export default function Home() {
     items: salesItemsInPeriod as unknown as Record<string, unknown>[],
     returns: profitLossReturns as unknown as Record<string, unknown>[],
     returnItems: salesReturnItems as unknown as Record<string, unknown>[],
-    lineCogs: (item) => salesLineCogsInMainUnits(item as never,
+    cogsBasis: "fifo-allocations-with-snapshot-fallback",
+    lineCogs: (item) => fifoLineCogs(item,
       products.find((pr) => String(pr.id) === String(item.product_id))),
   });
   const purchaseLinkedExpenses = expensesInPeriod
@@ -17486,12 +17613,14 @@ export default function Home() {
     .filter((expense) => !expense.purchase_transaction_id)
     .reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
   const totalRecordedExpenses = purchaseLinkedExpenses + operatingExpenses;
-  const grossProfitOnCostedSales = profitLossSummary.grossProfit;
+  // Costed lines only, matching its label: unknown-cost revenue is
+  // excluded here and disclosed in the missing-cost warning below.
+  const grossProfitOnCostedSales = profitLossSummary.grossProfitCostedLines;
   // Capitalised purchase-linked (landed) expenses are NOT subtracted
   // here: they sit in inventory/landed cost and reach profit through
   // COGS when the batch sells. Subtracting them now too would
   // double-count. Only operating expenses reduce net profit.
-  const mvpNetProfit = profitLossSummary.netRevenueExclTax - profitLossSummary.cogs - operatingExpenses;
+  const mvpNetProfit = grossProfitOnCostedSales - operatingExpenses;
   const costCoverage =
     profitLossTotals.totalRevenue > 0
       ? (profitLossTotals.costedSalesRevenue / profitLossTotals.totalRevenue) * 100
@@ -17520,6 +17649,14 @@ export default function Home() {
       {}
     )
   ).sort((a, b) => b.totalAmount - a.totalAmount);
+  // Product profitability on the shared basis: revenue net of line
+  // discounts and returns, cost from FIFO batch allocations net of
+  // returned quantity (snapshot only where no allocation exists).
+  const profitLossReturnedQtyByInvoiceProduct = returnAdjustmentsByKey(
+    profitLossReturns as unknown as Record<string, unknown>[],
+    salesReturnItems as unknown as Record<string, unknown>[],
+    (row, item) => `${String(row.sales_transaction_id)}:${String(item.product_id)}:${String(item.unit_mode ?? "main")}`,
+  );
   const productProfitability = Object.values(
     salesItemsInPeriod.reduce<
       Record<
@@ -17541,11 +17678,11 @@ export default function Home() {
       const product = products.find((p) => String(p.id) === productId);
       const productName = product?.name ?? t('sell.unknownProduct');
       const quantity = Number(item.quantity || 0);
-      const sellingPrice = Number(item.selling_price || 0);
-      const revenue = quantity * sellingPrice;
-      const purchasePriceSnapshot = Number(item.purchase_price_snapshot);
-      const hasValidCost =
-        Number.isFinite(purchasePriceSnapshot) && purchasePriceSnapshot > 0;
+      const returnedQty = profitLossReturnedQtyByInvoiceProduct.get(
+        `${String(item.sales_transaction_id)}:${productId}:${String(item.unit_mode ?? "main")}`)?.quantity ?? 0;
+      const netShare = quantity > 0 ? Math.max(0, quantity - returnedQty) / quantity : 0;
+      const revenue = (quantity * Number(item.selling_price || 0) - safeNumber(item.discount)) * netShare;
+      const lineCogs = fifoLineCogs(item, product);
 
       if (!groups[productId]) {
         groups[productId] = {
@@ -17559,13 +17696,13 @@ export default function Home() {
         };
       }
 
-      if (hasValidCost) {
-        const cost = quantity * purchasePriceSnapshot;
-        groups[productId].quantitySold += quantity;
+      if (lineCogs !== null) {
+        const cost = lineCogs * netShare;
+        groups[productId].quantitySold += quantityToMainUnits(quantity, item.unit_mode ?? "main", product?.units_per_pack) * netShare;
         groups[productId].revenue += revenue;
         groups[productId].cost += cost;
         groups[productId].grossProfit += revenue - cost;
-      } else {
+      } else if (netShare > 0) {
         groups[productId].hasUnknownCostLines = true;
       }
 
@@ -24497,10 +24634,21 @@ export default function Home() {
             customers={customers as unknown as Array<Record<string, unknown>>}
             purchases={purchaseTransactions as unknown as Array<Record<string, unknown>>}
             suppliers={suppliers as unknown as Array<Record<string, unknown>>}
+            returns={businessIntelligenceAnalytics.selectedReturns as unknown as Array<Record<string, unknown>>}
+            returnItems={businessIntelligenceAnalytics.selectedReturnItems as unknown as Array<Record<string, unknown>>}
+            rangeStart={businessIntelligenceAnalytics.range.start || null}
+            rangeEnd={businessIntelligenceAnalytics.range.end || null}
+            cogsForLine={(item, product) => fifoLineCogs(item, product)}
             marketIntelligence={marketIntelligenceSummary}
           />
+          <p className="mt-3 text-sm text-muted-foreground">
+            {t('bi.totalSales')}: {businessIntelligenceAnalytics.overview.basisLabel}
+            {businessIntelligenceAnalytics.overview.returnsInclTax > 0
+              ? ` · Returns: ${formatBooksMoney(businessIntelligenceAnalytics.overview.returnsInclTax)}`
+              : ""}
+          </p>
 
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               [t('bi.totalSales'), formatBooksMoney(businessIntelligenceAnalytics.overview.totalSalesAmount)],
               [t('bi.salesInvoices'), businessIntelligenceAnalytics.overview.salesInvoiceCount],
@@ -24996,8 +25144,14 @@ export default function Home() {
               customers={customers as unknown as Array<Record<string, unknown>>}
               purchases={purchaseTransactions as unknown as Array<Record<string, unknown>>}
               suppliers={suppliers as unknown as Array<Record<string, unknown>>}
+              returns={profitLossReturns as unknown as Array<Record<string, unknown>>}
+              returnItems={salesReturnItems as unknown as Array<Record<string, unknown>>}
+              rangeStart={profitLossStartDate || null}
+              rangeEnd={profitLossEndDate || null}
+              cogsForLine={(item, product) => fifoLineCogs(item, product)}
               marketIntelligence={marketIntelligenceSummary}
             />
+            <p className="mt-3 text-sm text-muted-foreground">{profitLossSummary.basisLabel}</p>
           </div>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -25919,7 +26073,7 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addScannedLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={(cashOverride, autoPrint) => { setPosReceiptAutoPrint(Boolean(autoPrint)); if (cashOverride !== undefined) setPosCashReceived(cashOverride); void handleCreateSalesInvoice(false, cashOverride); }} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { if (salesLines.length === 0) setSalesInvoiceDate(toDateInputValue(new Date())); setWholesaleMode(true); }} wholesaleMode={wholesaleMode} onWholesaleMode={(on) => { if (on && salesLines.length === 0) setSalesInvoiceDate(toDateInputValue(new Date())); setWholesaleMode(on); if (!on && salesPaymentType === "credit") handleSalesPaymentTypeChange("cash"); }} onTax={value => { clearCreditOverrideState(); setSalesTaxRate(value); }} onTaxType={value => { clearCreditOverrideState(); setSalesTaxType(value); }} invoiceNumberPreview={nextInvoicePreview ?? undefined} onSaleDate={handleSalesInvoiceDateChange} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows buttons includeCredit={wholesaleMode} request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => { if (!prev) return prev; const next = update(prev); if (next.some(r => r.accountId === "credit")) setSalesPaymentType("credit"); return next; })} /><button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button></div>) : (<PaymentAccountButtons includeCard splitLabel={t('settings.paSplitTitle')} request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedKey={saleAccountId || salesPaymentType} onPick={(kind, id) => { if (kind === "split") { setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()]); const focusFirst = () => { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; }; requestAnimationFrame(() => { if (!focusFirst()) setTimeout(focusFirst, 60); }); return; } setSaleAccountId(id); handleSalesPaymentTypeChange(kind === "cash" ? "cash" : "card"); }} onConfirm={(kind) => { const go = () => { if (kind === "split") { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; } const discount = document.querySelector<HTMLElement>("#pos-invoice-discount-type"); if (discount && discount.getClientRects().length > 0) { discount.focus(); return true; } if (kind === "cash") { const cash = document.querySelector<HTMLInputElement>("#pos-cash-received"); if (cash) { cash.focus(); cash.select(); return true; } } const pay = document.querySelector<HTMLButtonElement>("[data-pos-pay-save]"); if (pay && !pay.disabled) { pay.focus(); return true; } return false; }; requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); }); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />)} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={(cashOverride, autoPrint) => { setPosReceiptAutoPrint(Boolean(autoPrint)); if (cashOverride !== undefined) setPosCashReceived(cashOverride); void handleCreateSalesInvoice(false, cashOverride); }} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { if (salesLines.length === 0) setSalesInvoiceDate(toDateInputValue(new Date())); setWholesaleMode(true); }} wholesaleMode={wholesaleMode} onWholesaleMode={(on) => { if (on && salesLines.length === 0) setSalesInvoiceDate(toDateInputValue(new Date())); setWholesaleMode(on); if (!on && salesPaymentType === "credit") handleSalesPaymentTypeChange("cash"); }} onTax={value => { clearCreditOverrideState(); setSalesTaxRate(value); }} onTaxType={value => { clearCreditOverrideState(); setSalesTaxType(value); }} invoiceNumberPreview={nextInvoicePreview ?? undefined} onSaleDate={handleSalesInvoiceDateChange} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows buttons includeCredit={wholesaleMode} totalAmount={currentSalesInvoiceTotal === undefined ? undefined : String(roundMoney(currentSalesInvoiceTotal))} request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => { if (!prev) return prev; const next = update(prev); if (next.some(r => r.accountId === "credit")) setSalesPaymentType("credit"); return next; })} /><button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button></div>) : (<PaymentAccountButtons includeCard splitLabel={t('settings.paSplitTitle')} request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedKey={saleAccountId || salesPaymentType} onPick={(kind, id) => { if (kind === "split") { setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newUnselectedSplitRow()]); const focusFirst = () => { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; }; requestAnimationFrame(() => { if (!focusFirst()) setTimeout(focusFirst, 60); }); return; } setSaleAccountId(id); handleSalesPaymentTypeChange(kind === "cash" ? "cash" : "card"); }} onConfirm={(kind) => { const go = () => { if (kind === "split") { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; } const discount = document.querySelector<HTMLElement>("#pos-invoice-discount-type"); if (discount && discount.getClientRects().length > 0) { discount.focus(); return true; } if (kind === "cash") { const cash = document.querySelector<HTMLInputElement>("#pos-cash-received"); if (cash) { cash.focus(); cash.select(); return true; } } const pay = document.querySelector<HTMLButtonElement>("[data-pos-pay-save]"); if (pay && !pay.disabled) { pay.focus(); return true; } return false; }; requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); }); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             {!quickSaleMode && <div className="document-composer space-y-4">
             <div className="trading-entry">
@@ -26035,7 +26189,7 @@ export default function Home() {
 
             {!quickSaleMode && salesPaymentType !== "credit" && (saleSplitRows ? (
               <div className="flex flex-col gap-3">
-                <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} />
+                <SplitPaymentRows totalAmount={currentSalesInvoiceTotal === undefined ? undefined : String(roundMoney(currentSalesInvoiceTotal))} request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => (prev ? update(prev) : prev))} />
                 <button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button>
               </div>
             ) : (
@@ -26045,7 +26199,7 @@ export default function Home() {
                   selectedId={saleAccountId}
                   onUserSelect={(id) => { setSaleAccountId(id); handleSalesPaymentTypeChange(id ? "card" : "cash"); }}
                   onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />
-                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()])}>{t('settings.paSplitTitle')}</button>
+                <button type="button" className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onClick={() => setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newUnselectedSplitRow()])}>{t('settings.paSplitTitle')}</button>
               </div>
             ))}
 
@@ -26557,38 +26711,37 @@ export default function Home() {
           ) : (
             <>
               <div className="mb-4 grid gap-3 sm:grid-cols-3">
-                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{methodFilteredSalesTransactions.length}</p></div>
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.length}</p></div>
                 <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('history.totalSales')}</p><p className="text-lg font-semibold tabular-nums">{formatBooksMoney(filteredSalesTotal)}</p></div>
                 <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('saleHistory.paidInvoices')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === "paid").length}</p></div>
               </div>
-<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={methodFilteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${saleHistoryProductId}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
+<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${saleHistoryProductId}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
 <div className="mb-4 flex flex-wrap items-end gap-2">
-            {(["today", "yesterday", "week", "month", "last30", "all", "custom"] as const).map((period) => (
+            {(["today", "week", "month", "all", "custom"] as const).map((period) => (
               <button key={period} type="button" aria-pressed={salesHistoryPeriod === period}
                 onClick={() => setSalesHistoryPeriod(period)}
                 className={`min-h-11 rounded border px-3 text-sm ${salesHistoryPeriod === period ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
-                {period === "today" ? t('sell.rangeToday') : period === "yesterday" ? 'Yesterday' : period === "last30" ? 'Last 30 days' : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
+                {period === "today" ? t('sell.rangeToday') : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
               </button>
             ))}
-            <div className="mb-3 flex flex-wrap gap-2" aria-label="Payment status">
-          {([["all", "All"], ["paid", "Paid"], ["unpaid", "Unpaid"], ["partial", "Half"], ["returned", "Returned"], ["overdue", "Overdue"]] as const).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={salesHistoryPaymentFilter === value} onClick={() => setSalesHistoryPaymentFilter(value)} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryPaymentFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
-              {label} ({value === "all" ? filteredSalesTransactions.length : filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === value).length})
-            </button>))}
-        </div>
-        <div className="mb-4 flex flex-wrap gap-2" aria-label="Payment method">
-          <button type="button" aria-pressed={salesHistoryMethodFilter === "all"} onClick={() => setSalesHistoryMethodFilter("all")} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryMethodFilter === "all" ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>All payments</button>
-          {salesMethodOptions.map((option) => (
-            <button key={option.value} type="button" aria-pressed={salesHistoryMethodFilter === option.value} onClick={() => setSalesHistoryMethodFilter(option.value)} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryMethodFilter === option.value ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{option.label}</button>))}
-          <button type="button" aria-pressed={salesHistoryMethodFilter === "none"} onClick={() => setSalesHistoryMethodFilter("none")} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryMethodFilter === "none" ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>No payment yet</button>
-        </div>
-        <input
+            <input
               type="text"
               value={salesHistorySearch}
               onChange={(e) => setSalesHistorySearch(e.target.value)}
-              placeholder={language === 'en' ? 'Search customer, invoice, product or return (SRN)' : t('sell.searchHistory')}
+              placeholder={language === 'en' ? 'Customer / invoice / return (SRN)' : t('sell.searchHistory')}
               aria-label={t('sell.searchHistory')}
+              className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
+            />
+            <input
+              type="text"
+              value={salesHistoryProductSearch}
+              onChange={(e) => {
+                setSaleHistoryProductId("");
+                setSalesHistoryProductSearch(e.target.value);
+              }}
+              placeholder={t('sell.searchByProduct')}
+              aria-label={t('sell.searchByProduct')}
               className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
             {salesHistoryPeriod === "custom" && <>
@@ -26638,7 +26791,7 @@ export default function Home() {
 )}
 {historyTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesFound')}</p>
-          ) : methodFilteredSalesTransactions.length === 0 ? (
+          ) : filteredSalesTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesMatch')}</p>
           ) : (
             <>
@@ -26646,7 +26799,7 @@ export default function Home() {
                 <p className="mb-2 text-xs text-muted-foreground">{t('offline.historyFromCache').replace("{time}", new Date(salesHistoryFromCache).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</p>
               )}
             <ul className="space-y-2">
-              {methodFilteredSalesTransactions.slice(start, end).map((tx) => {
+              {filteredSalesTransactions.slice(start, end).map((tx) => {
                 const customer = customers.find((c) => c.id === tx.customer_id);
                 const date = formatDateTime(tx.created_at);
                 const paymentType = tx.payment_type ?? "cash";
@@ -26769,35 +26922,10 @@ export default function Home() {
                     {tx.credit_days_snapshot != null && (
                       <div>{t('sell.creditDaysSnapshot')}: {tx.credit_days_snapshot}</div>
                     )}
-                  </div>
-<div className="mt-3 border-t border-border pt-3 sm:col-span-2">
-  <button type="button" className="min-h-11 rounded-md border border-border px-4 text-sm font-medium" onClick={() => { if (invoiceReturnId === String(tx.id)) { setInvoiceReturnId(null); } else { handleSalesInvoiceSelectionChange(String(tx.id)); setInvoiceReturnId(String(tx.id)); } }}>
-    {invoiceReturnId === String(tx.id) ? "Close return" : "Return"}
-  </button>
-  {invoiceReturnId === String(tx.id) && (
-    <div className="mt-3 space-y-3" aria-label="Create return">
-      {srLines.length === 0 ? <p className="text-sm text-muted-foreground">No returnable items on this invoice.</p> : srLines.map((line, index) => (
-        <div key={line.product_id ?? index} className="flex flex-wrap items-center gap-3">
-          <span className="min-w-40 flex-1 text-sm">{products.find((product) => String(product.id) === String(line.product_id))?.name ?? txItems.find((item) => String(item.product_id) === String(line.product_id))?.product_name ?? "Product"} (available {line.available})</span>
-          <label className="text-sm">Qty <input type="number" min={0} max={Number(line.available ?? 0)} value={line.quantity} onChange={(e) => setSrLines((prev) => prev.map((row, i) => i === index ? { ...row, quantity: String(Math.max(0, Math.min(Number(row.available ?? 0), Number(e.target.value) || 0))) } : row))} className="min-h-11 w-24 rounded-md border border-border bg-background px-2" /></label>
-          <span className="text-sm tabular-nums">{formatBooksMoney(Number(line.quantity) * Number(line.selling_price))}</span>
-        </div>))}
-      <div className="flex flex-wrap gap-3">
-        <input value={srReturnReason} onChange={(e) => setSrReturnReason(e.target.value)} placeholder="Return reason" className="min-h-11 flex-1 rounded-md border border-border bg-background px-3 text-sm" />
-        <select value={srRefundMethod} onChange={(e) => setSrRefundMethod(e.target.value as typeof srRefundMethod)} className="min-h-11 rounded-md border border-border bg-background px-3 text-sm" aria-label="Refund method">
-          <option value="cash">Cash</option><option value="bank">Bank transfer</option><option value="credit_adjust">Customer credit</option>
-        </select>
-      </div>
-      <p className="text-sm">Return value: <strong className="tabular-nums">{formatBooksMoney(srLines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.selling_price), 0))}</strong></p>
-      <button type="button" disabled={srLoading || !srLines.some((line) => Number(line.quantity) > 0)} onClick={async () => { await handleCreateSalesReturn(); }} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">Create return</button>{srError ? <p className="text-sm text-red-600">{srError}</p> : null}{srMessage ? <p className="text-sm text-emerald-600">{srMessage}</p> : null}
-    </div>)}
-  {salesReturns.filter((entry) => String(entry.sales_transaction_id ?? "") === String(tx.id)).map((entry) => (
-    <div key={entry.id} className="mt-2 rounded-md border border-border p-3 text-sm">Return {entry.return_number ?? entry.id} - {entry.status} - {formatBooksMoney(Number(entry.refund_amount ?? 0))}</div>))}
-</div>
-</details></li>
+                  </div></details></li>
                 );
               })}
-                        </ul>
+            </ul>
             </>
           )}
 </>}
@@ -26808,7 +26936,7 @@ export default function Home() {
         </>
         )}
 
-{salesTab === "orders" && canUseSalesTool("orders") && (
+        {salesTab === "orders" && canUseSalesTool("orders") && (
         <>
         {(workspaceAccess?.mode !== "wizard" || canUseSalesTool("invoice")) && <section className="workspace-section document-composer">
           <h2 className="mb-4 text-xl font-medium text-foreground">
@@ -27491,7 +27619,7 @@ export default function Home() {
                           <input
                             type="number"
                             placeholder={line.available ? `Available: ${line.available}` : "0"}
-                            max={Number(line.available ?? 0)}
+                            max={line.available}
                             value={line.quantity}
                             onChange={(e) => {
                               const newLines = [...srLines];
@@ -27566,6 +27694,8 @@ export default function Home() {
                 type="button"
                 data-entry-add
                 data-sr-add-line
+                disabled={!srSalesTransactionId}
+                title={!srSalesTransactionId ? t('sell.sourceInvoiceHint') : undefined}
                 onClick={handleAddSrLine}
                 onKeyDown={(e) => {
                   // Enter adds a line (native button click); ArrowDown goes to Save.
@@ -27574,7 +27704,7 @@ export default function Home() {
                     document.querySelector<HTMLButtonElement>("[data-sr-save]")?.focus();
                   }
                 }}
-                className="mb-4 rounded border border-primary px-4 py-2 text-sm text-primary transition hover:bg-primary/5"
+                className="mb-4 rounded border border-primary px-4 py-2 text-sm text-primary transition hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t('sell.addProductLine')}
               </button>
@@ -27749,7 +27879,7 @@ export default function Home() {
           const rangeItems = salesItems.filter((item) => rangeTransactionIds.has(item.sales_transaction_id));
 
           // One shared calculation (Dashboard/BI/P&L/Sales Report/AI):
-          // net of returns, tax labelled, COGS line-cost snapshot.
+          // net of returns, tax labelled, COGS FIFO batch allocations.
           const rangeReturns = salesReturns.filter((r) => {
             const d = getDateOnly((r as { return_date?: string }).return_date) ?? getDateOnly(r.created_at);
             return !!d && d >= startValue && d <= todayValue;
@@ -27759,7 +27889,8 @@ export default function Home() {
             items: rangeItems as unknown as Record<string, unknown>[],
             returns: rangeReturns as unknown as Record<string, unknown>[],
             returnItems: salesReturnItems as unknown as Record<string, unknown>[],
-            lineCogs: (item) => salesLineCogsInMainUnits(item as never,
+            cogsBasis: "fifo-allocations-with-snapshot-fallback",
+            lineCogs: (item) => fifoLineCogs(item,
               products.find((pr) => String(pr.id) === String(item.product_id))),
           });
           const grossSales = reportSummary.netSalesInclTax;
@@ -27767,9 +27898,7 @@ export default function Home() {
           const totalTax = reportSummary.taxAmount;
           const cogs = reportSummary.cogs;
           const netSales = Math.max(0, reportSummary.netRevenueExclTax);
-          const grossProfit = reportSummary.grossProfit;
-  const shopifySummary = shopifySalesSummary(rangeTransactions.map((tx) => { const lineDiscount = rangeItems.filter((item) => String(item.transaction_id) === String(tx.id)).reduce((sum, item) => sum + (Number(item.discount) || 0), 0); return { total_amount: tx.total_amount, discount_amount: (Number(tx.discount_amount) || 0) + lineDiscount, tax_amount: tx.tax_amount, status: tx.status }; }), salesReturns.filter((entry) => { const d = String(entry.return_date ?? entry.created_at ?? "").slice(0, 10); return d >= startValue && d <= todayValue; }).map((entry) => ({ total_amount: entry.refund_amount, status: entry.status })));
-const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !payment.voided_at && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) >= startValue && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) <= todayValue).reduce<Record<string, number>>((totals, payment) => { const label = paymentMethodLabel(payment, expenseAccountNames); totals[label] = (totals[label] ?? 0) + Number(payment.amount ?? 0); return totals; }, {})).sort((a, b) => b[1] - a[1]);
+          const grossProfit = reportSummary.grossProfitCostedLines;
 
           const outstandingReceivables = salesTransactions
             .filter((tx) => tx.payment_type === "credit")
@@ -27795,7 +27924,24 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
             buckets[day] = (buckets[day] ?? 0) + total;
             return buckets;
           }, {});
-          const dailyRows = Object.entries(dailyTotals).sort((a, b) => b[0].localeCompare(a[0]));
+          // Returns net on the return date; every day in range appears,
+          // quiet days as 0 (zero-filled, newest first for display).
+          for (const salesReturn of rangeReturns) {
+            if (salesReturn.status === "cancelled") continue;
+            const day = getDateOnly((salesReturn as { return_date?: string }).return_date) ?? getDateOnly(salesReturn.created_at);
+            if (!day) continue;
+            const value = salesReturnItems
+              .filter((item) => String(item.sales_return_id) === String(salesReturn.id))
+              .reduce((sum, item) => sum + Math.max(0, safeNumber(item.quantity) * safeNumber(item.unit_price) - safeNumber(item.discount)), 0);
+            dailyTotals[day] = (dailyTotals[day] ?? 0) - value;
+          }
+          const dailyRows = zeroFillDailySeries(
+            Object.entries(dailyTotals)
+              .filter(([date]) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+              .map(([date, total]) => ({ date, total })),
+            startValue, todayValue, (date) => ({ date, total: 0 }),
+          ).map((row) => [row.date, row.total] as [string, number])
+            .sort((a, b) => b[0].localeCompare(a[0]));
 
           const productTotals = rangeItems.reduce<Record<string, { quantity: number; revenue: number; cost: number }>>(
             (totals, item) => {
@@ -27804,12 +27950,34 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
               const product = products.find((p) => String(p.id) === String(item.product_id));
               current.quantity += safeNumber(item.quantity);
               current.revenue += safeNumber(item.quantity) * safeNumber(item.selling_price) - safeNumber(item.discount);
-              current.cost += salesLineCogsInMainUnits(item, product) ?? 0;
+              current.cost += fifoLineCogs(item, product) ?? 0;
               totals[key] = current;
               return totals;
             },
             {}
           );
+          // Net of returns: quantity/revenue back out, FIFO cost restored.
+          for (const [productId, adj] of returnAdjustmentsByKey(
+            rangeReturns as unknown as Record<string, unknown>[],
+            salesReturnItems as unknown as Record<string, unknown>[],
+            (_row, item) => String(item.product_id),
+          )) {
+            const current = productTotals[productId] ?? { quantity: 0, revenue: 0, cost: 0 };
+            current.quantity -= adj.quantity;
+            current.revenue -= adj.value;
+            productTotals[productId] = current;
+          }
+          for (const item of salesReturnItems) {
+            const salesReturn = rangeReturns.find((r) => String(r.id) === String(item.sales_return_id));
+            if (!salesReturn || salesReturn.status === "cancelled") continue;
+            const original = rangeItems.find(
+              (si) => String(si.sales_transaction_id) === String(salesReturn.sales_transaction_id)
+                && String(si.product_id) === String(item.product_id));
+            if (!original || !productTotals[String(item.product_id)]) continue;
+            const restored = fifoLineCogs({ ...original, quantity: item.quantity },
+              products.find((pr) => String(pr.id) === String(item.product_id)));
+            if (restored !== null) productTotals[String(item.product_id)].cost -= restored;
+          }
           const productRows = Object.entries(productTotals).sort((a, b) => b[1].revenue - a[1].revenue);
 
           const customerTotals = rangeTransactions.reduce<Record<string, { revenue: number; invoices: number }>>(
@@ -27831,6 +27999,18 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
             },
             {}
           );
+          for (const [customerId, adj] of returnAdjustmentsByKey(
+            rangeReturns as unknown as Record<string, unknown>[],
+            salesReturnItems as unknown as Record<string, unknown>[],
+            (row) => {
+              const source = salesTransactions.find((tx) => String(tx.id) === String(row.sales_transaction_id));
+              return source?.customer_id != null ? String(source.customer_id) : null;
+            },
+          )) {
+            const current = customerTotals[customerId] ?? { revenue: 0, invoices: 0 };
+            current.revenue -= adj.value;
+            customerTotals[customerId] = current;
+          }
           const customerRows = Object.entries(customerTotals).sort((a, b) => b[1].revenue - a[1].revenue);
 
           // Previous period of the same length, so the headline sales
@@ -27915,27 +28095,7 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
                 </div>
               </div>
 
-              
-<div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Sales summary">
-  {[["Gross sales", shopifySummary.grossSales], ["Orders", shopifySummary.orders], ["Average order value", shopifySummary.averageOrderValue], ["Total sales", shopifySummary.totalSales]].map(([label, value]) => (
-    <div key={String(label)} className="rounded-xl border border-border bg-background p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{label === "Orders" ? value : formatBooksMoney(Number(value))}</p></div>))}
-</div>
-<div className="mt-4 grid gap-4 lg:grid-cols-2">
-  <div className="rounded-xl border border-border bg-background p-4">
-    <h3 className="font-semibold">Total sales breakdown</h3>
-    <dl className="mt-3 space-y-2 text-sm">
-      {[["Gross sales", shopifySummary.grossSales], ["Discounts", -shopifySummary.discounts], ["Returns", -shopifySummary.returns], ["Net sales", shopifySummary.netSales], ["Taxes", shopifySummary.taxes], ["Total sales", shopifySummary.totalSales]].map(([label, value]) => (
-        <div key={String(label)} className="flex justify-between"><dt>{label}</dt><dd className="tabular-nums">{formatBooksMoney(Number(value))}</dd></div>))}
-    </dl>
-  </div>
-  <div className="rounded-xl border border-border bg-background p-4">
-    <h3 className="font-semibold">Total sales by payment method</h3>
-    {paymentBreakdown.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No payments in this period.</p> : (
-      <ul className="mt-3 space-y-2 text-sm">{paymentBreakdown.map(([label, value]) => (
-        <li key={label} className="flex justify-between"><span>{label}</span><span className="tabular-nums">{formatBooksMoney(value)}</span></li>))}</ul>)}
-  </div>
-</div>
-<div className="mt-6">
+              <div className="mt-6">
                 <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.dailySales')}</h3>
                 {dailyRows.length > 0 && (
                   <div className="mb-4 rounded border border-border bg-card p-4">
@@ -28182,7 +28342,7 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
            {editingPayment?.kind !== "customer" && (
              customerSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
-                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
+                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} totalAmount={customerPaymentAmount}
                    rows={customerSplitRows} onChange={(update) => setCustomerSplitRows((prev) => (prev ? update(prev) : prev))} />
                  <div>
                    <button type="button"
@@ -28196,7 +28356,7 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
                <div className="mt-4">
                  <button type="button"
                    className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                   onClick={() => setCustomerSplitRows([newSplitRow(customerPaymentAmount, customerPaymentAccount), newSplitRow()])}>
+                   onClick={() => setCustomerSplitRows([newSplitRow(customerPaymentAmount, customerPaymentAccount), newUnselectedSplitRow()])}>
                    {t('settings.paSplitTitle')}
                  </button>
                </div>
@@ -28645,7 +28805,7 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
            {editingPayment?.kind !== "supplier" && (
              supplierSplitRows ? (
                <div className="mt-4 flex flex-col gap-3">
-                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency}
+                 <SplitPaymentRows request={cloudFetch} booksCurrency={booksCurrency} totalAmount={supplierPaymentAmount}
                    rows={supplierSplitRows} onChange={(update) => setSupplierSplitRows((prev) => (prev ? update(prev) : prev))}
                    accountLabel={t('settings.paPaidFromAccount')} />
                  <div>
@@ -28660,7 +28820,7 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
                <div className="mt-4">
                  <button type="button"
                    className="min-h-11 rounded border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                   onClick={() => setSupplierSplitRows([newSplitRow(supplierPaymentAmount, supplierPaymentAccount), newSplitRow()])}>
+                   onClick={() => setSupplierSplitRows([newSplitRow(supplierPaymentAmount, supplierPaymentAccount), newUnselectedSplitRow()])}>
                    {t('settings.paSplitTitle')}
                  </button>
                </div>
@@ -32250,7 +32410,7 @@ recordPayment={
                             <input
                               type="number"
                               min="0"
-                              value={Number(line.unitPrice)}
+                              value={line.unitPrice}
                               onChange={(e) => handleReceiveLineChange(line.itemId, "unitPrice", e.target.value)}
                               className="min-h-11 rounded border border-input px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />

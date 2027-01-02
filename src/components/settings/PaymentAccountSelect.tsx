@@ -72,7 +72,7 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
       onChange(selection, error, selected ?? undefined);
     };
     if (!selected) {
-      emit(null, selectedId ? t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable') : null);
+      emit(null, selectedId && selectedId !== 'unselected' ? t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable') : null);
       return;
     }
     const parsed = parsePostingSelection(
@@ -106,9 +106,10 @@ export function PaymentAccountSelect({ request, booksCurrency, booksAmount, onCh
           }}
           className={control}
         >
+          {selectedId === 'unselected' && <option disabled value="unselected">{t('settings.paSplitChooseAccount')}</option>}
           <option value={onMethodChange ? "cash" : ""}>{t('money.cash')}</option>
           {onMethodChange && <><option value="card">{t('money.card')}</option><option value="other">{t('money.cheque')}</option></>}
-          {selectedId && !selected && (
+          {selectedId && selectedId !== 'unselected' && !selected && (
             <option disabled value={selectedId}>{t(lookupPending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable')}</option>
           )}
           {accounts.filter(a => a.currency === booksCurrency).map((a) => (

@@ -82,7 +82,7 @@ export type ProfitDailyTrendPoint = {
 /**
  * One sales line's contribution to the daily profit, computed exactly
  * like the Today's Profit KPI (todayProfitTotals in page.tsx) and the
- * BI line totals (salesLineTotals): revenue is NET of the line
+ * BI totals (biSummary, consistent-calculation): revenue is NET of the line
  * discount (quantity x selling price - discount), and only lines with
  * a known cost contribute profit. A line whose cost is unknown
  * (cogs === null) contributes nothing to profit and is counted in

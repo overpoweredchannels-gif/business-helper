@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 // The component import chain reaches the Supabase browser client,
 // which needs a URL/key at module load; the npm script supplies dummy
 // values (no network call is made by this test).
-import { patchSplitRow, restoreSplitRow, storeSplitRow, saleSplitParts, type SplitRow } from "../src/components/settings/SplitPaymentRows";
+import { patchSplitRow, restoreSplitRow, storeSplitRow, saleSplitParts, splitPaymentWarnings, newUnselectedSplitRow, UNSELECTED_SPLIT_ACCOUNT, type SplitRow } from "../src/components/settings/SplitPaymentRows";
 
 // Regression (2026-12-27, after PR #66): the POS card/split account
 // picker still reverted to Cash. Root-cause class: row updates were
@@ -201,3 +201,22 @@ assert.match(page, /RankedBars/, "report product/customer charts");
 assert.match(page, /MixBar/, "report payment mix chart");
 assert.match(page, /vsPrevPercent/, "report previous-period comparison");
 console.log("Sale History + returns arrows + report charts checks passed.");
+
+// Split defaults/warnings (2027-01-02): a fresh extra line starts with
+// no account chosen (never a second silent Cash), duplicate accounts
+// warn, and the lines-vs-total difference is exact in minor units.
+const fresh = newUnselectedSplitRow();
+assert.equal(fresh.accountId, UNSELECTED_SPLIT_ACCOUNT);
+assert.match(saleSplitParts([{ id: "a", amount: "600", accountId: "", selection: null, error: null }, { ...fresh, amount: "400" }], "1000", "EUR").error ?? "", /Choose an account/);
+const dupCash: SplitRow[] = [
+  { id: "a", amount: "600", accountId: "", selection: null, error: null },
+  { id: "b", amount: "300", accountId: "", selection: null, error: null },
+];
+assert.deepEqual(splitPaymentWarnings(dupCash, "1000"), { duplicateAccount: true, difference: 10000 }, "two Cash lines warn; 100.00 still left");
+assert.deepEqual(splitPaymentWarnings([dupCash[0], { ...dupCash[1], accountId: bank, amount: "400" }], "1000"), { duplicateAccount: false, difference: 0 });
+assert.equal(splitPaymentWarnings([{ ...dupCash[0], amount: "1100" }, { ...dupCash[1], accountId: bank, amount: "0.10" }], "1000").difference, -10010, "over-total is negative");
+assert.equal(splitPaymentWarnings(dupCash).difference, null, "no total, no total warning");
+assert.match(page, /newUnselectedSplitRow\(\)/, "POS split opens second line unselected");
+assert.match(split, /data-split-duplicate-warning/, "duplicate account warning renders");
+assert.match(split, /data-split-total-status/, "remaining/over warning renders");
+console.log("Split defaults/warnings checks passed.");

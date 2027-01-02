@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { summarizeSales, receivablesInPeriod, payablesFooting, agingBuckets, purchaseDueDate } from "../src/lib/reports/consistent-calculation";
+import { summarizeSales, receivablesInPeriod, payablesFooting, agingBuckets, purchaseDueDate, zeroFillDailySeries, returnAdjustmentsByKey } from "../src/lib/reports/consistent-calculation";
 
 // Gross 1050 incl 50 tax, return 210 (20% => 10 tax reversed), FIFO cogs 600, opex 100 (landed 999 excluded)
 const s = summarizeSales({
@@ -74,4 +74,57 @@ const dash = summarizeSales({
 });
 assert.equal(dash.netSalesInclTax, 25225);
 assert.ok(dash.netRevenueExclTax < dash.netSalesInclTax);
+// Item-scoped BI view: only selected lines + their tax share, never the
+// whole invoice. Invoice 1100 incl 100 tax; selected line 500 of 1000
+// excl-tax billed => gross 550, tax 50.
+const scoped = summarizeSales({
+  transactions: [{ id: "1", total_amount: 1100, tax_amount: 100 }],
+  items: [{ id: "i1", sales_transaction_id: "1", quantity: 5, selling_price: 100, discount: 0 }],
+  itemScoped: true,
+  cogsBasis: "fifo-allocations-with-snapshot-fallback",
+  lineCogs: () => 300,
+});
+assert.equal(scoped.grossSalesInclTax, 550);
+assert.equal(scoped.taxAmount, 50);
+assert.equal(scoped.netRevenueExclTax, 500);
+assert.equal(scoped.cogsBasis, "fifo-allocations-with-snapshot-fallback");
+assert.match(scoped.basisLabel, /FIFO batch allocations/);
+
+// Costed-lines split: unknown-cost revenue excluded from profit.
+// Lines 500 costed (cogs 300) + 500 unknown => costed revenue 500,
+// grossProfitCostedLines 200, unknown value net of returns.
+const split = summarizeSales({
+  transactions: [{ id: "1", total_amount: 1000, tax_amount: 0 }],
+  items: [
+    { id: "i1", sales_transaction_id: "1", product_id: "p1", quantity: 10, selling_price: 50 },
+    { id: "i2", sales_transaction_id: "1", product_id: "p2", quantity: 10, selling_price: 50 },
+  ],
+  returns: [{ id: "r1", sales_transaction_id: "1" }],
+  returnItems: [{ sales_return_id: "r1", product_id: "p2", quantity: 5, unit_price: 50 }],
+  lineCogs: (i) => (i.id === "i1" ? 300 : null),
+});
+assert.equal(split.unknownCostSalesValue, 250); // half returned
+assert.equal(split.netRevenueExclTax, 750);
+assert.equal(split.costedNetRevenueExclTax, 562.5); // 750 * (1 - 250/1000)
+assert.equal(split.grossProfitCostedLines, 262.5);
+
+// Zero-fill: quiet days appear as 0, bounds honoured, span fallback.
+const filled = zeroFillDailySeries(
+  [{ date: "2027-01-01", sales: 10 }, { date: "2027-01-04", sales: 40 }],
+  "2027-01-01", "2027-01-05", (date) => ({ date, sales: 0 }));
+assert.deepEqual(filled.map((d) => [d.date, d.sales]),
+  [["2027-01-01", 10], ["2027-01-02", 0], ["2027-01-03", 0], ["2027-01-04", 40], ["2027-01-05", 0]]);
+assert.equal(zeroFillDailySeries(filled, null, null, (date) => ({ date, sales: 0 })).length, 5);
+assert.equal(zeroFillDailySeries([], "2027-01-01", "2027-01-03", (date) => ({ date, sales: 0 })).length, 3);
+
+// Return adjustments by product/customer key; cancelled never nets.
+const adj = returnAdjustmentsByKey(
+  [{ id: "r1", sales_transaction_id: "1" }, { id: "r2", sales_transaction_id: "1", status: "cancelled" }],
+  [
+    { sales_return_id: "r1", product_id: "p1", quantity: 2, unit_price: 50, discount: 10 },
+    { sales_return_id: "r2", product_id: "p1", quantity: 9, unit_price: 50 },
+  ],
+  (_row, item) => String(item.product_id));
+assert.deepEqual(adj.get("p1"), { quantity: 2, value: 90 });
+
 console.log("consistent-calculation PASS");

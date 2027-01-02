@@ -66,7 +66,9 @@ export function PaymentAccountButtons({ request, booksCurrency, booksAmount, sel
       onChange(selection, error, selected ?? undefined);
     };
     if (!selected) {
-      emit(null, selectedKey === 'cash' || selectedKey === 'card' ? null
+      // 'unselected' = a fresh split line with no account chosen yet:
+      // nothing pressed, no error — the split form warns instead.
+      emit(null, selectedKey === 'cash' || selectedKey === 'card' || selectedKey === 'unselected' ? null
         : t(pending ? 'settings.paAccountChecking' : 'settings.paSavedAccountUnavailable'));
       return;
     }

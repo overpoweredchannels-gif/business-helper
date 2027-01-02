@@ -10,6 +10,7 @@ import AppearanceSetting from "@/components/settings/AppearanceSetting";
 import { PaymentAccountsPanel } from "@/components/settings/PaymentAccountsPanel";
 import BusinessLocationMapPicker from "@/components/settings/BusinessLocationMapPicker";
 import { SetOwnerPasswordCard } from "@/components/settings/SetOwnerPasswordCard";
+import { OwnerMobileCard } from "@/components/settings/OwnerMobileCard";
 import { SaveFeedbackToast, type SaveFeedback } from "@/components/settings/SaveFeedbackToast";
 import { PhoneWithCode } from "@/components/customers/PhoneWithCode";
 import { countNoSaleEvents, filterDrawerEvents, summarizeDrawerEvents, type DrawerEventRow } from "@/lib/print/drawer-events";
@@ -366,6 +367,7 @@ export function BusinessSettingsView({
 
                   <div className="bs-profile-form operations-controls">
                     {owner && <SetOwnerPasswordCard />}
+                    {owner && <OwnerMobileCard request={authorizedFetch} />}
                     {/* Logo */}
                     <div className="bs-section-card flex min-w-0 flex-wrap items-center gap-3">
                       <span className="bs-symbol"><Camera aria-hidden="true"/></span>
