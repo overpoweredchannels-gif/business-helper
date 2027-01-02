@@ -149,7 +149,11 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [showQuestions, setShowQuestions] = useState(true);
   const [isListening,setIsListening]=useState(false); const [voiceError,setVoiceError]=useState<string|null>(null); const recognitionRef=useRef<any>(null);
-  useEffect(()=>()=>{try{recognitionRef.current?.abort?.()}catch{}},[]);
+  const [interimTranscript,setInterimTranscript]=useState(""); const [voiceLang,setVoiceLang]=useState<"ur-PK"|"en-PK">("ur-PK"); const [recordSeconds,setRecordSeconds]=useState(0);
+  const wantListeningRef=useRef(false); const voiceLangRef=useRef<"ur-PK"|"en-PK">("ur-PK"); const finalTranscriptRef=useRef("");
+  useEffect(()=>{voiceLangRef.current=voiceLang},[voiceLang]);
+  useEffect(()=>{if(!isListening)return; const id=setInterval(()=>setRecordSeconds(v=>v+1),1000); return ()=>clearInterval(id)},[isListening]);
+  useEffect(()=>()=>{wantListeningRef.current=false; try{recognitionRef.current?.abort?.()}catch{}},[]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -162,6 +166,7 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
   const handleSend = useCallback(() => {
     const trimmed = input.trim();
     if (!trimmed || isWaiting) return;
+    wantListeningRef.current=false; try{recognitionRef.current?.stop?.()}catch{} setIsListening(false); setInterimTranscript("");
     setInput("");
     setShowQuestions(false);
     sendMessage(trimmed);
@@ -181,15 +186,22 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
   };
 
   const startVoiceInput = () => {
-    if(isListening){try{recognitionRef.current?.stop?.()}catch{} setIsListening(false); return;}
+    if(isListening){wantListeningRef.current=false; try{recognitionRef.current?.stop?.()}catch{} setIsListening(false); setInterimTranscript(""); inputRef.current?.focus(); return;}
     const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!Recognition) { setVoiceError("Voice input is not supported in this browser. Type your message instead."); inputRef.current?.focus(); return; }
-    setVoiceError(null); const recognition = new Recognition(); recognitionRef.current=recognition;
-    recognition.lang = navigator.language || "en-PK"; recognition.interimResults = true; recognition.continuous=false;
-    recognition.onresult = (event: any) => { const text=Array.from(event.results).map((r:any)=>r[0].transcript).join(" ").trim(); if(text) setInput(text); };
-    recognition.onerror=(event:any)=>{setIsListening(false); setVoiceError(event?.error==="not-allowed"?"Microphone permission was denied. Allow it or type instead.":"Voice input failed. Type your message instead.");};
-    recognition.onend=()=>setIsListening(false);
-    try{setIsListening(true); recognition.start();}catch{setIsListening(false); setVoiceError("Voice input could not start. Type your message instead.");}
+    setVoiceError(null); setRecordSeconds(0); finalTranscriptRef.current=input.trim()?input.trim()+" ":""; wantListeningRef.current=true;
+    const begin=(lang:string)=>{
+      const recognition=new Recognition(); recognitionRef.current=recognition;
+      // ChatGPT-style dictation: keep listening until the user taps stop.
+      // ur-PK first so Urdu/Roman-Urdu + English code-switching is heard;
+      // Chrome ends sessions after silence, so onend restarts while wanted.
+      recognition.lang=lang; recognition.interimResults=true; recognition.continuous=true; recognition.maxAlternatives=1;
+      recognition.onresult=(event:any)=>{let interim=""; for(let i=event.resultIndex;i<event.results.length;i++){const r=event.results[i]; if(r.isFinal){finalTranscriptRef.current=(finalTranscriptRef.current+" "+r[0].transcript).replace(/\s+/g," ").trim()+" ";}else interim+=r[0].transcript;} setInterimTranscript(interim.trim()); setInput((finalTranscriptRef.current+interim).trim());};
+      recognition.onerror=(event:any)=>{const err=event?.error; if(err==="language-not-supported"&&lang!=="en-PK"){setVoiceLang("en-PK"); voiceLangRef.current="en-PK"; try{begin("en-PK")}catch{} return;} if(err==="not-allowed"||err==="service-not-allowed"){wantListeningRef.current=false; setIsListening(false); setVoiceError("Microphone permission was denied. Allow it or type instead.");} /* no-speech/network: onend restarts */};
+      recognition.onend=()=>{if(wantListeningRef.current){setTimeout(()=>{if(wantListeningRef.current){try{begin(voiceLangRef.current)}catch{setTimeout(()=>{if(wantListeningRef.current)try{begin(voiceLangRef.current)}catch{}},600)}}},250);}else setIsListening(false);};
+      try{setIsListening(true); recognition.start();}catch{/* already started / transient: onend restart handles */ }
+    };
+    begin(voiceLangRef.current);
   }; // intentional tap only; transcript is an editable draft, never auto-submitted
   const handleRetry = (messageId: string) => {
     retry(messageId);
@@ -266,7 +278,7 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
               disabled={isWaiting}
             />
           </div>
-          <button type="button" onClick={startVoiceInput} aria-label={isListening?"Stop voice input":"Voice message"} title={isListening?"Stop voice input":"Voice message"} aria-pressed={isListening} className="flex size-[42px] shrink-0 items-center justify-center rounded-full text-foreground hover:bg-muted">{isListening?<MicOff className="size-4" />:<Mic className="size-4" />}</button>
+          <button type="button" onClick={startVoiceInput} aria-label={isListening?"Stop voice input":"Voice message"} title={isListening?"Stop voice input":"Voice message"} aria-pressed={isListening} className={`flex size-[42px] shrink-0 items-center justify-center rounded-full hover:bg-muted ${isListening?"bg-destructive/10 text-destructive animate-pulse":"text-foreground"}`}>{isListening?<span className="size-3 rounded-[3px] bg-destructive" />:<Mic className="size-4" />}</button>
           <button
             onClick={handleSend}
             aria-label={t('ai.voiceOperator.send')}
@@ -276,7 +288,9 @@ export function AIAssistant({ onChat, brainAvailable, workspaceLayout = false, h
             {isWaiting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           </button>
         </div>
-        {voiceError&&<p role="alert" className="mt-1.5 text-xs text-destructive">{voiceError}</p>}{isListening&&<p className="mt-1.5 text-xs text-muted-foreground">Listening… tap mic to stop. Review the draft, then press Send.</p>}<p className="mt-1.5 text-[10px] text-muted-foreground/50 text-center">
+        {voiceError&&<p role="alert" className="mt-1.5 text-xs text-destructive">{voiceError}</p>}
+        <div className="mt-1.5 flex items-center justify-center gap-2 text-[11px] text-muted-foreground"><span>Voice:</span>{(["ur-PK","en-PK"] as const).map(l=><button key={l} type="button" disabled={isListening} onClick={()=>setVoiceLang(l)} className={`rounded-full px-2 py-0.5 ${voiceLang===l?"bg-primary text-primary-foreground":"bg-muted"}`}>{l==="ur-PK"?"Urdu / Roman Urdu":"English"}</button>)}</div>
+        {isListening&&<div className="mt-1.5 flex items-center gap-2 rounded-xl bg-destructive/5 px-3 py-2 text-xs text-foreground"><span className="relative flex size-2.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-destructive/50"/><span className="relative inline-flex size-2.5 rounded-full bg-destructive"/></span><span className="tabular-nums font-medium">{Math.floor(recordSeconds/60)}:{String(recordSeconds%60).padStart(2,"0")}</span><span className="flex-1 truncate text-muted-foreground">{interimTranscript||"Listening… bolde raho, rukna hove te stop dabao."}</span><button type="button" onClick={startVoiceInput} className="rounded-full bg-destructive px-3 py-1 font-medium text-destructive-foreground">Stop</button></div>}<p className="mt-1.5 text-[10px] text-muted-foreground/50 text-center">
           {t('ai.assistant.enterHint')}
         </p>
       </div>

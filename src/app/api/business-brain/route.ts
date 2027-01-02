@@ -46,7 +46,7 @@ async function runPost(req: NextRequest) {
     }
 
     const body = await req.json();
-    const businessContext: string = String(body.businessContext ?? "").trim().slice(0, 14000);
+    const businessContext: string = String(body.businessContext ?? "").trim().slice(0, 8000);
     const conversationHistory: Array<{ role: "user" | "assistant"; text: string }> = body.conversationHistory ?? [];
     // Books currency drives money formatting in the answer (the org's
     // header-selected currency, e.g. EUR — never a hardcoded PKR).
