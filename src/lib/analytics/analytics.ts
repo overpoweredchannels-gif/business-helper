@@ -18,6 +18,8 @@
 // - When no operating expense is recorded for a period with revenue, the
 //   "net" figure is really gross profit and must be labelled as such.
 
+import { zeroFillDailySeries } from "../reports/consistent-calculation";
+
 export type AnalyticsGranularity = "day" | "month" | "year" | "season";
 export type AnalyticsMetric = "revenue" | "profit" | "sales";
 
@@ -296,15 +298,24 @@ export function invoiceAnalytics(
 }
 
 /** Build the daily Profit & Loss points from raw period records. The COGS
- *  callback is the app's one shared line-cost rule
- *  (salesLineCogsInMainUnits) so Analytics can never drift from the
- *  dashboard / Profit & Loss cost basis. */
+ *  callback is the app's FIFO batch-allocation resolver (fifoLineCogs,
+ *  snapshot fallback) so Analytics can never drift from the dashboard /
+ *  Profit & Loss cost basis. Revenue is line revenue net of discounts
+ *  AND net of sales returns (netted on the return date, COGS restored
+ *  at the original line's cost) — the same net basis as
+ *  summarizeSales in src/lib/reports/consistent-calculation, excl. tax.
+ *  When rangeStart/rangeEnd are supplied, missing days inside the
+ *  range are zero-filled so quiet days show on the trend. */
 export function buildDailyProfitLossPoints(input: {
   salesItems: Array<Record<string, unknown>>;
   salesTransactions: Array<Record<string, unknown>>;
   expenses: Array<Record<string, unknown>>;
   products: Array<Record<string, unknown>>;
   cogsForLine: (item: Record<string, unknown>, product?: Record<string, unknown>) => number | null;
+  returns?: Array<Record<string, unknown>>;
+  returnItems?: Array<Record<string, unknown>>;
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
 }): AnalyticsDailyPoint[] {
   const productById = new Map(input.products.map((product) => [String(product.id), product]));
   const dateBySaleId = new Map(
@@ -350,9 +361,42 @@ export function buildDailyProfitLossPoints(input: {
     if (expense.purchase_transaction_id) point.purchaseLinkedExpenses += num(expense.amount);
     else point.operatingExpenses += num(expense.amount);
   }
-  return [...byDate.values()]
+  // Returns net on the return date: revenue and (for costed originals)
+  // gross profit come back out, COGS restored at the original line's
+  // FIFO cost. Cancelled returns never net. An unknown-cost original
+  // was excluded from profit, so only its revenue/unknown disclosure
+  // is reversed — subtracting its full value from profit would invent
+  // a loss that was never booked as profit.
+  const liveReturns = new Map<string, Record<string, unknown>>();
+  for (const r of input.returns ?? []) {
+    const status = String(r.status ?? "").toLowerCase();
+    if (status !== "cancelled" && status !== "voided" && !r.voided_at) liveReturns.set(String(r.id), r);
+  }
+  for (const item of input.returnItems ?? []) {
+    const row = liveReturns.get(String(item.sales_return_id ?? item.return_id));
+    if (!row) continue;
+    const point = ensure(String(row.return_date || row.created_at || "").slice(0, 10));
+    if (!point) continue;
+    const value = Math.max(0, num(item.quantity) * num(item.unit_price) - num(item.discount));
+    point.revenue -= value;
+    const sourceId = String(row.sales_transaction_id ?? row.original_sale_id ?? "");
+    const original = input.salesItems.find(
+      (si) => String(si.sales_transaction_id) === sourceId && String(si.product_id) === String(item.product_id));
+    const restoredCogs = original
+      ? input.cogsForLine({ ...original, quantity: item.quantity }, productById.get(String(item.product_id)))
+      : null;
+    if (restoredCogs === null) point.unknownCostRevenue -= value;
+    else point.grossProfit -= value - restoredCogs;
+  }
+  const points = [...byDate.values()]
     .map((point) => ({ ...point, netProfit: point.grossProfit - point.operatingExpenses }))
     .sort((a, b) => a.date.localeCompare(b.date));
+  if (!input.rangeStart && !input.rangeEnd) return points;
+  return zeroFillDailySeries(points, input.rangeStart, input.rangeEnd, (date) => ({
+    date, revenue: 0, grossProfit: 0, operatingExpenses: 0,
+    purchaseLinkedExpenses: 0, netProfit: 0, invoices: 0,
+    unknownCostLines: 0, unknownCostRevenue: 0,
+  }));
 }
 
 // ---------------------------------------------------------------------------

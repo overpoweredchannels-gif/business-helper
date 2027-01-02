@@ -232,10 +232,10 @@
   .overview-balances [role=status] { font-size: 20px; }
   .overview-balances .aankh-metric span, .overview-controls :is(select,button) { font-size: 14px; }
   .overview-tasks > * { padding: 12px 4px; }
-  .aankh-owner-frame:has(.aankh-dashboard) .aankh-workspace-header { padding-inline-end: 64px; }
-  .aankh-owner-frame:has(.aankh-dashboard) .overview-dock > div { inset: 14px auto auto; inset-inline-end: 16px; z-index: 31; }
-  .aankh-owner-frame:has(.aankh-dashboard) .overview-dock > div > button { width: 44px; height: 44px; }
-  .aankh-owner-frame:has(.aankh-dashboard) .overview-dock > div > div { top: 52px; }
+  /* Floating AANKH AI stays bottom-end on desktop too: moving it into
+     the header overlapped/duplicated the header AI icon. Main content
+     carries bottom padding (DashboardLayout) so it never covers the
+     last row of a page. */
 }
 
 .aankh-owner-frame:has(.aankh-dashboard) .aankh-nav-item[aria-current=page]::before { background: var(--color-sidebar-focus); }

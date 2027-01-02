@@ -93,7 +93,8 @@ export function Sidebar({
     const rtl = getComputedStyle(control).direction === "rtl";
     setRailHint({ label, x: rtl ? innerWidth - rail.left + 8 : rail.right + 8, y: Math.min(innerHeight - 26, Math.max(26, rect.top + rect.height / 2)), rtl });
   };
-  const displayItems = items.filter((item) => !hiddenSet.has(item.id));
+  const displayItems = items.filter((item, index) =>
+    !hiddenSet.has(item.id) && items.findIndex((other) => other.id === item.id) === index);
   const favourites = shortcuts.favourites.map(id => displayItems.find(item => item.id === id)).filter((item): item is SidebarProps["items"][number] => Boolean(item));
   const recent = shortcuts.recent.map(id => displayItems.find(item => item.id === id)).filter((item): item is SidebarProps["items"][number] => item !== undefined && !shortcuts.favourites.includes(item.id)).slice(0, 3);
   const selectDestination = (id: SectionId) => {

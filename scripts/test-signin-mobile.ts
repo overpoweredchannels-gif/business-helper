@@ -222,6 +222,20 @@ async function main() {
     "migration adds unique phone index",
   );
 
+  // Settings owner mobile field: register the number for mobile +
+  // password login from Business Settings profile (owner only), saving
+  // to the profile phone with normalize/validation/duplicate warning.
+  const settingsView = read("src/components/settings/BusinessSettingsView.tsx");
+  assert.ok(settingsView.includes("OwnerMobileCard"), "settings profile renders owner mobile card");
+  assert.ok(settingsView.includes("{owner && <OwnerMobileCard"), "owner mobile card is owner-only");
+  const ownerMobile = read("src/components/settings/OwnerMobileCard.tsx");
+  assert.ok(ownerMobile.includes("/api/identity/profile/current"), "card loads/saves own profile");
+  assert.ok(ownerMobile.includes("normalizeMobileNumber"), "card validates/normalizes before save");
+  assert.ok(ownerMobile.includes("ownerMobileDuplicate"), "card shows duplicate warning");
+  const profileService = read("src/lib/identity/services/profile-service.ts");
+  assert.ok(profileService.includes("findOtherByPhone"), "service pre-checks duplicate mobile");
+  assert.ok(profileService.includes("already registered to another account"), "duplicate is refused with a clear message");
+
   console.log("PASS test-signin-mobile");
 }
 

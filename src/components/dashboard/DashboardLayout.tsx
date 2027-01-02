@@ -191,7 +191,7 @@ customizeMode,
         />
         <div ref={setMobileTabsOutlet} className="aankh-workspace-tabs" />
         </div>
-        <main id="aankh-owner-content" data-active-section={activeSection} className="responsive-content mx-auto w-full min-w-0 max-w-[1500px] flex-1 pb-24 lg:pb-8">
+        <main id="aankh-owner-content" data-active-section={activeSection} className="responsive-content mx-auto w-full min-w-0 max-w-[1500px] flex-1 pb-24">
           <DashboardMobileTabsOutlet.Provider value={mobileTabsOutlet}>{children}</DashboardMobileTabsOutlet.Provider>
         </main>
       </div>

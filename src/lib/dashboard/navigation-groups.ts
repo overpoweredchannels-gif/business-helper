@@ -22,7 +22,14 @@ const taskSections: Array<{ label: string; ids: SectionId[]; standalone?: boolea
 /** Presentation only: callers provide the already permission-filtered items. */
 export function groupNavigationItems(allItems: NavigationItem[]) {
   // UMAIR 2026-12-31: Products/Brands/Categories live inside Inventory cards, never sidebar.
-  const items = allItems.filter(item => !["products","brands","categories"].includes(item.id));
+  // One entry per section, ever: a duplicated id from the caller (or a
+  // favourite that also sits in Workspace) must not render twice.
+  const seen = new Set<string>();
+  const items = allItems.filter(item => {
+    if (["products","brands","categories"].includes(item.id) || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
   const assigned = new Set<SectionId>(taskSections.flatMap(group => group.ids));
   return [
     ...taskSections.map(group => ({ label: group.label, standalone: Boolean(group.standalone), items: items.filter(item => group.ids.includes(item.id)) })),

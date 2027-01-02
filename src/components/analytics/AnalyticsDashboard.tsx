@@ -55,6 +55,14 @@ export interface AnalyticsDashboardProps {
   customers?: Row[];
   purchases?: Row[];
   suppliers?: Row[];
+  /** Sales returns in range: revenue/profit net of returns. */
+  returns?: Row[];
+  returnItems?: Row[];
+  /** Range bounds for zero-filling quiet days on the daily trend. */
+  rangeStart?: string | null;
+  rangeEnd?: string | null;
+  /** FIFO batch-allocation COGS resolver (snapshot fallback). */
+  cogsForLine?: (item: Row, product?: Row) => number | null;
   marketIntelligence?: { active: number; highCritical: number; priceUp: number; supplyShortage: number; addedThisWeek: number } | null;
 }
 
@@ -264,9 +272,15 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
       salesTransactions: props.salesTransactions,
       expenses: props.expenses,
       products: props.products,
-      cogsForLine: (item, product) => salesLineCogsInMainUnits(item as { quantity: unknown }, product),
+      returns: props.returns,
+      returnItems: props.returnItems,
+      rangeStart: props.rangeStart,
+      rangeEnd: props.rangeEnd,
+      cogsForLine: props.cogsForLine
+        ?? ((item, product) => salesLineCogsInMainUnits(item as { quantity: unknown }, product)),
     }),
-    [props.salesItems, props.salesTransactions, props.expenses, props.products],
+    [props.salesItems, props.salesTransactions, props.expenses, props.products,
+      props.returns, props.returnItems, props.rangeStart, props.rangeEnd, props.cogsForLine],
   );
   const totals = useMemo(() => analyticsTotals(points), [points]);
   const trends = useMemo(() => bucketAnalyticsTrends(points, granularity), [points, granularity]);
@@ -404,7 +418,7 @@ export function AnalyticsDashboard(props: AnalyticsDashboardProps) {
         <div>
           <h3 className="text-lg font-semibold text-foreground">Analytics — Profit &amp; Loss trends</h3>
           <p className="mt-1 text-sm text-muted-foreground">
-            {props.rangeLabel} · revenue, profit and sales by day, month, year or season. Purchase-linked landed costs stay in COGS; only operating expenses reduce net profit.
+            {props.rangeLabel} · revenue, profit and sales by day, month, year or season. Basis: revenue net of discounts and returns, excl. tax; COGS from FIFO batch allocations. Purchase-linked landed costs stay in COGS; only operating expenses reduce net profit.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

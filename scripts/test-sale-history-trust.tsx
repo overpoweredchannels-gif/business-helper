@@ -30,6 +30,15 @@ const janMonth = getSaleHistoryRange("month", "", "", janFirst, timezone);
 assert.deepEqual(janMonth, { startDate: "2027-01-01", endDateExclusive: "2027-02-01" });
 assert.equal(isSaleHistoryRecordInRange({ created_at: "2027-01-31T18:59:59.999Z" }, janMonth, timezone), true);
 assert.equal(isSaleHistoryRecordInRange({ created_at: "2027-01-31T19:00:00.000Z" }, janMonth, timezone), false);
+// This month = calendar month (1st to month end), never a rolling
+// last-30-days window: mid-January still starts on Jan 1, and a
+// late-December sale is outside even though it is <30 days old.
+const janMid = new Date("2027-01-15T07:00:00.000Z"); // Jan 15, Asia/Karachi
+const janMidMonth = getSaleHistoryRange("month", "", "", janMid, timezone);
+assert.deepEqual(janMidMonth, { startDate: "2027-01-01", endDateExclusive: "2027-02-01" });
+assert.equal(isSaleHistoryRecordInRange({ created_at: "2026-12-31T18:59:59.999Z" }, janMidMonth, timezone), false, "Dec 31 23:59 PKT is last month");
+assert.equal(isSaleHistoryRecordInRange({ created_at: "2026-12-31T19:00:00.000Z" }, janMidMonth, timezone), true, "Jan 1 00:00 PKT is this month");
+assert.equal(isSaleHistoryRecordInRange({ created_at: "2026-12-20T07:00:00.000Z" }, janMidMonth, timezone), false, "within 30 days but previous calendar month");
 assert.deepEqual(getSaleHistoryRange("custom", "2027-01-01", "2027-01-01", janFirst, timezone), janFirstRange);
 assert.deepEqual(getSaleHistoryRange("all", "", "", janFirst, timezone), { startDate: null, endDateExclusive: null });
 

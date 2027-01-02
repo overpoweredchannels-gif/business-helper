@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Sidebar } from "../src/components/dashboard/Sidebar";
 import { groupNavigationItems, moveGroupedNavigationItem } from "../src/lib/dashboard/navigation-groups";
@@ -46,4 +47,25 @@ const restored = moveGroupedNavigationItem(navigationItems,saved,"purchases","up
 assert.equal(restored[0],"purchases");
 assert.equal(restored.length,navigationItems.length);
 assert.deepEqual(moveGroupedNavigationItem(navigationItems,saved,"employees","up"), moveGroupedNavigationItem(navigationItems,saved,"employees","down"), "direct destinations are not reordered into other groups");
+// Duplicate ids from the caller never render twice (sidebar duplicate
+// Inventory/Sales): grouping and the Sidebar both dedupe by id, and a
+// favourite replaces — never repeats — its Workspace entry.
+const duplicated = [...navigationItems, ...navigationItems.filter(item => ["sales", "inventory"].includes(item.id))];
+assert.deepEqual(
+  groupNavigationItems(duplicated).flatMap(group => group.items.map(item => item.id)).sort(),
+  navigationItems.filter(item => !["products", "brands", "categories"].includes(item.id)).map(item => item.id).sort(),
+  "grouping dedupes duplicate section ids",
+);
+const duplicatedHtml = renderToStaticMarkup(<Sidebar items={duplicated} activeSection="dashboard" onSectionChange={() => undefined} />);
+for (const id of ["sales", "inventory"]) {
+  assert.equal((duplicatedHtml.match(new RegExp(`data-(?:nav|shortcut)-id="${id}"`, "g")) ?? []).length, 1, `${id} renders exactly once`);
+}
+
+// Floating AANKH AI must not move into the header on desktop (it
+// overlapped/duplicated the header AI icon); it stays bottom-end.
+const overviewCss = readFileSync("src/components/dashboard/overview.css", "utf8");
+assert.doesNotMatch(overviewCss, /overview-dock > div \{ inset: 14px/, "floating AI is not relocated into the header");
+const floatingAi = readFileSync("src/components/dashboard/FloatingAI.tsx", "utf8");
+assert.match(floatingAi, /safe-area-inset-bottom/, "floating AI clears the safe area");
+assert.doesNotMatch(floatingAi, /z-50/, "floating AI stays under dialogs/menus");
 console.log("Navigation groups passed: destination coverage, permissions boundary, saved ordering, hidden pages, active page and customization.");

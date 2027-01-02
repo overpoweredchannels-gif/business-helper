@@ -3,7 +3,7 @@ import { RoleRepository } from "../repositories/role-repository";
 import { RESERVED_ROLE_NAMES } from "../roles";
 import type { ActorContext } from "../types";
 import { staffRoles } from "@/lib/tradeos/constants";
-import { normalizeMobileNumber } from "@/lib/auth/phone";
+import { legacyPhoneForms, normalizeMobileNumber } from "@/lib/auth/phone";
 
 export class ProfileService {
   constructor(private readonly repository = new ProfileRepository()) {}
@@ -91,8 +91,20 @@ export class ProfileService {
         allowlisted.phone = null;
         allowlisted.phone_normalized = null;
       } else if (typeof raw === "string" && normalizeMobileNumber(raw)) {
-        allowlisted.phone = normalizeMobileNumber(raw);
-        allowlisted.phone_normalized = normalizeMobileNumber(raw);
+        const normalized = normalizeMobileNumber(raw)!;
+        // Duplicate warning before saving: one mobile = one sign-in
+        // account. Checked explicitly (not only via the unique index)
+        // so it also fires where legacy duplicates kept the index off.
+        const other = await this.repository.findOtherByPhone(
+          normalized,
+          legacyPhoneForms(normalized),
+          actor.profileId,
+        );
+        if (other) {
+          throw new Error("This mobile number is already registered to another account.");
+        }
+        allowlisted.phone = normalized;
+        allowlisted.phone_normalized = normalized;
       } else {
         throw new Error("Enter a valid mobile number, for example 0300 1234567.");
       }

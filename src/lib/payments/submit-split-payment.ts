@@ -28,6 +28,9 @@ export function prepareSplitPayment(
   }
   const distributed = distributeSplitAllocations(amounts, allocations, currency);
   return rows.map((row, index) => {
+    if (row.accountId === "unselected") {
+      throw new Error(`Choose an account for split line ${index + 1}.`);
+    }
     if (row.error) throw new Error(`Split line ${index + 1}: ${row.error}`);
     if (row.accountId !== undefined && (row.selection?.paymentAccountId ?? "") !== row.accountId) {
       throw new Error(`The selected account on split line ${index + 1} has not been validated.`);

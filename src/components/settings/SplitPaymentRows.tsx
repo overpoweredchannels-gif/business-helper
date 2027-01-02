@@ -47,9 +47,27 @@ export function restoreSplitRow(row: StoredRow): SplitRow {
   return { id: row.id, amount: row.amount, accountId, selection, initialSelection: selection, error: null };
 }
 
+export const UNSELECTED_SPLIT_ACCOUNT = 'unselected';
+
+/** Live split warnings for the form: duplicate account lines and how
+ * the entered lines compare with the bill/payment total. Amounts are
+ * compared in minor units so 0.1 + 0.2 style drift never warns. */
+export function splitPaymentWarnings(rows: SplitRow[], totalAmount?: string) {
+  const accounts = rows.map(row => splitAccountId(row)).filter(id => id !== UNSELECTED_SPLIT_ACCOUNT);
+  const duplicateAccount = accounts.some((id, i) => accounts.indexOf(id) !== i);
+  const total = totalAmount !== undefined && /^\d{1,12}(\.\d{1,2})?$/.test(totalAmount.trim())
+    ? Math.round(Number(totalAmount) * 100) : null;
+  const entered = rows.reduce((sum, row) =>
+    /^\d{1,12}(\.\d{1,2})?$/.test(row.amount.trim()) ? sum + Math.round(Number(row.amount) * 100) : sum, 0);
+  const difference = total === null ? null : total - entered;
+  return { duplicateAccount, difference };
+}
+
 export function saleSplitParts(rows: SplitRow[], total: string, currency: Currency) {
   const check = validateSplitLines(total, rows.map(row => ({ booksAmount: row.amount })), currency);
-  const error = rows.find(row => row.error)?.error
+  const error = (rows.some(row => splitAccountId(row) === UNSELECTED_SPLIT_ACCOUNT)
+      ? 'Choose an account for every split line.' : null)
+    ?? rows.find(row => row.error)?.error
     ?? (rows.length < 2 || rows.length > 50 ? 'Enter between two and fifty payment lines.' : null)
     ?? (rows.some(row => !/^\d{1,12}(\.\d{1,2})?$/.test(row.amount)) ? 'Enter exact positive payment amounts.' : null)
     ?? ('error' in check ? check.error : null)
@@ -61,8 +79,14 @@ export function saleSplitParts(rows: SplitRow[], total: string, currency: Curren
   return { parts, error };
 }
 
-export function newSplitRow(amount = '', selection: PostingSelection | null = null): SplitRow {
-  return { id: crypto.randomUUID(), amount, selection, error: null, accountId: selection?.paymentAccountId ?? '', initialSelection: selection };
+export function newSplitRow(amount = '', selection: PostingSelection | null = null, accountId?: string): SplitRow {
+  return { id: crypto.randomUUID(), amount, selection, error: null, accountId: accountId ?? selection?.paymentAccountId ?? '', initialSelection: selection };
+}
+
+/** A fresh extra split line starts with NO account chosen (never a
+ * second silent Cash line); the user picks where that part went. */
+export function newUnselectedSplitRow(): SplitRow {
+  return newSplitRow('', null, UNSELECTED_SPLIT_ACCOUNT);
 }
 
 type Props = {
@@ -81,6 +105,9 @@ type Props = {
   buttons?: boolean;
   /** Wholesale POS: a row may be Credit (customer record, invoice ref). */
   includeCredit?: boolean;
+  /** Bill/payment total the lines must add up to, for the live
+   * remaining/over warning. Omit to hide the total warning. */
+  totalAmount?: string;
 };
 
 const control = 'min-h-11 w-full min-w-0 rounded border border-input bg-background px-2 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -91,7 +118,7 @@ export function patchSplitRow(rows: SplitRow[], id: string, patch: Partial<Split
   return rows.map((row) => (row.id === id ? { ...row, ...patch } : row));
 }
 
-export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false, includeCredit = false }: Props) {
+export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accountLabel, buttons = false, includeCredit = false, totalAmount }: Props) {
   const { t } = useRegional();
   const update = (id: string, patch: Partial<SplitRow>) =>
     onChange((current) => patchSplitRow(current, id, patch));
@@ -109,7 +136,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
   const pick = (row: SplitRow, accountId: string) => {
     if (accountId === splitAccountId(row)) return;
     update(row.id, { accountId, selection: null, initialSelection: null, method: undefined, label: undefined,
-      error: accountId ? t('settings.paAccountChecking') : null });
+      error: accountId && accountId !== UNSELECTED_SPLIT_ACCOUNT ? t('settings.paAccountChecking') : null });
   };
   const parsed = (row: SplitRow) => (selection: PostingSelection | null, error: string | null,
     account?: { accountType: string; displayName: string }) => {
@@ -123,6 +150,16 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
   return (
     <div className="flex flex-col gap-3">
       <span className="text-xs font-medium text-foreground/80">{t('settings.paSplitTitle')}</span>
+      {(() => {
+        const warnings = splitPaymentWarnings(rows, totalAmount);
+        const money = (minor: number) => `${booksCurrency} ${(Math.abs(minor) / 100).toFixed(2)}`;
+        return <>
+          {warnings.duplicateAccount && <p role="alert" data-split-duplicate-warning className="text-xs font-medium text-warning">{t('settings.paSplitDuplicate')}</p>}
+          {warnings.difference !== null && (warnings.difference === 0
+            ? <p role="status" data-split-total-status className="text-xs font-medium text-success">{t('settings.paSplitExact')}</p>
+            : <p role="alert" data-split-total-status className="text-xs font-medium text-warning">{t(warnings.difference > 0 ? 'settings.paSplitRemaining' : 'settings.paSplitOver').replace('{amount}', money(warnings.difference))}</p>)}
+        </>;
+      })()}
       {rows.map((row) => (
         <div key={row.id} data-split-row={row.id} className="grid gap-2 rounded border border-border p-3 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
           <label className="flex flex-col gap-1 text-xs text-foreground/80">
@@ -159,7 +196,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
               booksCurrency={booksCurrency}
               booksAmount={row.amount}
               label={accountLabel}
-              selectedKey={splitAccountId(row) || 'cash'}
+              selectedKey={splitAccountId(row) === UNSELECTED_SPLIT_ACCOUNT ? UNSELECTED_SPLIT_ACCOUNT : splitAccountId(row) || 'cash'}
               saved={row.initialSelection}
               onPick={(_kind, id) => pick(row, id)}
               onConfirm={() => {
@@ -226,7 +263,7 @@ export function SplitPaymentRows({ request, booksCurrency, rows, onChange, accou
         </div>
       ))}
       <div>
-        <button type="button" data-split-add-line disabled={rows.length >= 50} className={button} onKeyDown={buttons ? (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); document.querySelector<HTMLButtonElement>('[data-split-cancel]')?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); amounts[amounts.length - 1]?.focus(); } } : undefined} onClick={() => { const row = newSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
+        <button type="button" data-split-add-line disabled={rows.length >= 50} className={button} onKeyDown={buttons ? (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); document.querySelector<HTMLButtonElement>('[data-split-cancel]')?.focus(); } if (e.key === 'ArrowUp') { e.preventDefault(); const amounts = Array.from(document.querySelectorAll<HTMLInputElement>('[data-split-amount]')); amounts[amounts.length - 1]?.focus(); } } : undefined} onClick={() => { const row = newUnselectedSplitRow(); onChange((current) => [...current, row]); if (buttons) focusAmount(row.id); }}>
           {t('settings.paSplitAddLine')}
         </button>
       </div>

@@ -234,4 +234,24 @@ for (const graph of graphs) {
 assert.match(component, /data-deep-graph/, "graph cards rendered");
 assert.match(component, /data-graph-drilldown/, "click drill-down rendered");
 
+// --- Returns netting + zero-fill on daily P&L points ---
+const netPoints = buildDailyProfitLossPoints({
+  salesTransactions: [{ id: "s1", sale_date: "2027-01-01", total_amount: 1000 }],
+  salesItems: [{ sales_transaction_id: "s1", product_id: "p1", quantity: 10, selling_price: 100, discount: 0, purchase_price_snapshot: 60 }],
+  expenses: [],
+  products: [{ id: "p1" }],
+  returns: [{ id: "r1", sales_transaction_id: "s1", return_date: "2027-01-03" }],
+  returnItems: [{ sales_return_id: "r1", product_id: "p1", quantity: 2, unit_price: 100 }],
+  rangeStart: "2027-01-01",
+  rangeEnd: "2027-01-04",
+  cogsForLine: (item) => Number(item.quantity) * 60,
+});
+assert.deepEqual(netPoints.map((point) => point.date),
+  ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04"], "quiet days zero-filled in range");
+assert.equal(netPoints[1].revenue, 0);
+assert.equal(netPoints[2].revenue, -200, "return nets revenue on return date");
+assert.equal(netPoints[2].grossProfit, -80, "return nets profit, FIFO cost restored (200-120)");
+assert.equal(analyticsTotals(netPoints).revenue, 800, "totals net of returns");
+assert.equal(analyticsTotals(netPoints).grossProfit, 320);
+
 console.log("Analytics passed: Expenses-only sidebar, Analytics rename, day/month/year/season P&L trends, revenue/profit/sales metrics, missing-expenses gross warning, category/product/invoice/customer/staff dashboards, PDF rows, AI prep context (not connected).");
