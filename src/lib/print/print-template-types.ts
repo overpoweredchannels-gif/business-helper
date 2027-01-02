@@ -12,6 +12,11 @@
 
 export type PrintDocumentType = "sales_invoice" | "load_form" | "retail_receipt";
 
+/** Language printed on the counter receipt, independent of the app UI
+ * language. Absent on templates saved before this field existed; those
+ * receipts keep following the active UI language. */
+export type ReceiptLanguage = "en" | "ur" | "es" | "it";
+
 /** A single table column definition. */
 export interface PrintColumn {
   /** Stable key understood by the renderer for this doc type. */
@@ -68,6 +73,14 @@ export interface PrintTemplate {
 
   /** Thermal receipt paper width. Ignored for non-receipt documents. */
   receiptWidthMm?: 40 | 58 | 80;
+
+  /** Printed receipt language (retail_receipt only). Undefined follows
+   * the app UI language, preserving older saved templates. */
+  receiptLanguage?: ReceiptLanguage;
+
+  /** Business name printed on the receipt (retail_receipt only). Blank
+   * or absent uses the organization name from Business Settings. */
+  receiptBusinessName?: string;
 
   /**
    * Document paper for invoice and load-form templates: "a3" / "a4"

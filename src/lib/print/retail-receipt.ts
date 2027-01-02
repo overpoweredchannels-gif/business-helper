@@ -3,9 +3,10 @@ import type { AtomicSaleInput } from "@/lib/sales/atomic-sale-client";
 import { invoicePaymentText } from "@/lib/payments/invoice-payment-parts";
 import { formatDate, formatBooksMoney } from "@/lib/tradeos/formatters";
 import { calendarDateOf } from "@/lib/regional/dates";
+import { translate } from "@/lib/regional/messages";
 import { DEFAULT_PRINT_TEMPLATES } from "./default-templates";
 import { invoiceFooterHtml } from "./invoice-footer";
-import { THERMAL_PRINTABLE_WIDTH_MM, type PrintColumn, type PrintTemplate } from "./print-template-types";
+import { THERMAL_PRINTABLE_WIDTH_MM, type PrintColumn, type PrintTemplate, type ReceiptLanguage } from "./print-template-types";
 
 export type ReceiptLine = {
   name: string;
@@ -14,6 +15,16 @@ export type ReceiptLine = {
   price: string;
   discount: string;
   bonus?: string;
+};
+
+/** Customer credit snapshot printed under the sale totals. `previousRemaining`
+ * is what the named customer still owed before this sale,
+ * `currentCreditAdded` is the unpaid part of this sale, and
+ * `totalRemaining` is their sum. Walk-in receipts never carry one. */
+export type ReceiptCreditBalance = {
+  previousRemaining: number;
+  currentCreditAdded: number;
+  totalRemaining: number;
 };
 
 export type Receipt = {
@@ -38,6 +49,9 @@ export type Receipt = {
   /** Free-text sale note, printed on the receipt when present. */
   notes?: string | null;
   paymentBreakdown?: string;
+  /** Credit snapshot for a named customer; null/absent hides the section
+   * (walk-in, or no previous credit and nothing unpaid on this sale). */
+  creditBalance?: ReceiptCreditBalance | null;
   /**
    * Slice S2 (desktop only): the "Pending sync" label for a provisional
    * receipt, printed under the invoice number. Set only when `number` is
@@ -64,6 +78,11 @@ export type ReceiptSummaryLabels = {
   tendered: string;
   changeDue: string;
   paidByCard: string;
+  /** Credit-balance row labels. Optional so older callers keep compiling;
+   * renderers fall back to the English defaults. */
+  previousCredit?: string;
+  currentCreditAdded?: string;
+  totalCreditRemaining?: string;
 };
 
 export const defaultReceiptSummaryLabels: ReceiptSummaryLabels = {
@@ -76,6 +95,9 @@ export const defaultReceiptSummaryLabels: ReceiptSummaryLabels = {
   tendered: "Tendered",
   changeDue: "Change due",
   paidByCard: "Paid by card",
+  previousCredit: "Previous credit remaining",
+  currentCreditAdded: "Credit added this sale",
+  totalCreditRemaining: "Total credit remaining",
 };
 
 type AtomicSaleReceiptResult = {
@@ -120,6 +142,42 @@ export function getReceiptSummaryRows(receipt: Receipt, labels: ReceiptSummaryLa
     rows.push({ key: "paidByCard", label: labels.paidByCard, amount: receipt.total });
   }
   return rows;
+}
+
+/** Normalize a credit snapshot for printing: amounts are clamped to
+ * non-negative money, the total is always previous + current (never a
+ * caller-supplied figure that could disagree with its own rows), and the
+ * section disappears entirely when nothing was owed before and nothing
+ * is unpaid on this sale. The seeded walk-in customer never shows one. */
+export function normalizeReceiptCreditBalance(
+  input: ReceiptCreditBalance | null | undefined,
+  customer?: string,
+): ReceiptCreditBalance | null {
+  if (!input || customer === SEEDED_WALK_IN_CUSTOMER_NAME) return null;
+  const clean = (value: number) => (Number.isFinite(value) ? Math.max(0, roundMoney(value)) : 0);
+  const previousRemaining = clean(input.previousRemaining);
+  const currentCreditAdded = clean(input.currentCreditAdded);
+  if (previousRemaining <= 0 && currentCreditAdded <= 0) return null;
+  return {
+    previousRemaining,
+    currentCreditAdded,
+    totalRemaining: roundMoney(previousRemaining + currentCreditAdded),
+  };
+}
+
+/** The three credit rows, shared by preview and print so they cannot
+ * disagree. Empty when the receipt has no credit to show. */
+export function getReceiptCreditRows(
+  receipt: Receipt,
+  labels: ReceiptSummaryLabels = defaultReceiptSummaryLabels,
+): ReceiptSummaryRow[] {
+  const credit = normalizeReceiptCreditBalance(receipt.creditBalance, receipt.customer);
+  if (!credit) return [];
+  return [
+    { key: "previousCredit", label: labels.previousCredit ?? defaultReceiptSummaryLabels.previousCredit!, amount: credit.previousRemaining },
+    { key: "currentCreditAdded", label: labels.currentCreditAdded ?? defaultReceiptSummaryLabels.currentCreditAdded!, amount: credit.currentCreditAdded },
+    { key: "totalCreditRemaining", label: labels.totalCreditRemaining ?? defaultReceiptSummaryLabels.totalCreditRemaining!, amount: credit.totalRemaining },
+  ];
 }
 
 /** Normalize any stored paper-width value. A stored 40 stays 40 and a
@@ -187,6 +245,10 @@ export type ReceiptChromeLabels = {
   /** Label for the sale-note line on the receipt ("Notes"). Optional so
    * older callers keep compiling; renderers fall back to "Notes". */
   notesLabel?: string;
+  /** Heading over the credit-balance rows. Optional for older callers. */
+  creditHeading?: string;
+  /** Word after a bonus quantity ("+ 1 Pcs bonus"). Optional. */
+  bonusLabel?: string;
   columns: Partial<Record<string, string>>;
 };
 
@@ -195,7 +257,10 @@ export const defaultReceiptChromeLabels: ReceiptChromeLabels = {
   dateLabel: "Date",
   footnote: "Thank you for your business.",
   walkInCustomer: SEEDED_WALK_IN_CUSTOMER_NAME,
-  columns: { product: "Item", quantity: "Qty", price: "Rate", total: "Amount" },
+  notesLabel: "Notes",
+  creditHeading: "Customer credit balance",
+  bonusLabel: "bonus",
+  columns: { product: "Item", quantity: "Qty", price: "Rate", discount: "Discount", bonus: "Bonus", total: "Amount" },
 };
 
 export type ResolvedReceiptChrome = {
@@ -215,9 +280,14 @@ export function resolveReceiptChrome(template: PrintTemplate, chrome: ReceiptChr
     dateLabel: template.header.dateLabel === shipped.header.dateLabel ? chrome.dateLabel : template.header.dateLabel,
     footnoteText: template.footer.footnoteText === shipped.footer.footnoteText ? chrome.footnote : template.footer.footnoteText,
     columns: template.columns.labels.map(column => {
-      const shippedColumn = shipped.columns.labels.find(candidate => candidate.key === column.key);
+      // Shipped English defaults, including the palette-only Discount /
+      // Bonus columns the default template does not carry. A label still
+      // equal to its shipped default localizes; a renamed label is the
+      // owner's own text and prints verbatim in every language.
+      const shippedLabel = shipped.columns.labels.find(candidate => candidate.key === column.key)?.label
+        ?? defaultReceiptChromeLabels.columns[column.key];
       const localized = chrome.columns[column.key];
-      return shippedColumn && localized && column.label === shippedColumn.label ? { ...column, label: localized } : column;
+      return shippedLabel && localized && column.label === shippedLabel ? { ...column, label: localized } : column;
     }),
   };
 }
@@ -241,9 +311,91 @@ export function resolveReceiptCustomerName(customer: string, chrome: ReceiptChro
   return customer === SEEDED_WALK_IN_CUSTOMER_NAME ? chrome.walkInCustomer : customer;
 }
 
+const RECEIPT_LANGUAGES: ReceiptLanguage[] = ["en", "ur", "es", "it"];
+
+/** The template's chosen receipt language, or undefined when the template
+ * predates the field / holds an unknown value (follow the UI language). */
+export function resolveReceiptLanguage(template: PrintTemplate): ReceiptLanguage | undefined {
+  return RECEIPT_LANGUAGES.includes(template.receiptLanguage as ReceiptLanguage)
+    ? template.receiptLanguage
+    : undefined;
+}
+
+/** Every printed label in one receipt language, from the same message
+ * catalogue the app UI uses — so an Urdu receipt reads exactly like the
+ * Urdu app, in Urdu script, whatever language the cashier's screen is in. */
+export function receiptLabelsForLanguage(language: ReceiptLanguage): {
+  summary: ReceiptSummaryLabels;
+  chrome: ReceiptChromeLabels;
+} {
+  const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
+  return {
+    summary: {
+      itemsSubtotal: t("receipt.itemsSubtotal"),
+      lineDiscounts: t("sell.lineDiscounts"),
+      subtotal: t("common.subtotal"),
+      invoiceDiscount: t("sell.invoiceDiscountRow"),
+      tax: `${t("common.tax")} ({rate}%)`,
+      total: t("common.total"),
+      tendered: t("receipt.tendered"),
+      changeDue: t("receipt.changeDue"),
+      paidByCard: t("receipt.paidByCard"),
+      previousCredit: t("receipt.previousCredit"),
+      currentCreditAdded: t("receipt.currentCreditAdded"),
+      totalCreditRemaining: t("receipt.totalCreditRemaining"),
+    },
+    chrome: {
+      heading: t("receipt.heading"),
+      dateLabel: t("receipt.dateLabel"),
+      footnote: t("receipt.footnote"),
+      walkInCustomer: t("receipt.walkInCustomer"),
+      notesLabel: t("sell.notesLabel"),
+      creditHeading: t("receipt.creditBalance"),
+      bonusLabel: t("hist.bonusHeader"),
+      columns: {
+        product: t("receipt.columnItem"),
+        quantity: t("receipt.columnQty"),
+        price: t("receipt.columnRate"),
+        discount: t("common.discount"),
+        bonus: t("hist.bonusHeader"),
+        total: t("receipt.columnAmount"),
+      },
+    },
+  };
+}
+
+/** Labels for one render: a template with a chosen receipt language
+ * prints in that language; otherwise the caller's UI-language labels
+ * stand, exactly as receipts behaved before the field existed. */
+export function resolveReceiptTemplateLabels(
+  template: PrintTemplate,
+  summary: ReceiptSummaryLabels,
+  chrome: ReceiptChromeLabels,
+): { language: ReceiptLanguage | undefined; summary: ReceiptSummaryLabels; chrome: ReceiptChromeLabels } {
+  const language = resolveReceiptLanguage(template);
+  if (!language) return { language, summary, chrome };
+  const localized = receiptLabelsForLanguage(language);
+  return { language, summary: localized.summary, chrome: localized.chrome };
+}
+
+/** Business name to print: the template's own name when the owner set
+ * one in Customize receipt, else the organization name on the receipt. */
+export function resolveReceiptBusinessName(receipt: Receipt, template: PrintTemplate): string {
+  return template.receiptBusinessName?.trim() || receipt.business;
+}
+
+/** Font stack for one render. Urdu labels need an Arabic-script fallback
+ * behind whichever Latin font the owner picked, or thermal printers and
+ * some browsers render boxes instead of Urdu. */
+export function resolveReceiptFontFamily(template: PrintTemplate): string {
+  return resolveReceiptLanguage(template) === "ur"
+    ? `${template.fontFamily}, 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', Tahoma, sans-serif`
+    : template.fontFamily;
+}
+
 export function buildAtomicSaleReceipt(
   result: AtomicSaleReceiptResult,
-  details: { scope: string; business: string; fallbackDate: string; fallbackPayment: string; customerWhatsapp?: string | null; customerPhone?: string | null },
+  details: { scope: string; business: string; fallbackDate: string; fallbackPayment: string; customerWhatsapp?: string | null; customerPhone?: string | null; creditBalance?: ReceiptCreditBalance | null },
 ): Receipt {
   const transaction = result.transaction;
   const lines: ReceiptLine[] = result.items.map(item => ({
@@ -291,6 +443,7 @@ export function buildAtomicSaleReceipt(
     // arrives here with no extra select once the RPC stores it.
     notes: typeof transaction.notes === "string" ? transaction.notes.trim() : null,
     paymentBreakdown: invoicePaymentText(transaction.split_tender),
+    creditBalance: normalizeReceiptCreditBalance(details.creditBalance, result.customer_name || "Customer"),
     lines,
   };
 }
@@ -316,6 +469,7 @@ export function buildOfflineSaleReceipt(
     customerName: string;
     customerWhatsapp?: string | null;
     customerPhone?: string | null;
+    creditBalance?: ReceiptCreditBalance | null;
     productById: (id: string) => { name: string; unit_type: string | null; subunit_type?: string | null } | undefined;
   },
 ): Receipt {
@@ -357,6 +511,7 @@ export function buildOfflineSaleReceipt(
     payment: input.payment_type,
     notes: typeof input.notes === "string" ? input.notes.trim() : null,
     paymentBreakdown: invoicePaymentText(input.payment_parts),
+    creditBalance: normalizeReceiptCreditBalance(details.creditBalance, details.customerName),
     lines,
   };
 }
@@ -365,10 +520,13 @@ export function buildOfflineSaleReceipt(
  * mid-number, so their cells are marked `num` (white-space:nowrap). */
 const NUMERIC_COLUMN_KEYS = new Set(["quantity", "price", "discount", "total"]);
 
-export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTemplate, labels: ReceiptSummaryLabels = defaultReceiptSummaryLabels, chrome: ReceiptChromeLabels = defaultReceiptChromeLabels, saleFooterText?: string | null): string {
+export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTemplate, uiLabels: ReceiptSummaryLabels = defaultReceiptSummaryLabels, uiChrome: ReceiptChromeLabels = defaultReceiptChromeLabels, saleFooterText?: string | null): string {
   const width = getReceiptWidthMm(template);
   const contentWidth = getReceiptPrintableWidthMm(template);
+  // A chosen receipt language wins over the cashier's UI language.
+  const { language, summary: labels, chrome } = resolveReceiptTemplateLabels(template, uiLabels, uiChrome);
   const resolved = resolveReceiptChrome(template, chrome);
+  const businessName = resolveReceiptBusinessName(receipt, template);
   // Narrow profiles are tight: shave the items-table type so the columns
   // keep air at printable width (58mm one step, 40mm a step further).
   const shrink = width === 40 ? 0.85 : width === 58 ? 0.9 : 1;
@@ -397,7 +555,7 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
       // second line under the product name, so a long unit word can never
       // wrap mid-word beneath the numeral in the narrow Qty column.
       const content = column.key === "product"
-        ? `${escapeHtml(line.name)}${line.unit ? `<span class="line-unit">${escapeHtml(line.unit)}</span>` : ""}${Number(line.bonus) > 0 && !resolved.columns.some(c => c.key === "bonus") ? `<span class="line-unit">+ ${escapeHtml(String(line.bonus))} ${escapeHtml(line.unit)} bonus</span>` : ""}`
+        ? `${escapeHtml(line.name)}${line.unit ? `<span class="line-unit">${escapeHtml(line.unit)}</span>` : ""}${Number(line.bonus) > 0 && !resolved.columns.some(c => c.key === "bonus") ? `<span class="line-unit">+ ${escapeHtml(String(line.bonus))} ${escapeHtml(line.unit)} ${escapeHtml(chrome.bonusLabel ?? "bonus")}</span>` : ""}`
         : escapeHtml(values[column.key] ?? "");
       return `<td${NUMERIC_COLUMN_KEYS.has(column.key) ? ` class="num"` : ""} style="font-size:${rowSizePx}px">${content}</td>`;
     }).join("")}</tr>`;
@@ -421,26 +579,37 @@ export function buildPrintableReceiptHtml(receipt: Receipt, template: PrintTempl
   const summary = summaryRows.map(row =>
     `<div class="summary-row${row.key === "total" ? " grand-total" : ""}"><span>${escapeHtml(row.label)}</span><strong>${formatBooksMoney(roundMoney(row.amount))}</strong></div>`,
   ).join("");
-  const orgName = template.header.showOrgName
-    ? `<h1>${escapeHtml(receipt.business)}</h1>`
+  // Customer credit (TezPOS/Hike style): previous remaining + credit added
+  // on this sale + total remaining, only for a named customer who owes.
+  const creditRows = getReceiptCreditRows(receipt, labels);
+  const creditSection = creditRows.length
+    ? `<div class="credit"><div class="credit-heading">${escapeHtml(chrome.creditHeading ?? "Customer credit balance")}</div>${creditRows.map(row =>
+        `<div class="summary-row${row.key === "totalCreditRemaining" ? " credit-total" : ""}"><span>${escapeHtml(row.label)}</span><strong>${formatBooksMoney(roundMoney(row.amount))}</strong></div>`,
+      ).join("")}</div>`
     : "";
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(`${receipt.business} - ${receipt.number}`)}</title><style>
+  const orgName = template.header.showOrgName
+    ? `<h1>${escapeHtml(businessName)}</h1>`
+    : "";
+  return `<!doctype html><html${language ? ` lang="${language}" dir="${language === "ur" ? "rtl" : "ltr"}"` : ""}><head><meta charset="utf-8"><title>${escapeHtml(`${businessName} - ${receipt.number}`)}</title><style>
     @page{size:${width}mm auto;margin:0}
     *,*::before,*::after{box-sizing:border-box}
     html{margin:0;padding:0;width:${width}mm;max-width:${width}mm}
-    body{width:${contentWidth}mm;max-width:${contentWidth}mm;margin:0 auto;padding:2mm;font-family:${template.fontFamily};font-size:${rowSizePx}px;color:${template.page.ink};background:${template.page.background};overflow-wrap:anywhere;word-break:normal}
+    body{width:${contentWidth}mm;max-width:${contentWidth}mm;margin:0 auto;padding:2mm;font-family:${resolveReceiptFontFamily(template)};font-size:${rowSizePx}px;color:${template.page.ink};background:${template.page.background};overflow-wrap:anywhere;word-break:normal}
     h1{font-size:${template.header.orgNameSizePx}px;margin:0 0 2mm;overflow-wrap:anywhere}
     h2{font-size:${template.header.headingSizePx}px;margin:1mm 0;overflow-wrap:anywhere}
     p{font-size:${template.header.metaSizePx}px;margin:1mm 0;overflow-wrap:anywhere}
     table{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:2mm}
-    th,td{border-top:1px solid ${template.page.rule};padding:1mm 0.5mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:normal}
+    th,td{border-top:1px solid ${template.page.rule};padding:1mm 0.5mm;text-align:start;vertical-align:top;overflow-wrap:anywhere;word-break:normal}
     th.num,td.num{white-space:nowrap;overflow-wrap:normal}
     .line-unit{display:block;font-size:${Math.max(8, rowSizePx - 1)}px;opacity:0.75}
     .summary{border-top:1px solid ${template.page.rule};margin-top:2mm;padding-top:1mm;font-size:${template.footer.labelSizePx}px}
     .summary-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:1mm;margin:0.5mm 0}
-    .summary-row span{overflow-wrap:anywhere}.summary-row strong{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}
+    .summary-row span{overflow-wrap:anywhere}.summary-row strong{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap;overflow-wrap:normal}
     .grand-total{border-top:1px solid ${template.page.rule};padding-top:1mm;font-size:${template.footer.valueSizePx}px}
+    .credit{border-top:1px dashed ${template.page.rule};margin-top:2mm;padding-top:1mm;font-size:${template.footer.labelSizePx}px}
+    .credit-heading{font-weight:700;margin:0.5mm 0}
+    .credit-total{border-top:1px solid ${template.page.rule};padding-top:1mm;font-size:${template.footer.valueSizePx}px}
     .footer{border-top:1px solid ${template.page.rule};margin-top:2mm;padding-top:1mm;font-size:${template.footer.footnoteSizePx}px}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${invoiceFooterHtml("sale", resolveReceiptFooterText(saleFooterText, resolved.footnoteText), template.footer.showFootnote)}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
+  </style></head><body data-receipt-paper-width="${width}mm" data-receipt-content-width="${contentWidth}mm">${template.header.showOrgName && template.header.orgNamePosition === "top" ? orgName : ""}<h2>${escapeHtml(resolved.headingText)}</h2><p>${meta}</p>${provisionalLine}${paymentLine}${notesLine}${width === 40 ? stackedRows : `<table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>`}<div class="summary">${summary}</div>${creditSection}${invoiceFooterHtml("sale", resolveReceiptFooterText(saleFooterText, resolved.footnoteText), template.footer.showFootnote)}${template.header.showOrgName && template.header.orgNamePosition === "bottom" ? orgName : ""}</body></html>`;
 }

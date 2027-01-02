@@ -99,6 +99,21 @@ export function SalesInvoiceDocument({ doc, template, rangeLabel = "", saleFoote
 
   const rows = Math.max(partyLines.length, rightLines.length);
 
+  // Totals footing: doc.grand_total is the payable already — stored
+  // total_amount is after the invoice discount and includes tax
+  // (calculateSaleAmounts.total). The old footer treated it as a
+  // pre-discount/pre-tax subtotal and applied both again, so a payable
+  // of 25,725 (tax 725) previewed a Net Total of 26,450 and labelled the
+  // tax row with the net label. Derive the subtotal so the printed rows
+  // always foot: Subtotal - Discount + Tax = Net Total (payable).
+  const subtotal = doc.grand_total + doc.discount_total - doc.tax_total;
+  // Show the rate only when it really is the percent that produced the
+  // tax amount; a flat Total Bill Tax stores its amount in tax_rate, and
+  // printing that as a percent would be wrong.
+  const taxRateIsPercent =
+    doc.tax_rate > 0 &&
+    Math.abs((subtotal - doc.discount_total) * doc.tax_rate / 100 - doc.tax_total) < 0.51;
+
   return (
     <div
       className="sales-invoice-doc"
@@ -313,10 +328,10 @@ export function SalesInvoiceDocument({ doc, template, rangeLabel = "", saleFoote
               }}
             >
               <span>
-                {footer.totalLabel}
+                Subtotal
                 {footer.valueSuffix}
               </span>
-              <span>{fmt(doc.grand_total)}</span>
+              <span>{fmt(subtotal)}</span>
             </div>
             {doc.discount_total > 0 && (
               <div
@@ -332,7 +347,7 @@ export function SalesInvoiceDocument({ doc, template, rangeLabel = "", saleFoote
                   {footer.bonusLabel}
                   {footer.valueSuffix}
                 </span>
-                <span>{fmt(doc.discount_total)}</span>
+                <span>-{fmt(doc.discount_total)}</span>
               </div>
             )}
             {doc.tax_total > 0 && (
@@ -346,10 +361,10 @@ export function SalesInvoiceDocument({ doc, template, rangeLabel = "", saleFoote
                 }}
               >
                 <span>
-                  {footer.netLabel} ({doc.tax_rate}%)
+                  Tax{taxRateIsPercent ? ` (${doc.tax_rate}%)` : ""}
                   {footer.valueSuffix}
                 </span>
-                <span>{fmt(doc.tax_total)}</span>
+                <span>+{fmt(doc.tax_total)}</span>
               </div>
             )}
             <div style={{ borderTop: rule, marginTop: 2, paddingTop: 2 }}>
@@ -361,8 +376,8 @@ export function SalesInvoiceDocument({ doc, template, rangeLabel = "", saleFoote
                   fontWeight: 700,
                 }}
               >
-                <span>Net Total{footer.valueSuffix}</span>
-                <span>{fmt(doc.grand_total - doc.discount_total + doc.tax_total)}</span>
+                <span>{footer.netLabel}{footer.valueSuffix}</span>
+                <span>{fmt(doc.grand_total)}</span>
               </div>
             </div>
           </div>

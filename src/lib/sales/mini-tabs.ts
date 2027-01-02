@@ -226,3 +226,25 @@ export function restampEmptyMiniTabs(
   });
   return { tabs: healed, restamped };
 }
+
+/**
+ * Heal empty tabs restored on a later day: an empty tab holds no sale,
+ * so its stored date is just the day it was created — restoring it
+ * tomorrow made a fresh wholesale sale default to yesterday. Empty
+ * tabs re-date to today; a tab with lines keeps its date exactly (an
+ * in-progress backdated sale must never move silently).
+ */
+export function redateEmptyMiniTabs(
+  tabs: MiniTab[],
+  today: string,
+): { tabs: MiniTab[]; redated: boolean } {
+  let redated = false;
+  const healed = tabs.map((tab) => {
+    if (tab.sale.lines.length === 0 && tab.sale.date !== today) {
+      redated = true;
+      return { ...tab, sale: { ...tab.sale, date: today } };
+    }
+    return tab;
+  });
+  return { tabs: healed, redated };
+}

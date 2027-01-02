@@ -37,6 +37,7 @@ import {
   miniTabsStorageKey,
   newMiniTab as createMiniTab,
   restampEmptyMiniTabs,
+  redateEmptyMiniTabs,
   type MiniTab,
   type MiniTabsStore,
 } from "@/lib/sales/mini-tabs";
@@ -5464,6 +5465,22 @@ export default function Home() {
           const invoiceNumber = String(transaction.invoice_number ?? "");
           if (quickSaleMode) {
             const recoveredCustomer = customers.find((c) => String(c.id) === String(transaction.customer_id));
+            // Credit snapshot for the recovered receipt: the balance
+            // timeline already knows what this customer owed before this
+            // invoice and after it; a cash/card recovery only shows the
+            // credit they still owe from earlier invoices. Walk-in: none.
+            const recoveredIsWalkIn = !recoveredCustomer
+              || String(transaction.customer_id) === String(walkInCustomerId.current)
+              || recoveredCustomer.customer_name === WALK_IN_CUSTOMER_NAME;
+            const recoveredTimeline = creditBalanceTimelineByTransaction[String(transaction.id)];
+            const recoveredPrevious = recoveredTimeline?.previous ?? salesTransactions
+              .filter((tx) => String(tx.customer_id) === String(transaction.customer_id) && tx.payment_type === "credit" && String(tx.id) !== String(transaction.id))
+              .reduce((sum, tx) => sum + Math.max(0, creditAllocationByTransaction[tx.id]?.remainingUnpaidAmount ?? 0), 0);
+            const recoveredCurrent = recoveredTimeline
+              ? Math.max(0, recoveredTimeline.next - recoveredTimeline.previous)
+              : transaction.payment_type === "credit"
+                ? Math.max(0, Number(transaction.total_amount || 0) - (explicitAllocatedAmountsBySalesTransaction[String(transaction.id)] ?? 0))
+                : 0;
           setLastPOSReceipt(buildAtomicSaleReceipt(recovered.result, {
               scope: pendingScope,
               business: currentOrganization?.name || "Aankh",
@@ -5471,6 +5488,11 @@ export default function Home() {
               fallbackPayment: salesPaymentType,
               customerWhatsapp: recoveredCustomer?.whatsapp ?? null,
               customerPhone: recoveredCustomer?.phone ?? null,
+              creditBalance: recoveredIsWalkIn ? null : {
+                previousRemaining: recoveredPrevious,
+                currentCreditAdded: recoveredCurrent,
+                totalRemaining: recoveredPrevious + recoveredCurrent,
+              },
             }));
           }
           setSalesError(null);
@@ -5750,6 +5772,25 @@ export default function Home() {
       }
     }
 
+    // Receipt credit snapshot (previous + this sale's unpaid part =
+    // total remaining), captured BEFORE the sale saves so "previous" is
+    // the balance the customer walked in with. Split sales: only the
+    // Credit rows are unpaid. Plain credit: the whole total. Cash/card:
+    // nothing added, but earlier credit still shows. Walk-in: hidden.
+    const receiptIsWalkInCustomer = !selectedSalesCustomer
+      || selectedCustomerIdForSale === walkInCustomerId.current
+      || selectedSalesCustomer.customer_name === WALK_IN_CUSTOMER_NAME;
+    const receiptCurrentCreditAdded = saleSplitRows
+      ? splitCreditAmount
+      : salesPaymentType === "credit"
+        ? Math.max(0, currentSalesInvoiceTotal ?? 0)
+        : 0;
+    const receiptCreditBalance = receiptIsWalkInCustomer ? null : {
+      previousRemaining: selectedCustomerOutstandingBalance,
+      currentCreditAdded: receiptCurrentCreditAdded,
+      totalRemaining: selectedCustomerOutstandingBalance + receiptCurrentCreditAdded,
+    };
+
     // Staff creating a sale invoice go through the draft approval
     // pipeline (pending_approval + owner notification) so the owner can
     // approve/reject before it becomes a confirmed invoice — unless the
@@ -5910,6 +5951,7 @@ export default function Home() {
           customerName: queuedCustomer?.customer_name ?? SEEDED_WALK_IN_CUSTOMER_NAME,
           customerWhatsapp: queuedCustomer?.whatsapp ?? null,
           customerPhone: queuedCustomer?.phone ?? null,
+          creditBalance: receiptCreditBalance,
           productById: (id) => products.find((p) => String(p.id) === id),
         }));
         if (saved.confirmedCount > 0) {
@@ -5973,6 +6015,7 @@ export default function Home() {
         fallbackPayment: salesPaymentType,
         customerWhatsapp: saleCustomer?.whatsapp ?? null,
         customerPhone: saleCustomer?.phone ?? null,
+        creditBalance: receiptCreditBalance,
       }));
       if (previousPendingConfirmed) {
         setSalesMessage(t('page.earlierSaleConfirmed').replace('{number}', invoiceNumber) + (result.accountWarning ? " " + t('settings.paAttachWarning') : ""));
@@ -8747,7 +8790,7 @@ export default function Home() {
     // Fixed sample date: template previews use static sample data, never a
     // live clock call during render.
     date: "29-Oct-2026",
-    customer: "Walk-in customer",
+    customer: "Sample Customer",
     lineSubtotal: 300,
     lineDiscount: 0,
     subtotal: 300,
@@ -8758,6 +8801,9 @@ export default function Home() {
     received: 500,
     change: 200,
     payment: "cash",
+    // Sample credit so the customizer preview shows the previous /
+    // added / total-remaining rows exactly as a credit customer sees them.
+    creditBalance: { previousRemaining: 700, currentCreditAdded: 0, totalRemaining: 700 },
     lines: [
       { name: "Sample Product A", quantity: "2", unit: "Pcs", price: "100", discount: "0" },
       { name: "Sample Product B", quantity: "1", unit: "Pcs", price: "100", discount: "0" },
@@ -9102,9 +9148,12 @@ export default function Home() {
       const tab = createMiniTab(currentCounterSale(), getActiveBooksCurrency());
       store = { tabs: [tab], activeId: tab.id };
     } else {
-      // Heal empty tabs stamped before the fix (see restampEmptyMiniTabs).
+      // Heal empty tabs stamped before the fix (see restampEmptyMiniTabs),
+      // and re-date empty tabs restored on a later day so a fresh sale
+      // defaults to today, not the day the tab was created.
       const healed = restampEmptyMiniTabs(store.tabs, getActiveBooksCurrency());
-      if (healed.restamped) store = { ...store, tabs: healed.tabs };
+      const redated = redateEmptyMiniTabs(healed.tabs, toDateInputValue(new Date()));
+      if (healed.restamped || redated.redated) store = { ...store, tabs: redated.tabs };
     }
     try {
       window.localStorage.setItem(key, JSON.stringify(store));
@@ -16142,7 +16191,11 @@ export default function Home() {
   );
   const todayTransactionIds = new Set(todayTransactions.map((tx) => tx.id));
   const todaySalesItems = salesItems.filter((item) => todayTransactionIds.has(item.sales_transaction_id));
-  // Shared consistent calculation: today net of returns, excl. tax.
+  // Shared consistent calculation. The Today's Sales KPI is on the same
+  // basis as the invoice a customer pays: grand total incl. tax, minus
+  // today's returns (netSalesInclTax). It used netRevenueExclTax, so a
+  // 25,725 invoice (25,000 + 725 tax) showed as 25,000 on the dashboard
+  // with no label explaining the difference. Profit/P&L stay excl. tax.
   const todaySummary = summarizeSales({
     transactions: todayTransactions as unknown as Record<string, unknown>[],
     items: todaySalesItems as unknown as Record<string, unknown>[],
@@ -16151,7 +16204,7 @@ export default function Home() {
     lineCogs: (item) => fifoLineCogs(item,
       products.find((pr) => String(pr.id) === String(item.product_id))),
   });
-  const todaySalesAmount = todaySummary.netRevenueExclTax;
+  const todaySalesAmount = todaySummary.netSalesInclTax;
   // Today's Profit uses the same honest split as BI (salesLineTotals): only
   // lines with a known cost contribute profit (costedRevenue - knownCogs).
   // Lines with an unknown cost (no purchase snapshot and no last purchase
@@ -23242,6 +23295,12 @@ export default function Home() {
   // Home renders both before and after authentication, so its hooks must be
   // called in the same order for every auth state.
   const canViewProducts = Boolean(currentUser && canAccessSection("products"));
+  // Invoice Generator is a Sales sub-page, not a navigation section, so
+  // page search never found it. It is suggested (and opened) only when
+  // the user may actually use that sales tool.
+  const canUseInvoiceGenerator = Boolean(
+    currentUser && canAccessSection("sales") && canUseSalesTool("invoices"),
+  );
   const handleGlobalSearchChange = useCallback(
     (query: string) => {
       const q = query.trim().replace(/&/g, " and ");
@@ -23259,6 +23318,21 @@ export default function Home() {
         q,
         (suggestion) => ({ name: suggestion.label }),
       );
+      const invoiceGeneratorResults = !canUseInvoiceGenerator
+        ? []
+        : rankSearchResultsWithTiers(
+            [{
+              id: "sales-tool-invoices",
+              label: t('sell.tabInvoiceGenerator'),
+              detail: navigationLabel("sales", "Sales", language),
+              section: "sales",
+              type: "action" as const,
+              recordId: "sales-tool:invoices",
+            }],
+            q,
+            // Match the English name in every language too.
+            (suggestion) => ({ name: suggestion.label, brandName: "Invoice Generator print invoices" }),
+          );
       // Centralized permission gate: product names, their SKU/price details,
       // and the Products destination are suggested only when the user may
       // open the Products section. Nothing here expands permissions.
@@ -23318,12 +23392,15 @@ export default function Home() {
         }));
       return orderCrossTypeSuggestions([
         ...sectionResults.map(({ item, rank }) => ({ ...item, tier: rank, kind: "section" as const })),
+        ...invoiceGeneratorResults.map(({ item, rank }) => ({ ...item, tier: rank, kind: "section" as const })),
         ...productResults,
         ...returnResults,
         ...invoiceResults,
       ]).slice(0, 8);
     },
-    [visibleNavigationItems, products, productSuggestionData, canViewProducts, language, salesReturns, salesTransactions, customers],
+    // t() follows `language`, already a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [visibleNavigationItems, products, productSuggestionData, canViewProducts, canUseInvoiceGenerator, language, salesReturns, salesTransactions, customers],
   );
 
   if (!currentUser) {
@@ -23612,6 +23689,10 @@ export default function Home() {
   const handleGlobalSearchSubmit = (query: string, prefill?: string, recordId?: string) => {
     const q = query.toLowerCase().replace(/&/g, " and ");
     if (["returns", "sales returns", "refund"].includes(q.trim())) { setSalesTab("returns"); handleSectionChange("sales"); return; }
+    if (recordId === "sales-tool:invoices" || ["invoice generator", "invoice print", "print invoices"].includes(q.trim())) {
+      if (canUseInvoiceGenerator) { setSalesTab("invoices"); handleSectionChange("sales"); }
+      return;
+    }
     const match = visibleNavigationItems.find((item) => {
       const label = navigationLabel(item.id, item.label, language).toLowerCase().replace(/&/g, " and ");
       return label.includes(q) || item.label.toLowerCase().replace(/&/g, " and ").includes(q) || item.id.replace(/-/g, " ").includes(q);
@@ -23750,7 +23831,7 @@ export default function Home() {
           selfEmployee.status === "active" && selfEmployee.is_active !== false
         )}
         activeSection={aiConsolidatedSections.includes(activeSection as typeof aiConsolidatedSections[number]) || activeSection === "ai-business-query" ? "ai-assistant" : activeSection}
-        onSectionChange={(id, q) => { if (id === "sales" && q && /return|refund|srn/i.test(q)) setSalesTab("returns"); handleSectionChange(id); }}
+        onSectionChange={(id, q) => { if (id === "sales" && q && /invoice generator|invoice print|print invoices/i.test(q)) setSalesTab("invoices"); else if (id === "sales" && q && /return|refund|srn/i.test(q)) setSalesTab("returns"); handleSectionChange(id); }}
         organizationName={organizationDisplayName}
         userName={workspaceUserName}
         onLogout={handleLogout}
@@ -25810,7 +25891,7 @@ export default function Home() {
               products={activeProducts} productNameFallback={scannedProductNames} customers={pickerCustomers} busy={salesInvoiceLoading || productsLoading || walkInBusy} owner={isOwner()} staffDirectSale={staffSaleGateOutcome === "direct"} walkInState={walkInBusy ? "preparing" : walkInFailed ? "failed" : "idle"} onRetryWalkIn={() => setWalkInAttempt(attempt => attempt + 1)} scanUnit={saleScanUnit} cashReceived={posCashReceived} focusSignal={saleScanFocus} clearSignal={saleBarcodeClearSignal}
               onScan={(code, options) => { const result = runSalesScan(code, options); return result.status === "not-found" ? null : String(result.product.id); }}
               onAdd={id => { const product = activeProducts.find(product => String(product.id) === id); if (product) { clearCreditOverrideState(); setScannedProductNames(current => ({ ...current, [String(product.id)]: product.name })); setSalesLines(current => addScannedLine(current, product, saleScanUnit, selectedCustomerIdForSale ? recentCustomerPrices[`${selectedCustomerIdForSale}:${product.id}`] : undefined)); setSalesError(null); setSaleScanFocus(value => value + 1); } }}
-              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={(cashOverride, autoPrint) => { setPosReceiptAutoPrint(Boolean(autoPrint)); if (cashOverride !== undefined) setPosCashReceived(cashOverride); void handleCreateSalesInvoice(false, cashOverride); }} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => setWholesaleMode(true)} wholesaleMode={wholesaleMode} onWholesaleMode={(on) => { setWholesaleMode(on); if (!on && salesPaymentType === "credit") handleSalesPaymentTypeChange("cash"); }} onTax={value => { clearCreditOverrideState(); setSalesTaxRate(value); }} onTaxType={value => { clearCreditOverrideState(); setSalesTaxType(value); }} invoiceNumberPreview={nextInvoicePreview ?? undefined} onSaleDate={handleSalesInvoiceDateChange} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows buttons includeCredit={wholesaleMode} request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => { if (!prev) return prev; const next = update(prev); if (next.some(r => r.accountId === "credit")) setSalesPaymentType("credit"); return next; })} /><button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button></div>) : (<PaymentAccountButtons includeCard splitLabel={t('settings.paSplitTitle')} request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedKey={saleAccountId || salesPaymentType} onPick={(kind, id) => { if (kind === "split") { setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()]); const focusFirst = () => { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; }; requestAnimationFrame(() => { if (!focusFirst()) setTimeout(focusFirst, 60); }); return; } setSaleAccountId(id); handleSalesPaymentTypeChange(kind === "cash" ? "cash" : "card"); }} onConfirm={(kind) => { const go = () => { if (kind === "split") { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; } const discount = document.querySelector<HTMLElement>("#pos-invoice-discount-type"); if (discount && discount.getClientRects().length > 0) { discount.focus(); return true; } if (kind === "cash") { const cash = document.querySelector<HTMLInputElement>("#pos-cash-received"); if (cash) { cash.focus(); cash.select(); return true; } } const pay = document.querySelector<HTMLButtonElement>("[data-pos-pay-save]"); if (pay && !pay.disabled) { pay.focus(); return true; } return false; }; requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); }); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />)} />}
+              onUnit={setSaleScanUnit} onCustomer={handleSalesCustomerChange} onQuickAddCustomer={canManageCustomers ? () => setQuickAddCustomerOpen(true) : undefined} onLine={handleSalesLineChange} onRemove={handleRemoveSalesLine} onSave={(cashOverride, autoPrint) => { setPosReceiptAutoPrint(Boolean(autoPrint)); if (cashOverride !== undefined) setPosCashReceived(cashOverride); void handleCreateSalesInvoice(false, cashOverride); }} onCashReceived={setPosCashReceived} onDiscount={value => { clearCreditOverrideState(); setSalesDiscountAmount(value); }} onDiscountType={value => { clearCreditOverrideState(); setSalesDiscountType(value); }} onNotes={setSalesNotes} onAdvanced={() => { if (salesLines.length === 0) setSalesInvoiceDate(toDateInputValue(new Date())); setWholesaleMode(true); }} wholesaleMode={wholesaleMode} onWholesaleMode={(on) => { if (on && salesLines.length === 0) setSalesInvoiceDate(toDateInputValue(new Date())); setWholesaleMode(on); if (!on && salesPaymentType === "credit") handleSalesPaymentTypeChange("cash"); }} onTax={value => { clearCreditOverrideState(); setSalesTaxRate(value); }} onTaxType={value => { clearCreditOverrideState(); setSalesTaxType(value); }} invoiceNumberPreview={nextInvoicePreview ?? undefined} onSaleDate={handleSalesInvoiceDateChange} onRestore={restoreCounterSale} onClear={clearCounterSale} onPaymentType={handleSalesPaymentTypeChange} drawerNoSaleAllowed={drawerNoSaleOutcome === "allowed"} onDrawerNoSale={handleDrawerNoSale} onDrawerTestOpen={handleDrawerTestOpen} onDrawerConnect={handleDrawerConnect} onCustomizeReceipt={() => setShowPosReceiptCustomizer(true)} paymentAccountSlot={saleSplitRows ? (<div className="flex flex-col gap-3"><SplitPaymentRows buttons includeCredit={wholesaleMode} request={cloudFetch} booksCurrency={booksCurrency} rows={saleSplitRows} onChange={(update) => setSaleSplitRows((prev) => { if (!prev) return prev; const next = update(prev); if (next.some(r => r.accountId === "credit")) setSalesPaymentType("credit"); return next; })} /><button type="button" data-split-cancel className="min-h-11 self-start rounded border border-input bg-background px-3 py-2 text-sm" onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); document.querySelector<HTMLButtonElement>("[data-split-add-line]")?.focus(); } if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("#pos-invoice-discount-type")?.focus(); } }} onClick={() => { setSaleSplitRows(null); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("[data-pay-option]")?.focus()); }}>{t('common.cancel')}</button></div>) : (<PaymentAccountButtons includeCard splitLabel={t('settings.paSplitTitle')} request={cloudFetch} booksCurrency={booksCurrency} booksAmount={currentSalesInvoiceTotal === undefined ? "" : String(currentSalesInvoiceTotal)} selectedKey={saleAccountId || salesPaymentType} onPick={(kind, id) => { if (kind === "split") { setSaleSplitRows([newSplitRow(currentSalesInvoiceTotal ? String(roundMoney(currentSalesInvoiceTotal)) : ""), newSplitRow()]); const focusFirst = () => { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; }; requestAnimationFrame(() => { if (!focusFirst()) setTimeout(focusFirst, 60); }); return; } setSaleAccountId(id); handleSalesPaymentTypeChange(kind === "cash" ? "cash" : "card"); }} onConfirm={(kind) => { const go = () => { if (kind === "split") { const first = document.querySelector<HTMLInputElement>("[data-split-amount]"); if (first) { first.focus(); first.select(); return true; } return false; } const discount = document.querySelector<HTMLElement>("#pos-invoice-discount-type"); if (discount && discount.getClientRects().length > 0) { discount.focus(); return true; } if (kind === "cash") { const cash = document.querySelector<HTMLInputElement>("#pos-cash-received"); if (cash) { cash.focus(); cash.select(); return true; } } const pay = document.querySelector<HTMLButtonElement>("[data-pos-pay-save]"); if (pay && !pay.disabled) { pay.focus(); return true; } return false; }; requestAnimationFrame(() => { if (!go()) setTimeout(go, 60); }); }} onChange={(sel, err) => { setSaleAccount(sel); setSaleAccountError(err); }} />)} />}
             {canManageCustomers && <QuickAddCustomerDialog key={quickAddCustomerOpen ? "quick-add-open" : "quick-add-closed"} open={quickAddCustomerOpen} busy={quickAddCustomerBusy} error={quickAddCustomerError} onClose={() => { if (!quickAddCustomerBusy) setQuickAddCustomerOpen(false); }} onSubmit={(fields) => void handleQuickAddCustomer(fields)} />}
             {!quickSaleMode && <div className="document-composer space-y-4">
             <div className="trading-entry">
@@ -26328,7 +26409,7 @@ export default function Home() {
 
             </div>}
             {drawerNotice && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm"><span>{drawerNotice}</span><button type="button" onClick={() => setDrawerNotice("")} className="min-h-11 rounded border border-input bg-background px-3 font-medium">{t('common.close')}</button></div>}
-            {showPosReceiptCustomizer && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={samplePosReceipt} template={next} saleFooterText={businessSettingsSaleFooter || currentOrganization?.invoice_footer_note || null} />} onSaved={() => setShowPosReceiptCustomizer(false)} onClose={() => setShowPosReceiptCustomizer(false)} />}
+            {showPosReceiptCustomizer && <TemplateCustomizer docType="retail_receipt" backLabel={`${t('common.back')} · ${t('sell.retailPos')}`} orgBranding={{ name: currentOrganization?.name }} previewRenderer={next => <POSReceiptPreview receipt={samplePosReceipt} template={next} saleFooterText={businessSettingsSaleFooter || currentOrganization?.invoice_footer_note || null} />} onSaved={() => setShowPosReceiptCustomizer(false)} onClose={() => setShowPosReceiptCustomizer(false)} />}
             {lastPOSReceipt?.scope === `${currentOrganizationId}:${currentProfile?.id}` && isOwner() && <POSReceipt receipt={lastPOSReceipt} autoOpen autoPrint={posReceiptAutoPrint} onDone={() => { setPosReceiptAutoPrint(false);
               // Next-sale reset (2026-10-26): the printed receipt clears,
               // the barcode box erases, and focus returns to it, so the

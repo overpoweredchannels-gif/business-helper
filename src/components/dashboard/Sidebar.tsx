@@ -170,7 +170,7 @@ export function Sidebar({
   const groups = groupNavigationItems(displayItems.filter(() =>
     true
   ))
-    .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn"].some(a => a.includes(query) || query.includes(a)))) }))
+    .map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn","invoice generator","invoice print","print invoices"].some(a => a.includes(query) || query.includes(a)))) }))
     .filter(group => group.items.length > 0);
   const searchResults = groups.flatMap(group => group.items);
   const exactSearchResults = searchResults.filter(item => item.label.toLocaleLowerCase() === query || item.id.replace(/-/g, " ") === query);
@@ -256,7 +256,7 @@ export function Sidebar({
             {!collapsed && <span>{label}</span>}
           </a>
         ))}
-        {(collapsed || dragToDashboard ? groupNavigationItems(displayItems).flatMap(group => group.items.map(item => renderItem(item))) : groupNavigationItems(workspaceItems).map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn"].some(a => a.includes(query) || query.includes(a)))) })).filter(group => group.items.length > 0).map(group => {
+        {(collapsed || dragToDashboard ? groupNavigationItems(displayItems).flatMap(group => group.items.map(item => renderItem(item))) : groupNavigationItems(workspaceItems).map(group => ({ ...group, items: group.items.filter(item => !query || navigationText(group.label,language).toLocaleLowerCase().includes(query) || group.label.toLocaleLowerCase().includes(query) || item.label.toLocaleLowerCase().includes(query) || item.id.replace(/-/g, " ").includes(query) || (item.id === "sales" && ["returns","sales returns","refund","srn","invoice generator","invoice print","print invoices"].some(a => a.includes(query) || query.includes(a)))) })).filter(group => group.items.length > 0).map(group => {
           if (group.standalone) return <div key={group.label} data-standalone-group={group.label} data-dashboard-pinned={group.items[0]?.id === "dashboard"} className={(!isPhone || ["Sales","Customers","Customer Credit","Employees"].includes(group.label)) ? "hybrid-standalone" : "hybrid-direct"}>{group.items.map(item => renderItem(item))}</div>;
           const isOpen = Boolean(query) || openGroup === group.label;
           const GroupIcon = navGroupIcons[group.label] ?? LayoutGrid;

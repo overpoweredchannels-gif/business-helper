@@ -381,7 +381,10 @@ export async function buildSalesInvoices(
         lines,
         printed_at: (t.invoice_printed_at as string) ?? null,
         print_count: Number(t.invoice_print_count) || 0,
-        grand_total: invoiceTotal,
+        // Stored total_amount is the payable (after discount, incl.
+        // tax); only the line-sum fallback still needs discount/tax
+        // applied once to reach the same payable basis.
+        grand_total: Number.isFinite(totalAmount) && totalAmount > 0 ? invoiceTotal : netTotal,
         discount_total: discountAmount,
         tax_total: taxAmount,
       } satisfies SalesInvoiceDoc;

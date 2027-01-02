@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { authorizedFetch } from "@/lib/tradeos/authorized-fetch";
 import { cloneDefaultTemplate } from "@/lib/print/default-templates";
 import type { PrintTemplate } from "@/lib/print/print-template-types";
-import { buildPrintableReceiptHtml, getReceiptLineRows, getReceiptPrintableWidthMm, getReceiptSummaryRows, getReceiptWidthMm, receiptStackedDetail, resolveReceiptChrome, resolveReceiptCustomerName, resolveReceiptFooterText, type Receipt, type ReceiptChromeLabels, type ReceiptSummaryLabels } from "@/lib/print/retail-receipt";
+import { buildPrintableReceiptHtml, getReceiptCreditRows, getReceiptLineRows, getReceiptPrintableWidthMm, getReceiptSummaryRows, getReceiptWidthMm, receiptStackedDetail, resolveReceiptBusinessName, resolveReceiptChrome, resolveReceiptCustomerName, resolveReceiptFontFamily, resolveReceiptFooterText, resolveReceiptTemplateLabels, type Receipt, type ReceiptChromeLabels, type ReceiptSummaryLabels } from "@/lib/print/retail-receipt";
 import { loadReceiptTemplate, readCachedReceiptTemplate, saveCachedReceiptTemplate } from "@/lib/print/receipt-template-loader";
 import { saveReceiptTemplate } from "@/lib/print/receipt-template-save";
 import { awaitPrintStage, dispatchNativePrint, PRINT_STAGE_ABORTED, PrintRunController, PrintRunUiLock, type PrintRunToken } from "@/lib/print/print-run";
@@ -36,6 +36,9 @@ function useReceiptSummaryLabels(): ReceiptSummaryLabels {
     tendered: t("receipt.tendered"),
     changeDue: t("receipt.changeDue"),
     paidByCard: t("receipt.paidByCard"),
+    previousCredit: t("receipt.previousCredit"),
+    currentCreditAdded: t("receipt.currentCreditAdded"),
+    totalCreditRemaining: t("receipt.totalCreditRemaining"),
   };
 }
 
@@ -51,31 +54,41 @@ function useReceiptChromeLabels(): ReceiptChromeLabels {
     footnote: t("receipt.footnote"),
     walkInCustomer: t("receipt.walkInCustomer"),
     notesLabel: t("sell.notesLabel"),
+    creditHeading: t("receipt.creditBalance"),
+    bonusLabel: t("hist.bonusHeader"),
     columns: {
       product: t("receipt.columnItem"),
       quantity: t("receipt.columnQty"),
       price: t("receipt.columnRate"),
+      discount: t("common.discount"),
+      bonus: t("hist.bonusHeader"),
       total: t("receipt.columnAmount"),
     },
   };
 }
 
 export function POSReceiptPreview({ receipt, template, saleFooterText }: { receipt: Receipt; template: PrintTemplate; saleFooterText?: string | null }) {
-  const labels = useReceiptSummaryLabels();
-  const chromeLabels = useReceiptChromeLabels();
+  const uiLabels = useReceiptSummaryLabels();
+  const uiChromeLabels = useReceiptChromeLabels();
+  // A chosen receipt language wins over the cashier's UI language, in the
+  // preview exactly as on the printed sheet.
+  const { language, summary: labels, chrome: chromeLabels } = resolveReceiptTemplateLabels(template, uiLabels, uiChromeLabels);
   const chrome = resolveReceiptChrome(template, chromeLabels);
   const lineRows = getReceiptLineRows(receipt);
   const summaryRows = getReceiptSummaryRows(receipt, labels);
+  const creditRows = getReceiptCreditRows(receipt, labels);
   const meta = [
     template.header.showInvoiceNo ? receipt.number : "",
     template.header.showDate ? `${chrome.dateLabel}: ${receipt.date}` : "",
     template.header.showCustomer ? resolveReceiptCustomerName(receipt.customer, chromeLabels) : "",
   ].filter(Boolean);
   const orgName = template.header.showOrgName
-    ? <h2 className="mb-1 font-bold" style={{ fontSize: template.header.orgNameSizePx }}>{receipt.business}</h2>
+    ? <h2 className="mb-1 font-bold" style={{ fontSize: template.header.orgNameSizePx }}>{resolveReceiptBusinessName(receipt, template)}</h2>
     : null;
 
   return <div
+    lang={language}
+    dir={language ? (language === "ur" ? "rtl" : "ltr") : undefined}
     data-receipt-paper-width={`${getReceiptWidthMm(template)}mm`}
     data-receipt-content-width={`${getReceiptPrintableWidthMm(template)}mm`}
     className="mx-auto bg-white p-2 text-black"
@@ -83,7 +96,7 @@ export function POSReceiptPreview({ receipt, template, saleFooterText }: { recei
       width: `${getReceiptWidthMm(template)}mm`,
       maxWidth: "100%",
       boxSizing: "border-box",
-      fontFamily: template.fontFamily,
+      fontFamily: resolveReceiptFontFamily(template),
       color: template.page.ink,
       background: template.page.background,
       overflowWrap: "anywhere",
@@ -108,7 +121,7 @@ export function POSReceiptPreview({ receipt, template, saleFooterText }: { recei
         </div>
       ))}</div>
     ) : (
-    <table className="w-full table-fixed border-collapse text-left"><thead><tr>{chrome.columns.map(column =>
+    <table className="w-full table-fixed border-collapse text-start"><thead><tr>{chrome.columns.map(column =>
       <th key={column.key} className="border-y py-1 pr-1 align-top" style={{ width: `${column.widthPct}%`, borderColor: template.page.rule, fontSize: template.columns.headerSizePx }}>
         {template.columns.uppercaseHeaders ? column.label.toUpperCase() : column.label}
       </th>,
@@ -124,7 +137,7 @@ export function POSReceiptPreview({ receipt, template, saleFooterText }: { recei
         const numeric = column.key === "quantity" || column.key === "price" || column.key === "discount" || column.key === "total";
         return <td key={column.key} className="border-b py-1 pr-1 align-top" style={{ borderColor: template.page.rule, fontSize: template.columns.rowSizePx, fontWeight: template.boldBody ? 700 : 400, overflowWrap: numeric ? "normal" : "anywhere", whiteSpace: numeric ? "nowrap" : undefined }}>
           {column.key === "product"
-            ? <>{line.name}{line.unit ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>{line.unit}</span> : null}{Number(line.bonus) > 0 && !chrome.columns.some(c => c.key === "bonus") ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>+ {line.bonus} {line.unit} bonus</span> : null}</>
+            ? <>{line.name}{line.unit ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>{line.unit}</span> : null}{Number(line.bonus) > 0 && !chrome.columns.some(c => c.key === "bonus") ? <span className="block" style={{ fontSize: Math.max(8, template.columns.rowSizePx - 1), opacity: 0.75 }}>+ {line.bonus} {line.unit} {chromeLabels.bonusLabel ?? "bonus"}</span> : null}</>
             : values[column.key] ?? ""}
         </td>;
       })}
@@ -132,9 +145,18 @@ export function POSReceiptPreview({ receipt, template, saleFooterText }: { recei
     <div className="mt-2 border-t pt-1" style={{ borderColor: template.page.rule, fontSize: template.footer.labelSizePx }}>
       {summaryRows.map(row => <div key={row.key} className={`flex flex-wrap justify-between gap-1 py-0.5 ${row.key === "total" ? "border-t pt-1 font-bold" : ""}`} style={row.key === "total" ? { borderColor: template.page.rule, fontSize: template.footer.valueSizePx } : undefined}>
         <span className="overflow-wrap-anywhere">{row.label}</span>
-        <strong className="text-right tabular-nums" style={{ overflowWrap: "normal", whiteSpace: "nowrap" }}>{formatBooksMoney(row.amount)}</strong>
+        <strong className="text-end tabular-nums" style={{ overflowWrap: "normal", whiteSpace: "nowrap" }}>{formatBooksMoney(row.amount)}</strong>
       </div>)}
     </div>
+    {creditRows.length > 0 && (
+      <div className="mt-2 border-t border-dashed pt-1" style={{ borderColor: template.page.rule, fontSize: template.footer.labelSizePx }}>
+        <p className="py-0.5 font-bold">{chromeLabels.creditHeading ?? "Customer credit balance"}</p>
+        {creditRows.map(row => <div key={row.key} className={`flex flex-wrap justify-between gap-1 py-0.5 ${row.key === "totalCreditRemaining" ? "border-t pt-1 font-bold" : ""}`} style={row.key === "totalCreditRemaining" ? { borderColor: template.page.rule, fontSize: template.footer.valueSizePx } : undefined}>
+          <span className="overflow-wrap-anywhere">{row.label}</span>
+          <strong className="text-end tabular-nums" style={{ overflowWrap: "normal", whiteSpace: "nowrap" }}>{formatBooksMoney(row.amount)}</strong>
+        </div>)}
+      </div>
+    )}
     {template.header.showOrgName && template.header.orgNamePosition === "bottom" && orgName}
     <InvoiceFooter kind="sale" customText={resolveReceiptFooterText(saleFooterText, chrome.footnoteText)} fontSizePx={template.footer.footnoteSizePx} showThankYou={template.footer.showFootnote} />
     </div>
@@ -536,6 +558,6 @@ export function POSReceipt({ receipt, autoPrint = false, autoOpen = false, onDon
       </div>,
       document.body,
     )}
-    {customizing && <TemplateCustomizer docType="retail_receipt" previewRenderer={next => <POSReceiptPreview receipt={receipt} template={next} saleFooterText={saleFooterText} />} onSaved={next => { setTemplate(next); setCustomizing(false); }} onClose={() => setCustomizing(false)} />}
+    {customizing && <TemplateCustomizer docType="retail_receipt" backLabel={`${t('common.back')} · ${t('receipt.heading')}`} orgBranding={{ name: receipt.business }} previewRenderer={next => <POSReceiptPreview receipt={receipt} template={next} saleFooterText={saleFooterText} />} onSaved={next => { setTemplate(next); setCustomizing(false); }} onClose={() => setCustomizing(false)} />}
   </>;
 }

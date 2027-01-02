@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { cloneDefaultTemplate } from "../src/lib/print/default-templates";
-import { buildAtomicSaleReceipt, buildOfflineSaleReceipt, buildPrintableReceiptHtml, getReceiptSummaryRows, type Receipt } from "../src/lib/print/retail-receipt";
+import { buildAtomicSaleReceipt, buildOfflineSaleReceipt, buildPrintableReceiptHtml, getReceiptCreditRows, getReceiptSummaryRows, normalizeReceiptCreditBalance, type Receipt } from "../src/lib/print/retail-receipt";
 import { formatAvailableStock } from "../src/lib/products/stock-display";
 
 const confirmedReceipt = buildAtomicSaleReceipt({
@@ -145,4 +145,53 @@ const orgOffline = buildOfflineSaleReceipt(
 assert.ok(!("footerNote" in orgOffline), "offline builder drops the footer note");
 assert.ok(!("paymentTerms" in orgOffline), "offline builder drops the payment terms");
 
-console.log("POS receipt tests passed: confirmed amounts, 58mm/80mm layouts, wrapping, short/long content, tender/change, and Slice 05 footer/terms removal.");
+// --- Customer credit balance on the receipt: previous remaining +
+// credit added this sale = total remaining; hidden for walk-in and
+// when nothing is owed.
+const creditReceipt: Receipt = {
+  ...shortReceipt,
+  customer: "Ali Traders",
+  payment: "credit",
+  creditBalance: { previousRemaining: 1250.5, currentCreditAdded: 147.15, totalRemaining: 9999 },
+};
+assert.deepEqual(getReceiptCreditRows(creditReceipt).map(row => [row.key, row.amount]), [
+  ["previousCredit", 1250.5],
+  ["currentCreditAdded", 147.15],
+  ["totalCreditRemaining", 1397.65],
+], "credit total is previous + current, never the caller-supplied figure");
+assert.deepEqual(getReceiptCreditRows({ ...creditReceipt, customer: "Walk-in customer" }), [], "walk-in never shows credit");
+assert.deepEqual(getReceiptCreditRows({ ...creditReceipt, creditBalance: { previousRemaining: 0, currentCreditAdded: 0, totalRemaining: 0 } }), [], "no credit owed hides the section");
+assert.equal(normalizeReceiptCreditBalance({ previousRemaining: -5, currentCreditAdded: 10, totalRemaining: 5 })?.totalRemaining, 10, "negative previous clamps to zero");
+const creditHtml = buildPrintableReceiptHtml(creditReceipt, cloneDefaultTemplate("retail_receipt"));
+for (const value of ["Customer credit balance", "Previous credit remaining", "Credit added this sale", "Total credit remaining"]) {
+  assert.ok(creditHtml.includes(value), `Printed credit receipt includes ${value}`);
+}
+assert.ok(!buildPrintableReceiptHtml(shortReceipt, cloneDefaultTemplate("retail_receipt")).includes("Previous credit remaining"), "cash walk-in receipt has no credit section");
+const builderCredit = buildAtomicSaleReceipt({
+  customer_name: "Ali Traders",
+  transaction: { invoice_number: "S-100127", sale_date: "2026-09-26", payment_type: "credit", total_amount: "300" },
+  items: [{ product_name: "Pack", quantity: "1", selling_price: "300", discount: "0", bonus: "0", unit_mode: "main", unit_type: "Pcs" }],
+}, { scope: "org:owner", business: "Corner Shop", fallbackDate: "today", fallbackPayment: "credit", creditBalance: { previousRemaining: 700, currentCreditAdded: 300, totalRemaining: 1000 } });
+assert.equal(builderCredit.creditBalance?.totalRemaining, 1000, "atomic builder carries the credit snapshot");
+
+// --- Receipt language + business name from the template: Urdu labels
+// print in Urdu script (RTL) even with English UI labels passed in, and
+// the template business name replaces the organization name.
+const urduTemplate = cloneDefaultTemplate("retail_receipt");
+urduTemplate.receiptLanguage = "ur";
+urduTemplate.receiptBusinessName = "Ali General Store";
+const urduHtml = buildPrintableReceiptHtml(creditReceipt, urduTemplate);
+assert.match(urduHtml, /<html lang="ur" dir="rtl">/, "Urdu receipt is RTL");
+for (const value of ["فروخت کی رسید", "پچھلا باقی ادھار", "اس فروخت کا شامل ادھار", "کل باقی ادھار", "Ali General Store"]) {
+  assert.ok(urduHtml.includes(value), `Urdu receipt includes ${value}`);
+}
+assert.ok(!urduHtml.includes("Previous credit remaining"), "Urdu receipt does not fall back to English credit labels");
+assert.ok(!urduHtml.includes("Corner Shop"), "template business name replaces the organization name");
+const spanishTemplate = cloneDefaultTemplate("retail_receipt");
+spanishTemplate.receiptLanguage = "es";
+assert.ok(buildPrintableReceiptHtml(creditReceipt, spanishTemplate).includes("Crédito anterior pendiente"), "Spanish receipt labels");
+const italianTemplate = cloneDefaultTemplate("retail_receipt");
+italianTemplate.receiptLanguage = "it";
+assert.ok(buildPrintableReceiptHtml(creditReceipt, italianTemplate).includes("Credito precedente residuo"), "Italian receipt labels");
+
+console.log("POS receipt tests passed: confirmed amounts, 58mm/80mm layouts, wrapping, short/long content, tender/change, Slice 05 footer/terms removal, customer credit balance, and receipt language/business name.");
