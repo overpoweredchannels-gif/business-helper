@@ -1107,8 +1107,10 @@ export default function Home() {
     }
     const organizationNameForBrain = currentOrganization?.name || businessSettingsName || "Business";
     if (brainBootstrapOrgRef.current === currentOrganizationId) return;
+    // A different organization than the one the brain holds: not ready
+    // until this organization's bootstrap lands.
+    if (brainBootstrapOrgRef.current) setBrainReady(false);
     brainBootstrapOrgRef.current = currentOrganizationId;
-    let cancelled = false;
     void (async () => {
       const result = await bootstrapOrganizationData(
         supabase,
@@ -1116,17 +1118,24 @@ export default function Home() {
         organizationNameForBrain,
         currentProfile?.full_name ?? currentProfile?.display_name ?? currentProfile?.email ?? currentUser?.email ?? "",
       );
-      if (cancelled) return;
+      // Do NOT gate this on an effect-cleanup flag: the organization name
+      // and business-settings name land after the organization id, which
+      // re-runs this effect and would cancel the only bootstrap while the
+      // per-organization guard blocks a second one — leaving AANKH AI on
+      // "Business Brain Not Ready" forever (live, 2 Jan 2027). The guard
+      // ref itself is the staleness check: it only moves when the
+      // organization changes or a failed attempt clears it for a retry.
+      if (brainBootstrapOrgRef.current !== currentOrganizationId) return;
       setBrainReady(result.success || getGateway().getStatus().ready);
-      if (!result.success && brainBootstrapOrgRef.current === currentOrganizationId) {
+      if (!result.success) {
         brainBootstrapOrgRef.current = null;
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    // activeSection is a dependency so opening AANKH AI retries a failed
+    // bootstrap (the guard is cleared on failure); while a bootstrap is
+    // in flight or has succeeded the guard makes re-runs no-ops.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentOrganizationId, currentOrganization?.name, businessSettingsName]);
+  }, [currentOrganizationId, currentOrganization?.name, businessSettingsName, activeSection]);
 
   // Headings that "View all" focuses to reveal the full ranked list.
   const productsListHeadingRef = useRef<HTMLHeadingElement>(null);
