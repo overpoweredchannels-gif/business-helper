@@ -26778,7 +26778,7 @@ export default function Home() {
     <div className="mt-3 space-y-3" aria-label="Create return">
       {srLines.length === 0 ? <p className="text-sm text-muted-foreground">No returnable items on this invoice.</p> : srLines.map((line, index) => (
         <div key={line.product_id ?? index} className="flex flex-wrap items-center gap-3">
-          <span className="min-w-40 flex-1 text-sm">{txItems[index]?.product_name ?? line.product_id} (available {line.available})</span>
+          <span className="min-w-40 flex-1 text-sm">{products.find((product) => String(product.id) === String(line.product_id))?.name ?? txItems.find((item) => String(item.product_id) === String(line.product_id))?.product_name ?? "Product"} (available {line.available})</span>
           <label className="text-sm">Qty <input type="number" min={0} max={Number(line.available ?? 0)} value={line.quantity} onChange={(e) => setSrLines((prev) => prev.map((row, i) => i === index ? { ...row, quantity: String(Math.max(0, Math.min(Number(row.available ?? 0), Number(e.target.value) || 0))) } : row))} className="min-h-11 w-24 rounded-md border border-border bg-background px-2" /></label>
           <span className="text-sm tabular-nums">{formatBooksMoney(Number(line.quantity) * Number(line.selling_price))}</span>
         </div>))}
