@@ -14530,8 +14530,8 @@ export default function Home() {
     saleHistoryTimeZone,
   );
   const salesPaymentsByTransaction = (() => {
-    const byId = new Map<string, any[]>();
-    const paymentById = new Map(customerPayments.map((payment: any) => [String(payment.id), payment]));
+    const byId = new Map<string, typeof customerPayments>();
+    const paymentById = new Map(customerPayments.map((payment) => [String(payment.id), payment]));
     for (const allocation of customerPaymentAllocations) {
       const payment = paymentById.get(String(allocation.customer_payment_id ?? ""));
       const txId = String(allocation.sales_transaction_id ?? "");
@@ -14543,7 +14543,7 @@ export default function Home() {
     }
     return byId;
   })();
-  const salesMethodOptions = paymentMethodOptions(customerPayments.filter((payment: any) => !payment.voided_at), expenseAccountNames);
+  const salesMethodOptions = paymentMethodOptions(customerPayments.filter((payment) => !payment.voided_at), expenseAccountNames);
   const filteredSalesTransactions = filterSaleHistory(historyTransactions, {
     range: saleHistoryRange,
     timeZone: saleHistoryTimeZone,
@@ -14556,8 +14556,8 @@ export default function Home() {
         const customerName = (customer?.customer_name ?? "").toLowerCase();
         const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
         const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
-        const productNames = historyItems.filter((item) => item.sales_transaction_id === tx.id).map((item: any) => String(item.product_name ?? "").toLowerCase()).join(" ");
-        const customerPhone = String((customer as any)?.phone ?? "").toLowerCase();
+        const productNames = historyItems.filter((item) => item.sales_transaction_id === tx.id).map((item) => String(item.product_name ?? "").toLowerCase()).join(" ");
+        const customerPhone = String((customer as { phone?: string } | undefined)?.phone ?? "").toLowerCase();
         const returnNumbers = salesReturns
           .filter((r) => String(r.sales_transaction_id) === String(tx.id))
           .map((r) => (r.return_number ?? "").toLowerCase());
@@ -26488,7 +26488,7 @@ export default function Home() {
             <div className="mb-3 flex flex-wrap gap-2" aria-label="Payment status">
           {([["all", "All"], ["paid", "Paid"], ["unpaid", "Unpaid"], ["partial", "Half"], ["returned", "Returned"], ["overdue", "Overdue"]] as const).map(([value, label]) => (
             <button key={value} type="button" aria-pressed={salesHistoryPaymentFilter === value} onClick={() => setSalesHistoryPaymentFilter(value)} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryPaymentFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
-              {label} ({value === "all" ? filteredSalesTransactions.length : filteredSalesTransactions.filter((tx) => tx.paymentStatus === value).length})
+              {label} ({value === "all" ? filteredSalesTransactions.length : filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === value).length})
             </button>))}
         </div>
         <div className="mb-4 flex flex-wrap gap-2" aria-label="Payment method">
@@ -26706,7 +26706,7 @@ export default function Home() {
       <button type="button" disabled={srLoading || !srLines.some((line) => Number(line.quantity) > 0)} onClick={async () => { await handleCreateSalesReturn(); setInvoiceReturnId(null); }} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">Create return</button>
     </div>)}
   {salesReturns.filter((entry) => String(entry.sales_transaction_id ?? "") === String(tx.id)).map((entry) => (
-    <div key={entry.id} className="mt-2 rounded-md border border-border p-3 text-sm">Return {entry.return_number ?? entry.id} - {entry.status} - {formatBooksMoney(Number(entry.total_amount ?? 0))}</div>))}
+    <div key={entry.id} className="mt-2 rounded-md border border-border p-3 text-sm">Return {entry.return_number ?? entry.id} - {entry.status} - {formatBooksMoney(Number(entry.refund_amount ?? 0))}</div>))}
 </div>
 </details></li>
                 );
@@ -27682,8 +27682,8 @@ export default function Home() {
           const cogs = reportSummary.cogs;
           const netSales = Math.max(0, reportSummary.netRevenueExclTax);
           const grossProfit = reportSummary.grossProfit;
-const shopifySummary = shopifySalesSummary(rangeTransactions.map((tx: any) => ({ total_amount: tx.total_amount, discount_amount: tx.discount_amount ?? tx.discount, tax_amount: tx.tax_amount, status: tx.status })), salesReturns.filter((entry: any) => { const d = String(entry.return_date ?? entry.created_at ?? "").slice(0, 10); return d >= startValue && d <= todayValue; }));
-const paymentBreakdown = Object.entries(customerPayments.filter((payment: any) => !payment.voided_at && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) >= startValue && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) <= todayValue).reduce<Record<string, number>>((totals, payment: any) => { const label = paymentMethodLabel(payment, expenseAccountNames); totals[label] = (totals[label] ?? 0) + Number(payment.amount ?? 0); return totals; }, {})).sort((a, b) => b[1] - a[1]);
+const shopifySummary = shopifySalesSummary(rangeTransactions.map((tx) => ({ total_amount: tx.total_amount, discount_amount: tx.discount_amount, tax_amount: tx.tax_amount, status: tx.status })), salesReturns.filter((entry) => { const d = String(entry.return_date ?? entry.created_at ?? "").slice(0, 10); return d >= startValue && d <= todayValue; }));
+const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !payment.voided_at && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) >= startValue && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) <= todayValue).reduce<Record<string, number>>((totals, payment) => { const label = paymentMethodLabel(payment, expenseAccountNames); totals[label] = (totals[label] ?? 0) + Number(payment.amount ?? 0); return totals; }, {})).sort((a, b) => b[1] - a[1]);
 
           const outstandingReceivables = salesTransactions
             .filter((tx) => tx.payment_type === "credit")
