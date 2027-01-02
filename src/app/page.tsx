@@ -14556,7 +14556,7 @@ export default function Home() {
         const customerName = (customer?.customer_name ?? "").toLowerCase();
         const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
         const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
-        const productNames = historyItems.filter((item) => item.sales_transaction_id === tx.id).map((item) => String(item.product_name ?? "").toLowerCase()).join(" ");
+        const productNames = historyItems.filter((item) => item.sales_transaction_id === tx.id).map((item) => String(item.product_name ?? products.find((product) => String(product.id) === String(item.product_id))?.name ?? "").toLowerCase()).join(" ");
         const customerPhone = String((customer as { phone?: string } | undefined)?.phone ?? "").toLowerCase();
         const returnNumbers = salesReturns
           .filter((r) => String(r.sales_transaction_id) === String(tx.id))
@@ -25941,7 +25941,7 @@ export default function Home() {
                 >
                   <option value="cash">{t('sell.paymentCash')}</option>
                   <option value="card">{t('sell.paymentCard')}</option>
-                  <option value="credit_adjust">{t('sell.paymentCredit')}</option>
+                  <option value="credit">{t('sell.paymentCredit')}</option>
                 </select>
               </label>
             </div>
@@ -26703,7 +26703,7 @@ export default function Home() {
         </select>
       </div>
       <p className="text-sm">Return value: <strong className="tabular-nums">{formatBooksMoney(srLines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.selling_price), 0))}</strong></p>
-      <button type="button" disabled={srLoading || !srLines.some((line) => Number(line.quantity) > 0)} onClick={async () => { await handleCreateSalesReturn(); setInvoiceReturnId(null); }} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">Create return</button>
+      <button type="button" disabled={srLoading || !srLines.some((line) => Number(line.quantity) > 0)} onClick={async () => { await handleCreateSalesReturn(); }} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">Create return</button>{srError ? <p className="text-sm text-red-600">{srError}</p> : null}{srMessage ? <p className="text-sm text-emerald-600">{srMessage}</p> : null}
     </div>)}
   {salesReturns.filter((entry) => String(entry.sales_transaction_id ?? "") === String(tx.id)).map((entry) => (
     <div key={entry.id} className="mt-2 rounded-md border border-border p-3 text-sm">Return {entry.return_number ?? entry.id} - {entry.status} - {formatBooksMoney(Number(entry.refund_amount ?? 0))}</div>))}
@@ -27682,7 +27682,7 @@ export default function Home() {
           const cogs = reportSummary.cogs;
           const netSales = Math.max(0, reportSummary.netRevenueExclTax);
           const grossProfit = reportSummary.grossProfit;
-const shopifySummary = shopifySalesSummary(rangeTransactions.map((tx) => ({ total_amount: tx.total_amount, discount_amount: tx.discount_amount, tax_amount: tx.tax_amount, status: tx.status })), salesReturns.filter((entry) => { const d = String(entry.return_date ?? entry.created_at ?? "").slice(0, 10); return d >= startValue && d <= todayValue; }));
+  const shopifySummary = shopifySalesSummary(rangeTransactions.map((tx) => { const lineDiscount = rangeItems.filter((item) => String(item.transaction_id) === String(tx.id)).reduce((sum, item) => sum + (Number(item.discount) || 0), 0); return { total_amount: tx.total_amount, discount_amount: (Number(tx.discount_amount) || 0) + lineDiscount, tax_amount: tx.tax_amount, status: tx.status }; }), salesReturns.filter((entry) => { const d = String(entry.return_date ?? entry.created_at ?? "").slice(0, 10); return d >= startValue && d <= todayValue; }).map((entry) => ({ total_amount: entry.refund_amount, status: entry.status })));
 const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !payment.voided_at && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) >= startValue && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) <= todayValue).reduce<Record<string, number>>((totals, payment) => { const label = paymentMethodLabel(payment, expenseAccountNames); totals[label] = (totals[label] ?? 0) + Number(payment.amount ?? 0); return totals; }, {})).sort((a, b) => b[1] - a[1]);
 
           const outstandingReceivables = salesTransactions
@@ -30359,7 +30359,7 @@ const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !pa
                       <option value="bank">{t("money.bank")}</option>
                       <option value="card">{t("money.card")}</option>
                       <option value="other">{t("money.cheque")}</option>
-                      {customerDefault === "credit" && <option value="credit_adjust">Credit sales · Automatic collection</option>}
+                      {customerDefault === "credit" && <option value="credit">Credit sales · Automatic collection</option>}
                     </select>
                   </label>
                   <label className="flex flex-col gap-2 text-sm text-foreground/80">
