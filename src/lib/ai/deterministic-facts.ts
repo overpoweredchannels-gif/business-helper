@@ -1,9 +1,11 @@
 import { createSupabaseService } from "@/lib/supabase/server";
 import { formatAiMoney } from "./ai-money";
+import { buildCustomerLedger } from "./customer-ledger";
+import type { MemoryWriterRawData } from "../brain/contracts/memory";
 
 export type FactSale = { customer_id?: string | null; customer_name?: string | null; sale_date?: string | null; created_at?: string | null; total_amount?: number | string | null; status?: string | null };
 type Period = "today" | "month" | "all";
-export type FactIntent = { todaySales: boolean; topCustomer: boolean; period: Period; romanUrdu: boolean };
+export type FactIntent = { todaySales: boolean; topCustomer: boolean; creditList: boolean; period: Period; romanUrdu: boolean };
 
 const norm = (s: string) => s.toLowerCase().replace(/[?.,!]/g, " ").replace(/\s+/g, " ").trim();
 export function detectFactIntent(message: string): FactIntent | null {
@@ -16,8 +18,11 @@ export function detectFactIntent(message: string): FactIntent | null {
   const topCustomer = (/\b(top|best|biggest|highest|largest|sab se zyada|sab ton zyada|sab se wadda|sab ton wadda)\b/.test(t) && /\b(customer|customers|gahak|grahak|client)\b/.test(t))
     || /\btop customer\b/.test(t);
   const todaySales = today && salesWord;
-  if (!todaySales && !topCustomer) return null;
-  return { todaySales, topCustomer, period: today ? "today" : month ? "month" : "all", romanUrdu };
+  const creditWord = /\b(credit|udhaar|udhar|outstanding|receivables?|baki|baqi|bakaya|lena|lene)\b/.test(t) || /(ادھار|باقی|بقایا)/.test(raw);
+  const creditAsk = /\b(kis|kinna|kitna|kitni|kina|who|which|list|each|har|all|sab|customers?|gahak|grahak|baki|baqi|outstanding|receivables?)\b/.test(t) || /(کس|کتنا|باقی)/.test(raw);
+  const creditList = creditWord && creditAsk && !/\b(limit|policy|days)\b/.test(t);
+  if (!todaySales && !topCustomer && !creditList) return null;
+  return { todaySales, topCustomer, creditList, period: today ? "today" : month ? "month" : "all", romanUrdu };
 }
 
 export function dateInTimezone(now: Date, timeZone: string): string {
@@ -56,6 +61,18 @@ export function buildFactAnswer(intent: FactIntent, sales: FactSale[], names: Ma
   return parts.join(" ");
 }
 
+export type CreditRow = { name: string; outstanding: number; overdue?: number };
+export function buildCreditAnswer(rows: CreditRow[], romanUrdu: boolean, currency: unknown): string {
+  const owing = rows.filter((r) => r.outstanding > 0.005).sort((a, b) => b.outstanding - a.outstanding || a.name.localeCompare(b.name));
+  const total = owing.reduce((sum, r) => sum + r.outstanding, 0);
+  if (!owing.length) return romanUrdu ? "Kisi customer da credit baki nahi hai. Total outstanding " + formatAiMoney(0, currency) + " hai." : "No customer has credit outstanding. Total outstanding is " + formatAiMoney(0, currency) + ".";
+  const lines = owing.map((r, i) => `${i + 1}. ${r.name} — ${formatAiMoney(r.outstanding, currency)}${r.overdue && r.overdue > 0.005 ? (romanUrdu ? ` (overdue ${formatAiMoney(r.overdue, currency)})` : ` (overdue ${formatAiMoney(r.overdue, currency)})`) : ""}`);
+  const head = romanUrdu
+    ? `Credit baki walay ${owing.length} customer${owing.length === 1 ? "" : "s"} ne, total ${formatAiMoney(total, currency)}:`
+    : `${owing.length} customer${owing.length === 1 ? "" : "s"} have credit outstanding, totalling ${formatAiMoney(total, currency)}:`;
+  return [head, ...lines].join("\n");
+}
+
 async function allRows<T>(query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
   const rows: T[] = []; const size = 1000;
   for (let from = 0; ; from += size) {
@@ -73,8 +90,27 @@ export async function deterministicFactReply(message: string, organizationId: st
   const timeZone = org.data?.regional_preferences?.timeZone || "Asia/Karachi";
   const currency = org.data?.books_currency ?? org.data?.regional_preferences?.accountingCurrency ?? fallbackCurrency;
   const [sales, customers] = await Promise.all([
-    allRows<FactSale>((from, to) => client.from("sales_transactions").select("customer_id, sale_date, created_at, total_amount, status").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
-    allRows<{ id: string; customer_name: string | null }>((from, to) => client.from("customers").select("id, customer_name").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+    allRows<any>((from, to) => client.from("sales_transactions").select("id, customer_id, invoice_number, sale_date, created_at, total_amount, discount_amount, tax_rate, payment_type, credit_due_date, status").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+    allRows<any>((from, to) => client.from("customers").select("id, customer_name, credit_limit, credit_days, allow_over_limit, allow_overdue_sales, created_at").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
   ]);
-  return buildFactAnswer(intent, sales, new Map(customers.map((c) => [c.id, c.customer_name || "Walk-in"])), dateInTimezone(new Date(), timeZone), currency);
+  const parts: string[] = [];
+  if (intent.todaySales || intent.topCustomer) parts.push(buildFactAnswer(intent, sales, new Map(customers.map((c: any) => [c.id, c.customer_name || "Walk-in"])), dateInTimezone(new Date(), timeZone), currency));
+  if (intent.creditList) {
+    const [salesItems, customerPayments, customerPaymentAllocations, salesReturns, salesReturnItems] = await Promise.all([
+      allRows<any>((from, to) => client.from("sales_items").select("id, sales_transaction_id, product_id, quantity, selling_price, discount").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+      allRows<any>((from, to) => client.from("customer_payments").select("id, customer_id, amount, payment_date, voided_at, created_at").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+      allRows<any>((from, to) => client.from("customer_payment_allocations").select("id, customer_payment_id, sales_transaction_id, amount").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+      allRows<any>((from, to) => client.from("sales_returns").select("id, sales_transaction_id, status").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+      allRows<any>((from, to) => client.from("sales_return_items").select("id, sales_return_id, quantity, unit_price, discount").eq("organization_id", organizationId).order("id", { ascending: true }).range(from, to)),
+    ]);
+    const raw = {
+      organizationId, organizationName: "", ownerName: "", timezone: timeZone, currency: String(currency ?? "PKR"),
+      products: [], customers, suppliers: [], salesTransactions: sales.filter(valid), salesItems,
+      purchaseTransactions: [], purchaseItems: [], expenses: [], staff: [], tasks: [], alerts: [],
+      customerPayments, customerPaymentAllocations, salesReturns, salesReturnItems,
+    } as unknown as MemoryWriterRawData;
+    const ledger = buildCustomerLedger(raw);
+    parts.push(buildCreditAnswer(ledger.customers.map((c) => ({ name: c.customerName || "Walk-in", outstanding: c.outstandingBalance, overdue: c.overdueAmount })), intent.romanUrdu, currency));
+  }
+  return parts.join("\n\n");
 }

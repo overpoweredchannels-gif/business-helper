@@ -9,6 +9,7 @@ import { checkRateLimit } from "@/lib/brain/rate-limit";
 import { logPiiSafe, filterResponse } from "@/lib/brain/pii-filter";
 import { requireAiOwner } from "@/lib/ai/owner-guard";
 import { deterministicFactReply } from "@/lib/ai/deterministic-facts";
+import { isMarketingQuestion, marketingFallbackReply } from "@/lib/ai/marketing-fallback";
 import { applyCors, corsHeadersFor, desktopPreflightResponse } from "@/lib/desktop/cors";
 
 export const runtime = "nodejs";
@@ -105,11 +106,32 @@ async function runPost(req: NextRequest) {
       .filter(Boolean)
       .join("\n");
 
-    const result = await callAiProviderRouter({
+    let result = await callAiProviderRouter({
       task: "business_chat",
       prompt,
       temperature: 0.3,
     });
+
+    // Marketing questions must not dead-end on a provider outage:
+    // retry once with a compact prompt (no history, short context),
+    // then fall back to practical advice instead of an error.
+    if ((!result.ok || !result.text) && isMarketingQuestion(message)) {
+      result = await callAiProviderRouter({
+        task: "marketing_advice_retry",
+        prompt: [
+          `You are AANKH AI, marketing adviser for "${body.organizationName || "Aankh"}", a Pakistani retail/wholesale business.`,
+          currencyInstruction,
+          "Never fabricate numbers. Give a short practical marketing plan (5 steps) in the user's language.",
+          businessContext ? `Business context (short): ${businessContext.slice(0, 2000)}` : "",
+          `User: ${message}`,
+        ].filter(Boolean).join("\n"),
+        temperature: 0.4,
+      });
+      if (!result.ok || !result.text) {
+        logPiiSafe("warn", "marketing_fallback", "Marketing provider unavailable; served fallback advice", { attempts: result.attempts?.length ?? 0 });
+        return NextResponse.json({ ok: true, message: filterResponse(marketingFallbackReply(message)), provider: "fallback_advice" });
+      }
+    }
 
     if (!result.ok || !result.text) {
       logPiiSafe("warn", "ai_response_empty", "AI provider returned empty response", { provider: result.provider });
