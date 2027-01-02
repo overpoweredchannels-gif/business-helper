@@ -694,23 +694,5 @@
 .hybrid-sidebar .hybrid-nav .hybrid-pins{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:2px}
 .hybrid-sidebar .hybrid-nav .hybrid-pins .hybrid-pin{width:100%;justify-content:flex-start;text-align:left}
 
-/* Deep readable section surfaces (Customers, Sales, Employees, Suppliers) */
-main[data-active-section="customers"],main[data-active-section="sales"],main[data-active-section="employees"],main[data-active-section="suppliers"]{color:#f8fafc;border-radius:24px;padding-left:16px;padding-right:16px;padding-top:16px;box-shadow:0 18px 50px rgb(2 6 23/.35)}
-main[data-active-section="customers"]{background:linear-gradient(160deg,#172554,#0f172a 55%)}
-main[data-active-section="sales"]{background:linear-gradient(160deg,#052e16,#0f172a 55%)}
-main[data-active-section="employees"]{background:linear-gradient(160deg,#3b0764,#0f172a 55%)}
-main[data-active-section="suppliers"]{background:linear-gradient(160deg,#431407,#0f172a 55%)}
-main[data-active-section="customers"] :is(.bg-card,.bg-white,.bg-background),main[data-active-section="sales"] :is(.bg-card,.bg-white,.bg-background),main[data-active-section="employees"] :is(.bg-card,.bg-white,.bg-background),main[data-active-section="suppliers"] :is(.bg-card,.bg-white,.bg-background){background-color:#1e293b!important;color:#f8fafc!important;border-color:rgb(255 255 255/.16)!important}
-main[data-active-section="customers"] :is(input,select,textarea),main[data-active-section="sales"] :is(input,select,textarea),main[data-active-section="employees"] :is(input,select,textarea),main[data-active-section="suppliers"] :is(input,select,textarea){background-color:#fff!important;color:#0f172a!important}
-main[data-active-section="customers"] :is(th,td),main[data-active-section="sales"] :is(th,td),main[data-active-section="employees"] :is(th,td),main[data-active-section="suppliers"] :is(th,td){border-color:rgb(255 255 255/.14)!important;color:#f1f5f9}
-main[data-active-section="customers"] [class*="-light"],main[data-active-section="sales"] [class*="-light"],main[data-active-section="employees"] [class*="-light"],main[data-active-section="suppliers"] [class*="-light"]{background-color:#334155!important;color:#fff!important}
-main[data-active-section="customers"] [class*="bg-card"],main[data-active-section="sales"] [class*="bg-card"],main[data-active-section="employees"] [class*="bg-card"],main[data-active-section="suppliers"] [class*="bg-card"],main[data-active-section="customers"] [class*="bg-white"],main[data-active-section="sales"] [class*="bg-white"],main[data-active-section="employees"] [class*="bg-white"],main[data-active-section="suppliers"] [class*="bg-white"],main[data-active-section="customers"] [class*="bg-background"],main[data-active-section="sales"] [class*="bg-background"],main[data-active-section="employees"] [class*="bg-background"],main[data-active-section="suppliers"] [class*="bg-background"],main[data-active-section="customers"] [class*="bg-muted"],main[data-active-section="sales"] [class*="bg-muted"],main[data-active-section="employees"] [class*="bg-muted"],main[data-active-section="suppliers"] [class*="bg-muted"]{background-color:#1e293b!important;color:#f8fafc!important;border-color:rgb(255 255 255/.16)!important}
-main[data-active-section="customers"] label{color:#334155!important}
-main[data-active-section="employees"] label{color:#334155!important}
-main[data-active-section="suppliers"] label{color:#334155!important}
-main[data-active-section="customers"] [class*="bg-card"] span,main[data-active-section="customers"] [class*="bg-card"] p,main[data-active-section="customers"] [class*="bg-card"] div,main[data-active-section="customers"] [class*="bg-card"] h3,main[data-active-section="customers"] [class*="bg-card"] strong{color:#e2e8f0!important}
-main[data-active-section="sales"] [class*="bg-card"] span,main[data-active-section="sales"] [class*="bg-card"] p,main[data-active-section="sales"] [class*="bg-card"] div,main[data-active-section="sales"] [class*="bg-card"] h3,main[data-active-section="sales"] [class*="bg-card"] strong{color:#e2e8f0!important}
-main[data-active-section="employees"] [class*="bg-card"] span,main[data-active-section="employees"] [class*="bg-card"] p,main[data-active-section="employees"] [class*="bg-card"] div,main[data-active-section="employees"] [class*="bg-card"] h3,main[data-active-section="employees"] [class*="bg-card"] strong{color:#e2e8f0!important}
-main[data-active-section="suppliers"] [class*="bg-card"] span,main[data-active-section="suppliers"] [class*="bg-card"] p,main[data-active-section="suppliers"] [class*="bg-card"] div,main[data-active-section="suppliers"] [class*="bg-card"] h3,main[data-active-section="suppliers"] [class*="bg-card"] strong{color:#e2e8f0!important}
-main[data-active-section="customers"] h1,main[data-active-section="customers"] h2{color:#0f172a!important}
-main[data-active-section="customers"] dt{color:#e2e8f0!important}
+
+/* Customers, Sales, Employees and Suppliers use the shared semantic surfaces (background/card/foreground tokens) so Light stays light and Dark stays readable. Do not force deep section backgrounds. */
