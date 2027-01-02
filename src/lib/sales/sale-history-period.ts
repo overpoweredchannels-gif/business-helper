@@ -1,4 +1,4 @@
-export type SaleHistoryPeriod = "today" | "week" | "month" | "all" | "custom";
+export type SaleHistoryPeriod = "today" | "yesterday" | "week" | "month" | "last30" | "all" | "custom";
 
 export interface SaleHistoryRange {
   startDate: string | null;
@@ -47,6 +47,13 @@ export function getSaleHistoryRange(
   const today = datePartsInZone(now, timeZone);
   if (period === "today") {
     return { startDate: today, endDateExclusive: shiftCalendarDate(today, 1) };
+  }
+  if (period === "yesterday") {
+    const startDate = shiftCalendarDate(today, -1);
+    return { startDate, endDateExclusive: today };
+  }
+  if (period === "last30") {
+    return { startDate: shiftCalendarDate(today, -29), endDateExclusive: shiftCalendarDate(today, 1) };
   }
   if (period === "week") {
     // The app's inventory analytics uses Monday-start calendar weeks.

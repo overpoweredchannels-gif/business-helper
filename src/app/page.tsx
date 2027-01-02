@@ -154,6 +154,7 @@ import { isAmbiguousDraftFailure, waitForDraftOutcome } from "@/lib/sales/draft-
 import { DashboardLayout, DashboardView, StaffDashboardView, EmployeeLiveTracking, DashboardCustomizePanel, DashboardWidget, SectionSummaryCard, SetupImportPrompt, type SectionSummary } from "@/components/dashboard";
 import { RecordHistoryPanel } from "@/components/sales/RecordHistoryPanel";
 import { filterSaleHistory, getSaleHistoryRange } from "@/lib/sales/sale-history-period";
+import { matchesPaymentMethod, paymentMethodLabel, paymentMethodOptions, shopifySalesSummary } from "@/lib/sales/shopify-sales-summary";
 import { useDashboardOrder } from "@/lib/preferences/use-dashboard-order";
 import { cn } from "@/lib/utils";
 import { useSetupCompletion } from "@/lib/setup/use-setup-completion";
@@ -8269,12 +8270,14 @@ export default function Home() {
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [customerPaymentSearch, setCustomerPaymentSearch] = useState("");
   const [salesHistorySearch, setSalesHistorySearch] = useState("");
-  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "week" | "month" | "all" | "custom">("month");
+  const [salesHistoryPeriod, setSalesHistoryPeriod] = useState<"today" | "yesterday" | "week" | "month" | "last30" | "all" | "custom">("month");
   const [saleHistoryProductId, setSaleHistoryProductId] = useState("");
   const [salesHistoryDateFrom, setSalesHistoryDateFrom] = useState("");
   const [salesHistoryDateTo, setSalesHistoryDateTo] = useState("");
   const [salesHistoryProductSearch, setSalesHistoryProductSearch] = useState("");
   const [salesHistoryPaymentFilter, setSalesHistoryPaymentFilter] = useState("all");
+  const [salesHistoryMethodFilter, setSalesHistoryMethodFilter] = useState("all");
+  const [invoiceReturnId, setInvoiceReturnId] = useState<string | null>(null);
   const [creditWarning, setCreditWarning] = useState<string | null>(null);
   const [creditOverrideConfirmation, setCreditOverrideConfirmation] = useState<{
     overLimit: boolean;
@@ -12661,7 +12664,7 @@ export default function Home() {
         product_id: line.productId,
         remaining: line.quantityOrdered - line.quantityReceived,
         receive_quantity: line.receiveQuantity,
-        unit_price: line.unitPrice,
+        unit_price: Number(line.unitPrice),
         batch_number: line.batchNumber,
         expiry_date: line.expiryDate,
       }))
@@ -12701,7 +12704,7 @@ export default function Home() {
         notes: t('page.receivedPoNote').replace('{number}', po.po_number),
         lines: receiveLines.filter((line) => Number(line.receiveQuantity) > 0).map((line) => ({
           order_item_id: line.itemId, product_id: line.productId, quantity: Number(line.receiveQuantity),
-          purchase_price: Number(line.unitPrice || 0), unit_mode: line.unitMode || "main",
+          purchase_price: Number(Number(line.unitPrice) || 0), unit_mode: line.unitMode || "main",
           batch_number: line.batchNumber || null, expiry_date: line.expiryDate || null,
         })),
       });
@@ -14575,6 +14578,21 @@ export default function Home() {
     new Date(),
     saleHistoryTimeZone,
   );
+  const salesPaymentsByTransaction = (() => {
+    const byId = new Map<string, typeof customerPayments>();
+    const paymentById = new Map(customerPayments.map((payment) => [String(payment.id), payment]));
+    for (const allocation of customerPaymentAllocations) {
+      const payment = paymentById.get(String(allocation.customer_payment_id ?? ""));
+      const txId = String(allocation.sales_transaction_id ?? "");
+      if (payment && txId && !payment.voided_at) byId.set(txId, [...(byId.get(txId) ?? []), payment]);
+    }
+    for (const payment of customerPayments) {
+      const txId = String(payment.sales_transaction_id ?? "");
+      if (txId && !payment.voided_at && !(byId.get(txId) ?? []).includes(payment)) byId.set(txId, [...(byId.get(txId) ?? []), payment]);
+    }
+    return byId;
+  })();
+  const salesMethodOptions = paymentMethodOptions(customerPayments.filter((payment) => !payment.voided_at), expenseAccountNames);
   const filteredSalesTransactions = filterSaleHistory(historyTransactions, {
     range: saleHistoryRange,
     timeZone: saleHistoryTimeZone,
@@ -14587,6 +14605,8 @@ export default function Home() {
         const customerName = (customer?.customer_name ?? "").toLowerCase();
         const invoiceNumber = (tx.invoice_number ?? "").toLowerCase();
         const provisionalNumber = (tx.provisional_receipt_number ?? "").toLowerCase();
+        const productNames = historyItems.filter((item) => item.sales_transaction_id === tx.id).map((item) => String(item.product_name ?? products.find((product) => String(product.id) === String(item.product_id))?.name ?? "").toLowerCase()).join(" ");
+        const customerPhone = String((customer as { phone?: string } | undefined)?.phone ?? "").toLowerCase();
         const returnNumbers = salesReturns
           .filter((r) => String(r.sales_transaction_id) === String(tx.id))
           .map((r) => (r.return_number ?? "").toLowerCase());
@@ -14594,10 +14614,12 @@ export default function Home() {
           !customerName.includes(searchTerm) &&
           !invoiceNumber.includes(searchTerm) &&
           !provisionalNumber.includes(searchTerm) &&
-          !returnNumbers.some((n) => n.includes(searchTerm))
+          !returnNumbers.some((n) => n.includes(searchTerm)) &&
+          !productNames.includes(searchTerm) &&
+          !customerPhone.includes(searchTerm)
         ) return false;
       }
-      const productSearch = salesHistoryProductSearch.trim().toLowerCase();
+      const productSearch = "";
       if (saleHistoryProductId || productSearch) {
         const txItems = historyItems.filter((item) => item.sales_transaction_id === tx.id);
         if (!txItems.some((item) => {
@@ -14609,7 +14631,8 @@ export default function Home() {
       return true;
     },
   });
-  const filteredSalesTotal = filteredSalesTransactions.reduce(
+  const methodFilteredSalesTransactions = filteredSalesTransactions.filter((transaction) => matchesPaymentMethod(salesPaymentsByTransaction.get(String(transaction.id)) ?? [], salesHistoryMethodFilter));
+  const filteredSalesTotal = methodFilteredSalesTransactions.reduce(
     (total, transaction) => total + safeNumber(transaction.total_amount),
     0,
   );
@@ -26529,37 +26552,38 @@ export default function Home() {
           ) : (
             <>
               <div className="mb-4 grid gap-3 sm:grid-cols-3">
-                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.length}</p></div>
+                <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('sell.invoicesColumn')}</p><p className="text-lg font-semibold tabular-nums">{methodFilteredSalesTransactions.length}</p></div>
                 <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('history.totalSales')}</p><p className="text-lg font-semibold tabular-nums">{formatBooksMoney(filteredSalesTotal)}</p></div>
                 <div className="rounded border border-border p-3"><p className="text-xs text-muted-foreground">{t('saleHistory.paidInvoices')}</p><p className="text-lg font-semibold tabular-nums">{filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === "paid").length}</p></div>
               </div>
-<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={filteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${saleHistoryProductId}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
+<RecordHistoryPanel key={`${searchScopeKey}:${salesTab}`} title={t('sell.salesHistory')} count={methodFilteredSalesTransactions.length} defaultOpen={salesTab === "history"} filterKey={`${salesHistorySearch}|${salesHistoryProductSearch}|${saleHistoryProductId}|${salesHistoryPeriod}|${salesHistoryDateFrom}|${salesHistoryDateTo}|${salesHistoryPaymentFilter}`} filters={
 <><p className="mb-3 text-xs text-muted-foreground">{t('sell.unallocatedNote')}</p>
 <div className="mb-4 flex flex-wrap items-end gap-2">
-            {(["today", "week", "month", "all", "custom"] as const).map((period) => (
+            {(["today", "yesterday", "week", "month", "last30", "all", "custom"] as const).map((period) => (
               <button key={period} type="button" aria-pressed={salesHistoryPeriod === period}
                 onClick={() => setSalesHistoryPeriod(period)}
                 className={`min-h-11 rounded border px-3 text-sm ${salesHistoryPeriod === period ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
-                {period === "today" ? t('sell.rangeToday') : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
+                {period === "today" ? t('sell.rangeToday') : period === "yesterday" ? 'Yesterday' : period === "last30" ? 'Last 30 days' : period === "week" ? t('saleHistory.thisWeek') : period === "month" ? t('suppliers.thisMonth') : period === "all" ? t('saleHistory.allTime') : t('bi.rangeCustom')}
               </button>
             ))}
-            <input
+            <div className="mb-3 flex flex-wrap gap-2" aria-label="Payment status">
+          {([["all", "All"], ["paid", "Paid"], ["unpaid", "Unpaid"], ["partial", "Half"], ["returned", "Returned"], ["overdue", "Overdue"]] as const).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={salesHistoryPaymentFilter === value} onClick={() => setSalesHistoryPaymentFilter(value)} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryPaymentFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>
+              {label} ({value === "all" ? filteredSalesTransactions.length : filteredSalesTransactions.filter((tx) => getSalesTransactionPaymentStatus(tx) === value).length})
+            </button>))}
+        </div>
+        <div className="mb-4 flex flex-wrap gap-2" aria-label="Payment method">
+          <button type="button" aria-pressed={salesHistoryMethodFilter === "all"} onClick={() => setSalesHistoryMethodFilter("all")} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryMethodFilter === "all" ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>All payments</button>
+          {salesMethodOptions.map((option) => (
+            <button key={option.value} type="button" aria-pressed={salesHistoryMethodFilter === option.value} onClick={() => setSalesHistoryMethodFilter(option.value)} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryMethodFilter === option.value ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{option.label}</button>))}
+          <button type="button" aria-pressed={salesHistoryMethodFilter === "none"} onClick={() => setSalesHistoryMethodFilter("none")} className={`min-h-11 rounded-full border px-3 text-sm ${salesHistoryMethodFilter === "none" ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>No payment yet</button>
+        </div>
+        <input
               type="text"
               value={salesHistorySearch}
               onChange={(e) => setSalesHistorySearch(e.target.value)}
-              placeholder={language === 'en' ? 'Customer / invoice / return (SRN)' : t('sell.searchHistory')}
+              placeholder={language === 'en' ? 'Search customer, invoice, product or return (SRN)' : t('sell.searchHistory')}
               aria-label={t('sell.searchHistory')}
-              className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
-            />
-            <input
-              type="text"
-              value={salesHistoryProductSearch}
-              onChange={(e) => {
-                setSaleHistoryProductId("");
-                setSalesHistoryProductSearch(e.target.value);
-              }}
-              placeholder={t('sell.searchByProduct')}
-              aria-label={t('sell.searchByProduct')}
               className="min-w-0 w-full rounded border border-input px-3 py-2 focus:border-ring focus:outline-none"
             />
             {salesHistoryPeriod === "custom" && <>
@@ -26609,7 +26633,7 @@ export default function Home() {
 )}
 {historyTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesFound')}</p>
-          ) : filteredSalesTransactions.length === 0 ? (
+          ) : methodFilteredSalesTransactions.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t('sell.noInvoicesMatch')}</p>
           ) : (
             <>
@@ -26617,7 +26641,7 @@ export default function Home() {
                 <p className="mb-2 text-xs text-muted-foreground">{t('offline.historyFromCache').replace("{time}", new Date(salesHistoryFromCache).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</p>
               )}
             <ul className="space-y-2">
-              {filteredSalesTransactions.slice(start, end).map((tx) => {
+              {methodFilteredSalesTransactions.slice(start, end).map((tx) => {
                 const customer = customers.find((c) => c.id === tx.customer_id);
                 const date = formatDateTime(tx.created_at);
                 const paymentType = tx.payment_type ?? "cash";
@@ -26740,10 +26764,35 @@ export default function Home() {
                     {tx.credit_days_snapshot != null && (
                       <div>{t('sell.creditDaysSnapshot')}: {tx.credit_days_snapshot}</div>
                     )}
-                  </div></details></li>
+                  </div>
+<div className="mt-3 border-t border-border pt-3 sm:col-span-2">
+  <button type="button" className="min-h-11 rounded-md border border-border px-4 text-sm font-medium" onClick={() => { if (invoiceReturnId === String(tx.id)) { setInvoiceReturnId(null); } else { handleSalesInvoiceSelectionChange(String(tx.id)); setInvoiceReturnId(String(tx.id)); } }}>
+    {invoiceReturnId === String(tx.id) ? "Close return" : "Return"}
+  </button>
+  {invoiceReturnId === String(tx.id) && (
+    <div className="mt-3 space-y-3" aria-label="Create return">
+      {srLines.length === 0 ? <p className="text-sm text-muted-foreground">No returnable items on this invoice.</p> : srLines.map((line, index) => (
+        <div key={line.product_id ?? index} className="flex flex-wrap items-center gap-3">
+          <span className="min-w-40 flex-1 text-sm">{txItems[index]?.product_name ?? line.product_id} (available {line.available})</span>
+          <label className="text-sm">Qty <input type="number" min={0} max={Number(line.available ?? 0)} value={line.quantity} onChange={(e) => setSrLines((prev) => prev.map((row, i) => i === index ? { ...row, quantity: String(Math.max(0, Math.min(Number(row.available ?? 0), Number(e.target.value) || 0))) } : row))} className="min-h-11 w-24 rounded-md border border-border bg-background px-2" /></label>
+          <span className="text-sm tabular-nums">{formatBooksMoney(Number(line.quantity) * Number(line.selling_price))}</span>
+        </div>))}
+      <div className="flex flex-wrap gap-3">
+        <input value={srReturnReason} onChange={(e) => setSrReturnReason(e.target.value)} placeholder="Return reason" className="min-h-11 flex-1 rounded-md border border-border bg-background px-3 text-sm" />
+        <select value={srRefundMethod} onChange={(e) => setSrRefundMethod(e.target.value as typeof srRefundMethod)} className="min-h-11 rounded-md border border-border bg-background px-3 text-sm" aria-label="Refund method">
+          <option value="cash">Cash</option><option value="bank">Bank transfer</option><option value="credit_adjust">Customer credit</option>
+        </select>
+      </div>
+      <p className="text-sm">Return value: <strong className="tabular-nums">{formatBooksMoney(srLines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.selling_price), 0))}</strong></p>
+      <button type="button" disabled={srLoading || !srLines.some((line) => Number(line.quantity) > 0)} onClick={async () => { await handleCreateSalesReturn(); }} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">Create return</button>{srError ? <p className="text-sm text-red-600">{srError}</p> : null}{srMessage ? <p className="text-sm text-emerald-600">{srMessage}</p> : null}
+    </div>)}
+  {salesReturns.filter((entry) => String(entry.sales_transaction_id ?? "") === String(tx.id)).map((entry) => (
+    <div key={entry.id} className="mt-2 rounded-md border border-border p-3 text-sm">Return {entry.return_number ?? entry.id} - {entry.status} - {formatBooksMoney(Number(entry.refund_amount ?? 0))}</div>))}
+</div>
+</details></li>
                 );
               })}
-            </ul>
+                        </ul>
             </>
           )}
 </>}
@@ -26754,7 +26803,7 @@ export default function Home() {
         </>
         )}
 
-        {salesTab === "orders" && canUseSalesTool("orders") && (
+{salesTab === "orders" && canUseSalesTool("orders") && (
         <>
         {(workspaceAccess?.mode !== "wizard" || canUseSalesTool("invoice")) && <section className="workspace-section document-composer">
           <h2 className="mb-4 text-xl font-medium text-foreground">
@@ -27437,7 +27486,7 @@ export default function Home() {
                           <input
                             type="number"
                             placeholder={line.available ? `Available: ${line.available}` : "0"}
-                            max={line.available}
+                            max={Number(line.available ?? 0)}
                             value={line.quantity}
                             onChange={(e) => {
                               const newLines = [...srLines];
@@ -27714,6 +27763,8 @@ export default function Home() {
           const cogs = reportSummary.cogs;
           const netSales = Math.max(0, reportSummary.netRevenueExclTax);
           const grossProfit = reportSummary.grossProfit;
+  const shopifySummary = shopifySalesSummary(rangeTransactions.map((tx) => { const lineDiscount = rangeItems.filter((item) => String(item.transaction_id) === String(tx.id)).reduce((sum, item) => sum + (Number(item.discount) || 0), 0); return { total_amount: tx.total_amount, discount_amount: (Number(tx.discount_amount) || 0) + lineDiscount, tax_amount: tx.tax_amount, status: tx.status }; }), salesReturns.filter((entry) => { const d = String(entry.return_date ?? entry.created_at ?? "").slice(0, 10); return d >= startValue && d <= todayValue; }).map((entry) => ({ total_amount: entry.refund_amount, status: entry.status })));
+const paymentBreakdown = Object.entries(customerPayments.filter((payment) => !payment.voided_at && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) >= startValue && String(payment.payment_date ?? payment.created_at ?? "").slice(0, 10) <= todayValue).reduce<Record<string, number>>((totals, payment) => { const label = paymentMethodLabel(payment, expenseAccountNames); totals[label] = (totals[label] ?? 0) + Number(payment.amount ?? 0); return totals; }, {})).sort((a, b) => b[1] - a[1]);
 
           const outstandingReceivables = salesTransactions
             .filter((tx) => tx.payment_type === "credit")
@@ -27859,7 +27910,27 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="mt-6">
+              
+<div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Sales summary">
+  {[["Gross sales", shopifySummary.grossSales], ["Orders", shopifySummary.orders], ["Average order value", shopifySummary.averageOrderValue], ["Total sales", shopifySummary.totalSales]].map(([label, value]) => (
+    <div key={String(label)} className="rounded-xl border border-border bg-background p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold tabular-nums">{label === "Orders" ? value : formatBooksMoney(Number(value))}</p></div>))}
+</div>
+<div className="mt-4 grid gap-4 lg:grid-cols-2">
+  <div className="rounded-xl border border-border bg-background p-4">
+    <h3 className="font-semibold">Total sales breakdown</h3>
+    <dl className="mt-3 space-y-2 text-sm">
+      {[["Gross sales", shopifySummary.grossSales], ["Discounts", -shopifySummary.discounts], ["Returns", -shopifySummary.returns], ["Net sales", shopifySummary.netSales], ["Taxes", shopifySummary.taxes], ["Total sales", shopifySummary.totalSales]].map(([label, value]) => (
+        <div key={String(label)} className="flex justify-between"><dt>{label}</dt><dd className="tabular-nums">{formatBooksMoney(Number(value))}</dd></div>))}
+    </dl>
+  </div>
+  <div className="rounded-xl border border-border bg-background p-4">
+    <h3 className="font-semibold">Total sales by payment method</h3>
+    {paymentBreakdown.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No payments in this period.</p> : (
+      <ul className="mt-3 space-y-2 text-sm">{paymentBreakdown.map(([label, value]) => (
+        <li key={label} className="flex justify-between"><span>{label}</span><span className="tabular-nums">{formatBooksMoney(value)}</span></li>))}</ul>)}
+  </div>
+</div>
+<div className="mt-6">
                 <h3 className="mb-3 text-lg font-medium text-foreground">{t('sell.dailySales')}</h3>
                 {dailyRows.length > 0 && (
                   <div className="mb-4 rounded border border-border bg-card p-4">
@@ -32174,7 +32245,7 @@ recordPayment={
                             <input
                               type="number"
                               min="0"
-                              value={line.unitPrice}
+                              value={Number(line.unitPrice)}
                               onChange={(e) => handleReceiveLineChange(line.itemId, "unitPrice", e.target.value)}
                               className="min-h-11 rounded border border-input px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             />
